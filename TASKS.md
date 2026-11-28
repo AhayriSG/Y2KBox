@@ -259,6 +259,8 @@ The launcher should act as an **instance manager**, not a chooser among applicat
 * Do not implement an alternative CPU identity or emulation profile as part of this task. A functional Athlon 64 profile would require a separate implementation and compatibility assessment; SSE2 support and a single-vCPU configuration alone do not make two CPU models equivalent.
 
 
+**Per-instance display preference:** Add a **Start in Fullscreen Mode** checkbox, disabled by default. When enabled, launch that instance directly in fullscreen rather than initially opening in a window. Persist the setting with the instance configuration. When disabled, preserve the current windowed startup behavior. This controls only the initial window presentation; retain the existing `Ctrl+Alt+F` runtime fullscreen toggle and do not change guest resolution, display handling, or input behavior.
+
 The launcher should let users select a qcow2 disk (made with qemu-img), floppy image, and CD/ISO for an instance. Add guest CD-ROM **insert/eject** controls so users can swap disc images in the emulated drive for multi-disc games. The initial frontend keeps RAM fixed at 2048 MB, automatic, with no RAM setting; possible later memory presets are tracked separately in T23. Add a **Debug mode** Off/Simple/On setting, default **Off**; it selects disabled, compact, or full diagnostic capture without enabling continuous output. This maps to the `-y2kboxdebugmode off|simple|on` command-line setting; keep it separate from the `-device vmvga` declaration. When enabled, SDL exposes Ctrl+Alt+L for interval-based diagnostic logging.
 
 Add three independent per-instance device selectors:
