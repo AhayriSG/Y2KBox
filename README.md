@@ -86,25 +86,30 @@ Any non-Markdown change and manual workflow dispatch run the full build and arti
 pipeline. Open the [latest successful build run](https://github.com/AhayriSG/Y2KBox/actions/workflows/build.yml)
 and choose the latest successful run where the Linux and Windows jobs completed (a Markdown-only run shows those jobs as skipped), then download the artifact for your platform:
 
-- Linux: `qemu-system-i386`, `qemu-img`, `pc-bios/`, and bundled `dxvk-native`
-  3.1.1 `.so.0` libraries for SVGA3D.
-- Windows: `qemu-system-i386.exe`, `qemu-img.exe`, `pc-bios/`, and the required
-  runtime DLLs, including SDL2 (uses inbox Windows `d3d9.dll`/`d3d11.dll` by
-  default, or optional DXVK Windows DLLs placed beside `qemu-system-i386.exe`).
+- Linux: `y2kbox`, `pc-bios/`, and bundled `dxvk-native` 3.1.1 `.so.0`
+  libraries for SVGA3D.
+- Windows: `y2kbox.exe`, `pc-bios/`, and the required runtime DLLs, including
+  SDL2 (uses inbox Windows `d3d9.dll`/`d3d11.dll` by default, or optional DXVK
+  Windows DLLs placed beside `y2kbox.exe`).
 
 Extract the **entire** archive. Keep `pc-bios/` beside the executable; QEMU finds
 it automatically, so you do not need `-L` when launching from that directory.
 
-Create a 10 GB QCOW2 disk image:
+Create a 10 GB QCOW2 disk image with a separately obtained `qemu-img` utility:
 
 ```console
 qemu-img create -f qcow2 xp.qcow2 10G
 ```
 
+Y2KBox does not bundle `qemu-img` or provide a disk-image creation tool in its
+GUI. Obtain `qemu-img` separately (for example, from a standard QEMU distribution),
+create your virtual disk before launching Y2KBox, and then select or attach that
+existing image.
+
 Example Windows Command Prompt launch for a Windows XP VM:
 
 ```bat
-qemu-system-i386 -nodefaults -rtc base=localtime -monitor stdio -display sdl ^
+y2kbox -nodefaults -rtc base=localtime -monitor stdio -display sdl ^
   -name "Windows XP" ^
   -M pc,kernel-irqchip=off ^
   -device vmvga ^
@@ -131,8 +136,8 @@ and select the CD-ROM from the boot menu.
 
 VMware SVGA II 12.01.08 driver that compatible with Windows XP: [VMware Tools 10.0.12](https://packages.vmware.com/tools/frozen/windows/winPreVista.iso) *(Tip: choose **Custom** setup and uncheck everything except the **SVGA Driver** to avoid installing unneeded VMware background services).*
 <br/>- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
-<br/>- Interactive display output uses **SDL** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). A Dear ImGui frontend integrated with SDL2 is planned (T12).
-<br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`qemu-system-i386` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
+<br/>- Interactive display output uses **SDL2** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). The in-process Dear ImGui frontend is being developed as part of T12.
+<br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`y2kbox` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
 usual shared libraries from your distribution, including glib2, pixman,
 libslirp, libfdt, SDL2, and Vulkan (`libvulkan1`, plus `mesa-vulkan-drivers`
 for lavapipe software fallback).
