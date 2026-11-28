@@ -818,11 +818,11 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
 
             errno = 0;
             fprintf_result = fprintf(stderr,
-                                     "Y2KBOX-DIAG stdio_probe=written\\n");
+                                     "Y2KBOX-DIAG stdio_probe=written\n");
             fflush_result = fflush(stderr);
             report_len = snprintf(report, sizeof(report),
                                   "Y2KBOX-DIAG stdio_probe_result="
-                                  "fprintf:%d fflush:%d ferror:%d errno:%d\\n",
+                                  "fprintf:%d fflush:%d ferror:%d errno:%d\n",
                                   fprintf_result, fflush_result,
                                   ferror(stderr), errno);
             if (report_len > 0) {
