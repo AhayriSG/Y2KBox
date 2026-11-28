@@ -57,18 +57,21 @@ Keep the configuration surface intentionally limited to Y2KBox's supported hardw
 
 Existing runtime shortcuts remain authoritative: `Ctrl+Alt+F` toggles fullscreen and `Ctrl+Alt+L` starts/stops or triggers the current mode's diagnostic capture behavior. The GUI settings must preserve the existing diagnostic semantics.
 
-## Presentation-path finding before ImGui rendering work
+## Confirmed presentation path and first renderer backend
 
-The initial source review confirms that Y2KBox's QEMU SDL2 display backend has two distinct presentation paths:
+The source trace now confirms that the DXVK WSI is **not** the visible Y2KBox display:
 
-- With SDL OpenGL disabled (the documented `-display sdl` launch), `sdl2.c` creates an `SDL_Renderer`; `sdl2-2d.c` uploads the QEMU display surface, copies it, and presents it.
-- With SDL OpenGL enabled, `sdl2-gl.c` owns an SDL GL context and presents through `SDL_GL_SwapWindow()`.
+- On Linux, `vmware_vga_dxvk_wsi.c` creates a headless WSI shim for DXVK's off-screen D3D9 renderer.
+- On Windows, it creates a separate hidden Win32 `HWND` so the D3D device has a valid device window.
+- The guest's presented 3D surface is read back/copied into Y2KBox's normal VMware SVGA scanout buffer. The VMware display device then queues QEMU console damage, and QEMU's SDL2 frontend presents the visible image.
 
-However, Y2KBox's VMVGA/DXVK output also has its own WSI integration in `hw/display/vmware_vga_dxvk_wsi.c`. That code exposes SDL2/SDL3-compatible Vulkan WSI shims (and a Win32 HWND path on Windows). Therefore, the mere presence of an SDL2 `SDL_Renderer` does **not** prove that drawing an ImGui overlay through that renderer will compose with the actual DXVK guest frame. Likewise, copying Xemu's OpenGL overlay path would be unsafe without proving that the active Y2KBox window/context and DXVK presentation path are compatible.
+For the documented product path (`-display sdl`, with SDL OpenGL disabled), the visible frame is composed in `ui/sdl2-2d.c`: QEMU uploads its display surface to an SDL texture, copies that texture to the existing `SDL_Renderer`, and calls `SDL_RenderPresent()`. This is the common presentation point on both supported host platforms. It does not require changing the DXVK renderer, WSI shim, guest driver, or QEMU display surface.
 
-Xemu's current `ui/xemu.c` provides a useful concrete pattern: it processes HUD events before guest input, renders the HUD into the same OpenGL frame, then performs the final present/swap. Its build also includes Dear ImGui and its UI sources directly in the QEMU build. The key concept to reproduce is shared-frame composition and explicit event capture—not Xemu's SDL3-specific calls or its renderer assumptions.
+**First integration choice:** use Dear ImGui's SDL2 platform backend (`imgui_impl_sdl2`) and SDL2 renderer backend (`imgui_impl_sdlrenderer2`) on that existing primary-window `SDL_Renderer`. Render the UI after the guest texture copy and before the existing `SDL_RenderPresent()`. Keep the current OpenGL display path untouched in this first milestone; the product's normal `-display sdl` path uses the SDL_Renderer route. The ImGui backend requires SDL 2.0.17+, and Y2KBox's logical-size mouse mapping uses `SDL_RenderWindowToLogical` (SDL 2.0.18+), so the build will explicitly require SDL 2.0.18+.
 
-**Required next investigation:** trace the Windows and Linux Y2KBox DXVK WSI window/swapchain creation and final present path, then identify the supported common composition point for ImGui. If the existing output path cannot safely host an overlay, resolve that with the smallest compatible integration change rather than adding a second window or changing the guest renderer. Do not choose SDL_Renderer2 or OpenGL3 backend until this is demonstrated.
+Xemu remains the reference for the in-process GUI lifecycle and event policy: feed SDL events to ImGui before guest input, then suppress guest delivery only while ImGui reports that it wants keyboard or mouse capture. Preserve Y2KBox's existing host shortcuts (`Ctrl+Alt+F`, `Ctrl+Alt+G`, and `Ctrl+Alt+L`) even while the UI is open. A key or mouse-button press consumed by the UI must also have its matching release consumed, so a guest key/button cannot become stuck.
+
+Dear ImGui will be pinned to upstream v1.91.9b (commit `f5befd2d29e66809cd1110a152e375a7f1981f06`), using only the core sources and the two SDL2 backends needed here. Its upstream license is MIT. No SDL3 APIs or Xemu-specific Xbox UI systems are included.
 
 ## Dependency and licensing approach
 

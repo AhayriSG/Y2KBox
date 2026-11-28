@@ -163,8 +163,11 @@ if gtk.found()
 endif
 
 if sdl.found()
+  imgui_proj = subproject('imgui', required: true)
+  imgui_dep = imgui_proj.get_variable('imgui_dep')
   sdl_ss = ss.source_set()
-  sdl_ss.add(sdl, sdl_image, pixman, glib, zlib, files(
+  sdl_ss.add(sdl, sdl_image, pixman, glib, zlib, imgui_dep, files(
+    'y2kbox-ui.cpp',
     'sdl2-2d.c',
     'sdl2-input.c',
     'sdl2.c',

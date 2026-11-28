@@ -27,6 +27,23 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/y2kbox-ui.h"
+
+static void sdl2_2d_present(struct sdl2_console *scon)
+{
+    if (!scon->real_renderer || !scon->texture || !scon->surface) {
+        return;
+    }
+
+    SDL_RenderClear(scon->real_renderer);
+    SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
+    if (scon->idx == 0) {
+        y2kbox_ui_render(scon->real_renderer,
+                         surface_width(scon->surface),
+                         surface_height(scon->surface));
+    }
+    SDL_RenderPresent(scon->real_renderer);
+}
 
 void sdl2_2d_update(DisplayChangeListener *dcl,
                     int x, int y, int w, int h)
@@ -51,9 +68,7 @@ void sdl2_2d_update(DisplayChangeListener *dcl,
     SDL_UpdateTexture(scon->texture, &rect,
                       surface_data(surf) + surface_data_offset,
                       surface_stride(surf));
-    SDL_RenderClear(scon->real_renderer);
-    SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
-    SDL_RenderPresent(scon->real_renderer);
+
 }
 
 void sdl2_2d_switch(DisplayChangeListener *dcl,
@@ -130,6 +145,7 @@ void sdl2_2d_refresh(DisplayChangeListener *dcl)
 
     assert(!scon->opengl);
     qemu_console_hw_update(dcl->con);
+    sdl2_2d_present(scon);
     sdl2_poll_events(scon);
 }
 
@@ -143,6 +159,7 @@ void sdl2_2d_redraw(struct sdl2_console *scon)
     sdl2_2d_update(&scon->dcl, 0, 0,
                    surface_width(scon->surface),
                    surface_height(scon->surface));
+    sdl2_2d_present(scon);
 }
 
 bool sdl2_2d_check_format(DisplayChangeListener *dcl,

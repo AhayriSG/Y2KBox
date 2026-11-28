@@ -30,6 +30,7 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/y2kbox-ui.h"
 #include "ui/qemu-pixman.h"
 #include "system/runstate.h"
 #include "system/runstate-action.h"
@@ -56,6 +57,8 @@
 
 static int sdl2_num_outputs;
 static struct sdl2_console *sdl2_console;
+static bool sdl2_ui_suppressed_keys[SDL_NUM_SCANCODES];
+static Uint32 sdl2_ui_suppressed_mouse_buttons;
 
 static SDL_Surface *guest_sprite_surface;
 static int gui_grab; /* if true, all keyboard/mouse events are grabbed */
@@ -160,6 +163,10 @@ void sdl2_window_create(struct sdl2_console *scon)
     } else {
         /* The SDL renderer is only used by sdl2-2D, when OpenGL is disabled */
         scon->real_renderer = SDL_CreateRenderer(scon->real_window, -1, 0);
+        if (scon->idx == 0 && scon->real_renderer &&
+            !y2kbox_ui_init(scon->real_window, scon->real_renderer)) {
+            error_report("Failed to initialize the Y2KBox Dear ImGui frontend");
+        }
     }
 
     sdl_update_caption(scon);
@@ -176,6 +183,9 @@ void sdl2_window_destroy(struct sdl2_console *scon)
         scon->winctx = NULL;
     }
     if (scon->real_renderer) {
+        if (scon->idx == 0) {
+            y2kbox_ui_shutdown();
+        }
         SDL_DestroyRenderer(scon->real_renderer);
         scon->real_renderer = NULL;
     }
@@ -1107,6 +1117,31 @@ static int get_mod_state(void)
     }
 }
 
+static bool sdl2_is_host_hotkey(const SDL_KeyboardEvent *key)
+{
+    if (key->repeat || !get_mod_state()) {
+        return false;
+    }
+
+    switch (key->keysym.scancode) {
+    case SDL_SCANCODE_F:
+    case SDL_SCANCODE_G:
+    case SDL_SCANCODE_L:
+    case SDL_SCANCODE_0:
+    case SDL_SCANCODE_2:
+    case SDL_SCANCODE_3:
+    case SDL_SCANCODE_4:
+    case SDL_SCANCODE_5:
+    case SDL_SCANCODE_6:
+    case SDL_SCANCODE_7:
+    case SDL_SCANCODE_8:
+    case SDL_SCANCODE_9:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void handle_keydown(SDL_Event *ev)
 {
     int win;
@@ -1467,20 +1502,45 @@ void sdl2_poll_events(struct sdl2_console *scon)
     }
 
     while (SDL_PollEvent(ev)) {
+        /* Give the in-process frontend first access, as Xemu does. */
+        y2kbox_ui_process_event(ev);
+
         switch (ev->type) {
         case SDL_KEYDOWN:
             idle = 0;
             sdl_log_capture_hotkey_update(&ev->key, true);
+            if (y2kbox_ui_wants_capture_keyboard() &&
+                !sdl2_is_host_hotkey(&ev->key)) {
+                if (ev->key.keysym.scancode >= 0 &&
+                    ev->key.keysym.scancode < SDL_NUM_SCANCODES) {
+                    sdl2_ui_suppressed_keys[ev->key.keysym.scancode] = true;
+                }
+                break;
+            }
             handle_keydown(ev);
             break;
         case SDL_KEYUP:
             idle = 0;
             sdl_log_capture_hotkey_update(&ev->key, false);
+            if (ev->key.keysym.scancode >= 0 &&
+                ev->key.keysym.scancode < SDL_NUM_SCANCODES &&
+                sdl2_ui_suppressed_keys[ev->key.keysym.scancode]) {
+                struct sdl2_console *event_scon =
+                    get_scon_from_window(ev->key.windowID);
+                sdl2_ui_suppressed_keys[ev->key.keysym.scancode] = false;
+                if (event_scon) {
+                    event_scon->ignore_hotkeys = false;
+                }
+                sdl_log_capture_hotkey_maybe_unlatch();
+                break;
+            }
             handle_keyup(ev);
             break;
         case SDL_TEXTINPUT:
             idle = 0;
-            handle_textinput(ev);
+            if (!y2kbox_ui_wants_capture_keyboard()) {
+                handle_textinput(ev);
+            }
             break;
         case SDL_QUIT:
             if (scon->opts->has_window_close && !scon->opts->window_close) {
@@ -1493,16 +1553,31 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_MOUSEMOTION:
             idle = 0;
-            handle_mousemotion(ev);
+            if (!y2kbox_ui_wants_capture_mouse()) {
+                handle_mousemotion(ev);
+            }
             break;
         case SDL_MOUSEBUTTONDOWN:
+            idle = 0;
+            if (y2kbox_ui_wants_capture_mouse()) {
+                sdl2_ui_suppressed_mouse_buttons |= SDL_BUTTON(ev->button.button);
+            } else {
+                handle_mousebutton(ev);
+            }
+            break;
         case SDL_MOUSEBUTTONUP:
             idle = 0;
-            handle_mousebutton(ev);
+            if (sdl2_ui_suppressed_mouse_buttons & SDL_BUTTON(ev->button.button)) {
+                sdl2_ui_suppressed_mouse_buttons &= ~SDL_BUTTON(ev->button.button);
+            } else {
+                handle_mousebutton(ev);
+            }
             break;
         case SDL_MOUSEWHEEL:
             idle = 0;
-            handle_mousewheel(ev);
+            if (!y2kbox_ui_wants_capture_mouse()) {
+                handle_mousewheel(ev);
+            }
             break;
         case SDL_WINDOWEVENT:
             handle_windowevent(ev);

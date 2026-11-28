@@ -1,4 +1,4 @@
-project('qemu', ['c'], meson_version: '>=1.6.0',
+project('qemu', ['c', 'cpp'], meson_version: '>=1.6.0',
         default_options: ['warning_level=1', 'c_std=gnu11', 'cpp_std=gnu++23', 'b_colorout=auto',
                           'b_staticpic=false', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
 
@@ -81,12 +81,8 @@ git = find_program('git', required: false)
 python = import('python').find_installation()
 
 cc = meson.get_compiler('c')
-all_languages = ['c']
-enable_cpp = host_os == 'windows' or get_option('plugins')
-if enable_cpp and add_languages('cpp', required: false, native: false)
-  all_languages += ['cpp']
-  cxx = meson.get_compiler('cpp')
-endif
+cxx = meson.get_compiler('cpp')
+all_languages = ['c', 'cpp']
 if host_os == 'darwin' and \
    add_languages('objc', required: true, native: false)
   all_languages += ['objc']
@@ -1483,6 +1479,9 @@ if not get_option('sdl').auto() or have_system
   sdl_image = not_found
 endif
 if sdl.found()
+  if not sdl.version().version_compare('>=2.0.18')
+    error('Y2KBox Dear ImGui SDL_Renderer backend requires SDL 2.0.18 or newer')
+  endif
   # Some versions of SDL have problems with -Wundef
   if not cc.compiles('''
                      #include <SDL.h>
