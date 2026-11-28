@@ -57,6 +57,19 @@ Keep the configuration surface intentionally limited to Y2KBox's supported hardw
 
 Existing runtime shortcuts remain authoritative: `Ctrl+Alt+F` toggles fullscreen and `Ctrl+Alt+L` starts/stops or triggers the current mode's diagnostic capture behavior. The GUI settings must preserve the existing diagnostic semantics.
 
+## Presentation-path finding before ImGui rendering work
+
+The initial source review confirms that Y2KBox's QEMU SDL2 display backend has two distinct presentation paths:
+
+- With SDL OpenGL disabled (the documented `-display sdl` launch), `sdl2.c` creates an `SDL_Renderer`; `sdl2-2d.c` uploads the QEMU display surface, copies it, and presents it.
+- With SDL OpenGL enabled, `sdl2-gl.c` owns an SDL GL context and presents through `SDL_GL_SwapWindow()`.
+
+However, Y2KBox's VMVGA/DXVK output also has its own WSI integration in `hw/display/vmware_vga_dxvk_wsi.c`. That code exposes SDL2/SDL3-compatible Vulkan WSI shims (and a Win32 HWND path on Windows). Therefore, the mere presence of an SDL2 `SDL_Renderer` does **not** prove that drawing an ImGui overlay through that renderer will compose with the actual DXVK guest frame. Likewise, copying Xemu's OpenGL overlay path would be unsafe without proving that the active Y2KBox window/context and DXVK presentation path are compatible.
+
+Xemu's current `ui/xemu.c` provides a useful concrete pattern: it processes HUD events before guest input, renders the HUD into the same OpenGL frame, then performs the final present/swap. Its build also includes Dear ImGui and its UI sources directly in the QEMU build. The key concept to reproduce is shared-frame composition and explicit event capture—not Xemu's SDL3-specific calls or its renderer assumptions.
+
+**Required next investigation:** trace the Windows and Linux Y2KBox DXVK WSI window/swapchain creation and final present path, then identify the supported common composition point for ImGui. If the existing output path cannot safely host an overlay, resolve that with the smallest compatible integration change rather than adding a second window or changing the guest renderer. Do not choose SDL_Renderer2 or OpenGL3 backend until this is demonstrated.
+
 ## Dependency and licensing approach
 
 Start with upstream Dear ImGui core and only the SDL2 platform/renderer backend actually required by the selected integration. Keep the dependency footprint small. Do not import Xemu-specific Xbox systems, its SDL3 integration, unrelated widgets, icon packs, or helper libraries wholesale.
