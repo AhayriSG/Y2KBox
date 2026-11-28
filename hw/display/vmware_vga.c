@@ -12654,6 +12654,51 @@ static bool vmsvga_get_debug_log(Object *obj, Error **errp)
     return s->chip.debug_log;
 }
 
+/*
+ * Diagnostic mode is changed by the SDL frontend while the VM is running.
+ * Device properties declared with DEFINE_PROP_BOOL are immutable after
+ * realization, so expose these two settings as ordinary QOM properties.
+ */
+static bool vmsvga_get_debug(Object *obj, Error **errp)
+{
+    struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
+
+    (void)errp;
+    return s->chip.debug;
+}
+
+static void vmsvga_set_debug(Object *obj, bool enabled, Error **errp)
+{
+    struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
+
+    if (s->chip.debug_log && !enabled) {
+        error_setg(errp, "Cannot disable Y2KBox diagnostics during an active capture");
+        return;
+    }
+
+    s->chip.debug = enabled;
+}
+
+static bool vmsvga_get_debug_detail(Object *obj, Error **errp)
+{
+    struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
+
+    (void)errp;
+    return s->chip.debug_detail;
+}
+
+static void vmsvga_set_debug_detail(Object *obj, bool enabled, Error **errp)
+{
+    struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
+
+    if (s->chip.debug_log && s->chip.debug_detail != enabled) {
+        error_setg(errp, "Cannot change Y2KBox diagnostic detail during an active capture");
+        return;
+    }
+
+    s->chip.debug_detail = enabled;
+}
+
 static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
 {
     struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
@@ -12687,10 +12732,6 @@ static VMVGA_PROPERTY_QUALIFIER Property vga_vmware_properties[] = {
                          chip.vga.vram_size_mb, VMSVGA_DEFAULT_VRAM_SIZE),
       VMVGA_GLOBAL_VMSTATE_PROPERTY(struct pci_vmsvga_state_s,
                                     chip.vga.global_vmstate)
-      DEFINE_PROP_BOOL("debug", struct pci_vmsvga_state_s,
-                       chip.debug, false),
-      DEFINE_PROP_BOOL("debug-detail", struct pci_vmsvga_state_s,
-                       chip.debug_detail, false),
       DEFINE_PROP_BOOL("3d", struct pci_vmsvga_state_s,
                        chip.enable_3d, true),
       DEFINE_PROP_STRING("vgpu", struct pci_vmsvga_state_s, chip.vgpu),
@@ -12707,6 +12748,12 @@ static void vmsvga_class_init(ObjectClass *klass, VMVGA_CLASS_INIT_DATA data)
     object_class_property_add_bool(klass, "debug-log",
                                    vmsvga_get_debug_log,
                                    vmsvga_set_debug_log);
+    object_class_property_add_bool(klass, "debug",
+                                   vmsvga_get_debug,
+                                   vmsvga_set_debug);
+    object_class_property_add_bool(klass, "debug-detail",
+                                   vmsvga_get_debug_detail,
+                                   vmsvga_set_debug_detail);
 
     k->realize = pci_vmsvga_realize;
     k->exit = pci_vmsvga_uninit;
