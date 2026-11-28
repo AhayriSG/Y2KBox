@@ -844,7 +844,7 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
             fflush_errno = errno;
             fflush_error = ferror(stderr);
 
-            report_len = snprintf(
+            report_len = g_snprintf(
                 report, sizeof(report),
                 "Y2KBOX-DIAG stdio_probe_result="
                 "fd:%d fd2_handle:%" PRIdPTR " stream_handle:%" PRIdPTR
