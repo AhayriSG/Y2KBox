@@ -778,16 +778,14 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
         g_close(fd, NULL);
         /*
-         * Buffer stderr while capturing to a file so Windows MinGW stdio
-         * does not issue a 1-byte WriteFile syscall per character while
-         * holding the BQL inside VMVGA-SYNC logging.
+         * Do not change stderr buffering here: setvbuf() is only valid before
+         * the stream has been used, and QEMU has already written to stderr.
+         * Keep the existing stderr mode while redirecting its file descriptor.
          */
-        setvbuf(stderr, NULL, _IOFBF, 65536);
 
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
-            setvbuf(stderr, NULL, _IONBF, 0);
-            dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
+                dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
             error_report_err(err);
             g_free(filename);
             return;
@@ -796,6 +794,10 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         qemu_perf_stats_start();
         fprintf(stderr, "Y2KBOX-DIAG capture_mode=%s\n",
                 debug_detail ? "on" : "simple");
+        if (fflush(stderr) != 0) {
+            error_report("Could not flush diagnostic capture header: %s",
+                         strerror(errno));
+        }
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
         if (debug_detail) {
             fprintf(stderr, "Y2KBOX-DIAG pixel_snapshot=one_png_on_stop "
@@ -838,7 +840,6 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         sdl_set_debug_trace(false);
         qemu_perf_stats_stop();
         fflush(stderr);
-        setvbuf(stderr, NULL, _IONBF, 0);
         if (dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0) {
             saved_errno = errno;
             setvbuf(stderr, NULL, _IOFBF, 65536);
