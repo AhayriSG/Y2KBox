@@ -796,11 +796,11 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
          */
         {
             static const char marker[] =
-                "Y2KBOX-DIAG fd_probe=redirected\\n";
+                "Y2KBOX-DIAG fd_probe=redirected\n";
             ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
             if (written != (ssize_t)(sizeof(marker) - 1)) {
                 fprintf(stderr,
-                        "Y2KBOX-DIAG fd_probe_write_failed bytes=%zd errno=%d\\n",
+                        "Y2KBOX-DIAG fd_probe_write_failed bytes=%zd errno=%d\n",
                         written, errno);
                 fflush(stderr);
             }
@@ -868,11 +868,8 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
          */
         {
             static const char marker[] =
-                "Y2KBOX-DIAG fd_probe=before_restore\\n";
-            ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
-            if (written < 0) {
-                /* The first probe remains the primary indicator. */
-            }
+                "Y2KBOX-DIAG fd_probe=before_restore\n";
+            (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
         }
         fflush(stderr);
         if (dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0) {
