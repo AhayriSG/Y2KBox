@@ -372,8 +372,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::OpenPopup("Restart Required");
         y2kbox_ui_show_restart_warning = false;
     }
-    if (ImGui::BeginPopupModal("Restart Required", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Restart Required")) {
         ImGui::TextWrapped("The HDD image setting has been saved.");
         ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
         if (ImGui::Button("OK")) {
