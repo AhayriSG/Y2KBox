@@ -75,13 +75,13 @@ int main(int argc, char **argv)
      * and CI workflows) on QEMU's normal autostart path.
      */
     if (argc == 1) {
-        char **product_argv = g_newa(char *, argc + 2);
+        char **product_argv = g_newa(char *, 3);
 
-        memcpy(product_argv, argv, argc * sizeof(*argv));
-        product_argv[argc] = (char *)"-S";
-        product_argv[argc + 1] = NULL;
+        product_argv[0] = argv[0];
+        product_argv[1] = (char *)"-S";
+        product_argv[2] = NULL;
         argv = product_argv;
-        argc++;
+        argc = 2;
     }
 #endif
 
