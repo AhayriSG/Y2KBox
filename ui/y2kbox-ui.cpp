@@ -171,9 +171,21 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     y2kbox_ui_logical_height = logical_height;
 
     ImGui::NewFrame();
-    y2kbox_ui_menu_bar_height = ImGui::GetFrameHeight();
 
-    if (ImGui::BeginMainMenuBar()) {
+    /*
+     * The SDL window is the source of truth for fullscreen state. Keep the
+     * frontend menu bar in windowed mode only; fullscreen should show the
+     * guest display without an overlay toolbar.
+     */
+    SDL_Window *window = SDL_RenderGetWindow(renderer);
+    bool show_menu_bar = !window ||
+        !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+    y2kbox_ui_menu_bar_height = show_menu_bar ? ImGui::GetFrameHeight() : 0.0f;
+    if (!show_menu_bar) {
+        y2kbox_ui_mouse_in_menu_bar = false;
+    }
+
+    if (show_menu_bar && ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Machine")) {
             ImGui::MenuItem("Start / Resume", nullptr, false, false);
             ImGui::MenuItem("Pause", nullptr, false, false);
