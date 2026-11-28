@@ -229,7 +229,7 @@ Our own **single-instance Y2KBox application** with an integrated **SDL2 + Dear 
 
 **User-selectable storage and media:**
 * Let the user select an existing qcow2 system hard-disk image. Y2KBox does not create or convert disk images; users create them externally with a separately obtained `qemu-img`.
-* Allow optional selection of a floppy disk image and an optional CD/DVD disc image. Provide the supported insert/eject or replacement operations for removable media, including changing CD images for multi-disc games.
+* Allow optional selection of a floppy disk image and an optional CD/DVD disc image. Remember the selected paths for this single machine. Require a system disk selection before starting the guest; floppy and CD/DVD images remain optional. Provide supported insert/eject or replacement operations for removable media, including changing CD images for multi-disc games.
 * Do not expose network, disk-controller, CD-controller, GPU, CPU, pointing-device, or other virtual-hardware selectors. The fixed product configuration owns those choices.
 * Keep the `virtio-win-0.1.141_x86.vfd` driver floppy attachable during XP setup. Retain concise guidance that an existing XP installation needs its `viostor` driver before it can boot from the fixed VirtIO Block system-disk path, and provide relevant VirtIO Net driver guidance where needed.
 
