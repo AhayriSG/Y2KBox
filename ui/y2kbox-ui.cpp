@@ -16,6 +16,7 @@ static bool y2kbox_ui_initialized;
 static bool y2kbox_ui_show_about;
 static bool y2kbox_ui_mouse_in_menu_bar;
 static bool y2kbox_ui_pending_keyboard_capture;
+static bool y2kbox_ui_pending_mouse_capture;
 static SDL_Renderer *y2kbox_ui_renderer;
 static int y2kbox_ui_logical_width;
 static int y2kbox_ui_logical_height;
@@ -53,6 +54,7 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_show_about = false;
     y2kbox_ui_mouse_in_menu_bar = false;
     y2kbox_ui_pending_keyboard_capture = false;
+    y2kbox_ui_pending_mouse_capture = false;
     y2kbox_ui_renderer = renderer;
     y2kbox_ui_logical_width = 0;
     y2kbox_ui_logical_height = 0;
@@ -75,6 +77,7 @@ extern "C" void y2kbox_ui_shutdown(void)
     y2kbox_ui_show_about = false;
     y2kbox_ui_mouse_in_menu_bar = false;
     y2kbox_ui_pending_keyboard_capture = false;
+    y2kbox_ui_pending_mouse_capture = false;
     y2kbox_ui_renderer = nullptr;
     y2kbox_ui_logical_width = 0;
     y2kbox_ui_logical_height = 0;
@@ -121,6 +124,7 @@ extern "C" void y2kbox_ui_process_event(const SDL_Event *event)
     if (event->type == SDL_MOUSEBUTTONDOWN &&
         y2kbox_ui_mouse_in_menu_bar) {
         y2kbox_ui_pending_keyboard_capture = true;
+        y2kbox_ui_pending_mouse_capture = true;
     }
 }
 
@@ -134,7 +138,8 @@ extern "C" bool y2kbox_ui_wants_capture_keyboard(void)
 extern "C" bool y2kbox_ui_wants_capture_mouse(void)
 {
     return y2kbox_ui_initialized &&
-        (ImGui::GetIO().WantCaptureMouse || y2kbox_ui_mouse_in_menu_bar);
+        (ImGui::GetIO().WantCaptureMouse || y2kbox_ui_mouse_in_menu_bar ||
+         y2kbox_ui_pending_mouse_capture);
 }
 
 extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
@@ -217,5 +222,6 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
 
     ImGui::Render();
     y2kbox_ui_pending_keyboard_capture = false;
+    y2kbox_ui_pending_mouse_capture = false;
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
 }
