@@ -55,6 +55,19 @@ Build a cohesive Xemu-inspired GUI for the existing Y2KBox VM, including:
 
 Keep the configuration surface intentionally limited to Y2KBox's supported hardware and workflows. Do not build a generic QEMU configuration editor.
 
+## Fixed-machine startup and command-line policy
+
+The normal product launch must be a one-step GUI experience: the user launches `y2kbox.exe`, and Y2KBox starts the predefined XP machine using its built-in configuration. Users must not need to supply QEMU command-line arguments, write launch scripts, or choose machine hardware settings.
+
+- Do not expose RAM, CPU model, SMP/vCPU count, machine type, accelerator, display device, or other unsupported QEMU configuration switches in the GUI or normal product workflow.
+- Fold the remaining fixed-machine work from **T01** into this product direction: remove the user-configurable `-m` and `-machine` paths once their internal callers and tests have been migrated to the fixed XP configuration. The already-removed `-smp` option stays removed.
+- The `-cpu` option and CPU-feature selection machinery belong to the corresponding fixed-CPU work in **T02**; the product must always use `xp-p4`.
+- Do not implement a generic command-line editor, arbitrary QEMU argument passthrough, or a user-facing terminal/advanced-arguments field.
+- This does **not** require deleting every internal QEMU option or breaking CI, headless smoke tests, developer diagnostics, or maintenance workflows. Retain only the non-product/internal switches that are demonstrably needed for those workflows, and keep them out of the ordinary user launch experience.
+- The integrated GUI is not a separate launcher process. It remains part of the single Y2KBox executable and controls the existing VM lifecycle through the in-process QEMU integration.
+
+Treat T01's fixed-machine cleanup and T02's fixed-CPU cleanup as implementation dependencies for the final no-configuration product experience. Do not mark either upstream task complete merely because the GUI hides its controls; the underlying unsupported configuration paths must actually be removed or made unavailable and validated separately.
+
 Existing runtime shortcuts remain authoritative: `Ctrl+Alt+F` toggles fullscreen and `Ctrl+Alt+L` starts/stops or triggers the current mode's diagnostic capture behavior. The GUI settings must preserve the existing diagnostic semantics.
 
 ## Product executable and virtual-disk distribution
