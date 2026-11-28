@@ -4301,6 +4301,17 @@ foreach target : target_dirs
         'dependencies': [sdl, target_stubs],
       }]
     endif
+    # Keep the user-facing Y2KBox product entry point separate from the
+    # generic QEMU command-line executable used by developers and CI tests.
+    if target_name == 'i386'
+      execs += [{
+        'name': 'y2kbox',
+        'win_subsystem': 'windows',
+        'sources': [main_rs, files('system/main.c')],
+        'dependencies': [sdl, target_stubs],
+        'c_args': ['-DCONFIG_Y2KBOX_PRODUCT'],
+      }]
+    endif
     if get_option('fuzzing')
       specific_fuzz = specific_fuzz_ss.apply(config_target, strict: false)
       execs += [{
@@ -4325,13 +4336,14 @@ foreach target : target_dirs
     endif
 
     exe_sources = exe['sources']
-    if host_os == 'windows'
+    if host_os == 'windows' and exe_name == 'y2kbox'
       exe_sources += y2kbox_icon_res
     endif
 
+    exe_c_args = c_args + exe.get('c_args', [])
     emulator = executable(exe_name, exe_sources,
                install: true,
-               c_args: c_args,
+               c_args: exe_c_args,
                dependencies: arch_deps + exe['dependencies'],
                objects: lib.extract_all_objects(recursive: true),
                link_depends: [block_syms, qemu_syms],
