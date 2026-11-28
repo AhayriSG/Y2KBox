@@ -843,7 +843,7 @@ if host_os == 'windows'
   y2kbox_version_conf.set('Y2KBOX_GIT_COMMIT', y2kbox_git_commit)
   y2kbox_version_rc = configure_file(
     input: 'assets/y2kbox-version.rc.in',
-    output: 'assets/y2kbox-version.rc',
+    output: 'y2kbox-version.rc',
     configuration: y2kbox_version_conf)
   y2kbox_version_res = win.compile_resources(
     y2kbox_version_rc,
