@@ -808,6 +808,7 @@ util = cc.find_library('util', required: false)
 winmm = []
 socket = []
 version_res = []
+y2kbox_icon_res = []
 coref = []
 iokit = []
 pvg = not_found
@@ -831,6 +832,9 @@ if host_os == 'windows'
   version_res = win.compile_resources('version.rc',
                                       depend_files: files('pc-bios/qemu-nsis.ico'),
                                       include_directories: include_directories('.'))
+  y2kbox_icon_res = win.compile_resources(
+    'assets/y2kbox.rc',
+    include_directories: include_directories('assets'))
   host_dsosuf = '.dll'
 endif
 
@@ -4322,10 +4326,7 @@ foreach target : target_dirs
 
     exe_sources = exe['sources']
     if host_os == 'windows'
-      windows = import('windows')
-      exe_sources += windows.compile_resources(
-        'assets/y2kbox.rc',
-        include_directories: include_directories('assets'))
+      exe_sources += y2kbox_icon_res
     endif
 
     emulator = executable(exe_name, exe_sources,
