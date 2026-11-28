@@ -7,7 +7,6 @@
 
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
-#include "ui/sdl2-control.h"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
@@ -175,13 +174,6 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     y2kbox_ui_menu_bar_height = ImGui::GetFrameHeight();
 
     if (ImGui::BeginMainMenuBar()) {
-        if (ImGui::BeginMenu("Y2KBox")) {
-            if (ImGui::MenuItem("About")) {
-                y2kbox_ui_show_about = true;
-            }
-            ImGui::EndMenu();
-        }
-
         if (ImGui::BeginMenu("Machine")) {
             ImGui::MenuItem("Start / Resume", nullptr, false, false);
             ImGui::MenuItem("Pause", nullptr, false, false);
@@ -203,10 +195,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::EndMenu();
         }
 
-        ImGui::SameLine(logical_width - 112.0f);
-        if (ImGui::Button(sdl2_is_fullscreen() ? "Windowed" : "Fullscreen")) {
-            sdl2_toggle_fullscreen();
-        }
+        ImGui::SameLine(logical_width - 96.0f);
+        ImGui::TextUnformatted("GUI Preview");
         ImGui::EndMainMenuBar();
     }
 
