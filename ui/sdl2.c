@@ -785,7 +785,7 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
 
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
-                dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
+            dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
             error_report_err(err);
             g_free(filename);
             return;
@@ -842,7 +842,6 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         fflush(stderr);
         if (dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0) {
             saved_errno = errno;
-            setvbuf(stderr, NULL, _IOFBF, 65536);
             object_property_set_bool(vmvga, "debug-log", true, NULL);
             sdl_set_debug_trace(true);
             qemu_perf_stats_start();
