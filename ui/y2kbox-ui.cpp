@@ -7,7 +7,9 @@
 
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
+extern "C" {
 #include "system/runstate.h"
+}
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
