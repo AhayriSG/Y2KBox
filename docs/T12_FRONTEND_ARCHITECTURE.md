@@ -9,7 +9,7 @@
 - Do not replace or rework the VMVGA/SVGA3D/DXVK rendering path as part of T12.
 - Preserve the fixed, non-resizable guest display window, guest-resolution-driven sizing, fullscreen behavior, and existing keyboard/mouse controls.
 - Keep Linux KVM-only and Windows TCG-only runtime policy unchanged.
-- Keep the fixed XP guest hardware target. The GUI must not expose unsupported RAM, CPU, SMP, display, or pointing-device choices.
+- Keep the XP machine type, CPU model, vCPU count, display device, and pointing-device configuration fixed. RAM is the one hardware resource the user may adjust through a dedicated GUI setting; default it to 2048 MiB. Do not expose raw QEMU arguments or unsupported hardware choices.
 - This is a single-instance frontend for Y2KBox's existing VM configuration. Do not add multiple VM profiles, per-instance disk inventories, instance creation/selection, or a separate launcher process as part of T12.
 
 ## Xemu reference: the intended direction
@@ -48,7 +48,7 @@ Build a cohesive Xemu-inspired GUI for the existing Y2KBox VM, including:
 
 - A main menu / home view for starting and managing the existing VM lifecycle.
 - Settings organized into clear sections, following Xemu's approach.
-- Supported storage and media controls, including the existing virtual disk and supported ISO/CD/floppy operations.
+- Storage and media controls: select an existing qcow2 hard-disk image, with optional floppy disk image and CD/DVD disc image. Do not create or convert images in the GUI.
 - Display preferences, including **Start in Fullscreen Mode** (off by default).
 - Diagnostic mode selection: **Off / Simple / Full** (Off by default).
 - Runtime status, useful error reporting, and appropriate confirmation for destructive operations.
@@ -59,14 +59,15 @@ Keep the configuration surface intentionally limited to Y2KBox's supported hardw
 
 The normal product launch must be a one-step GUI experience: the user launches `y2kbox.exe`, and Y2KBox starts the predefined XP machine using its built-in configuration. Users must not need to supply QEMU command-line arguments, write launch scripts, or choose machine hardware settings.
 
-- Do not expose RAM, CPU model, SMP/vCPU count, machine type, accelerator, display device, or other unsupported QEMU configuration switches in the GUI or normal product workflow.
-- Fold the remaining fixed-machine work from **T01** into this product direction: remove the user-configurable `-m` and `-machine` paths once their internal callers and tests have been migrated to the fixed XP configuration. The already-removed `-smp` option stays removed.
+- Keep the machine type fixed internally; users must not be able to select or override `-machine` in the GUI or normal product workflow. Fold this remaining fixed-machine work from **T01** into the product direction.
+- Do **not** remove RAM configurability or the underlying `-m`/memory-configuration path. The machine defaults to 2048 MiB, and a dedicated GUI setting will let users choose the RAM allocation. The GUI should apply that setting through the supported internal configuration path; users should not need to construct a `-m` command themselves.
+- The already-removed `-smp` option stays removed; the machine always has one vCPU.
 - The `-cpu` option and CPU-feature selection machinery belong to the corresponding fixed-CPU work in **T02**; the product must always use `xp-p4`.
 - Do not implement a generic command-line editor, arbitrary QEMU argument passthrough, or a user-facing terminal/advanced-arguments field.
 - This does **not** require deleting every internal QEMU option or breaking CI, headless smoke tests, developer diagnostics, or maintenance workflows. Retain only the non-product/internal switches that are demonstrably needed for those workflows, and keep them out of the ordinary user launch experience.
 - The integrated GUI is not a separate launcher process. It remains part of the single Y2KBox executable and controls the existing VM lifecycle through the in-process QEMU integration.
 
-Treat T01's fixed-machine cleanup and T02's fixed-CPU cleanup as implementation dependencies for the final no-configuration product experience. Do not mark either upstream task complete merely because the GUI hides its controls; the underlying unsupported configuration paths must actually be removed or made unavailable and validated separately.
+Treat T01's fixed-machine cleanup (while retaining GUI-controlled RAM configurability) and T02's fixed-CPU cleanup as implementation dependencies for the final product experience. Do not mark either upstream task complete merely because the GUI hides its controls; the underlying unsupported configuration paths must actually be removed or made unavailable and validated separately.
 
 Existing runtime shortcuts remain authoritative: `Ctrl+Alt+F` toggles fullscreen and `Ctrl+Alt+L` starts/stops or triggers the current mode's diagnostic capture behavior. The GUI settings must preserve the existing diagnostic semantics.
 
