@@ -75,7 +75,6 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
                     DisplaySurface *new_surface)
 {
     struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
-    DisplaySurface *old_surface = scon->surface;
     int format = 0;
 
     assert(!scon->opengl);
@@ -94,9 +93,10 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
 
     if (!scon->real_window) {
         sdl2_window_create(scon);
-    } else if (old_surface &&
-               ((surface_width(old_surface)  != surface_width(new_surface)) ||
-                (surface_height(old_surface) != surface_height(new_surface)))) {
+    } else {
+        /* The DisplaySurface may be updated in place, so comparing its old
+         * and new dimensions here can miss a guest resolution change. The
+         * windowed SDL client size must follow every surface switch. */
         sdl2_window_resize(scon);
     }
 
