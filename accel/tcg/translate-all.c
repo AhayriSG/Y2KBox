@@ -664,3 +664,51 @@ void tcg_flush_jmp_cache(CPUState *cpu)
     }
     qatomic_set(&cpu->neg.tb_jmp_cache_fast_gen, 0);
 }
+
+void tcg_flush_jmp_cache_nonglobal(CPUState *cpu)
+{
+#ifdef CONFIG_SOFTMMU
+    CPUJumpCache *jc = cpu->tb_jmp_cache;
+    uint32_t gen;
+
+    if (unlikely(jc == NULL)) {
+        return;
+    }
+
+    g_assert(!cpu->created || qemu_cpu_is_self(cpu));
+
+    gen = qatomic_read(&jc->gen);
+    if (unlikely(jc->nonglobal_gen != gen)) {
+        /*
+         * A concurrent or earlier full tcg_flush_jmp_cache() already bumped
+         * jc->gen and invalidated all entries from previous generations.
+         * Lazily reset vCPU-private tracking state to match 'gen'.
+         */
+        tb_jmp_cache_reset_nonglobal(jc, gen);
+        return;
+    }
+
+    if (!jc->has_global || jc->nonglobal_overflow) {
+        /*
+         * Either no global entries are cached (so an O(1) generation bump is
+         * strictly cheaper and loses nothing) or non-global tracking overflowed
+         * its bounded list.
+         */
+        tcg_flush_jmp_cache(cpu);
+        return;
+    }
+
+    for (uint32_t i = 0; i < jc->nonglobal_count; i++) {
+        uint32_t slot = jc->nonglobal_slots[i];
+        uint8_t mask = (uint8_t)(1u << (slot & 7));
+
+        if (jc->nonglobal_bitmap[slot >> 3] & mask) {
+            jc->nonglobal_bitmap[slot >> 3] &= (uint8_t)~mask;
+            qatomic_set(&jc->sets[slot >> 1].way[slot & 1].tc_ptr, NULL);
+        }
+    }
+    jc->nonglobal_count = 0;
+#else
+    tcg_flush_jmp_cache(cpu);
+#endif
+}
