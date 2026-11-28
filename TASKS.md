@@ -233,6 +233,13 @@ Our own **single-instance Y2KBox application** with an integrated **SDL2 + Dear 
 * Do not expose network, disk-controller, CD-controller, GPU, CPU, pointing-device, or other virtual-hardware selectors. The fixed product configuration owns those choices.
 * Keep the `virtio-win-0.1.141_x86.vfd` driver floppy attachable during XP setup. Retain concise guidance that an existing XP installation needs its `viostor` driver before it can boot from the fixed VirtIO Block system-disk path, and provide relevant VirtIO Net driver guidance where needed.
 
+**Portable first-run setup and preferences:**
+* Store `preferences.ini` beside the running `y2kbox.exe` / `y2kbox` executable, resolving the executable directory rather than relying on the process working directory. Do not use the registry or require a per-user application-data directory. Report a write failure clearly; do not silently fall back to another location.
+* On first launch (no preferences file), show a tutorial message box explaining that the user must create an existing HDD image with a separately obtained `qemu-img`, then select it under **Settings → HDD Image**. Do not bundle `qemu-img` or add disk creation to the GUI.
+* Keep the frontend and settings usable with no HDD selected, but disable VM Start and show an actionable prompt until a valid system HDD image exists. Floppy and CD/DVD images are optional.
+* Persist the first-launch tutorial state, system HDD path, optional floppy/CD paths, RAM, fullscreen startup preference, and debug mode in `preferences.ini`.
+* Load preferences and obtain the required system HDD path before initializing the XP guest. The current prototype calls `qemu_init()` before creating its SDL/ImGui UI, so product startup needs an in-process pre-VM bootstrap phase. Do not rely on post-`qemu_init` settings to configure the initial boot disk, and do not start a diskless guest as a shortcut.
+
 **GUI features and preferences:**
 * Provide the integrated VM lifecycle controls appropriate to the single machine: start/resume, pause, reset, and power off, with confirmation for destructive actions where appropriate.
 * Add a persistent **Start in Fullscreen Mode** preference, default **Off**. Preserve the existing `Ctrl+Alt+F` fullscreen toggle and `Ctrl+Alt+G` mouse-release shortcut.
