@@ -789,6 +789,23 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
          */
         clearerr(stderr);
 
+        /*
+         * Probe the redirected descriptor independently of stdio. If this
+         * marker is absent, the problem is below FILE *stderr (descriptor
+         * redirection or the Windows CRT descriptor table).
+         */
+        {
+            static const char marker[] =
+                "Y2KBOX-DIAG fd_probe=redirected\\n";
+            ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
+            if (written != sizeof(marker) - 1) {
+                fprintf(stderr,
+                        "Y2KBOX-DIAG fd_probe_write_failed bytes=%zd errno=%d\\n",
+                        written, errno);
+                fflush(stderr);
+            }
+        }
+
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
@@ -845,6 +862,18 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
         sdl_set_debug_trace(false);
         qemu_perf_stats_stop();
+        /*
+         * A second raw descriptor write distinguishes a broken stdio stream
+         * from a descriptor that stopped targeting the capture file.
+         */
+        {
+            static const char marker[] =
+                "Y2KBOX-DIAG fd_probe=before_restore\\n";
+            ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
+            if (written < 0) {
+                /* The first probe remains the primary indicator. */
+            }
+        }
         fflush(stderr);
         if (dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0) {
             saved_errno = errno;
