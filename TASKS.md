@@ -218,55 +218,32 @@ T16c GL stream receiver/replay (consider a separate process).
 
 ## T12 (P2) Own front end: launcher + display — 🔴 TODO
 **Status:** TODO
-Our own executable with an **SDL2 + Dear ImGui** frontend, using Xemu's `ui/xui/` as an architectural reference. Dear ImGui is the primary GUI choice; wxWidgets is a fallback alternative, not a parallel implementation target. Keep QEMU's existing **SDL2 display backend**: do not migrate to SDL3 or replace the VMVGA renderer, display path, fullscreen handling, or mouse/input behavior as part of frontend work. Reuse Xemu's relevant frontend patterns, but do not import its Xbox-specific systems or unnecessary dependencies wholesale. Keep the dependency footprint and SDL2/QEMU event-loop integration complexity as explicit design considerations; begin with Dear ImGui core and its SDL2 integration, adding components only when Y2KBox needs them. The only interactive display/windowing backend we plan to support is **SDL2**; do not spend time supporting VNC or `-display none` as user-facing display choices (`-display none` remains useful for headless CI/checks).
+Our own **single-instance Y2KBox application** with an integrated **SDL2 + Dear ImGui** frontend, using Xemu's `ui/xui/` as an architectural reference. Dear ImGui is the primary GUI choice; wxWidgets is not a parallel implementation target. Keep QEMU's existing **SDL2 display backend**: do not migrate to SDL3 or replace the VMVGA renderer, display path, fullscreen handling, or mouse/input behavior as part of frontend work. Reuse Xemu's relevant in-process frontend patterns, but do not import its Xbox-specific systems or unnecessary dependencies wholesale. The only interactive display/windowing backend is **SDL2**; `-display none` remains available for headless CI/checks, not as a user-facing display choice.
 
-The launcher should act as an **instance manager**, not a chooser among application-defined machine presets. Users should be able to create and manage multiple independent Windows XP VM instances. During instance creation, the user gives the instance a name and chooses its virtual hardware, including the virtual GPU when more than one supported GPU backend exists. Y2KBox stores each instance's configuration independently and associates it with that instance's own system qcow2 disk image and guest installation. The instance list should show the user's instances and their relevant configuration; it must not be a hard-coded list of vendor/demo profiles. Users may create as many instances as their host storage and resources reasonably allow.
+**Product model and fixed hardware:**
+* Y2KBox is one integrated application for one predefined Windows XP machine, not an instance manager. Do not add multiple VM instances, instance profiles, instance creation/selection, or per-instance configuration.
+* The user launches `y2kbox.exe` (or `y2kbox` on Linux) and the application starts the built-in XP configuration. No launch scripts, QEMU command construction, generic command-line editor, or arbitrary argument passthrough are part of the normal product experience.
+* Keep the emulated machine type, CPU model (`xp-p4`), single-vCPU topology, display adapter/device, network adapter, storage controllers, and pointing device fixed to the supported Y2KBox configuration. Do not expose hardware selectors or alternative virtual GPU/CPU profiles in the GUI.
+* RAM is adjustable through a dedicated GUI setting. Default to **2048 MiB**. Retain the underlying memory-sizing support needed to apply the selected amount; do not remove `-m` or make RAM permanently fixed. The user must not need to type a raw `-m` argument.
+* The remaining T01 machine cleanup is to remove user-selectable machine-type configuration (`-machine` / `-M`) from the product path while preserving the fixed internal machine setup. T02 owns removal of user-selectable CPU configuration; the product always uses `xp-p4`. The already-removed `-smp` option remains removed. Keep only non-product switches demonstrably needed by CI, headless tests, developer diagnostics, and maintenance; do not break those workflows.
 
-**Per-instance virtual GPU direction:**
-* **VMware SVGA II / SVGA3D:** the existing VMVGA device and VMware XP guest-driver stack. This remains the currently supported/default graphics path and the Direct3D 9-focused option. Existing instances using it must continue to work independently of experimental backends.
-* **VBoxVGA 5.2.x / SharedOpenGL (proposed, unproven):** a possible additional virtual GPU choice for newly created instances, being investigated as an alternative route to **Windows XP guest OpenGL support**. It would use the matching VirtualBox 5.2.x Guest Additions/driver stack and Chromium-based SharedOpenGL host service. This is a research candidate, not an implemented Y2KBox backend. VirtualBox 5.2.x documentation describes experimental Windows XP guest 3D support, but that does not establish that its device/protocol/host-service stack can be ported to or works in Y2KBox. Keep T16's research and feasibility gates; do not advertise or offer this GPU as selectable until a minimal end-to-end proof of concept succeeds and licensing/source compatibility have been audited.
-* The virtual GPU is an instance-level hardware choice, not a global application setting or a fixed preset. Do not silently change the GPU of existing instances when another backend is added. Preserve each instance's selected hardware configuration.
+**User-selectable storage and media:**
+* Let the user select an existing qcow2 system hard-disk image. Y2KBox does not create or convert disk images; users create them externally with a separately obtained `qemu-img`.
+* Allow optional selection of a floppy disk image and an optional CD/DVD disc image. Provide the supported insert/eject or replacement operations for removable media, including changing CD images for multi-disc games.
+* Do not expose network, disk-controller, CD-controller, GPU, CPU, pointing-device, or other virtual-hardware selectors. The fixed product configuration owns those choices.
+* Keep the `virtio-win-0.1.141_x86.vfd` driver floppy attachable during XP setup. Retain concise guidance that an existing XP installation needs its `viostor` driver before it can boot from the fixed VirtIO Block system-disk path, and provide relevant VirtIO Net driver guidance where needed.
 
-**Per-instance display-adapter identity (cosmetic override):**
-* In addition to selecting the actual virtual GPU backend, allow an optional guest-visible display-adapter name override for the VMware SVGA II path:
-  * **VMware SVGA II:** default and recommended; preserve current behavior.
-  * **NVIDIA GeForce 6600 GT:** optional cosmetic identity.
-  * **NVIDIA GeForce 7600 GT:** optional cosmetic identity.
-* The GUI must show a persistent description box adjacent to the display-adapter name selector. It must explain that:
-  * This setting changes only the name reported to Windows and compatible applications, not the underlying VMware SVGA II hardware.
-  * The GeForce 6600 GT and 7600 GT are offered because they belong to the Direct3D 9.0c / Shader Model 3.0 generation targeted by Y2KBox.
-  * Newer models such as the GeForce 8600 GT are intentionally not offered because they belong to the Direct3D 10 / Shader Model 4.0 generation, beyond Y2KBox's intended graphics target.
-  * Some games or utilities may use the reported name for hardware-specific compatibility decisions, so changing it can cause unexpected behavior.
-  * Applications that inspect PCI IDs or other hardware properties may still identify the underlying VMware device.
-  * VMware SVGA II is the recommended default for maximum compatibility.
-* Do not hide this information behind a tooltip or show it only after a problem occurs.
-* The override should change the name Windows XP displays in device information (including Device Manager) and the name exposed to games that query that information, where technically feasible. This is a name/reporting override, not GPU emulation.
-* Prefer changing the Windows-visible friendly name while preserving the actual VMware SVGA II PCI identity, device functionality, and XP driver matching. Do not change PCI vendor/device IDs merely to display a different name. Games that identify hardware through PCI IDs or other non-name properties may continue to identify the underlying VMware device; document this limitation rather than implying universal game detection support.
-* The selected name must not imply or expose the real GeForce's rendering capabilities, VRAM, API support, or performance. Do not let the name override change the underlying device's capabilities or cause a GeForce driver to be selected or installed.
-* Keep this setting separate from the virtual GPU backend selector: the backend determines the emulated device; this option changes only its guest-visible name where supported.
+**GUI features and preferences:**
+* Provide the integrated VM lifecycle controls appropriate to the single machine: start/resume, pause, reset, and power off, with confirmation for destructive actions where appropriate.
+* Add a persistent **Start in Fullscreen Mode** preference, default **Off**. Preserve the existing `Ctrl+Alt+F` fullscreen toggle and `Ctrl+Alt+G` mouse-release shortcut.
+* Add a persistent **RAM** setting, default **2048 MiB**, applied to the next VM start (not a live resize unless a separately validated mechanism is introduced). Clearly indicate when a restart is required.
+* Add a persistent **Debug Mode** setting: **Off / Simple / Full**, default **Off**. Map it to the existing diagnostic modes (`-y2kboxdebugmode off|simple|on`) without changing their semantics. Keep it separate from the `vmvga` device declaration. Preserve `Ctrl+Alt+L`: Simple capture remains manually started/stopped; Full capture retains its automatic two-second stop and PNG behavior. Full-mode PERFSTATS are diagnostic only; Simple-mode PERFSTATS are the performance-comparison source.
+* Show useful runtime status, storage/media state, and actionable error messages. The UI must remain integrated in the same process and executable as QEMU/SDL2; do not add a separate supervising launcher.
 
-**Optional host CPU clock display:**
-* Provide a per-instance option to report reliable host CPU clock information as the guest's displayed/reported CPU speed, where technically feasible.
-* This changes displayed/reported clock information only. It must not change the fixed `xp-p4` CPU model, guest timing, TCG execution speed, virtual CPU scheduling, or emulated CPU behavior.
-* Do not use transient or fluctuating host boost frequencies as a stable guest clock. If a reliable host clock value cannot be obtained or represented compatibly, retain the existing guest-reported value.
-**Per-instance CPU identity display:**
-* Provide a CPU identity selector with the following entries:
-  * **Intel Pentium 4 (Northwood):** Available; this remains the only implemented and active CPU identity, using the existing `xp-p4` CPU model.
-  * **AMD Athlon 64 3200+:** Not implemented; show this as a disabled, non-selectable option.
-* Place an explanatory description adjacent to the CPU identity selector. Explain that the Athlon 64 3200+ is a historically relevant alternative because it supports SSE2 and is a single-core processor, which broadly fits Y2KBox's current instruction-set and single-vCPU target. However, the corresponding CPU identity/profile has not been implemented yet, so the option is displayed for information only and cannot currently be selected.
-* The disabled Athlon entry must not change CPUID values, the CPU vendor/family/model, the fixed `xp-p4` model, or any guest-visible CPU behavior. It must not imply that selecting or emulating an Athlon 64 profile is already supported.
-* Do not implement an alternative CPU identity or emulation profile as part of this task. A functional Athlon 64 profile would require a separate implementation and compatibility assessment; SSE2 support and a single-vCPU configuration alone do not make two CPU models equivalent.
+**Display/input integration:** use the existing SDL2/QEMU event loop and display callbacks. The GUI must not introduce a second SDL event pump or competing display path. Preserve guest rendering and input when the UI is not capturing events; UI-consumed keyboard/mouse events must not leak into the XP guest, including matching key/button releases.
 
+**Distribution:** name the user-facing executable `y2kbox.exe` on Windows and `y2kbox` on Linux. Do not distribute `qemu-img` or expose disk-image creation in the GUI. Keep QEMU's internal qcow2/raw image support so selected existing images continue to work. CI must build the QEMU engine target as needed, package it under the Y2KBox executable name, and smoke-test that packaged executable.
 
-The launcher should let users select a qcow2 disk (made with qemu-img), floppy image, and CD/ISO for an instance. Add guest CD-ROM **insert/eject** controls so users can swap disc images in the emulated drive for multi-disc games. The initial frontend keeps RAM fixed at 2048 MB, automatic, with no RAM setting; possible later memory presets are tracked separately in T23. Add a **Debug mode** Off/Simple/On setting, default **Off**; it selects disabled, compact, or full diagnostic capture without enabling continuous output. This maps to the `-y2kboxdebugmode off|simple|on` command-line setting; keep it separate from the `-device vmvga` declaration. When enabled, SDL exposes Ctrl+Alt+L for interval-based diagnostic logging.
-
-Add three independent per-instance device selectors:
-* Network adapter: **VirtIO Net** as the default, with **RTL8139** as the fallback.
-* System-disk controller: **VirtIO Block** as the default, with **PIIX IDE** as the fallback.
-* CD-ROM controller: **PIIX IDE** as the default, with an optional **VirtIO SCSI CD-ROM** choice once the VirtIO SCSI device and XP driver path have been restored and validated. This is a separate optical-drive choice; do not couple it to the system-disk controller. Preserve the existing PIIX IDE CD-ROM behavior as the default.
-* Pointing device: no selector; retain the PC machine's default **PS/2 IntelliMouse** as the only supported pointing device. Do not expose USB mouse or USB tablet choices in the launcher.
-
-The launcher must make the `virtio-win-0.1.141_x86.vfd` driver floppy attachable during XP setup and warn that an existing XP installation cannot boot from VirtIO Block until its `viostor` driver is installed. It should also expose the appropriate guest driver guidance for VirtIO Net and, if the optional VirtIO SCSI CD-ROM path is implemented, its XP storage driver. Needs a display/input embedding path (DisplayChangeListener).
 ## T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
 **Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
 
