@@ -832,9 +832,22 @@ if host_os == 'windows'
   version_res = win.compile_resources('version.rc',
                                       depend_files: files('pc-bios/qemu-nsis.ico'),
                                       include_directories: include_directories('.'))
-  y2kbox_icon_res = win.compile_resources(
-    'assets/y2kbox.rc',
-    include_directories: include_directories('assets'))
+
+  # Generate product-specific version metadata with the source commit ID.
+  y2kbox_git_commit = run_command('git', 'rev-parse', '--short=12', 'HEAD',
+                                  check: false).stdout().strip()
+  if y2kbox_git_commit == ''
+    y2kbox_git_commit = 'unknown'
+  endif
+  y2kbox_version_conf = configuration_data()
+  y2kbox_version_conf.set('Y2KBOX_GIT_COMMIT', y2kbox_git_commit)
+  y2kbox_version_rc = configure_file(
+    input: 'assets/y2kbox-version.rc.in',
+    output: 'assets/y2kbox-version.rc',
+    configuration: y2kbox_version_conf)
+  y2kbox_version_res = win.compile_resources(
+    y2kbox_version_rc,
+    include_directories: include_directories('.', 'assets'))
   host_dsosuf = '.dll'
 endif
 
@@ -3646,7 +3659,7 @@ libqemuutil = static_library('qemuutil',
                              sources: util_ss.sources() + stub_ss.sources() + genh,
                              dependencies: [util_ss.dependencies(), libm, threads, glib, socket, malloc, rt, pixman, opengl])
 qemuutil = declare_dependency(link_with: libqemuutil,
-                              sources: genh + version_res,
+                              sources: genh,
                               dependencies: [event_loop_base])
 
 if have_system or have_user
@@ -4336,8 +4349,12 @@ foreach target : target_dirs
     endif
 
     exe_sources = exe['sources']
-    if host_os == 'windows' and exe_name == 'y2kbox'
-      exe_sources += y2kbox_icon_res
+    if host_os == 'windows'
+      if exe_name == 'y2kbox'
+        exe_sources += y2kbox_version_res
+      else
+        exe_sources += version_res
+      endif
     endif
 
     exe_c_args = c_args + exe.get('c_args', [])
