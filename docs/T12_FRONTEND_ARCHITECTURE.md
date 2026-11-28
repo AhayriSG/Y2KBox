@@ -48,7 +48,8 @@ Build a cohesive Xemu-inspired GUI for the existing Y2KBox VM, including:
 
 - A main menu / home view for starting and managing the existing VM lifecycle.
 - Settings organized into clear sections, following Xemu's approach.
-- Storage and media controls: select an existing qcow2 hard-disk image, with optional floppy disk image and CD/DVD disc image. Do not create or convert images in the GUI.
+- A **RAM** setting, defaulting to **2048 MiB**, applied on the next VM start. Keep the fixed machine/CPU/vCPU and all other virtual hardware choices out of the settings UI.
+- Storage and media controls: select an existing qcow2 system hard-disk image, with optional floppy disk image and CD/DVD disc image; support the appropriate removable-media insert/eject or replacement operations. Do not create or convert images in the GUI.
 - Display preferences, including **Start in Fullscreen Mode** (off by default).
 - Diagnostic mode selection: **Off / Simple / Full** (Off by default).
 - Runtime status, useful error reporting, and appropriate confirmation for destructive operations.
@@ -107,8 +108,8 @@ Record the exact upstream revision, license, files included, and any local patch
 1. **Minimal integration:** integrate Dear ImGui into the existing SDL2/QEMU application and render a basic UI without changing guest rendering or input behavior.
 2. **Event and lifecycle correctness:** route SDL events through the existing event pump, implement correct UI keyboard/mouse capture, and ensure clean initialization/shutdown.
 3. **Xemu-inspired interface:** build the main menu, navigation, settings views, and runtime status around the existing single VM.
-4. **Persistent preferences:** implement Start in Fullscreen Mode and Debug Mode Off/Simple/Full with the established defaults, persistence, and shortcut/capture semantics.
-5. **Supported VM controls:** expose existing disk, ISO/CD, floppy, and lifecycle operations with safe file pickers and clear error handling.
+4. **Persistent preferences:** implement Start in Fullscreen Mode, RAM (2048 MiB default), and Debug Mode Off/Simple/Full with the established defaults, persistence, restart requirements, and shortcut/capture semantics.
+5. **Supported VM controls:** expose existing qcow2 hard-disk selection, optional ISO/CD and floppy selection/eject/replacement, and single-VM lifecycle operations with safe file pickers and clear error handling.
 6. **Polish and validation:** finish documentation and run Windows/Linux CI; owner performs XP guest visual, input, fullscreen, and media-operation checks on CI artifacts.
 
 Each milestone should leave the branch buildable and reviewable. Keep implementation commits focused; consolidate Markdown updates into one documentation commit for the task.
