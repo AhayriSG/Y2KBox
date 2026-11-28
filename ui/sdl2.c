@@ -848,7 +848,8 @@ static void sdl_update_caption(struct sdl2_console *scon)
     char icon_title[1024];
     char log_status[160] = "";
     char fullscreen_status[96] = "";
-    const char *status = "";
+    char stopped_status[32] = "";
+    char grab_status[96] = "";
     const char *hotkey = sdl_log_capture_hotkey();
     const char *fullscreen_hotkey = sdl_fullscreen_hotkey();
     Object *vmvga;
@@ -857,21 +858,32 @@ static void sdl_update_caption(struct sdl2_console *scon)
         object_property_get_bool(vmvga, "debug-detail", NULL);
 
     if (!runstate_is_running()) {
-        status = " [Stopped]";
-    } else if (gui_grab) {
+        pstrcpy(stopped_status, sizeof(stopped_status), " [Stopped]");
+    }
+
+    /*
+     * Input-grab controls are SDL window controls, so keep their hint visible
+     * independently of whether the guest machine is running.
+     */
+    if (gui_grab) {
         if (alt_grab) {
 #ifdef CONFIG_DARWIN
-            status = " - Press ⌃⌥⇧G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press ⌃⌥⇧G to exit grab");
 #else
-            status = " - Press Ctrl-Alt-Shift-G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press Ctrl-Alt-Shift-G to exit grab");
 #endif
         } else if (ctrl_grab) {
-            status = " - Press Right-Ctrl-G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press Right-Ctrl-G to exit grab");
         } else {
 #ifdef CONFIG_DARWIN
-            status = " - Press ⌃⌥G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press ⌃⌥G to exit grab");
 #else
-            status = " - Press Ctrl-Alt-G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press Ctrl-Alt-G to exit grab");
 #endif
         }
     }
@@ -899,8 +911,9 @@ static void sdl_update_caption(struct sdl2_console *scon)
     }
 
     if (qemu_name) {
-        snprintf(win_title, sizeof(win_title), "QEMU (%s-%d)%s%s%s", qemu_name,
-                 scon->idx, status, fullscreen_status, log_status);
+        snprintf(win_title, sizeof(win_title), "QEMU (%s-%d)%s%s%s%s", qemu_name,
+                 scon->idx, stopped_status, grab_status, fullscreen_status,
+                 log_status);
         snprintf(icon_title, sizeof(icon_title), "QEMU (%s)", qemu_name);
     } else {
         snprintf(win_title, sizeof(win_title), "QEMU%s%s%s", status, fullscreen_status,
