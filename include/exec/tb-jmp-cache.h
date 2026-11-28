@@ -30,6 +30,8 @@
 #define TB_JMP_PAGE_SIZE (1 << TB_JMP_ADDR_BITS)
 #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)
 #define TB_JMP_PAGE_MASK (TB_JMP_CACHE_SIZE - TB_JMP_PAGE_SIZE)
+#define TB_JMP_CACHE_SLOTS (TB_JMP_CACHE_SIZE * TB_JMP_CACHE_WAYS)
+#define TB_JMP_CACHE_NONGLOBAL_CAP 4096
 #endif /* CONFIG_SOFTMMU */
 
 /*
@@ -73,8 +75,46 @@ typedef struct CPUJumpCache {
     CPUJumpCacheSet sets[TB_JMP_CACHE_SIZE] QEMU_ALIGNED(64);
     TranslationBlock *tb[TB_JMP_CACHE_SIZE][TB_JMP_CACHE_WAYS];
     uint8_t victim_bits[TB_JMP_CACHE_SIZE / 8];
+#ifdef CONFIG_SOFTMMU
+    /*
+     * vCPU-private sparse tracking of non-global jump-cache slots so
+     * tcg_flush_jmp_cache_nonglobal() (CR4.PGE MOV CR3) can clear only
+     * non-global entries without bumping 'gen' or disarming the inline
+     * jump-cache fast path for global kernel TBs.
+     *
+     * Concurrent tcg_flush_jmp_cache() calls only bump 'gen' and never touch
+     * these fields; the owning vCPU lazily resets them whenever
+     * nonglobal_gen != qatomic_read(&jc->gen).
+     */
+    uint32_t nonglobal_gen;
+    uint32_t nonglobal_count;
+    bool nonglobal_overflow;
+    bool has_global;
+    uint8_t nonglobal_bitmap[TB_JMP_CACHE_SLOTS / 8];
+    uint16_t nonglobal_slots[TB_JMP_CACHE_NONGLOBAL_CAP];
+#endif
 } CPUJumpCache;
 
 QEMU_BUILD_BUG_ON(offsetof(CPUJumpCache, sets) % 64 != 0);
+#ifdef CONFIG_SOFTMMU
+QEMU_BUILD_BUG_ON(TB_JMP_CACHE_WAYS != 2);
+QEMU_BUILD_BUG_ON(TB_JMP_CACHE_SLOTS - 1 > UINT16_MAX);
+
+static inline void tb_jmp_cache_reset_nonglobal(CPUJumpCache *jc, uint32_t gen)
+{
+    if (jc->nonglobal_overflow) {
+        memset(jc->nonglobal_bitmap, 0, sizeof(jc->nonglobal_bitmap));
+    } else {
+        for (uint32_t i = 0; i < jc->nonglobal_count; i++) {
+            uint32_t slot = jc->nonglobal_slots[i];
+            jc->nonglobal_bitmap[slot >> 3] &= (uint8_t)~(1u << (slot & 7));
+        }
+    }
+    jc->nonglobal_count = 0;
+    jc->nonglobal_overflow = false;
+    jc->has_global = false;
+    jc->nonglobal_gen = gen;
+}
+#endif
 
 #endif /* EXEC_TB_JMP_CACHE_H */

@@ -197,22 +197,32 @@ static bool tb_lookup_cmp(const void *p, const void *d)
     return false;
 }
 
-static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s)
+static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s,
+                                          bool *is_global)
 {
     tb_page_addr_t phys_pc;
     struct tb_desc desc;
     uint32_t h;
+    bool page_global = false;
+    TranslationBlock *tb;
 
     desc.s = s;
     desc.env = cpu_env(cpu);
-    phys_pc = get_page_addr_code(desc.env, s.pc);
+    phys_pc = get_page_addr_code_global(desc.env, s.pc, &page_global);
     if (phys_pc == -1) {
+        if (is_global) {
+            *is_global = false;
+        }
         return NULL;
     }
     desc.page_addr0 = phys_pc;
     h = tb_hash_func(phys_pc, (s.cflags & CF_PCREL ? 0 : s.pc),
                      s.flags, s.cs_base, s.cflags);
-    return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
+    tb = qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
+    if (is_global) {
+        *is_global = tb != NULL && page_global && tb_page_addr1(tb) == -1;
+    }
+    return tb;
 }
 
 /**
@@ -311,7 +321,7 @@ tb_lookup_cache(CPUJumpCache *jc, uint32_t hash, TCGTBCPUState s, uint32_t gen)
 
 static inline void tb_jmp_cache_store(CPUState *cpu, CPUJumpCache *jc,
                                       uint32_t hash, TranslationBlock *tb,
-                                      vaddr pc, uint32_t gen)
+                                      vaddr pc, uint32_t gen, bool is_global)
 {
     CPUJumpCacheSet *set = &jc->sets[hash];
     CPUJumpCacheEntry *e;
@@ -346,6 +356,30 @@ static inline void tb_jmp_cache_store(CPUState *cpu, CPUJumpCache *jc,
     e->cs_base = (uint32_t)tb->cs_base;
     e->flags = tb->flags;
     jc->tb[hash][way] = tb;
+#ifdef CONFIG_SOFTMMU
+    if (unlikely(jc->nonglobal_gen != gen)) {
+        tb_jmp_cache_reset_nonglobal(jc, gen);
+    }
+    {
+        uint32_t slot = (hash << 1) | way;
+        uint8_t bit = (uint8_t)(1u << (slot & 7));
+
+        if (is_global) {
+            jc->has_global = true;
+            jc->nonglobal_bitmap[slot >> 3] &= (uint8_t)~bit;
+        } else if (!jc->nonglobal_overflow &&
+                   !(jc->nonglobal_bitmap[slot >> 3] & bit)) {
+            if (jc->nonglobal_count < TB_JMP_CACHE_NONGLOBAL_CAP) {
+                jc->nonglobal_bitmap[slot >> 3] |= bit;
+                jc->nonglobal_slots[jc->nonglobal_count++] = (uint16_t)slot;
+            } else {
+                jc->nonglobal_overflow = true;
+            }
+        }
+    }
+#else
+    (void)is_global;
+#endif
     qatomic_set(&e->tc_ptr, tb->tc.ptr);
 
     if (unlikely(qatomic_read(&cpu->neg.tb_jmp_cache_fast_gen) != gen) &&
@@ -373,12 +407,16 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
         goto hit;
     }
 
-    tb = tb_htable_lookup(cpu, s);
-    if (tb == NULL) {
-        return NULL;
-    }
+    {
+        bool is_global = false;
 
-    tb_jmp_cache_store(cpu, jc, hash, tb, s.pc, gen);
+        tb = tb_htable_lookup(cpu, s, &is_global);
+        if (tb == NULL) {
+            return NULL;
+        }
+
+        tb_jmp_cache_store(cpu, jc, hash, tb, s.pc, gen, is_global);
+    }
 
 hit:
     /*
@@ -621,19 +659,23 @@ const void *HELPER(lookup_tb_ptr_miss)(CPUArchState *env)
     if (likely(qatomic_read(&cpu->neg.tb_jmp_cache_fast_gen) == gen &&
                s.cflags == cflags &&
                s.cs_base <= UINT32_MAX)) {
-        tb = tb_htable_lookup(cpu, s);
+        bool is_global = false;
+
+        tb = tb_htable_lookup(cpu, s, &is_global);
         if (tb == NULL) {
             return tcg_code_gen_epilogue;
         }
-        tb_jmp_cache_store(cpu, jc, hash, tb, s.pc, gen);
+        tb_jmp_cache_store(cpu, jc, hash, tb, s.pc, gen, is_global);
     } else {
         tb = tb_lookup_cache(jc, hash, s, gen);
         if (tb == NULL) {
-            tb = tb_htable_lookup(cpu, s);
+            bool is_global = false;
+
+            tb = tb_htable_lookup(cpu, s, &is_global);
             if (tb == NULL) {
                 return tcg_code_gen_epilogue;
             }
-            tb_jmp_cache_store(cpu, jc, hash, tb, s.pc, gen);
+            tb_jmp_cache_store(cpu, jc, hash, tb, s.pc, gen, is_global);
         }
     }
 
@@ -1248,7 +1290,7 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                  * for the fast lookup
                  */
                 h = tb_jmp_cache_hash_func(s.pc);
-                tb_jmp_cache_store(cpu, jc, h, tb, s.pc, gen);
+                tb_jmp_cache_store(cpu, jc, h, tb, s.pc, gen, false);
             }
 
 #ifndef CONFIG_USER_ONLY
@@ -1353,6 +1395,9 @@ bool tcg_exec_realizefn(CPUState *cpu, Error **errp)
     cpu->tb_jmp_cache = qemu_memalign(64, sizeof(CPUJumpCache));
     memset(cpu->tb_jmp_cache, 0, sizeof(CPUJumpCache));
     cpu->tb_jmp_cache->gen = 1;
+#ifdef CONFIG_SOFTMMU
+    cpu->tb_jmp_cache->nonglobal_gen = 1;
+#endif
     cpu->neg.tb_jmp_cache_sets = cpu->tb_jmp_cache->sets;
     tcg_sync_jmp_cache_fast(cpu);
     tlb_init(cpu);

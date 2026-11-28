@@ -116,6 +116,28 @@ static inline tb_page_addr_t get_page_addr_code(CPUArchState *env,
     return get_page_addr_code_hostp(env, addr, &discard);
 }
 
+#ifndef CONFIG_USER_ONLY
+tb_page_addr_t get_page_addr_code_hostp_global(CPUArchState *env, vaddr addr,
+                                               void **hostp, bool *is_global);
+static inline tb_page_addr_t get_page_addr_code_global(CPUArchState *env,
+                                                       vaddr addr,
+                                                       bool *is_global)
+{
+    void *discard;
+    return get_page_addr_code_hostp_global(env, addr, &discard, is_global);
+}
+#else
+static inline tb_page_addr_t get_page_addr_code_global(CPUArchState *env,
+                                                       vaddr addr,
+                                                       bool *is_global)
+{
+    if (is_global) {
+        *is_global = false;
+    }
+    return get_page_addr_code(env, addr);
+}
+#endif
+
 /*
  * Access to the various translations structures need to be serialised
  * via locks for consistency.  In user-mode emulation access to the

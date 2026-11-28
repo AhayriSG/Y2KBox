@@ -516,7 +516,14 @@ static inline bool tlb_entry_is_empty(const CPUTLBEntry *te)
     return te->addr_read == -1 && te->addr_write == -1 && te->addr_code == -1;
 }
 
-static void tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
+/*
+ * Flush non-global SoftTLB entries for @mmu_idx.  Returns true if this fell
+ * back to a full mmu_idx flush that discarded global or large-page tracking
+ * state (e.g., TLB resize or non-global index overflow), in which case the
+ * caller must also perform a full jump-cache flush so large-page INVLPG
+ * detection stays in sync with any cached global TBs.
+ */
+static bool tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
                                                   int64_t now)
 {
     CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
@@ -524,12 +531,16 @@ static void tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
     size_t n_entries = tlb_n_entries(fast);
     size_t rate;
     bool window_expired;
+    bool had_global_or_large;
     uint32_t i;
+
+    had_global_or_large = desc->global_count > 0 ||
+                          desc->large_page_addr != -1;
 
     if (desc->global_count == 0 ||
         desc->nonglobal_count >= desc->nonglobal_cap) {
         tlb_flush_one_mmuidx_locked(cpu, mmu_idx, now);
-        return;
+        return had_global_or_large;
     }
 
     if (desc->n_used_entries > desc->window_max_entries) {
@@ -540,7 +551,7 @@ static void tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
 
     if (rate > 70 && n_entries < (1 << CPU_TLB_DYN_MAX_BITS)) {
         tlb_flush_one_mmuidx_locked(cpu, mmu_idx, now);
-        return;
+        return had_global_or_large;
     }
     if (rate < 30 && window_expired &&
         n_entries > (1 << CPU_TLB_DYN_MIN_BITS)) {
@@ -550,7 +561,7 @@ static void tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
         }
         if (MAX(ceil, (size_t)(1 << CPU_TLB_DYN_MIN_BITS)) < n_entries) {
             tlb_flush_one_mmuidx_locked(cpu, mmu_idx, now);
-            return;
+            return had_global_or_large;
         }
     }
 
@@ -581,6 +592,7 @@ static void tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
     if (window_expired) {
         tlb_window_reset(desc, now, desc->n_used_entries);
     }
+    return false;
 }
 
 void tlb_init(CPUState *cpu)
@@ -686,6 +698,7 @@ void tlb_flush_by_mmuidx_nonglobal(CPUState *cpu, MMUIdxMap idxmap)
 {
     MMUIdxMap all_dirty, work, to_clean;
     int64_t now = get_clock_realtime();
+    bool flushed_global_or_large = false;
 
     tlb_debug("nonglobal mmu_idx: 0x%" PRIx16 "\n", idxmap);
 
@@ -698,12 +711,18 @@ void tlb_flush_by_mmuidx_nonglobal(CPUState *cpu, MMUIdxMap idxmap)
 
     for (work = to_clean; work != 0; work &= work - 1) {
         int mmu_idx = ctz32(work);
-        tlb_flush_one_mmuidx_nonglobal_locked(cpu, mmu_idx, now);
+        if (tlb_flush_one_mmuidx_nonglobal_locked(cpu, mmu_idx, now)) {
+            flushed_global_or_large = true;
+        }
     }
 
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
 
-    tcg_flush_jmp_cache(cpu);
+    if (unlikely(flushed_global_or_large)) {
+        tcg_flush_jmp_cache(cpu);
+    } else {
+        tcg_flush_jmp_cache_nonglobal(cpu);
+    }
 
     if (to_clean == ALL_MMUIDX_BITS) {
         qatomic_set(&cpu->neg.tlb.c.full_flush_count,
@@ -866,7 +885,7 @@ static bool tlb_has_large_page_in_range_locked(const CPUTLBDesc *desc,
     return false;
 }
 
-static void tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
+static bool tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
 {
     CPUTLBDesc *desc = &cpu->neg.tlb.d[midx];
 
@@ -876,6 +895,7 @@ static void tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
                   VADDR_PRIx "/%016" VADDR_PRIx ")\n",
                   midx, desc->large_page_addr, desc->large_page_mask);
         tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
+        return true;
     } else {
         size_t idx = tlb_index(cpu, midx, page);
         CPUTLBEntry *entry = &cpu_tlb_fast(cpu, midx)->table[idx];
@@ -888,6 +908,7 @@ static void tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
             tlb_n_used_entries_dec(cpu, midx);
         }
         tlb_flush_vtlb_page_locked(cpu, midx, page);
+        return false;
     }
 }
 
@@ -905,6 +926,7 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
                                              MMUIdxMap idxmap)
 {
     MMUIdxMap work;
+    bool flushed_large = false;
 
     assert_cpu_is_self(cpu);
 
@@ -912,16 +934,22 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
 
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
     for (work = idxmap & cpu->neg.tlb.c.dirty; work != 0; work &= work - 1) {
-        tlb_flush_page_locked(cpu, ctz32(work), addr);
+        if (tlb_flush_page_locked(cpu, ctz32(work), addr)) {
+            flushed_large = true;
+        }
     }
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
 
-    /*
-     * Discard jump cache entries for any tb which might potentially
-     * overlap the flushed page, which includes the previous.
-     */
-    tb_jmp_cache_clear_page(cpu, addr - TARGET_PAGE_SIZE);
-    tb_jmp_cache_clear_page(cpu, addr);
+    if (unlikely(flushed_large)) {
+        tcg_flush_jmp_cache(cpu);
+    } else {
+        /*
+         * Discard jump cache entries for any tb which might potentially
+         * overlap the flushed page, which includes the previous.
+         */
+        tb_jmp_cache_clear_page(cpu, addr - TARGET_PAGE_SIZE);
+        tb_jmp_cache_clear_page(cpu, addr);
+    }
 }
 
 /**
@@ -1984,11 +2012,15 @@ void *tlb_vaddr_to_host(CPUArchState *env, vaddr addr,
  * NOTE: This function will trigger an exception if the page is
  * not executable.
  */
-tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
-                                        void **hostp)
+tb_page_addr_t get_page_addr_code_hostp_global(CPUArchState *env, vaddr addr,
+                                               void **hostp, bool *is_global)
 {
     CPUTLBEntryFull *full;
     void *p;
+
+    if (is_global) {
+        *is_global = false;
+    }
 
     (void)probe_access_internal(env_cpu(env), addr, 1, MMU_INST_FETCH,
                                 cpu_mmu_index(env_cpu(env), true), false,
@@ -2004,7 +2036,17 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
         return -1;
     }
 
+    if (is_global) {
+        *is_global = full->global;
+    }
+
     return qemu_ram_addr_from_host_nofail(p);
+}
+
+tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
+                                        void **hostp)
+{
+    return get_page_addr_code_hostp_global(env, addr, hostp, NULL);
 }
 
 /* Load/store with atomicity primitives. */
