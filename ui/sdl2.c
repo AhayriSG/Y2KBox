@@ -1580,6 +1580,11 @@ void sdl2_poll_events(struct sdl2_console *scon)
             }
             break;
         case SDL_WINDOWEVENT:
+            if (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                memset(sdl2_ui_suppressed_keys, 0,
+                       sizeof(sdl2_ui_suppressed_keys));
+                sdl2_ui_suppressed_mouse_buttons = 0;
+            }
             handle_windowevent(ev);
             break;
         default:
