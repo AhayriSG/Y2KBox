@@ -258,9 +258,12 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                 !machine_running && has_hdd_image)) {
                 vm_start();
             }
-            if (ImGui::MenuItem("Stop Machine", nullptr, false,
+            if (ImGui::MenuItem("Pause Machine", nullptr, false,
                                 machine_running)) {
                 vm_stop(RUN_STATE_PAUSED);
+            }
+            if (ImGui::MenuItem("Stop and Quit")) {
+                qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST_QMP_QUIT);
             }
             ImGui::EndMenu();
         }
