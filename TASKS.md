@@ -33,7 +33,7 @@ Status values: `TODO`, `CLAIMED by ...`, `IN PROGRESS`, `IMPLEMENTED` (implement
 
 ## T01 (P0) Fixed XP machine — 🟡 PAUSED
 **Status:** PAUSED (parts 1, 2a, 2b done)
-Goal: exactly one machine, no user-facing machine/CPU/RAM/SMP options.
+Goal: exactly one fixed XP machine type, CPU model, and vCPU; RAM remains user-adjustable through the future GUI (2048 MiB default).
 * DONE part 1: fixed RAM 2 GiB and exactly 1 vCPU, with `default_cpus = max_cpus = 1` (`hw/i386/pc.c`). The QEMU `-smp` CLI option and its parser have been removed; multi-vCPU/SMP configurations are unsupported.
 * DONE part 2a (`xp/strip/08-fixed-machine-memory.py`): minimal `pc_memory_init` (all RAM below 4 GiB,
   asserts above-4G == 0), memory-device/DIMM/NVDIMM/SP-MEM/HV-balloon hotplug handlers, CXL, device
@@ -47,8 +47,7 @@ Goal: exactly one machine, no user-facing machine/CPU/RAM/SMP options.
 * DONE part 2c-1: removed dead above-4G / `max_ram_below_4g` / `pci_hole64` / `gigabyte_align` /
   `enforce_amd_1tb_hole` / `pc_init1` memory-split code across `hw/i386/{pc,pc_piix,x86,acpi-build}.c`,
   `hw/pci-host/i440fx.c`, and `include/hw/i386/{pc,x86}.h`.
-* Resume here (part 2c-2): remove remaining `ram-slots`/`maxmem` fields if unused; (3) remove the remaining `-m/-machine/-cpu`
-  CLI paths now that defaults are fixed (`-smp` has already been removed); (4) rename the machine to something like `xp` (drop the version suffix); (5) ACPI
+* Resume here (part 2c-2): remove remaining `ram-slots`/`maxmem` fields if unused; (3) remove the user-selectable `-machine` path after migrating internal callers/tests to the fixed XP machine. Keep RAM configurable: retain the memory-sizing path needed for the future GUI RAM setting (2048 MiB default), but do not require users to pass raw `-m` arguments in the normal product workflow. The `-cpu` cleanup belongs to T02; `-smp` has already been removed; (4) rename the machine to something like `xp` (drop the version suffix); (5) ACPI
   CPU hotplug AML (`build_cpus_aml`) is still needed for the CPU objects - keep it, drop the
   hotplug-only parts later; (6) re-run dead-source pass (HANDOFF 5b), standard checks.
 * DoD: fresh configure+build; one machine in `-machine help`; standard checks (HANDOFF 7);
