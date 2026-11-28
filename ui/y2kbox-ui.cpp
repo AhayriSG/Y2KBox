@@ -7,6 +7,7 @@
 
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
+#include "system/runstate.h"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
@@ -187,10 +188,15 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
 
     if (show_menu_bar && ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Machine")) {
-            ImGui::MenuItem("Start / Resume", nullptr, false, false);
-            ImGui::MenuItem("Pause", nullptr, false, false);
-            ImGui::MenuItem("Reset", nullptr, false, false);
-            ImGui::MenuItem("Power Off", nullptr, false, false);
+            bool machine_running = runstate_is_running();
+            if (ImGui::MenuItem("Start Machine", nullptr, false,
+                                !machine_running)) {
+                vm_start();
+            }
+            if (ImGui::MenuItem("Stop Machine", nullptr, false,
+                                machine_running)) {
+                vm_stop(RUN_STATE_PAUSED);
+            }
             ImGui::EndMenu();
         }
 

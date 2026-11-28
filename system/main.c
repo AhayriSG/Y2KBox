@@ -68,6 +68,23 @@ int (*qemu_main)(void) = os_darwin_cfrunloop_main;
 
 int main(int argc, char **argv)
 {
+#ifdef CONFIG_Y2KBOX_PRODUCT
+    /*
+     * A normal Y2KBox launch opens the frontend with the guest initialized
+     * but stopped. Keep explicit command-line invocations (used by developer
+     * and CI workflows) on QEMU's normal autostart path.
+     */
+    if (argc == 1) {
+        char **product_argv = g_newa(char *, argc + 2);
+
+        memcpy(product_argv, argv, argc * sizeof(*argv));
+        product_argv[argc] = (char *)"-S";
+        product_argv[argc + 1] = NULL;
+        argv = product_argv;
+        argc++;
+    }
+#endif
+
     qemu_init(argc, argv);
 
     /*
