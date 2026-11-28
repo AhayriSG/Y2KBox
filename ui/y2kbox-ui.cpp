@@ -35,6 +35,7 @@ static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
 static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
+static std::string y2kbox_ui_settings_error;
 
 static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
 {

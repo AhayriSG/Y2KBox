@@ -31,6 +31,8 @@
 #include "ui/input.h"
 #include "ui/sdl2.h"
 #include "ui/y2kbox-ui.h"
+#include "ui/y2kbox-preferences.h"
+#include "ui/y2kbox-diagnostics.h"
 #include "ui/qemu-pixman.h"
 #include "system/runstate.h"
 #include "system/runstate-action.h"
@@ -275,6 +277,44 @@ static const char *sdl_fullscreen_hotkey(void)
     }
     return "Ctrl-Alt-F";
 #endif
+}
+
+bool y2kbox_sdl_set_diagnostic_mode(int mode)
+{
+    Object *vmvga = object_resolve_path_type("", "vmvga", NULL);
+    Error *err = NULL;
+    bool enabled;
+    bool detail;
+
+    if (mode < Y2KBOX_DIAGNOSTIC_OFF || mode > Y2KBOX_DIAGNOSTIC_ON ||
+        sdl_log_capture_enabled || !vmvga) {
+        return false;
+    }
+
+    enabled = mode != Y2KBOX_DIAGNOSTIC_OFF;
+    detail = mode == Y2KBOX_DIAGNOSTIC_ON;
+
+    if (!object_property_set_bool(vmvga, "debug-detail", detail, &err)) {
+        error_report_err(err);
+        return false;
+    }
+    if (!object_property_set_bool(vmvga, "debug", enabled, &err)) {
+        error_report_err(err);
+        return false;
+    }
+    return true;
+}
+
+bool y2kbox_sdl_diagnostic_capture_active(void)
+{
+    return sdl_log_capture_enabled;
+}
+
+void y2kbox_sdl_log_capture_message(const char *message)
+{
+    if (sdl_log_capture_enabled && message) {
+        fprintf(stderr, "%s\n", message);
+    }
 }
 
 static bool sdl_debug_mode_enabled(Object **vmvga)
@@ -1845,6 +1885,9 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     SDL_EnableScreenSaver();
     memset(&info, 0, sizeof(info));
     SDL_VERSION(&info.version);
+
+    /* The portable frontend preference overrides the developer CLI default. */
+    y2kbox_sdl_set_diagnostic_mode(y2kbox_preferences_get_diagnostic_mode());
 
     gui_fullscreen = o->has_full_screen && o->full_screen;
 

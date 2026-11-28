@@ -68,3 +68,57 @@ bool y2kbox_preferences_set_hdd_image(const char *path)
     g_free(filename);
     return success;
 }
+
+int y2kbox_preferences_get_diagnostic_mode(void)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    int mode = 0;
+
+    if (!filename) {
+        return mode;
+    }
+
+    key_file = g_key_file_new();
+    if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
+        mode = g_key_file_get_integer(key_file, "System",
+                                      "DiagnosticLogging", NULL);
+    }
+    g_key_file_unref(key_file);
+    g_free(filename);
+
+    if (mode < 0 || mode > 2) {
+        mode = 0;
+    }
+    return mode;
+}
+
+bool y2kbox_preferences_set_diagnostic_mode(int mode)
+{
+    char *filename;
+    GKeyFile *key_file;
+    char *data;
+    gsize length;
+    bool success;
+
+    if (mode < 0 || mode > 2) {
+        return false;
+    }
+
+    filename = y2kbox_preferences_filename();
+    if (!filename) {
+        return false;
+    }
+
+    key_file = g_key_file_new();
+    g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_integer(key_file, "System", "DiagnosticLogging", mode);
+
+    data = g_key_file_to_data(key_file, &length, NULL);
+    success = data && g_file_set_contents(filename, data, length, NULL);
+
+    g_free(data);
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return success;
+}

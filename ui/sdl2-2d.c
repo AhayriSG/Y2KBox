@@ -28,6 +28,7 @@
 #include "ui/input.h"
 #include "ui/sdl2.h"
 #include "ui/y2kbox-ui.h"
+#include "ui/y2kbox-diagnostics.h"
 
 static void sdl2_2d_present(struct sdl2_console *scon)
 {
@@ -168,17 +169,21 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
         SDL_RenderGetViewport(scon->real_renderer, &viewport);
         SDL_RenderGetScale(scon->real_renderer, &scale_x, &scale_y);
 
-        SDL_Log("Y2KBox display switch: surface=%dx%d stride=%d texture=%dx%d "
-                "window=%dx%d output=%dx%d logical=%dx%d "
-                "viewport=%d,%d %dx%d scale=%.3f,%.3f",
-                surface_width(new_surface), surface_height(new_surface),
-                surface_stride(new_surface),
-                texture_width, texture_height,
-                window_width, window_height,
-                output_width, output_height,
-                logical_width, logical_height,
-                viewport.x, viewport.y, viewport.w, viewport.h,
-                scale_x, scale_y);
+        char message[512];
+
+        snprintf(message, sizeof(message),
+                 "Y2KBox display switch: surface=%dx%d stride=%d texture=%dx%d "
+                 "window=%dx%d output=%dx%d logical=%dx%d "
+                 "viewport=%d,%d %dx%d scale=%.3f,%.3f",
+                 surface_width(new_surface), surface_height(new_surface),
+                 surface_stride(new_surface),
+                 texture_width, texture_height,
+                 window_width, window_height,
+                 output_width, output_height,
+                 logical_width, logical_height,
+                 viewport.x, viewport.y, viewport.w, viewport.h,
+                 scale_x, scale_y);
+        y2kbox_sdl_log_capture_message(message);
     }
 }
 
