@@ -89,8 +89,7 @@ and choose the latest successful run where the Linux and Windows jobs completed 
 - Linux: `y2kbox`, `pc-bios/`, and bundled `dxvk-native` 3.1.1 `.so.0`
   libraries for SVGA3D.
 - Windows: `y2kbox.exe`, `pc-bios/`, and the required runtime DLLs, including
-  SDL2 (uses inbox Windows `d3d9.dll`/`d3d11.dll` by default, or optional DXVK
-  Windows DLLs placed beside `y2kbox.exe`).
+  SDL2-compat runtime DLLs (`SDL2.dll` and its dynamically loaded `SDL3.dll` dependency; Y2KBox still uses the SDL2 API), plus the inbox Windows `d3d9.dll`/`d3d11.dll` by default or optional DXVK Windows DLLs placed beside `y2kbox.exe`.
 
 Extract the **entire** archive. Keep `pc-bios/` beside the executable; QEMU finds
 it automatically, so you do not need `-L` when launching from that directory.
