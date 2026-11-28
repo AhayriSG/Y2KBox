@@ -916,8 +916,8 @@ static void sdl_update_caption(struct sdl2_console *scon)
                  log_status);
         snprintf(icon_title, sizeof(icon_title), "QEMU (%s)", qemu_name);
     } else {
-        snprintf(win_title, sizeof(win_title), "QEMU%s%s%s", status, fullscreen_status,
-                 log_status);
+        snprintf(win_title, sizeof(win_title), "QEMU%s%s%s%s", stopped_status,
+                 grab_status, fullscreen_status, log_status);
         snprintf(icon_title, sizeof(icon_title), "QEMU");
     }
 
