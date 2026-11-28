@@ -27,4 +27,6 @@ FILESUBTYPE VFT2_UNKNOWN
   }
 }
 
+/* Use a numeric group-icon resource ID for broad shell/archive-tool compatibility. */
+#define IDI_ICON1 1
 IDI_ICON1 ICON "Y2KBox.ico"
