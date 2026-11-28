@@ -57,6 +57,13 @@ Keep the configuration surface intentionally limited to Y2KBox's supported hardw
 
 Existing runtime shortcuts remain authoritative: `Ctrl+Alt+F` toggles fullscreen and `Ctrl+Alt+L` starts/stops or triggers the current mode's diagnostic capture behavior. The GUI settings must preserve the existing diagnostic semantics.
 
+## Product executable and virtual-disk distribution
+
+- The user-facing Windows executable should be named `y2kbox.exe`; users should not need to launch or identify the product as `qemu-system-i386.exe`. This remains the same integrated QEMU-derived emulator, not a separate launcher or a replacement emulation engine.
+- Do not include `qemu-img.exe` in the Y2KBox distribution or expose virtual-disk creation as a GUI feature. Users create their own virtual disk images with a separately obtained `qemu-img`, following documented instructions, then select an existing image in Y2KBox.
+- Keep the runtime GUI focused on attaching and using existing supported disk images. Do not add disk-image creation, conversion, or management tooling to the frontend.
+- Update CI packaging, smoke tests, artifact contents, and user documentation to use the Y2KBox executable name and omit the standalone `qemu-img` executable. Do not remove QEMU's internal image-format support needed to open existing images.
+
 ## Confirmed presentation path and first renderer backend
 
 The source trace now confirms that the DXVK WSI is **not** the visible Y2KBox display:
