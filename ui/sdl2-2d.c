@@ -143,6 +143,43 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
                                       surface_width(new_surface),
                                       surface_height(new_surface));
     sdl2_2d_redraw(scon);
+
+    /*
+     * Keep mode-switch diagnostics focused: report the actual guest surface,
+     * SDL texture, window/output sizes, and renderer logical viewport after
+     * the first frame of the new mode. This distinguishes a stale guest
+     * surface/texture from a renderer-output or viewport mismatch.
+     */
+    {
+        int texture_width = 0, texture_height = 0;
+        int window_width = 0, window_height = 0;
+        int output_width = 0, output_height = 0;
+        int logical_width = 0, logical_height = 0;
+        float scale_x = 1.0f, scale_y = 1.0f;
+        SDL_Rect viewport;
+
+        SDL_QueryTexture(scon->texture, NULL, NULL,
+                        &texture_width, &texture_height);
+        SDL_GetWindowSize(scon->real_window, &window_width, &window_height);
+        SDL_GetRendererOutputSize(scon->real_renderer,
+                                 &output_width, &output_height);
+        SDL_RenderGetLogicalSize(scon->real_renderer,
+                                 &logical_width, &logical_height);
+        SDL_RenderGetViewport(scon->real_renderer, &viewport);
+        SDL_RenderGetScale(scon->real_renderer, &scale_x, &scale_y);
+
+        SDL_Log("Y2KBox display switch: surface=%dx%d stride=%d texture=%dx%d "
+                "window=%dx%d output=%dx%d logical=%dx%d "
+                "viewport=%d,%d %dx%d scale=%.3f,%.3f",
+                surface_width(new_surface), surface_height(new_surface),
+                surface_stride(new_surface),
+                texture_width, texture_height,
+                window_width, window_height,
+                output_width, output_height,
+                logical_width, logical_height,
+                viewport.x, viewport.y, viewport.w, viewport.h,
+                scale_x, scale_y);
+    }
 }
 
 void sdl2_2d_refresh(DisplayChangeListener *dcl)
