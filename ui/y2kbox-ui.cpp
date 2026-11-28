@@ -7,6 +7,7 @@
 
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
+#include "ui/y2kbox-preferences.h"
 extern "C" {
 #include "system/runstate.h"
 }
@@ -15,8 +16,15 @@ extern "C" {
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 
+#include <filesystem>
+#include <string>
+#include <vector>
+
 static bool y2kbox_ui_initialized;
 static bool y2kbox_ui_show_about;
+static bool y2kbox_ui_show_system_settings;
+static bool y2kbox_ui_show_hdd_browser;
+static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_mouse_in_menu_bar;
 static bool y2kbox_ui_pending_keyboard_capture;
 static bool y2kbox_ui_pending_mouse_capture;
@@ -24,6 +32,44 @@ static SDL_Renderer *y2kbox_ui_renderer;
 static int y2kbox_ui_logical_width;
 static int y2kbox_ui_logical_height;
 static float y2kbox_ui_menu_bar_height;
+static std::string y2kbox_ui_hdd_image;
+static std::string y2kbox_ui_browser_directory;
+static std::string y2kbox_ui_browser_error;
+
+static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
+{
+    std::string extension = path.extension().string();
+    return g_ascii_strcasecmp(extension.c_str(), ".qcow2") == 0;
+}
+
+static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
+{
+    std::error_code error;
+    std::filesystem::path absolute_path =
+        std::filesystem::absolute(path, error);
+
+    if (error || !std::filesystem::is_regular_file(absolute_path, error) ||
+        error || !y2kbox_ui_is_qcow2(absolute_path)) {
+        y2kbox_ui_browser_error = "Select an existing .qcow2 disk image.";
+        return;
+    }
+
+    std::string selected_path = absolute_path.string();
+    if (selected_path == y2kbox_ui_hdd_image) {
+        y2kbox_ui_show_hdd_browser = false;
+        return;
+    }
+
+    if (!y2kbox_preferences_set_hdd_image(selected_path.c_str())) {
+        y2kbox_ui_browser_error = "Could not save preferences.ini.";
+        return;
+    }
+
+    y2kbox_ui_hdd_image = selected_path;
+    y2kbox_ui_show_hdd_browser = false;
+    ImGui::CloseCurrentPopup();
+    y2kbox_ui_show_restart_warning = true;
+}
 
 extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
 {
@@ -54,7 +100,14 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
         return false;
     }
 
+    char *configured_hdd = y2kbox_preferences_get_hdd_image();
+    y2kbox_ui_hdd_image = configured_hdd ? configured_hdd : "";
+    g_free(configured_hdd);
+
     y2kbox_ui_show_about = false;
+    y2kbox_ui_show_system_settings = false;
+    y2kbox_ui_show_hdd_browser = false;
+    y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
@@ -78,6 +131,9 @@ extern "C" void y2kbox_ui_shutdown(void)
 
     y2kbox_ui_initialized = false;
     y2kbox_ui_show_about = false;
+    y2kbox_ui_show_system_settings = false;
+    y2kbox_ui_show_hdd_browser = false;
+    y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
@@ -191,8 +247,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     if (show_menu_bar && ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Machine")) {
             bool machine_running = runstate_is_running();
+            bool has_hdd_image = !y2kbox_ui_hdd_image.empty();
             if (ImGui::MenuItem("Start Machine", nullptr, false,
-                                !machine_running)) {
+                                !machine_running && has_hdd_image)) {
                 vm_start();
             }
             if (ImGui::MenuItem("Stop Machine", nullptr, false,
@@ -203,6 +260,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         }
 
         if (ImGui::BeginMenu("Settings")) {
+            if (ImGui::MenuItem("System")) {
+                y2kbox_ui_show_system_settings = true;
+            }
             ImGui::MenuItem("Display", nullptr, false, false);
             ImGui::MenuItem("Diagnostics", nullptr, false, false);
             ImGui::EndMenu();
@@ -218,6 +278,108 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::SameLine(logical_width - 96.0f);
         ImGui::TextUnformatted("GUI Preview");
         ImGui::EndMainMenuBar();
+    }
+
+    if (y2kbox_ui_show_system_settings) {
+        ImGui::SetNextWindowSize(ImVec2(560.0f, 190.0f), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("System Settings", &y2kbox_ui_show_system_settings)) {
+            ImGui::TextUnformatted("Hard Disk Drive");
+            ImGui::Separator();
+            ImGui::TextUnformatted("HDD Image");
+            ImGui::SameLine(120.0f);
+            ImGui::BeginGroup();
+            if (y2kbox_ui_hdd_image.empty()) {
+                ImGui::TextDisabled("No disk image selected");
+            } else {
+                ImGui::TextWrapped("%s", y2kbox_ui_hdd_image.c_str());
+            }
+            if (ImGui::Button("Browse...")) {
+                char *base_path = SDL_GetBasePath();
+                y2kbox_ui_browser_directory = base_path ? base_path : ".";
+                SDL_free(base_path);
+                y2kbox_ui_browser_error.clear();
+                y2kbox_ui_show_hdd_browser = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Clear") && !y2kbox_ui_hdd_image.empty()) {
+                if (y2kbox_preferences_set_hdd_image("")) {
+                    y2kbox_ui_hdd_image.clear();
+                    y2kbox_ui_show_restart_warning = true;
+                }
+            }
+            ImGui::EndGroup();
+            ImGui::Spacing();
+            ImGui::TextDisabled("The selected .qcow2 image is used as the boot disk.");
+            if (y2kbox_ui_hdd_image.empty()) {
+                ImGui::TextWrapped("Select a disk image before starting the machine.");
+            }
+        }
+        ImGui::End();
+    }
+
+    if (y2kbox_ui_show_hdd_browser) {
+        ImGui::OpenPopup("Select HDD Image");
+        y2kbox_ui_show_hdd_browser = false;
+    }
+    if (ImGui::BeginPopupModal("Select HDD Image", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("Choose an existing QCOW2 disk image.");
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", y2kbox_ui_browser_directory.c_str());
+        if (ImGui::Button("Up") ) {
+            std::filesystem::path parent =
+                std::filesystem::path(y2kbox_ui_browser_directory).parent_path();
+            if (!parent.empty()) {
+                y2kbox_ui_browser_directory = parent.string();
+            }
+        }
+        ImGui::BeginChild("HDD file list", ImVec2(520.0f, 260.0f), true);
+        std::error_code directory_error;
+        std::vector<std::filesystem::directory_entry> entries;
+        for (std::filesystem::directory_iterator it(
+                 y2kbox_ui_browser_directory, directory_error), end;
+             !directory_error && it != end; it.increment(directory_error)) {
+            entries.push_back(*it);
+        }
+        for (const auto &entry : entries) {
+            std::error_code entry_error;
+            if (entry.is_directory(entry_error)) {
+                std::string label = "[DIR] " + entry.path().filename().string();
+                if (ImGui::Selectable(label.c_str())) {
+                    y2kbox_ui_browser_directory = entry.path().string();
+                }
+            } else if (!entry_error && y2kbox_ui_is_qcow2(entry.path())) {
+                std::string label = entry.path().filename().string();
+                if (ImGui::Selectable(label.c_str())) {
+                    y2kbox_ui_select_hdd_image(entry.path());
+                }
+            }
+        }
+        if (directory_error) {
+            ImGui::TextDisabled("Unable to read this directory.");
+        }
+        ImGui::EndChild();
+        if (!y2kbox_ui_browser_error.empty()) {
+            ImGui::TextWrapped("%s", y2kbox_ui_browser_error.c_str());
+        }
+        if (ImGui::Button("Cancel")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (y2kbox_ui_show_restart_warning) {
+        ImGui::OpenPopup("Restart Required");
+        y2kbox_ui_show_restart_warning = false;
+    }
+    if (ImGui::BeginPopupModal("Restart Required", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("The HDD image setting has been saved.");
+        ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
+        if (ImGui::Button("OK")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 
     if (y2kbox_ui_show_about) {

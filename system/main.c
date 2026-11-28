@@ -27,6 +27,9 @@
 #include "qemu/main-loop.h"
 #include "system/replay.h"
 #include "system/system.h"
+#ifdef CONFIG_Y2KBOX_PRODUCT
+#include "ui/y2kbox-preferences.h"
+#endif
 
 #ifdef CONFIG_SDL
 /*
@@ -75,13 +78,38 @@ int main(int argc, char **argv)
      * and CI workflows) on QEMU's normal autostart path.
      */
     if (argc == 1) {
-        char **product_argv = g_newa(char *, 3);
+        char **product_argv = g_newa(char *, 5);
+        char *hdd_image = y2kbox_preferences_get_hdd_image();
+        char *drive_arg = NULL;
 
         product_argv[0] = argv[0];
         product_argv[1] = (char *)"-S";
-        product_argv[2] = NULL;
-        argv = product_argv;
         argc = 2;
+
+        if (hdd_image && hdd_image[0]) {
+            /*
+             * QEMU keyval syntax escapes a literal comma as a doubled comma.
+             * This keeps paths containing commas from being split into
+             * additional -drive options.
+             */
+            GString *escaped_path = g_string_new(NULL);
+            for (const char *p = hdd_image; *p; p++) {
+                g_string_append_c(escaped_path, *p);
+                if (*p == ',') {
+                    g_string_append_c(escaped_path, ',');
+                }
+            }
+            drive_arg = g_strdup_printf(
+                "file=%s,if=ide,index=0,media=disk,format=qcow2",
+                escaped_path->str);
+            g_string_free(escaped_path, TRUE);
+            product_argv[argc++] = (char *)"-drive";
+            product_argv[argc++] = drive_arg;
+        }
+
+        product_argv[argc] = NULL;
+        argv = product_argv;
+        g_free(hdd_image);
     }
 #endif
 

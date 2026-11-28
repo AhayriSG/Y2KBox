@@ -1,0 +1,18 @@
+#ifndef Y2KBOX_PREFERENCES_H
+#define Y2KBOX_PREFERENCES_H
+
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Returned string is allocated with g_malloc() and must be freed with g_free(). */
+char *y2kbox_preferences_get_hdd_image(void);
+bool y2kbox_preferences_set_hdd_image(const char *path);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* Y2KBOX_PREFERENCES_H */
