@@ -781,7 +781,13 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
          * Do not change stderr buffering here: setvbuf() is only valid before
          * the stream has been used, and QEMU has already written to stderr.
          * Keep the existing stderr mode while redirecting its file descriptor.
+         *
+         * A GUI-subsystem Windows build may have attempted earlier stderr
+         * writes without a valid console handle. Clear any resulting FILE
+         * error indicator after replacing descriptor 2, or later fprintf()
+         * calls can continue failing despite the successful dup2().
          */
+        clearerr(stderr);
 
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
@@ -854,6 +860,7 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
                          strerror(saved_errno));
             return;
         }
+        clearerr(stderr);
         sdl_log_capture_enabled = false;
         sdl_log_capture_full = false;
         sdl_log_capture_hotkey_maybe_unlatch();
