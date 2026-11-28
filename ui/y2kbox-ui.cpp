@@ -38,7 +38,6 @@ static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
 static std::string y2kbox_ui_settings_error;
 static int y2kbox_ui_diagnostic_mode;
-static std::string y2kbox_ui_settings_error;
 
 static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
 {
