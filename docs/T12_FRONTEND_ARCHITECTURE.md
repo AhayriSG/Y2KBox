@@ -72,6 +72,26 @@ Treat T01's fixed-machine cleanup (while retaining GUI-controlled RAM configurab
 
 Existing runtime shortcuts remain authoritative: `Ctrl+Alt+F` toggles fullscreen and `Ctrl+Alt+L` starts/stops or triggers the current mode's diagnostic capture behavior. The GUI settings must preserve the existing diagnostic semantics.
 
+## Portable first-run configuration and startup sequencing
+
+Y2KBox is a portable application. Store its user preferences in `preferences.ini` in the same directory as the running `y2kbox` executable (Windows: `y2kbox.exe`). Do not use the Windows registry or a mandatory per-user application-data directory for product preferences.
+
+Persist at least:
+- The selected system HDD image path (required to start the VM).
+- Optional floppy and CD/DVD image paths.
+- RAM allocation (2048 MiB default).
+- Start in Fullscreen Mode (off by default).
+- Debug Mode (Off by default; Simple and Full remain available).
+- Whether the first-launch tutorial has been shown.
+
+The first launch, when no preferences file exists, must show a concise tutorial message box. Explain that users must create an existing virtual HDD image themselves with a separately obtained `qemu-img`; Y2KBox does not bundle `qemu-img` and does not create images. Direct the user to **Settings → HDD Image** to select that image. The tutorial must not be a dead end: dismissing it leaves the application open and its settings accessible.
+
+Do not start or initialize the XP guest until a valid system HDD image has been selected. If no system image is configured, keep the frontend available, disable the VM Start action, and show an actionable explanation directing the user to **Settings → HDD Image**. Optional floppy and CD/DVD images must not block startup. Validate that a selected path exists before attempting startup, and report QEMU/backend errors clearly if the image cannot actually be opened.
+
+The current prototype calls `qemu_init(argc, argv)` in `system/main.c` before QEMU creates the SDL window and initializes the ImGui overlay. Therefore, a post-`qemu_init` menu cannot configure the initial system disk or other machine-start options in time. The product path needs a pre-VM frontend/bootstrap phase that loads `preferences.ini`, lets the user select the required HDD, and only then builds the internal QEMU configuration and initializes the guest. Keep this in the same executable and process; it is not a separate launcher. Do not solve this by starting a diskless guest and relying on unsupported assumptions about hot-plugging the system disk. Preserve the existing generic QEMU command-line entry path for CI, headless smoke tests, and developer workflows.
+
+Resolve the executable directory from the actual executable location, not the process working directory, so launching Y2KBox through a shortcut or from another current directory still reads and writes the correct `preferences.ini`. If the executable directory is not writable, report that preferences could not be saved; do not silently fall back to a different location or claim persistence succeeded. Treat a missing/unreadable preferences file as first-run defaults, with a clear error if an existing file cannot be parsed or updated safely. The selected media paths may refer outside the application directory; moving the Y2KBox folder does not automatically move those external images.
+
 ## Product executable and virtual-disk distribution
 
 - The user-facing Windows executable should be named `y2kbox.exe`; users should not need to launch or identify the product as `qemu-system-i386.exe`. This remains the same integrated QEMU-derived emulator, not a separate launcher or a replacement emulation engine.
