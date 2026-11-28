@@ -35,6 +35,13 @@ static void sdl2_2d_present(struct sdl2_console *scon)
         return;
     }
 
+    /* Reapply the active guest dimensions before drawing. The ImGui SDL
+     * renderer backend also changes renderer state; keeping the logical
+     * output synchronized here prevents a previous guest mode's viewport
+     * from being reused after a display-surface switch. */
+    SDL_RenderSetLogicalSize(scon->real_renderer,
+                             surface_width(scon->surface),
+                             surface_height(scon->surface));
     SDL_RenderClear(scon->real_renderer);
     SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
     if (scon->idx == 0) {
@@ -94,9 +101,8 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
     if (!scon->real_window) {
         sdl2_window_create(scon);
     } else {
-        /* The DisplaySurface may be updated in place, so comparing its old
-         * and new dimensions here can miss a guest resolution change. The
-         * windowed SDL client size must follow every surface switch. */
+        /* Reapply the windowed size whenever QEMU switches display
+         * surfaces so it follows the active guest resolution. */
         sdl2_window_resize(scon);
     }
 
