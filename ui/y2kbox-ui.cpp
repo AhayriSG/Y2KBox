@@ -8,6 +8,7 @@
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
+#include "ui/y2kbox-diagnostics.h"
 extern "C" {
 #include "system/runstate.h"
 }
@@ -35,6 +36,8 @@ static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
 static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
+static std::string y2kbox_ui_settings_error;
+static int y2kbox_ui_diagnostic_mode;
 static std::string y2kbox_ui_settings_error;
 
 static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
@@ -104,6 +107,7 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     char *configured_hdd = y2kbox_preferences_get_hdd_image();
     y2kbox_ui_hdd_image = configured_hdd ? configured_hdd : "";
     g_free(configured_hdd);
+    y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
 
     y2kbox_ui_show_about = false;
     y2kbox_ui_show_system_settings = false;
@@ -282,7 +286,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     }
 
     if (y2kbox_ui_show_system_settings) {
-        ImGui::SetNextWindowSize(ImVec2(560.0f, 190.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(560.0f, 270.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("System Settings", &y2kbox_ui_show_system_settings)) {
             ImGui::TextUnformatted("Hard Disk Drive");
             ImGui::Separator();
@@ -313,6 +317,45 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextDisabled("The selected .qcow2 image is used as the boot disk.");
             if (y2kbox_ui_hdd_image.empty()) {
                 ImGui::TextWrapped("Select a disk image before starting the machine.");
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextUnformatted("Diagnostic Logging");
+            ImGui::SameLine(160.0f);
+            {
+                static const char *modes[] = { "Off", "Simple", "On" };
+                int selected_mode = y2kbox_ui_diagnostic_mode;
+                bool capture_active = y2kbox_sdl_diagnostic_capture_active();
+
+                ImGui::BeginDisabled(capture_active);
+                if (ImGui::Combo("##DiagnosticLogging", &selected_mode,
+                                 modes, IM_ARRAYSIZE(modes))) {
+                    int previous_mode = y2kbox_ui_diagnostic_mode;
+                    if (y2kbox_sdl_set_diagnostic_mode(selected_mode)) {
+                        if (y2kbox_preferences_set_diagnostic_mode(selected_mode)) {
+                            y2kbox_ui_diagnostic_mode = selected_mode;
+                            y2kbox_ui_settings_error.clear();
+                        } else {
+                            y2kbox_sdl_set_diagnostic_mode(previous_mode);
+                            y2kbox_ui_settings_error =
+                                "Could not save diagnostic logging preference.";
+                        }
+                    }
+                }
+                ImGui::EndDisabled();
+                if (!y2kbox_ui_settings_error.empty()) {
+                    ImGui::TextWrapped("%s", y2kbox_ui_settings_error.c_str());
+                }
+                if (capture_active) {
+                    ImGui::TextDisabled("Stop the active capture before changing this setting.");
+                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_OFF) {
+                    ImGui::TextDisabled("Ctrl+Alt+L capture is disabled.");
+                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_SIMPLE) {
+                    ImGui::TextDisabled("Ctrl+Alt+L starts/stops a compact performance log.");
+                } else {
+                    ImGui::TextDisabled("Ctrl+Alt+L starts a full 2-second diagnostic capture.");
+                }
             }
         }
         ImGui::End();
