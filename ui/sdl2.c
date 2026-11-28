@@ -798,7 +798,7 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
             static const char marker[] =
                 "Y2KBOX-DIAG fd_probe=redirected\\n";
             ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
-            if (written != sizeof(marker) - 1) {
+            if (written != (ssize_t)(sizeof(marker) - 1)) {
                 fprintf(stderr,
                         "Y2KBOX-DIAG fd_probe_write_failed bytes=%zd errno=%d\\n",
                         written, errno);
