@@ -16,6 +16,7 @@ FILESUBTYPE VFT2_UNKNOWN
       VALUE "CompanyName", "Y2KBox contributors"
       VALUE "FileDescription", "Y2KBox - Windows XP PC Emulator"
       VALUE "FileVersion", "0.1.0.0 (Y2KBox commit @Y2KBOX_GIT_COMMIT@)"
+      VALUE "Comments", "Y2KBox commit @Y2KBOX_GIT_COMMIT@"
       VALUE "ProductVersion", "0.1.0.0"
       VALUE "LegalCopyright", "Copyright (C) Y2KBox contributors. Licensed under GNU GPL v2.0."
       VALUE "ProductName", "Y2KBox"
