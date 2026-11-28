@@ -327,8 +327,13 @@ details, and measurements are indexed under TCG performance in `WORKLOG_INDEX.md
   and `143328.log` confirmed `helper_lookup_tb_ptr_state` 10.78% -> 0.00%). Session 148
   targeted the remaining 12.01% TB lookup miss path in `143328.log` with a 2-way 64-byte-set
   jump cache (`7+7` hash), branchless 64-bit-packed inline probe, direct `HELPER(lookup_tb_ptr_miss)`,
-  and exact-page `tb_jmp_cache_clear_page()` (`dcfbd2a4`; CI run `45996969516` and `153235.log` confirmed 59–66% miss-path reduction);
-  see WORKLOG Sessions 78-79, 147, and 148.
+  and exact-page `tb_jmp_cache_clear_page()` (`dcfbd2a4`; CI run `45996969516` and `153235.log` confirmed 59–66% miss-path reduction).
+  Session 153 added `tcg_flush_jmp_cache_nonglobal()` and vCPU-private sparse non-global
+  jump-cache tracking (`c9e90eb0` on PR branch `perf/tcg-nonglobal-jmp-cache`) so
+  `tlb_flush_by_mmuidx_nonglobal()` preserves single-page `CR4.PGE` global kernel TBs
+  and keeps `tb_jmp_cache_fast_gen` armed across `MOV CR3` (with full-flush fallbacks on
+  overflow, global/large-page TLB resize, and large-page `INVLPG`; CI and owner XP
+  validation pending); see WORKLOG Sessions 78-79, 147, 148, and 153.
 * **T13c REP string operations: TODO.** Consider whole-span host `memmove`/`memset`
   only for plain RAM within a page, DF=0, and no watchpoints. Preserve the generic
   path for MMIO, page crossings, and self-modifying-code pages.
