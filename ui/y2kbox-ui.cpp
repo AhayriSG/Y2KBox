@@ -7,7 +7,7 @@
 
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
-#include "ui/sdl2.h"
+#include "ui/sdl2-control.h"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
