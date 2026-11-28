@@ -76,6 +76,8 @@ For the documented product path (`-display sdl`, with SDL OpenGL disabled), the 
 
 **First integration choice:** use Dear ImGui's SDL2 platform backend (`imgui_impl_sdl2`) and SDL2 renderer backend (`imgui_impl_sdlrenderer2`) on that existing primary-window `SDL_Renderer`. Render the UI after the guest texture copy and before the existing `SDL_RenderPresent()`. Keep the current OpenGL display path untouched in this first milestone; the product's normal `-display sdl` path uses the SDL_Renderer route. The ImGui backend requires SDL 2.0.17+, and Y2KBox's logical-size mouse mapping uses `SDL_RenderWindowToLogical` (SDL 2.0.18+), so the build will explicitly require SDL 2.0.18+.
 
+On Windows, the current SDL2-compat runtime package also includes `SDL3.dll` because the SDL2 compatibility DLL loads it dynamically. This is a runtime implementation dependency only: Y2KBox and the Dear ImGui frontend continue to compile against and use SDL2 APIs; this is not an SDL3 frontend migration.
+
 Xemu remains the reference for the in-process GUI lifecycle and event policy: feed SDL events to ImGui before guest input, then suppress guest delivery only while ImGui reports that it wants keyboard or mouse capture. Preserve Y2KBox's existing host shortcuts (`Ctrl+Alt+F`, `Ctrl+Alt+G`, and `Ctrl+Alt+L`) even while the UI is open. A key or mouse-button press consumed by the UI must also have its matching release consumed, so a guest key/button cannot become stuck.
 
 Dear ImGui will be pinned to upstream v1.91.9b (commit `f5befd2d29e66809cd1110a152e375a7f1981f06`), using only the core sources and the two SDL2 backends needed here. Its upstream license is MIT. No SDL3 APIs or Xemu-specific Xbox UI systems are included.
