@@ -51,6 +51,9 @@
 #endif
 
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#endif
 #include <glib/gstdio.h>
 
 #ifdef CONFIG_X11
@@ -807,24 +810,48 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
 
         /*
-         * Record stdio's return values through the raw descriptor so the
-         * result survives even when fprintf(stderr) itself is failing.
+         * Inspect the FILE stream and its CRT descriptor separately from
+         * descriptor 2. Capture errno/ferror immediately after each stdio
+         * operation so a later call cannot overwrite the evidence.
          */
         {
-            char report[160];
+            char report[320];
+            int stream_fd = fileno(stderr);
+            int error_before = ferror(stderr);
             int fprintf_result;
+            int fprintf_errno;
+            int fprintf_error;
             int fflush_result;
+            int fflush_errno;
+            int fflush_error;
+#ifdef _WIN32
+            intptr_t stream_handle = _get_osfhandle(stream_fd);
+            intptr_t stderr_handle = _get_osfhandle(STDERR_FILENO);
+#else
+            intptr_t stream_handle = -1;
+            intptr_t stderr_handle = -1;
+#endif
             int report_len;
 
             errno = 0;
             fprintf_result = fprintf(stderr,
                                      "Y2KBOX-DIAG stdio_probe=written\n");
+            fprintf_errno = errno;
+            fprintf_error = ferror(stderr);
+
+            errno = 0;
             fflush_result = fflush(stderr);
-            report_len = snprintf(report, sizeof(report),
-                                  "Y2KBOX-DIAG stdio_probe_result="
-                                  "fprintf:%d fflush:%d ferror:%d errno:%d\n",
-                                  fprintf_result, fflush_result,
-                                  ferror(stderr), errno);
+            fflush_errno = errno;
+            fflush_error = ferror(stderr);
+
+            report_len = snprintf(
+                report, sizeof(report),
+                "Y2KBOX-DIAG stdio_probe_result="
+                "fd:%d fd2_handle:%" PRIdPTR " stream_handle:%" PRIdPTR
+                " before:%d fprintf:%d/%d/%d fflush:%d/%d/%d\n",
+                stream_fd, stderr_handle, stream_handle, error_before,
+                fprintf_result, fprintf_errno, fprintf_error,
+                fflush_result, fflush_errno, fflush_error);
             if (report_len > 0) {
                 size_t report_size = MIN((size_t)report_len,
                                           sizeof(report) - 1);
