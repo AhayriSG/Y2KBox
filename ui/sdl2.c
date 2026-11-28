@@ -806,6 +806,32 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
             }
         }
 
+        /*
+         * Record stdio's return values through the raw descriptor so the
+         * result survives even when fprintf(stderr) itself is failing.
+         */
+        {
+            char report[160];
+            int fprintf_result;
+            int fflush_result;
+            int report_len;
+
+            errno = 0;
+            fprintf_result = fprintf(stderr,
+                                     "Y2KBOX-DIAG stdio_probe=written\\n");
+            fflush_result = fflush(stderr);
+            report_len = snprintf(report, sizeof(report),
+                                  "Y2KBOX-DIAG stdio_probe_result="
+                                  "fprintf:%d fflush:%d ferror:%d errno:%d\\n",
+                                  fprintf_result, fflush_result,
+                                  ferror(stderr), errno);
+            if (report_len > 0) {
+                size_t report_size = MIN((size_t)report_len,
+                                          sizeof(report) - 1);
+                (void)write(STDERR_FILENO, report, report_size);
+            }
+        }
+
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
