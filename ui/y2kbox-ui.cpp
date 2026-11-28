@@ -26,6 +26,7 @@ static bool y2kbox_ui_show_about;
 static bool y2kbox_ui_show_system_settings;
 static bool y2kbox_ui_show_hdd_browser;
 static bool y2kbox_ui_show_restart_warning;
+static bool y2kbox_ui_show_diagnostic_restart_warning;
 static bool y2kbox_ui_mouse_in_menu_bar;
 static bool y2kbox_ui_pending_keyboard_capture;
 static bool y2kbox_ui_pending_mouse_capture;
@@ -112,6 +113,7 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_show_system_settings = false;
     y2kbox_ui_show_hdd_browser = false;
     y2kbox_ui_show_restart_warning = false;
+    y2kbox_ui_show_diagnostic_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
@@ -335,6 +337,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                         if (y2kbox_preferences_set_diagnostic_mode(selected_mode)) {
                             y2kbox_ui_diagnostic_mode = selected_mode;
                             y2kbox_ui_settings_error.clear();
+                            y2kbox_ui_show_diagnostic_restart_warning = true;
                         } else {
                             y2kbox_sdl_set_diagnostic_mode(previous_mode);
                             y2kbox_ui_settings_error =
@@ -419,6 +422,20 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     if (ImGui::BeginPopupModal("Restart Required")) {
         ImGui::TextWrapped("The HDD image setting has been saved.");
         ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
+        if (ImGui::Button("OK")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (y2kbox_ui_show_diagnostic_restart_warning) {
+        ImGui::OpenPopup("Diagnostic Logging Restart Required");
+        y2kbox_ui_show_diagnostic_restart_warning = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Diagnostic Logging Restart Required")) {
+        ImGui::TextWrapped("The diagnostic logging preference has been saved.");
+        ImGui::TextWrapped("Restart Y2KBox for the new diagnostic mode to take effect.");
         if (ImGui::Button("OK")) {
             ImGui::CloseCurrentPopup();
         }
