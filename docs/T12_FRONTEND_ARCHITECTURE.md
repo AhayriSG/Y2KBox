@@ -60,13 +60,13 @@ Keep the configuration surface intentionally limited to Y2KBox's supported hardw
 
 The normal product launch must be a one-step GUI experience: the user launches `y2kbox.exe`, and Y2KBox starts the predefined XP machine using its built-in configuration. Users must not need to supply QEMU command-line arguments, write launch scripts, or choose machine hardware settings.
 
-- Keep the machine type fixed internally; users must not be able to select or override `-machine` in the GUI or normal product workflow. Fold this remaining fixed-machine work from **T01** into the product direction.
+- Keep the machine type fixed internally to the sole supported PC machine; users must not be able to select or override it in the GUI or normal product workflow. The current documented launch also supplies `kernel-irqchip=off` through `-M`; migrate that required property into Y2KBox's built-in machine configuration before removing the user-selectable `-machine` / `-M` path under **T01**. Product startup must not allow a user QEMU config file to override the fixed machine configuration.
 - Do **not** remove RAM configurability or the underlying `-m`/memory-configuration path. The machine defaults to 2048 MiB, and a dedicated GUI setting will let users choose the RAM allocation. The GUI should apply that setting through the supported internal configuration path; users should not need to construct a `-m` command themselves.
 - The already-removed `-smp` option stays removed; the machine always has one vCPU.
 - The `-cpu` option and CPU-feature selection machinery belong to the corresponding fixed-CPU work in **T02**; the product must always use `xp-p4`.
 - Do not implement a generic command-line editor, arbitrary QEMU argument passthrough, or a user-facing terminal/advanced-arguments field.
 - This does **not** require deleting every internal QEMU option or breaking CI, headless smoke tests, developer diagnostics, or maintenance workflows. Retain only the non-product/internal switches that are demonstrably needed for those workflows, and keep them out of the ordinary user launch experience.
-- The integrated GUI is not a separate launcher process. It remains part of the single Y2KBox executable and controls the existing VM lifecycle through the in-process QEMU integration.
+- The integrated GUI is not a separate launcher process. It remains part of the single Y2KBox executable and controls the existing VM lifecycle through the in-process QEMU integration. The built-in startup configuration supplies the fixed machine properties, `xp-p4`, one vCPU, the selected RAM amount, and the supported devices; it must not depend on user-authored QEMU configuration files or raw command-line arguments.
 
 Treat T01's fixed-machine cleanup (while retaining GUI-controlled RAM configurability) and T02's fixed-CPU cleanup as implementation dependencies for the final product experience. Do not mark either upstream task complete merely because the GUI hides its controls; the underlying unsupported configuration paths must actually be removed or made unavailable and validated separately.
 
