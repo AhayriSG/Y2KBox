@@ -4320,7 +4320,15 @@ foreach target : target_dirs
       exe_name += '-unsigned'
     endif
 
-    emulator = executable(exe_name, exe['sources'],
+    exe_sources = exe['sources']
+    if host_os == 'windows'
+      windows = import('windows')
+      exe_sources += windows.compile_resources(
+        'assets/y2kbox.rc',
+        include_directories: include_directories('assets'))
+    endif
+
+    emulator = executable(exe_name, exe_sources,
                install: true,
                c_args: c_args,
                dependencies: arch_deps + exe['dependencies'],
