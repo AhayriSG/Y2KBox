@@ -49,7 +49,7 @@ Build a cohesive Xemu-inspired GUI for the existing Y2KBox VM, including:
 - A main menu / home view for starting and managing the existing VM lifecycle.
 - Settings organized into clear sections, following Xemu's approach.
 - A **RAM** setting, defaulting to **2048 MiB**, applied on the next VM start. Keep the fixed machine/CPU/vCPU and all other virtual hardware choices out of the settings UI.
-- Storage and media controls: select an existing qcow2 system hard-disk image, with optional floppy disk image and CD/DVD disc image; support the appropriate removable-media insert/eject or replacement operations. Do not create or convert images in the GUI.
+- Storage and media controls: select an existing qcow2 system hard-disk image, with optional floppy disk image and CD/DVD disc image; remember the selected paths for the single machine, and support removable-media insert/eject or replacement operations. A system disk must be selected before starting a guest installation; floppy and CD/DVD media are optional. Do not create or convert images in the GUI.
 - Display preferences, including **Start in Fullscreen Mode** (off by default).
 - Diagnostic mode selection: **Off / Simple / Full** (Off by default).
 - Runtime status, useful error reporting, and appropriate confirmation for destructive operations.
