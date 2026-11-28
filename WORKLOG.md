@@ -2520,3 +2520,13 @@ checks. No source changes, builds, guest tests, or CI polling were performed.
 - Separate owner runtime observations on the current SDL2-subsystem build (cause not established; do not attribute these to the Session 152 VMVGA fixes):
   - Fullscreen presentation feels more natural than before when switching an 800x600 desktop/game session with Ctrl+Alt+F. Mouse cursor/fullscreen behavior also feels improved. The owner described the image as if some linear filtering might be involved, but no filtering change has been established; record this as a visual impression only.
   - Input/mouse capture has shown intermittent irregularities. In Joint Operations: Typhoon Rising, pressing B to raise binoculars sometimes responds quickly and sometimes takes roughly 2–3 seconds. On one occasion the mouse cursor appeared during gameplay and the owner had to press Ctrl+Alt+G again to restore game mouse capture. These observations may warrant SDL2 event/input investigation, but their cause is unknown and they are not yet a confirmed SDL2 regression.
+
+
+### Session 152 runtime-observation chronology clarification (2026-11-28)
+This clarification refines the preceding SDL2-subsystem observation note; it does not establish a root cause:
+
+- The owner first noticed the fullscreen-presentation and intermittent input/mouse-capture behavior after Session 152 was applied. The behavior is still present on the post-Session 152 build.
+- Session 151 (`76b1d734`) is the more likely point of introduction: it added the TCG VMVGA BQL-release/device-synchronization paths, and the owner considers it likely that these runtime behavior changes appeared with Session 151 and carried through Session 152. Session 152 then modified those same synchronization paths to fix the graphical regressions.
+- Therefore record these as **post-Session 151 runtime observations, first noticed after Session 152 and still present after Session 152**. This chronology makes Session 151's BQL-release changes a plausible origin, with Session 152's changes also relevant to investigation; it does not prove either commit caused them.
+- SDL2 event/input handling remains a separate investigation candidate, particularly for the delayed binocular input and mouse-capture behavior. Do not label these confirmed SDL2 regressions or attribute them solely to SDL2.
+- The fullscreen visual impression (more natural presentation; possibly linear filtering, not established) remains subjective and should be investigated separately from input/capture timing.
