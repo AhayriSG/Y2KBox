@@ -7,6 +7,7 @@
 
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui.h"
+#include "ui/sdl2.h"
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
@@ -202,8 +203,10 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::EndMenu();
         }
 
-        ImGui::SameLine(logical_width - 96.0f);
-        ImGui::TextUnformatted("GUI Preview");
+        ImGui::SameLine(logical_width - 112.0f);
+        if (ImGui::Button(sdl2_is_fullscreen() ? "Windowed" : "Fullscreen")) {
+            sdl2_toggle_fullscreen();
+        }
         ImGui::EndMainMenuBar();
     }
 

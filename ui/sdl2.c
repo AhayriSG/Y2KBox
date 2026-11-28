@@ -142,6 +142,12 @@ void sdl2_window_create(struct sdl2_console *scon)
                                          surface_width(scon->surface),
                                          surface_height(scon->surface),
                                          flags);
+    /*
+     * Y2KBox uses the guest's fixed display size in windowed mode. Do not
+     * expose resize or maximize controls; fullscreen is toggled explicitly.
+     */
+    SDL_SetWindowResizable(scon->real_window, SDL_FALSE);
+
     if (scon->opengl) {
         const char *driver = "opengl";
 
@@ -1101,6 +1107,19 @@ static void toggle_full_screen(struct sdl2_console *scon)
     }
     sdl_update_caption(scon);
     sdl2_redraw(scon);
+}
+
+void sdl2_toggle_fullscreen(void)
+{
+    if (sdl2_console && sdl2_num_outputs > 0 &&
+        sdl2_console[0].real_window) {
+        toggle_full_screen(&sdl2_console[0]);
+    }
+}
+
+bool sdl2_is_fullscreen(void)
+{
+    return gui_fullscreen;
 }
 
 static int get_mod_state(void)
