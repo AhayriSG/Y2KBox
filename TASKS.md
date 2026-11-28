@@ -34,7 +34,7 @@ Status values: `TODO`, `CLAIMED by ...`, `IN PROGRESS`, `IMPLEMENTED` (implement
 ## T01 (P0) Fixed XP machine — 🟡 PAUSED
 **Status:** PAUSED (parts 1, 2a, 2b done)
 Goal: exactly one fixed XP machine type, CPU model, and vCPU; RAM remains user-adjustable through the future GUI (2048 MiB default).
-* DONE part 1: fixed RAM 2 GiB and exactly 1 vCPU, with `default_cpus = max_cpus = 1` (`hw/i386/pc.c`). The QEMU `-smp` CLI option and its parser have been removed; multi-vCPU/SMP configurations are unsupported.
+* DONE part 1: set the default RAM to 2 GiB and fixed the machine to exactly 1 vCPU, with `default_cpus = max_cpus = 1` (`hw/i386/pc.c`). RAM sizing remains supported for the future GUI setting. The QEMU `-smp` CLI option and its parser have been removed; multi-vCPU/SMP configurations are unsupported.
 * DONE part 2a (`xp/strip/08-fixed-machine-memory.py`): minimal `pc_memory_init` (all RAM below 4 GiB,
   asserts above-4G == 0), memory-device/DIMM/NVDIMM/SP-MEM/HV-balloon hotplug handlers, CXL, device
   memory, `pc_max_used_gpa`, and in `acpi-build.c` the NVDIMM/memory-hotplug AML, CXL, SRAT device
