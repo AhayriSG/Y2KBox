@@ -14,6 +14,8 @@ char *y2kbox_preferences_get_floppy_image(void);
 bool y2kbox_preferences_set_floppy_image(const char *path);
 int y2kbox_preferences_get_diagnostic_mode(void);
 bool y2kbox_preferences_set_diagnostic_mode(int mode);
+bool y2kbox_preferences_get_hide_usage_guide(void);
+bool y2kbox_preferences_set_hide_usage_guide(bool hide);
 
 #ifdef __cplusplus
 }
