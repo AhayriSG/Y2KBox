@@ -2050,7 +2050,8 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     /* The portable frontend preference overrides the developer CLI default. */
     y2kbox_sdl_set_diagnostic_mode(y2kbox_preferences_get_diagnostic_mode());
 
-    gui_fullscreen = o->has_full_screen && o->full_screen;
+    gui_fullscreen = (o->has_full_screen && o->full_screen) ||
+        y2kbox_preferences_get_start_fullscreen();
 
     if (o->u.sdl.has_grab_mod) {
         if (o->u.sdl.grab_mod == HOT_KEY_MOD_LSHIFT_LCTRL_LALT) {
