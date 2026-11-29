@@ -168,6 +168,7 @@ if sdl.found()
   sdl_ss = ss.source_set()
   sdl_ss.add(sdl, sdl_image, pixman, glib, zlib, imgui_dep, files(
     'y2kbox-ui.cpp',
+    'y2kbox-ui-help.cpp',
     'y2kbox-ui-cdrom.cpp',
     'y2kbox-cdrom.c',
     'y2kbox-ui-floppy.cpp',
