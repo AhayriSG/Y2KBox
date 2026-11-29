@@ -333,7 +333,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         if (ImGui::BeginMenu("Help")) {
             if (ImGui::MenuItem("Usage Guide")) {
                 y2kbox_ui_show_usage_guide = true;
-            }\n            if (ImGui::MenuItem("About Y2KBox")) {
+            }
+            if (ImGui::MenuItem("About Y2KBox")) {
                 y2kbox_ui_show_about = true;
             }
             ImGui::EndMenu();
