@@ -94,7 +94,7 @@ int main(int argc, char **argv)
         product_argv[7] = (char *)"-device";
         product_argv[8] = (char *)"virtio-net-pci,netdev=net0";
         product_argv[9] = (char *)"-drive";
-        product_argv[10] = (char *)"id=cdrom,if=ide,media=cdrom,readonly=on";
+        product_argv[10] = (char *)"id=cdrom,if=ide,index=2,media=cdrom,readonly=on";
         argc = 11;
 
         if (hdd_image && hdd_image[0]) {
