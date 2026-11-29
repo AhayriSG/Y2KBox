@@ -195,41 +195,42 @@ for lavapipe software fallback).
 
 ### How do I capture diagnostic logs and performance information?
 
-Diagnostic logging is an opt-in tester feature and is **off by default**.
-Choose the diagnostic level with `-y2kboxdebugmode off|simple|on` (the
-default is `off`):
+Y2KBox provides two diagnostic capture modes: **Simple** and **Full**. The
+integrated frontend defaults to **Simple**; there is no Off profile. Diagnostic
+output is interval-based: selecting a mode does not continuously write logs
+while you play.
 
-- `off`: diagnostics disabled; Ctrl+Alt+L is unavailable.
-- `simple`: compact capture with bounded samples of repetitive VMVGA events
-  and interval summaries. It preserves explicit warnings for malformed or
-  unknown commands, rejected operations, invalid register accesses, allocation
-  failures, stalls, and other important state changes.
-- `on`: Full logging, with the selected per-event VMVGA SYNC, fence, and
-  3D-command stream, including CPU-shadow vertex-position and UV bounds for
-  supported float vertex formats.
+The command-line equivalent is `-y2kboxdebugmode simple|on`:
+
+- **Simple** (`simple`): compact capture with bounded samples of repetitive
+  VMVGA events and interval summaries. It preserves explicit warnings for
+  malformed or unknown commands, rejected operations, invalid register
+  accesses, allocation failures, stalls, and other important state changes.
+- **Full** (`on`): detailed selected per-event VMVGA SYNC, fence, and 3D-command
+  output, including CPU-shadow vertex-position and UV bounds for supported
+  float vertex formats.
 
 Simple mode samples the first four SYNC writes/results, fence events, and
 FIFO-run-end records, plus the first eight selected 3D-command records. It also
 writes interval-scoped VMVGA flight-recorder totals when capture stops.
 The `Y2KBOX-PERF command` records retain per-command counts and timing
 measurements; sampling repetitive event lines does not discard command-level
-performance data. Simple mode is intended to reduce routine log volume, not
-to hide warnings or errors. Some malformed FIFO packets are reported through
+performance data. Simple mode reduces routine log volume without hiding
+warnings or errors. Some malformed FIFO packets are reported through
 `VMVGA-FIFO-STALL` diagnostics.
 
-With debug mode enabled, the SDL title advertises **Ctrl+Alt+L**. Press it to
-start a capture in a new timestamped
+With the frontend running, the SDL title advertises **Ctrl+Alt+L**. Press it
+to start a capture in a new timestamped
 `y2kbox-log-YYYYMMDD-HHMMSS.log` file in the launch working directory.
 Existing files are never overwritten, and the VM continues running. Each
-capture starts with fresh `Y2KBOX-PERF` counters and timing baselines; it does
-not restart the VM or guest state.
+capture starts with fresh `Y2KBOX-PERF` counters and timing baselines; it
+does not restart the VM or guest state.
 
 - **Simple capture** continues until Ctrl+Alt+L is pressed again. It remains a
   plain-text `.log` file.
 - **Full capture** automatically stops after two seconds. Once started, it
   cannot be manually stopped with Ctrl+Alt+L; the hotkey is not a cancel
-  command during Full capture. The SDL title indicates the active two-second
-  capture.
+  command during Full capture. The SDL title indicates the active capture.
 
 When Full capture stops, Y2KBox attempts to save one PNG screenshot of the
 guest display surface, using the same filename as the log with a `.png`
@@ -242,21 +243,22 @@ is removed only after compression succeeds; if compression fails, it is
 preserved. The PNG remains alongside the compressed log.
 
 The hotkey enables the relevant VMVGA, VMPort GuestRPC, vdagent, and
-performance diagnostics only for the selected capture interval. When debug mode
-is enabled but capture is inactive, these diagnostic streams remain disabled.
-No separate `-trace "vdagent*"` option is needed. Do **not** use shell-level
-`2> y2kbox-log.log` redirection with this feature: it redirects stderr before
-QEMU starts and defeats interval capture.
+performance diagnostics only for the selected capture interval. These streams
+remain disabled between captures. No separate `-trace "vdagent*"` option is
+needed. Do **not** use shell-level `2> y2kbox-log.log` redirection with this
+feature: it redirects stderr before QEMU starts and defeats interval capture.
 
 **Performance guidance:** Recording diagnostics adds overhead from timestamp
 collection, counter updates, and diagnostic output. For performance analysis
-and comparisons, use **only `PERF STATS` from Simple mode** as the reference.
+and comparisons, use **only PERF STATS from Simple mode** as the reference.
 Full mode enables substantially more instrumentation and can affect timing, so
-ignore its `PERF STATS` when evaluating normal emulation performance. Full
-logs are for detailed technical investigation—event traces and state snapshots
-can help diagnose graphics or rendering problems, but Full-mode performance
-statistics are not a benchmarking reference. For comparisons, reproduce the
-same game scene, resolution, settings, and similar capture duration.
+ignore its PERF STATS when evaluating normal emulation performance. Full logs
+are for detailed technical investigation—event traces and state snapshots can
+help diagnose graphics or rendering problems, but Full-mode performance
+statistics are not a benchmarking reference. Simple captures are lightweight,
+but should not be treated as a perfectly uninstrumented baseline. For
+comparisons, reproduce the same game scene, resolution, settings, and similar
+capture duration.
 
 **Helping optimize games:** If a game runs poorly, share the Simple-mode log
 and describe the game, scene, resolution, settings, and reproduction steps.

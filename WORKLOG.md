@@ -2560,3 +2560,13 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Linear filtering default (`ui/sdl2.c`):** Set `SDL_HINT_RENDER_SCALE_QUALITY` to `"1"` at `SDL_HINT_DEFAULT` priority before creating the SDL 2D renderer. This makes linear filtering the Y2KBox default for scaled guest output, including fullscreen presentation, while allowing an explicit higher-priority SDL environment/application setting to override it. The owner identified this setting from Discord user DimMan88 and reports that it produces the desired smoother appearance. This is now a known filtering setting, not merely the earlier subjective guess.
 - **Window branding (`ui/sdl2.c`):** Replace the SDL window caption's hardcoded `QEMU` prefix with `Y2KBox`, including the instance-number and status-text variants.
 - **Verification status:** Source edits committed to PR #3 branch `t12/dear-imgui-frontend`. No Linux/Windows CI result or owner runtime retest is available yet. Confirm the 640×480 → 800×600 transition in windowed and fullscreen modes, mouse alignment, fullscreen linear filtering, and the title-bar branding on the resulting CI artifact.
+
+
+## Session 155 (GPT-6), 2026-11-29 — Revert ineffective FIFA freeze mitigation and simplify diagnostics
+
+- Corrected the FIFA 2003 transition description: the expected sequence is 800×600 desktop → 640×480 → 800×600 desktop → 640×480 → EA SPORTS intro. The intermittent freeze occurs at the **second 800×600 desktop**, before the guest should transition back to 640×480 and show the intro.
+- Reverted the unsuccessful ScreenTarget timeout / retired-readback-yield experiments from commits `7b199f2` and `01e12dd` by restoring `hw/display/vmware_vga_dxvk.c` and `hw/display/vmware_vga_3d.c` to their pre-experiment state. This is a new forward commit; shared branch history is not rewritten.
+- Simplified diagnostic profiles from Off / Simple / Full to **Simple / Full**, with Simple as the integrated frontend default. Off is no longer selectable or accepted by the `-y2kboxdebugmode` CLI option. Simple remains manual start/stop; Full remains a two-second capture with PNG and asynchronous gzip.
+- Kept persisted values for Simple (1) and Full (2). Existing `preferences.ini` values of Off (0) migrate to Simple, while existing Simple and Full selections retain their meaning.
+- Recorded the freeze as a continuous T12 investigation, not a confirmed ScreenTarget readback defect. Full and Simple captures appeared to mask the issue; that timing observation does not establish logging as the root cause.
+- Static source/documentation edits only. No local QEMU build, Linux/Windows CI, or owner runtime verification was performed.
