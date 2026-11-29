@@ -352,9 +352,12 @@ void y2kbox_sdl_log_full_capture(const char *format, ...)
     }
 
     va_start(ap, format);
-    vfprintf(stderr, format, ap);
+    char *message = g_strdup_vprintf(format, ap);
     va_end(ap);
-    fputc('\n', stderr);
+    if (message) {
+        fprintf(stderr, "%s\n", message);
+        g_free(message);
+    }
     fflush(stderr);
 }
 
