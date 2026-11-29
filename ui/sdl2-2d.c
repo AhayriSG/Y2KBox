@@ -209,13 +209,6 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
         "Y2KBOX-DIAG SDL_2D_SWITCH end console=%d size=%dx%d",
         scon->idx, width, height);
 
-    /*
-     * Keep stderr's stdio stream synchronized after a display-surface
-     * transition even when Full diagnostic capture is disabled. This is
-     * intentionally limited to mode switches; it also provides a low-cost
-     * check for timing sensitivity previously observed with Full logging.
-     */
-    fflush(stderr);
 }
 
 void sdl2_2d_refresh(DisplayChangeListener *dcl)
