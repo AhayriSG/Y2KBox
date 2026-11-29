@@ -243,13 +243,17 @@ void sdl2_window_resize(struct sdl2_console *scon)
 
     width = surface_width(scon->surface);
     height = surface_height(scon->surface);
-    y2kbox_sdl_log_full_capture_message(g_strdup_printf(
-        "Y2KBOX-DIAG SDL_WINDOW_RESIZE begin console=%d size=%dx%d",
-        scon->idx, width, height));
+    if (y2kbox_sdl_full_capture_enabled()) {
+        y2kbox_sdl_log_full_capture_message(g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_RESIZE begin console=%d size=%dx%d",
+            scon->idx, width, height));
+    }
     SDL_SetWindowSize(scon->real_window, width, height);
-    y2kbox_sdl_log_full_capture_message(g_strdup_printf(
-        "Y2KBOX-DIAG SDL_WINDOW_RESIZE end console=%d size=%dx%d",
-        scon->idx, width, height));
+    if (y2kbox_sdl_full_capture_enabled()) {
+        y2kbox_sdl_log_full_capture_message(g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_RESIZE end console=%d size=%dx%d",
+            scon->idx, width, height));
+    }
 }
 
 static void sdl2_redraw(struct sdl2_console *scon)
@@ -340,6 +344,11 @@ void y2kbox_sdl_log_capture_message(const char *message)
 }
 
 /* SDL transition diagnostics are restricted to Full captures. */
+bool y2kbox_sdl_full_capture_enabled(void)
+{
+    return sdl_log_capture_enabled && sdl_log_capture_full;
+}
+
 void y2kbox_sdl_log_full_capture_message(char *message)
 {
     if (sdl_log_capture_enabled && sdl_log_capture_full && message) {
