@@ -16844,8 +16844,19 @@ static bool vmsvga2d_screen_target_quiesce_live(struct vmsvga_state_s *s)
         bool retired_pending = false;
 
         if (!vmsvga3d_screen_target_retired_snapshot_service_live(
-                s, true, UINT32_MAX, UINT64_MAX, &retired_pending) ||
-            retired_pending) {
+                s, true, UINT32_MAX, UINT64_MAX, &retired_pending)) {
+            return false;
+        }
+        if (retired_pending) {
+            /*
+             * The bounded backend wait yielded without completing the retired
+             * snapshot.  Preserve the command-buffer packet and retry it from
+             * the existing timer instead of turning a transient GPU delay into
+             * a command error.
+             */
+            if (s->cb_shadow_yield_allowed) {
+                s->cb_screen_target_yield_pending = true;
+            }
             return false;
         }
     }
