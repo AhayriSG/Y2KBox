@@ -573,6 +573,16 @@ DEF("global", HAS_ARG, QEMU_OPTION_global,
     "                set a global default for a driver property\n",
     QEMU_ARCH_ALL)
 
+DEF("f", 0, QEMU_OPTION_y2kbox_fullscreen,
+    "-f                  start Y2KBox in fullscreen mode\n",
+    QEMU_ARCH_ALL)
+SRST
+``-f``
+    Start Y2KBox in fullscreen mode. This overrides the saved
+    **Settings -> Display -> Start in Fullscreen mode** preference for
+    the current launch.
+ERST
+
 DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
     "-y2kboxdebugmode simple|on\n"
     "                enable compact logging or full logging\n",
