@@ -60,78 +60,133 @@ static int os_darwin_cfrunloop_main(void)
 int (*qemu_main)(void) = os_darwin_cfrunloop_main;
 #endif
 
+#ifdef CONFIG_Y2KBOX_PRODUCT
+static char *y2kbox_escape_drive_path(const char *path)
+{
+    GString *escaped = g_string_new(NULL);
+    for (const char *p = path; *p; p++) {
+        g_string_append_c(escaped, *p);
+        if (*p == ',') {
+            g_string_append_c(escaped, ',');
+        }
+    }
+    return g_string_free(escaped, FALSE);
+}
+#endif
+
 int main(int argc, char **argv)
 {
 #ifdef CONFIG_Y2KBOX_PRODUCT
-    if (argc == 1) {
-        char **product_argv = g_newa(char *, 20);
+    {
+        char **product_argv;
         char *hdd_image = y2kbox_preferences_get_hdd_image();
         char *floppy_image = y2kbox_preferences_get_floppy_image();
+        char *cdrom_image = NULL;
         char *hdd_drive_arg = NULL;
+        char *cdrom_drive_arg;
         char *floppy_drive_arg;
         GString *escaped;
+        int product_argc = 0;
+        int i;
+        bool custom_media = false;
 
-        /* A stale path must not make QEMU fail before the recovery UI opens. */
-        if (hdd_image && !g_file_test(hdd_image, G_FILE_TEST_IS_REGULAR)) {
-            g_free(hdd_image);
-            hdd_image = NULL;
-        }
-        if (floppy_image && !g_file_test(floppy_image, G_FILE_TEST_IS_REGULAR)) {
-            g_free(floppy_image);
-            floppy_image = NULL;
-        }
+        /* Consume frontend media arguments before QEMU parses its own options. */
+        for (i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
+                bool is_cdrom = !strcmp(argv[i], "-cdvd");
+                char **target = is_cdrom ? &cdrom_image : &floppy_image;
 
-        product_argv[0] = argv[0];
-        product_argv[1] = (char *)"-audiodev";
-        product_argv[2] = (char *)"sdl,id=audio0,in.voices=0";
-        product_argv[3] = (char *)"-device";
-        product_argv[4] = (char *)"AC97,audiodev=audio0";
-        product_argv[5] = (char *)"-netdev";
-        product_argv[6] = (char *)"user,id=net0";
-        product_argv[7] = (char *)"-device";
-        product_argv[8] = (char *)"virtio-net-pci,netdev=net0";
-        product_argv[9] = (char *)"-drive";
-        product_argv[10] = (char *)"id=cdrom,if=ide,index=2,media=cdrom,readonly=on";
-        product_argv[11] = (char *)"-drive";
-
-        escaped = g_string_new(NULL);
-        if (floppy_image) {
-            for (const char *p = floppy_image; *p; p++) {
-                g_string_append_c(escaped, *p);
-                if (*p == ',') {
-                    g_string_append_c(escaped, ',');
+                if (i + 1 >= argc || !argv[i + 1][0]) {
+                    fprintf(stderr, "Y2KBox: %s requires an image path.\\n",
+                            argv[i]);
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    return 1;
                 }
+                g_free(*target);
+                *target = g_strdup(argv[++i]);
+                custom_media = true;
             }
         }
-        floppy_drive_arg = g_strdup_printf("id=floppy,if=floppy,index=0%s%s",
-                                           floppy_image ? ",file=" : "",
-                                           escaped->str);
-        g_string_free(escaped, TRUE);
-        product_argv[12] = floppy_drive_arg;
-        argc = 13;
 
-        if (hdd_image && hdd_image[0]) {
+        /* Without custom media arguments, retain normal QEMU CLI behavior. */
+        if (argc == 1 || custom_media) {
+            product_argv = g_newa(char *, argc + 32);
+            if (hdd_image && !g_file_test(hdd_image, G_FILE_TEST_IS_REGULAR)) {
+                g_free(hdd_image);
+                hdd_image = NULL;
+            }
+            if (!custom_media && floppy_image &&
+                !g_file_test(floppy_image, G_FILE_TEST_IS_REGULAR)) {
+                g_free(floppy_image);
+                floppy_image = NULL;
+            }
+
+            product_argv[product_argc++] = argv[0];
+            product_argv[product_argc++] = (char *)"-audiodev";
+            product_argv[product_argc++] = (char *)"sdl,id=audio0,in.voices=0";
+            product_argv[product_argc++] = (char *)"-device";
+            product_argv[product_argc++] = (char *)"AC97,audiodev=audio0";
+            product_argv[product_argc++] = (char *)"-netdev";
+            product_argv[product_argc++] = (char *)"user,id=net0";
+            product_argv[product_argc++] = (char *)"-device";
+            product_argv[product_argc++] = (char *)"virtio-net-pci,netdev=net0";
+
             escaped = g_string_new(NULL);
-            for (const char *p = hdd_image; *p; p++) {
-                g_string_append_c(escaped, *p);
-                if (*p == ',') {
-                    g_string_append_c(escaped, ',');
+            if (cdrom_image) {
+                char *escaped_path = y2kbox_escape_drive_path(cdrom_image);
+                g_string_append(escaped, escaped_path);
+                g_free(escaped_path);
+            }
+            cdrom_drive_arg = g_strdup_printf(
+                "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s",
+                cdrom_image ? ",file=" : "", escaped->str);
+            g_string_free(escaped, TRUE);
+            product_argv[product_argc++] = (char *)"-drive";
+            product_argv[product_argc++] = cdrom_drive_arg;
+
+            escaped = g_string_new(NULL);
+            if (floppy_image) {
+                char *escaped_path = y2kbox_escape_drive_path(floppy_image);
+                g_string_append(escaped, escaped_path);
+                g_free(escaped_path);
+            }
+            floppy_drive_arg = g_strdup_printf("id=floppy,if=floppy,index=0%s%s",
+                                               floppy_image ? ",file=" : "",
+                                               escaped->str);
+            g_string_free(escaped, TRUE);
+            product_argv[product_argc++] = (char *)"-drive";
+            product_argv[product_argc++] = floppy_drive_arg;
+
+            if (hdd_image && hdd_image[0]) {
+                char *escaped_path = y2kbox_escape_drive_path(hdd_image);
+                hdd_drive_arg = g_strdup_printf(
+                    "id=system,if=none,file=%s,format=qcow2", escaped_path);
+                g_free(escaped_path);
+                product_argv[product_argc++] = (char *)"-drive";
+                product_argv[product_argc++] = hdd_drive_arg;
+                product_argv[product_argc++] = (char *)"-device";
+                product_argv[product_argc++] =
+                    (char *)"virtio-blk-pci,drive=system";
+            } else {
+                product_argv[product_argc++] = (char *)"-S";
+            }
+
+            /* Preserve additional QEMU options while removing Y2KBox media flags. */
+            for (i = 1; i < argc; i++) {
+                if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
+                    i++;
+                } else {
+                    product_argv[product_argc++] = argv[i];
                 }
             }
-            hdd_drive_arg = g_strdup_printf("id=system,if=none,file=%s,format=qcow2",
-                                            escaped->str);
-            g_string_free(escaped, TRUE);
-            product_argv[argc++] = (char *)"-drive";
-            product_argv[argc++] = hdd_drive_arg;
-            product_argv[argc++] = (char *)"-device";
-            product_argv[argc++] = (char *)"virtio-blk-pci,drive=system";
-        } else {
-            product_argv[argc++] = (char *)"-S";
+            product_argv[product_argc] = NULL;
+            argc = product_argc;
+            argv = product_argv;
         }
-        product_argv[argc] = NULL;
-        argv = product_argv;
         g_free(hdd_image);
         g_free(floppy_image);
+        g_free(cdrom_image);
     }
 #endif
     qemu_init(argc, argv);
