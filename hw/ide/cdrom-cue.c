@@ -982,6 +982,8 @@ static bool cue_build_layout(CdromCueImage *img, const char *cue_path,
     return true;
 }
 
+static void cue_init_ecc_tables(void);
+
 CdromCueImage *cdrom_cue_open(const char *cue_path, Error **errp)
 {
     g_autofree char *contents = NULL;
@@ -1021,6 +1023,7 @@ CdromCueImage *cdrom_cue_open(const char *cue_path, Error **errp)
         return NULL;
     }
 
+    cue_init_ecc_tables();
     img = g_new0(CdromCueImage, 1);
     for (i = 0; i < CDROM_MAX_FILES; i++) {
         cue_file_init_empty(&img->files[i]);
@@ -1771,12 +1774,219 @@ bool cdrom_cue_range_matches_expected(const CdromCueImage *img, uint32_t lba,
 }
 
 /* --------------------------------------------------------------------------
- * Sector reading (cooked 2048B and raw 2352B)
+ * ECMA-130 EDC (CRC-32), RS-PC ECC (P/Q parity), and Q-subchannel CRC-16
+ * -------------------------------------------------------------------------- */
+
+static uint32_t cue_edc_table[256];
+static uint8_t cue_ecc_f_lut[256];
+static uint8_t cue_ecc_b_lut[256];
+static uint16_t cue_subq_crc16_table[256];
+static bool cue_ecc_tables_initialized;
+
+static void cue_init_ecc_tables(void)
+{
+    uint32_t i, j;
+
+    if (cue_ecc_tables_initialized) {
+        return;
+    }
+
+    /* ECMA-130 EDC CRC-32: reflected polynomial 0xD8018001 */
+    for (i = 0; i < 256; i++) {
+        uint32_t c = i;
+        for (j = 0; j < 8; j++) {
+            c = (c & 1u) ? ((c >> 1) ^ 0xd8018001u) : (c >> 1);
+        }
+        cue_edc_table[i] = c;
+    }
+
+    /* ECMA-130 RS-PC GF(2^8) tables (primitive polynomial 0x11D) */
+    for (i = 0; i < 256; i++) {
+        uint8_t f = (uint8_t)((i << 1) ^ ((i & 0x80u) ? 0x11du : 0u));
+        cue_ecc_f_lut[i] = f;
+        cue_ecc_b_lut[i ^ f] = (uint8_t)i;
+    }
+
+    /* ECMA-130 Q-subchannel CRC-16-CCITT (polynomial 0x1021) */
+    for (i = 0; i < 256; i++) {
+        uint16_t crc = (uint16_t)(i << 8);
+        for (j = 0; j < 8; j++) {
+            crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u)
+                                  : (uint16_t)(crc << 1);
+        }
+        cue_subq_crc16_table[i] = crc;
+    }
+
+    cue_ecc_tables_initialized = true;
+}
+
+static uint32_t cue_edc_crc32(const uint8_t *buf, size_t len)
+{
+    uint32_t crc = 0;
+    size_t i;
+
+    cue_init_ecc_tables();
+    for (i = 0; i < len; i++) {
+        crc = (crc >> 8) ^ cue_edc_table[(crc ^ buf[i]) & 0xffu];
+    }
+    return crc;
+}
+
+static uint16_t cue_subq_crc16(const uint8_t *buf, size_t len)
+{
+    uint16_t crc = 0;
+    size_t i;
+
+    cue_init_ecc_tables();
+    for (i = 0; i < len; i++) {
+        crc = (uint16_t)((crc << 8) ^
+                         cue_subq_crc16_table[((crc >> 8) ^ buf[i]) & 0xffu]);
+    }
+    return (uint16_t)(crc ^ 0xffffu);
+}
+
+static void cue_compute_ecc_block(uint8_t *parity, const uint8_t *data,
+                                  uint32_t major_count, uint32_t minor_count,
+                                  uint32_t major_mult, uint32_t minor_inc,
+                                  bool mask_header)
+{
+    uint32_t size = major_count * minor_count;
+    uint32_t major, minor;
+
+    cue_init_ecc_tables();
+    for (major = 0; major < major_count; major++) {
+        uint32_t index = (major >> 1) * major_mult + (major & 1u);
+        uint8_t ecc_a = 0;
+        uint8_t ecc_b = 0;
+
+        for (minor = 0; minor < minor_count; minor++) {
+            uint8_t temp = (mask_header && index < 4) ? 0x00 : data[index];
+            index += minor_inc;
+            if (index >= size) {
+                index -= size;
+            }
+            ecc_a ^= temp;
+            ecc_b ^= temp;
+            ecc_a = cue_ecc_f_lut[ecc_a];
+        }
+
+        parity[major] = cue_ecc_b_lut[cue_ecc_f_lut[ecc_a] ^ ecc_b];
+        parity[major + major_count] = parity[major] ^ ecc_b;
+    }
+}
+
+static void cue_generate_mode1_edc_ecc(uint8_t *raw)
+{
+    uint32_t edc = cue_edc_crc32(raw, 2064);
+
+    stl_le_p(raw + 2064, edc);
+    memset(raw + 2068, 0, 8);
+    cue_compute_ecc_block(raw + 2076, raw + 12, 86, 24, 2, 86, false);
+    cue_compute_ecc_block(raw + 2248, raw + 12, 52, 43, 86, 88, false);
+}
+
+static void cue_generate_mode2_f1_edc_ecc(uint8_t *raw)
+{
+    uint32_t edc = cue_edc_crc32(raw + 16, 2056);
+
+    stl_le_p(raw + 2072, edc);
+    cue_compute_ecc_block(raw + 2076, raw + 12, 86, 24, 2, 86, true);
+    cue_compute_ecc_block(raw + 2248, raw + 12, 52, 43, 86, 88, true);
+}
+
+static void cue_generate_mode2_f2_edc(uint8_t *raw)
+{
+    uint32_t edc = cue_edc_crc32(raw + 16, 2332);
+    stl_le_p(raw + 2348, edc);
+}
+
+static inline uint8_t cue_bin2bcd(uint32_t val)
+{
+    return (uint8_t)(((val / 10u) << 4) | (val % 10u));
+}
+
+/*
+ * Validate raw 2352-byte data sector integrity (Sync, Mode, ECMA-130 EDC,
+ * and RS-PC ECC P/Q parity), matching physical CD-ROM hardware and 86Box.
+ * Returns 0 if valid, CDROM_CUE_ERR_CIRC on Sync/Mode corruption (including
+ * all-zero unreadable fills), or CDROM_CUE_ERR_LEC on EDC/ECC mismatch.
+ */
+static int cue_validate_raw_data_sector(const uint8_t *raw,
+                                        CdromTrackMode track_mode)
+{
+    static const uint8_t sync[12] = {
+        0x00, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00
+    };
+    uint8_t mode_byte;
+
+    if (memcmp(raw, sync, 12) != 0) {
+        return CDROM_CUE_ERR_CIRC;
+    }
+
+    mode_byte = raw[15];
+    if (mode_byte == 0x01) {
+        uint8_t parity[172];
+        uint32_t edc = cue_edc_crc32(raw, 2064);
+
+        if (edc != (uint32_t)ldl_le_p(raw + 2064)) {
+            return CDROM_CUE_ERR_LEC;
+        }
+        cue_compute_ecc_block(parity, raw + 12, 86, 24, 2, 86, false);
+        if (memcmp(parity, raw + 2076, 172) != 0) {
+            return CDROM_CUE_ERR_LEC;
+        }
+        cue_compute_ecc_block(parity, raw + 12, 52, 43, 86, 88, false);
+        if (memcmp(parity, raw + 2248, 104) != 0) {
+            return CDROM_CUE_ERR_LEC;
+        }
+        return 0;
+    }
+
+    if (mode_byte == 0x02) {
+        bool is_xa_track = (track_mode == CDROM_TRACK_MODE2_2352 ||
+                            track_mode == CDROM_TRACK_CDI_2352);
+        bool subhdr_ok = (raw[18] == raw[22]);
+
+        if (is_xa_track && subhdr_ok) {
+            bool is_form2 = (raw[18] & 0x20u) != 0;
+            if (!is_form2) {
+                uint8_t parity[172];
+                uint32_t edc = cue_edc_crc32(raw + 16, 2056);
+
+                if (edc != (uint32_t)ldl_le_p(raw + 2072)) {
+                    return CDROM_CUE_ERR_LEC;
+                }
+                cue_compute_ecc_block(parity, raw + 12, 86, 24, 2, 86, true);
+                if (memcmp(parity, raw + 2076, 172) != 0) {
+                    return CDROM_CUE_ERR_LEC;
+                }
+                cue_compute_ecc_block(parity, raw + 12, 52, 43, 86, 88, true);
+                if (memcmp(parity, raw + 2248, 104) != 0) {
+                    return CDROM_CUE_ERR_LEC;
+                }
+            } else {
+                uint32_t stored_edc = (uint32_t)ldl_le_p(raw + 2348);
+                if (stored_edc != 0 &&
+                    cue_edc_crc32(raw + 16, 2332) != stored_edc) {
+                    return CDROM_CUE_ERR_LEC;
+                }
+            }
+        }
+        return 0;
+    }
+
+    return CDROM_CUE_ERR_CIRC;
+}
+
+/* --------------------------------------------------------------------------
+ * Sector reading (cooked 2048B, raw 2352B, and flexible MMC-3 READ CD)
  * -------------------------------------------------------------------------- */
 
 static void cue_swap_pcm16(uint8_t *buf, size_t len)
 {
     size_t i;
+
     for (i = 0; i + 1 < len; i += 2) {
         uint8_t t = buf[i];
         buf[i] = buf[i + 1];
@@ -1786,11 +1996,118 @@ static void cue_swap_pcm16(uint8_t *buf, size_t len)
 
 static void cue_write_sync_header(uint8_t *buf, uint32_t lba, uint8_t mode_byte)
 {
+    uint32_t abs_f = lba + 150u;
+
     buf[0] = 0x00;
     memset(buf + 1, 0xff, 10);
     buf[11] = 0x00;
-    cue_lba_to_msf(buf + 12, lba);
+    buf[12] = cue_bin2bcd((abs_f / 75u) / 60u);
+    buf[13] = cue_bin2bcd((abs_f / 75u) % 60u);
+    buf[14] = cue_bin2bcd(abs_f % 75u);
     buf[15] = mode_byte;
+}
+
+/*
+ * Read a full 2352-byte sector into raw[], performing EDC/ECC verification on
+ * raw 2352-byte data sectors and synthesizing valid headers/EDC/ECC for cooked
+ * or virtual pregap/postgap sectors.
+ */
+static int cue_load_raw_sector(const CdromCueImage *img,
+                               const CdromCueExtent *ext, uint32_t lba,
+                               uint8_t *raw, bool validate_ecc)
+{
+    const CdromCueFile *f;
+    int64_t offset;
+    int ret;
+
+    if (ext->file_idx < 0) {
+        memset(raw, 0, CDROM_RAW_SECTOR_SIZE);
+        if (!cdrom_cue_track_is_audio(ext->mode)) {
+            uint8_t dm = cdrom_cue_track_data_mode(ext->mode);
+            cue_write_sync_header(raw, lba, dm);
+            if (dm == 0x01) {
+                cue_generate_mode1_edc_ecc(raw);
+            } else if (dm == 0x02) {
+                static const uint8_t m2f1_subhdr[8] = {
+                    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00
+                };
+                memcpy(raw + 16, m2f1_subhdr, 8);
+                cue_generate_mode2_f1_edc_ecc(raw);
+            }
+        }
+        return 0;
+    }
+
+    f = &img->files[ext->file_idx];
+    offset = ext->file_offset +
+             (int64_t)(lba - ext->disc_lba) * ext->sector_size;
+
+    switch (ext->mode) {
+    case CDROM_TRACK_AUDIO:
+    case CDROM_TRACK_CDG:
+        /* CDG sectors are 2448B (2352B main audio + 96B R-W subchannel) */
+        ret = cue_file_pread(f, raw, CDROM_RAW_SECTOR_SIZE, offset);
+        if (ret == 0 && f->swap_audio_bytes) {
+            cue_swap_pcm16(raw, CDROM_RAW_SECTOR_SIZE);
+        }
+        return ret;
+
+    case CDROM_TRACK_MODE1_2352:
+    case CDROM_TRACK_MODE2_2352:
+    case CDROM_TRACK_CDI_2352:
+        ret = cue_file_pread(f, raw, CDROM_RAW_SECTOR_SIZE, offset);
+        if (ret < 0) {
+            return ret;
+        }
+        if (validate_ecc) {
+            return cue_validate_raw_data_sector(raw, ext->mode);
+        }
+        return 0;
+
+    case CDROM_TRACK_MODE1_2048:
+        cue_write_sync_header(raw, lba, 0x01);
+        ret = cue_file_pread(f, raw + 16, CDROM_COOKED_SECTOR_SIZE, offset);
+        if (ret < 0) {
+            return ret;
+        }
+        cue_generate_mode1_edc_ecc(raw);
+        return 0;
+
+    case CDROM_TRACK_MODE2_2048: {
+        static const uint8_t m2f1_subhdr[8] = {
+            0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00
+        };
+        cue_write_sync_header(raw, lba, 0x02);
+        memcpy(raw + 16, m2f1_subhdr, 8);
+        ret = cue_file_pread(f, raw + 24, CDROM_COOKED_SECTOR_SIZE, offset);
+        if (ret < 0) {
+            return ret;
+        }
+        cue_generate_mode2_f1_edc_ecc(raw);
+        return 0;
+    }
+
+    case CDROM_TRACK_MODE2_2324: {
+        static const uint8_t m2f2_subhdr[8] = {
+            0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x00
+        };
+        cue_write_sync_header(raw, lba, 0x02);
+        memcpy(raw + 16, m2f2_subhdr, 8);
+        ret = cue_file_pread(f, raw + 24, CDROM_MODE2_FORM2_DATA_SIZE, offset);
+        if (ret < 0) {
+            return ret;
+        }
+        cue_generate_mode2_f2_edc(raw);
+        return 0;
+    }
+
+    case CDROM_TRACK_MODE2_2336:
+    case CDROM_TRACK_CDI_2336:
+        cue_write_sync_header(raw, lba, 0x02);
+        return cue_file_pread(f, raw + 16, 2336, offset);
+    }
+
+    return -EINVAL;
 }
 
 int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
@@ -1803,8 +2120,22 @@ int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
         ext->mode == CDROM_TRACK_MODE2_2324) {
         return -EINVAL;
     }
+
     if (ext->file_idx < 0) {
         memset(buf, 0, CDROM_COOKED_SECTOR_SIZE);
+        return 0;
+    }
+
+    /* Raw 2352-byte data sectors must pass Sync/Mode/EDC/ECC verification */
+    if (ext->sector_size == CDROM_RAW_SECTOR_SIZE) {
+        uint8_t raw[CDROM_RAW_SECTOR_SIZE];
+        int ret = cue_load_raw_sector(img, ext, lba, raw, true);
+
+        if (ret < 0) {
+            return ret;
+        }
+        memcpy(buf, raw + (raw[15] == 0x01 ? 16 : 24),
+               CDROM_COOKED_SECTOR_SIZE);
         return 0;
     }
 
@@ -1819,85 +2150,423 @@ int cdrom_cue_read_raw_sector(const CdromCueImage *img, uint32_t lba,
                               uint8_t *buf)
 {
     const CdromCueExtent *ext = cdrom_cue_find_extent(img, lba);
-    const CdromCueFile *f;
-    int64_t offset;
+
+    if (!ext) {
+        return -EINVAL;
+    }
+    return cue_load_raw_sector(img, ext, lba, buf, true);
+}
+
+static int cue_sector_main_len(CdromTrackMode mode, uint8_t flags)
+{
+    uint8_t main_flags = flags & 0xf8u;
+    int len = 0;
+
+    if (main_flags == 0) {
+        return 0;
+    }
+
+    if (cdrom_cue_track_is_audio(mode)) {
+        /* MMC-3 Table 255: any non-zero main channel flag on CD-DA reads 2352B */
+        return CDROM_RAW_SECTOR_SIZE;
+    }
+
+    if (main_flags == 0x08) {
+        /* EDC/ECC alone is illegal per MMC-3 Table 255 */
+        return -EINVAL;
+    }
+
+    if (mode == CDROM_TRACK_MODE1_2048 || mode == CDROM_TRACK_MODE1_2352) {
+        if (main_flags & 0x80u) {
+            len += 12; /* Sync */
+        }
+        if (main_flags & 0x20u) {
+            len += 4;  /* Header */
+        }
+        if ((main_flags & 0x40u) && !(main_flags & 0x10u)) {
+            len += 8;  /* Sub-header (only when user data omitted on Mode 1) */
+        }
+        if (main_flags & 0x10u) {
+            len += 2048; /* User Data */
+        }
+        if (main_flags & 0x08u) {
+            len += 288;  /* EDC/ECC */
+        }
+        return len;
+    }
+
+    if (mode == CDROM_TRACK_MODE2_2324) {
+        if (main_flags & 0x80u) {
+            len += 12;
+        }
+        if (main_flags & 0x20u) {
+            len += 4;
+        }
+        if (main_flags & 0x40u) {
+            len += 8;
+        }
+        if (main_flags & 0x10u) {
+            len += 2328; /* 2324 user + 4 EDC */
+        }
+        return len;
+    }
+
+    /* Mode 2 XA Form 1 (MODE2/2048, MODE2/2336, MODE2/2352, CDI/2336, CDI/2352) */
+    if (main_flags & 0x80u) {
+        len += 12;
+    }
+    if (main_flags & 0x20u) {
+        len += 4;
+    }
+    if (main_flags & 0x40u) {
+        len += 8;
+    }
+    if (main_flags & 0x10u) {
+        len += 2048;
+    }
+    if (main_flags & 0x08u) {
+        len += 280;
+    }
+    return len;
+}
+
+static int cue_extra_len(uint8_t flags, uint8_t subch)
+{
+    int extra = 0;
+
+    switch (flags & 0x06u) {
+    case 0x00:
+        break;
+    case 0x02:
+        extra += 294; /* C2 error bit field */
+        break;
+    case 0x04:
+        extra += 296; /* C2 block error byte + pad + 294B bit field */
+        break;
+    default:
+        return -EINVAL;
+    }
+
+    switch (subch & 0x07u) {
+    case 0x00:
+        break;
+    case 0x01:
+        extra += 96; /* Raw P-W subchannel */
+        break;
+    case 0x02:
+        extra += 16; /* Formatted Q subchannel */
+        break;
+    case 0x04:
+        extra += 96; /* De-interleaved R-W subchannel */
+        break;
+    default:
+        return -EINVAL;
+    }
+
+    return extra;
+}
+
+int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, uint32_t lba,
+                               uint32_t count, uint8_t flags, uint8_t subch)
+{
+    uint32_t end_lba;
+    int extra, expected_len = -1;
+    int i;
+
+    if (!img || count == 0) {
+        return 0;
+    }
+
+    extra = cue_extra_len(flags, subch);
+    if (extra < 0) {
+        return -EINVAL;
+    }
+
+    end_lba = lba + count;
+    for (i = 0; i < img->nb_tracks; i++) {
+        const CdromCueTrack *tr = &img->tracks[i];
+        int main_len, total;
+
+        if (tr->end_lba <= lba) {
+            continue;
+        }
+        if (tr->start_lba >= end_lba) {
+            break;
+        }
+        main_len = cue_sector_main_len(tr->mode, flags);
+        if (main_len < 0) {
+            return -EINVAL;
+        }
+        total = main_len + extra;
+        if (expected_len < 0) {
+            expected_len = total;
+        } else if (expected_len != total) {
+            /* Mixed track range with incompatible per-sector transfer lengths */
+            return CDROM_CUE_ERR_ILLEGAL_MODE;
+        }
+    }
+
+    return expected_len < 0 ? -EINVAL : expected_len;
+}
+
+static void cue_build_q_subchannel(const CdromCueImage *img,
+                                   const CdromCueExtent *ext, uint32_t lba,
+                                   uint8_t q[12], bool *p_bit_out)
+{
+    const CdromCueTrack *tr = cdrom_cue_find_track(img, lba);
+    uint8_t control = tr ? tr->control : 0x14;
+    uint8_t tnum = tr ? tr->number : 1;
+    uint8_t inum = ext ? ext->index_num : 1;
+    uint32_t abs_f = lba + 150u;
+    uint32_t rel_f = 0;
+    uint16_t crc;
+
+    if (tr) {
+        if (lba < tr->index1_lba) {
+            rel_f = tr->index1_lba - lba;
+        } else {
+            rel_f = lba - tr->index1_lba;
+        }
+    }
+
+    /* Raw Q subchannel byte 0 is Control(7..4) | ADR(3..0) */
+    q[0] = (uint8_t)(((control & 0x0fu) << 4) | ((control >> 4) & 0x0fu));
+    q[1] = cue_bin2bcd(tnum);
+    q[2] = cue_bin2bcd(inum);
+    q[3] = cue_bin2bcd((rel_f / 75u) / 60u);
+    q[4] = cue_bin2bcd((rel_f / 75u) % 60u);
+    q[5] = cue_bin2bcd(rel_f % 75u);
+    q[6] = 0x00;
+    q[7] = cue_bin2bcd((abs_f / 75u) / 60u);
+    q[8] = cue_bin2bcd((abs_f / 75u) % 60u);
+    q[9] = cue_bin2bcd(abs_f % 75u);
+    crc = cue_subq_crc16(q, 10);
+    stw_be_p(q + 10, crc);
+
+    if (p_bit_out) {
+        *p_bit_out = (inum == 0);
+    }
+}
+
+int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
+                             uint8_t flags, uint8_t subch,
+                             uint8_t *buf, int *out_len)
+{
+    const CdromCueExtent *ext = cdrom_cue_find_extent(img, lba);
+    uint8_t raw[CDROM_RAW_SECTOR_SIZE];
+    uint8_t main_flags = flags & 0xf8u;
+    uint8_t *p = buf;
     int ret;
 
     if (!ext) {
         return -EINVAL;
     }
-    if (ext->file_idx < 0) {
-        memset(buf, 0, CDROM_RAW_SECTOR_SIZE);
-        if (!cdrom_cue_track_is_audio(ext->mode)) {
-            cue_write_sync_header(buf, lba,
-                                  cdrom_cue_track_data_mode(ext->mode));
-        }
-        return 0;
-    }
 
-    f = &img->files[ext->file_idx];
-    offset = ext->file_offset +
-             (int64_t)(lba - ext->disc_lba) * ext->sector_size;
-
-    switch (ext->mode) {
-    case CDROM_TRACK_AUDIO:
-    case CDROM_TRACK_CDG:
-        /* CDG sectors are 2448B (2352B main audio + 96B R-W subchannel) */
-        ret = cue_file_pread(f, buf, CDROM_RAW_SECTOR_SIZE, offset);
-        if (ret == 0 && f->swap_audio_bytes) {
-            cue_swap_pcm16(buf, CDROM_RAW_SECTOR_SIZE);
-        }
-        return ret;
-
-    case CDROM_TRACK_MODE1_2352:
-    case CDROM_TRACK_MODE2_2352:
-    case CDROM_TRACK_CDI_2352:
-        return cue_file_pread(f, buf, CDROM_RAW_SECTOR_SIZE, offset);
-
-    case CDROM_TRACK_MODE1_2048:
-        cue_write_sync_header(buf, lba, 0x01);
-        ret = cue_file_pread(f, buf + 16, CDROM_COOKED_SECTOR_SIZE, offset);
+    if (main_flags != 0 || !cdrom_cue_track_is_audio(ext->mode)) {
+        ret = cue_load_raw_sector(img, ext, lba, raw, true);
         if (ret < 0) {
             return ret;
         }
-        memset(buf + 16 + CDROM_COOKED_SECTOR_SIZE, 0, 288);
-        return 0;
+    }
 
-    case CDROM_TRACK_MODE2_2048: {
-        static const uint8_t m2f1_subhdr[8] = {
-            0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00
-        };
-        cue_write_sync_header(buf, lba, 0x02);
-        memcpy(buf + 16, m2f1_subhdr, 8);
-        ret = cue_file_pread(f, buf + 24, CDROM_COOKED_SECTOR_SIZE, offset);
-        if (ret < 0) {
-            return ret;
+    if (main_flags != 0) {
+        if (cdrom_cue_track_is_audio(ext->mode)) {
+            memcpy(p, raw, CDROM_RAW_SECTOR_SIZE);
+            p += CDROM_RAW_SECTOR_SIZE;
+        } else if (ext->mode == CDROM_TRACK_MODE1_2048 ||
+                   ext->mode == CDROM_TRACK_MODE1_2352) {
+            if (main_flags & 0x80u) {
+                memcpy(p, raw, 12);
+                p += 12;
+            }
+            if (main_flags & 0x20u) {
+                memcpy(p, raw + 12, 4);
+                p += 4;
+            }
+            if ((main_flags & 0x40u) && !(main_flags & 0x10u)) {
+                memcpy(p, raw + 16, 8);
+                p += 8;
+            }
+            if (main_flags & 0x10u) {
+                memcpy(p, raw + 16, 2048);
+                p += 2048;
+            }
+            if (main_flags & 0x08u) {
+                memcpy(p, raw + 2064, 288);
+                p += 288;
+            }
+        } else if (ext->mode == CDROM_TRACK_MODE2_2324) {
+            if (main_flags & 0x80u) {
+                memcpy(p, raw, 12);
+                p += 12;
+            }
+            if (main_flags & 0x20u) {
+                memcpy(p, raw + 12, 4);
+                p += 4;
+            }
+            if (main_flags & 0x40u) {
+                memcpy(p, raw + 16, 8);
+                p += 8;
+            }
+            if (main_flags & 0x10u) {
+                memcpy(p, raw + 24, 2328);
+                p += 2328;
+            }
+        } else {
+            /* Mode 2 XA Form 1 layout */
+            if (main_flags & 0x80u) {
+                memcpy(p, raw, 12);
+                p += 12;
+            }
+            if (main_flags & 0x20u) {
+                memcpy(p, raw + 12, 4);
+                p += 4;
+            }
+            if (main_flags & 0x40u) {
+                memcpy(p, raw + 16, 8);
+                p += 8;
+            }
+            if (main_flags & 0x10u) {
+                memcpy(p, raw + 24, 2048);
+                p += 2048;
+            }
+            if (main_flags & 0x08u) {
+                memcpy(p, raw + 2072, 280);
+                p += 280;
+            }
         }
-        memset(buf + 24 + CDROM_COOKED_SECTOR_SIZE, 0, 280);
-        return 0;
     }
 
-    case CDROM_TRACK_MODE2_2324: {
-        static const uint8_t m2f2_subhdr[8] = {
-            0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x00
-        };
-        cue_write_sync_header(buf, lba, 0x02);
-        memcpy(buf + 16, m2f2_subhdr, 8);
-        ret = cue_file_pread(f, buf + 24, CDROM_MODE2_FORM2_DATA_SIZE, offset);
-        if (ret < 0) {
-            return ret;
+    /* C2 Error Information (all zero for validated good sectors) */
+    if ((flags & 0x06u) == 0x02u) {
+        memset(p, 0, 294);
+        p += 294;
+    } else if ((flags & 0x06u) == 0x04u) {
+        memset(p, 0, 296);
+        p += 296;
+    }
+
+    /* Subchannel selection (MMC-3 Table 256) */
+    switch (subch & 0x07u) {
+    case 0x00:
+        break;
+    case 0x01: { /* Raw P-W subchannel (96 bytes interleaved) */
+        uint8_t q[12];
+        bool p_bit = false;
+        int bi, bj;
+
+        memset(p, 0, CDROM_SUBCHANNEL_SIZE);
+        if (ext->mode == CDROM_TRACK_CDG && ext->file_idx >= 0) {
+            int64_t off = ext->file_offset +
+                          (int64_t)(lba - ext->disc_lba) * ext->sector_size +
+                          CDROM_RAW_SECTOR_SIZE;
+            (void)cue_file_pread(&img->files[ext->file_idx], p,
+                                 CDROM_SUBCHANNEL_SIZE, off);
         }
-        memset(buf + 24 + CDROM_MODE2_FORM2_DATA_SIZE, 0, 4);
-        return 0;
+        cue_build_q_subchannel(img, ext, lba, q, &p_bit);
+        for (bi = 0; bi < 12; bi++) {
+            for (bj = 0; bj < 8; bj++) {
+                uint8_t pq = (uint8_t)((p_bit ? 0x80u : 0x00u) |
+                                       (((q[bi] >> (7 - bj)) & 1u) << 6));
+                p[bi * 8 + bj] = (uint8_t)((p[bi * 8 + bj] & 0x3fu) | pq);
+            }
+        }
+        p += CDROM_SUBCHANNEL_SIZE;
+        break;
+    }
+    case 0x02: { /* Formatted Q subchannel (16 bytes) */
+        uint8_t q[12];
+        bool p_bit = false;
+
+        cue_build_q_subchannel(img, ext, lba, q, &p_bit);
+        memcpy(p, q, 12);
+        p[12] = 0;
+        p[13] = 0;
+        p[14] = 0;
+        p[15] = p_bit ? 0x80u : 0x00u;
+        p += 16;
+        break;
+    }
+    case 0x04: /* De-interleaved R-W subchannel (96 bytes) */
+        memset(p, 0, CDROM_SUBCHANNEL_SIZE);
+        if (ext->mode == CDROM_TRACK_CDG && ext->file_idx >= 0) {
+            int64_t off = ext->file_offset +
+                          (int64_t)(lba - ext->disc_lba) * ext->sector_size +
+                          CDROM_RAW_SECTOR_SIZE;
+            (void)cue_file_pread(&img->files[ext->file_idx], p,
+                                 CDROM_SUBCHANNEL_SIZE, off);
+        }
+        p += CDROM_SUBCHANNEL_SIZE;
+        break;
+    default:
+        return -EINVAL;
     }
 
-    case CDROM_TRACK_MODE2_2336:
-    case CDROM_TRACK_CDI_2336:
-        cue_write_sync_header(buf, lba, 0x02);
-        return cue_file_pread(f, buf + 16, 2336, offset);
+    if (out_len) {
+        *out_len = (int)(p - buf);
+    }
+    return 0;
+}
+
+int cdrom_cue_read_track_info(const CdromCueImage *img, uint8_t addr_type,
+                              uint32_t addr, uint8_t *buf)
+{
+    const CdromCueTrack *tr = NULL;
+    uint32_t track_len;
+    int idx = -1;
+    int i;
+
+    if (!img || img->nb_tracks == 0) {
+        return -1;
     }
 
-    return -EINVAL;
+    switch (addr_type & 0x03u) {
+    case 0x00: /* Logical Block Address */
+        for (i = 0; i < img->nb_tracks; i++) {
+            if (addr >= img->tracks[i].start_lba &&
+                addr < img->tracks[i].end_lba) {
+                idx = i;
+                break;
+            }
+        }
+        break;
+    case 0x01: /* Logical Track Number */
+        for (i = 0; i < img->nb_tracks; i++) {
+            if (img->tracks[i].number == addr) {
+                idx = i;
+                break;
+            }
+        }
+        break;
+    case 0x02: /* Session Number */
+        if (addr == 1) {
+            idx = 0;
+        }
+        break;
+    default:
+        return -1;
+    }
+
+    if (idx < 0) {
+        return -1;
+    }
+
+    tr = &img->tracks[idx];
+    if (idx + 1 < img->nb_tracks) {
+        track_len = img->tracks[idx + 1].index1_lba - tr->index1_lba;
+    } else {
+        track_len = img->total_sectors - tr->index1_lba;
+    }
+
+    memset(buf, 0, 36);
+    stw_be_p(buf + 0, 34);                  /* Track Information Length */
+    buf[2] = tr->number;                    /* Logical Track Number (LSB) */
+    buf[3] = 1;                             /* Session Number (LSB) */
+    buf[5] = tr->control & 0x0fu;           /* Track Mode (includes DCP/Data) */
+    buf[6] = cdrom_cue_track_data_mode(tr->mode); /* Data Mode (0/1/2) */
+    stl_be_p(buf + 8, tr->index1_lba);      /* Logical Track Start Address */
+    stl_be_p(buf + 24, track_len);          /* Logical Track Size */
+    return 36;
 }
 
 /* --------------------------------------------------------------------------

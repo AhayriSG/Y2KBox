@@ -155,7 +155,13 @@ static int cd_read_sector(IDEState *s)
     int skip = s->io_buffer_index;
     int nsec = DIV_ROUND_UP(skip + et, s->cd_sector_size);
 
-    if (s->cd_sector_size != 2048 && s->cd_sector_size != 2352) {
+    if (s->cue) {
+        if (s->cd_sector_size <= 0 ||
+            s->cd_sector_size > CDROM_CUE_MAX_SECTOR_SIZE) {
+            block_acct_invalid(blk_get_stats(s->blk), BLOCK_ACCT_READ);
+            return -EINVAL;
+        }
+    } else if (s->cd_sector_size != 2048 && s->cd_sector_size != 2352) {
         block_acct_invalid(blk_get_stats(s->blk), BLOCK_ACCT_READ);
         return -EINVAL;
     }
@@ -171,14 +177,18 @@ static int cd_read_sector(IDEState *s)
         block_acct_start(blk_get_stats(s->blk), &s->acct,
                          nsec * s->cd_sector_size, BLOCK_ACCT_READ);
         for (i = 0; i < nsec; i++) {
-            if (s->cd_sector_size == 2352) {
-                ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i,
-                                                s->io_buffer + i * 2352);
+            uint8_t *dst = s->io_buffer + i * s->cd_sector_size;
+            if (s->cd_read_flags != 0 || s->cd_read_subch != 0) {
+                ret = cdrom_cue_read_cd_sector(s->cue, s->lba + i,
+                                               s->cd_read_flags,
+                                               s->cd_read_subch, dst, NULL);
+            } else if (s->cd_sector_size == 2352) {
+                ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i, dst);
             } else {
-                ret = cdrom_cue_read_data_sector(s->cue, s->lba + i,
-                                                 s->io_buffer + i * 2048);
+                ret = cdrom_cue_read_data_sector(s->cue, s->lba + i, dst);
             }
             if (ret < 0) {
+                s->lba += i;
                 block_acct_failed(blk_get_stats(s->blk), &s->acct);
                 return ret;
             }
@@ -230,7 +240,8 @@ void ide_atapi_cmd_ok(IDEState *s)
     ide_bus_set_irq(s->bus);
 }
 
-void ide_atapi_cmd_error(IDEState *s, int sense_key, int asc)
+void ide_atapi_cmd_error_ext(IDEState *s, int sense_key, int asc, int ascq,
+                             bool info_valid, uint32_t info)
 {
     trace_ide_atapi_cmd_error(s, sense_key, asc);
     s->error = sense_key << 4;
@@ -238,14 +249,30 @@ void ide_atapi_cmd_error(IDEState *s, int sense_key, int asc)
     s->nsector = (s->nsector & ~7) | ATAPI_INT_REASON_IO | ATAPI_INT_REASON_CD;
     s->sense_key = sense_key;
     s->asc = asc;
+    s->ascq = ascq;
+    s->sense_info_valid = info_valid;
+    s->sense_info = info;
     ide_transfer_stop(s);
     ide_bus_set_irq(s->bus);
+}
+
+void ide_atapi_cmd_error(IDEState *s, int sense_key, int asc)
+{
+    ide_atapi_cmd_error_ext(s, sense_key, asc, 0, false, 0);
 }
 
 void ide_atapi_io_error(IDEState *s, int ret)
 {
     /* XXX: handle more errors */
-    if (ret == -ENOMEDIUM) {
+    if (ret == CDROM_CUE_ERR_LEC) {
+        ide_atapi_cmd_error_ext(s, MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR,
+                                ASCQ_L_EC_UNCORRECTABLE_ERROR,
+                                s->lba >= 0, s->lba >= 0 ? (uint32_t)s->lba : 0);
+    } else if (ret == CDROM_CUE_ERR_CIRC) {
+        ide_atapi_cmd_error_ext(s, MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR,
+                                ASCQ_CIRC_UNRECOVERED_ERROR,
+                                s->lba >= 0, s->lba >= 0 ? (uint32_t)s->lba : 0);
+    } else if (ret == -ENOMEDIUM) {
         ide_atapi_cmd_error(s, NOT_READY,
                             ASC_MEDIUM_NOT_PRESENT);
     } else {
@@ -407,14 +434,18 @@ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
                 break;
             }
             for (i = 0; i < n; i++) {
-                if (s->cd_sector_size == 2352) {
-                    ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i,
-                                                    s->io_buffer + i * 2352);
+                uint8_t *dst = s->io_buffer + i * s->cd_sector_size;
+                if (s->cd_read_flags != 0 || s->cd_read_subch != 0) {
+                    ret = cdrom_cue_read_cd_sector(s->cue, s->lba + i,
+                                                   s->cd_read_flags,
+                                                   s->cd_read_subch, dst, NULL);
+                } else if (s->cd_sector_size == 2352) {
+                    ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i, dst);
                 } else {
-                    ret = cdrom_cue_read_data_sector(s->cue, s->lba + i,
-                                                     s->io_buffer + i * 2048);
+                    ret = cdrom_cue_read_data_sector(s->cue, s->lba + i, dst);
                 }
                 if (ret < 0) {
+                    s->lba += i;
                     ide_atapi_io_error(s, ret);
                     goto eot;
                 }
@@ -768,11 +799,19 @@ static void cmd_request_sense(IDEState *s, uint8_t *buf)
     memset(buf, 0, 18);
     buf[0] = 0x70 | (1 << 7);
     buf[2] = s->sense_key;
+    if (s->sense_info_valid) {
+        stl_be_p(buf + 3, s->sense_info);
+    }
     buf[7] = 10;
     buf[12] = s->asc;
+    buf[13] = s->ascq;
 
     if (s->sense_key == UNIT_ATTENTION) {
         s->sense_key = NO_SENSE;
+        s->asc = 0;
+        s->ascq = 0;
+        s->sense_info = 0;
+        s->sense_info_valid = false;
     }
 
     ide_atapi_cmd_reply(s, 18, max_len);
@@ -941,6 +980,7 @@ static void cmd_mode_sense(IDEState *s, uint8_t *buf)
 
     switch(action) {
     case 0: /* current values */
+    case 2: /* default values */
         switch(code) {
         case MODE_PAGE_R_W_ERROR: /* error recovery */
             stw_be_p(&buf[0], 16 - 2);
@@ -996,8 +1036,8 @@ static void cmd_mode_sense(IDEState *s, uint8_t *buf)
 
             /* Audio Play (0x01), Mode 2 Form 1/2, Multi Session */
             buf[12] = 0x71;
-            /* CD-DA Commands Supported (0x01) + CD-DA Stream Accurate (0x02) */
-            buf[13] = (3 << 5) | 0x03;
+            /* CD-DA (0x03), R-W (0x0c), C2 Pointers (0x10), UPC/ISRC (0x60) */
+            buf[13] = (3 << 5) | 0x1f;
             buf[14] = (1 << 0) | (1 << 3) | (1 << 5);
             if (s->tray_locked) {
                 buf[14] |= 1 << 1;
@@ -1021,8 +1061,6 @@ static void cmd_mode_sense(IDEState *s, uint8_t *buf)
         }
         break;
     case 1: /* changeable values */
-        goto error_cmd;
-    case 2: /* default values */
         goto error_cmd;
     default:
     case 3: /* saved values */
@@ -1079,15 +1117,19 @@ static void cmd_read(IDEState *s, uint8_t* buf)
         return;
     }
 
+    s->cd_read_flags = 0;
+    s->cd_read_subch = 0;
+    s->cd_cur_lba = lba;
     ide_atapi_cmd_read(s, lba, nb_sectors, 2048);
 }
 
 static void cmd_read_cd_common(IDEState *s, uint32_t lba, uint32_t nb_sectors,
-                               uint8_t expected_type, uint8_t transfer_request,
+                               uint8_t expected_type, uint8_t read_flags,
                                uint8_t subchannel)
 {
     /* Total logical sectors of ATAPI_SECTOR_SIZE(=2048) bytes */
     uint64_t total_sectors = s->nb_sectors >> 2;
+    uint8_t transfer_request = read_flags & 0xf8;
 
     if (nb_sectors == 0) {
         ide_atapi_cmd_ok(s);
@@ -1099,7 +1141,47 @@ static void cmd_read_cd_common(IDEState *s, uint32_t lba, uint32_t nb_sectors,
         return;
     }
 
-    if (expected_type > 5 || subchannel != 0) {
+    if (expected_type > 5) {
+        ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
+        return;
+    }
+
+    if (s->cue) {
+        int sec_len;
+
+        if ((read_flags & 0xfe) == 0 && subchannel == 0) {
+            ide_atapi_cmd_ok(s);
+            return;
+        }
+        if (!cdrom_cue_range_matches_expected(s->cue, lba, nb_sectors,
+                                              expected_type)) {
+            ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
+                                ASC_ILLEGAL_MODE_FOR_THIS_TRACK);
+            return;
+        }
+        sec_len = cdrom_cue_calc_read_cd_len(s->cue, lba, nb_sectors,
+                                             read_flags, subchannel);
+        if (sec_len == CDROM_CUE_ERR_ILLEGAL_MODE) {
+            ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
+                                ASC_ILLEGAL_MODE_FOR_THIS_TRACK);
+            return;
+        }
+        if (sec_len <= 0 || sec_len > CDROM_CUE_MAX_SECTOR_SIZE) {
+            ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
+                                ASC_INV_FIELD_IN_CMD_PACKET);
+            return;
+        }
+        if (!validate_bcl(s)) {
+            return;
+        }
+        s->cd_read_flags = read_flags;
+        s->cd_read_subch = subchannel;
+        s->cd_cur_lba = lba;
+        ide_atapi_cmd_read(s, lba, nb_sectors, sec_len);
+        return;
+    }
+
+    if (subchannel != 0 || (read_flags & 0x06) != 0) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
         return;
     }
@@ -1110,47 +1192,20 @@ static void cmd_read_cd_common(IDEState *s, uint32_t lba, uint32_t nb_sectors,
         return;
     }
 
-    /* Check validity of BCL before transferring data */
-    if (!validate_bcl(s)) {
-        return;
-    }
-
-    if (s->cue) {
-        bool has_audio = cdrom_cue_range_has_audio(s->cue, lba, nb_sectors);
-        bool has_data = cdrom_cue_range_has_data(s->cue, lba, nb_sectors);
-
-        if (!cdrom_cue_range_matches_expected(s->cue, lba, nb_sectors,
-                                              expected_type)) {
-            ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
-                                ASC_ILLEGAL_MODE_FOR_THIS_TRACK);
-            return;
-        }
-        if (has_audio && !has_data) {
-            /* MMC-3 Table 255: any non-zero main channel flag on CD-DA reads 2352B */
-            ide_atapi_cmd_read(s, lba, nb_sectors, 2352);
-            return;
-        }
-        if (has_audio && has_data) {
-            if (transfer_request == 0xf8) {
-                ide_atapi_cmd_read(s, lba, nb_sectors, 2352);
-            } else {
-                ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
-                                    ASC_ILLEGAL_MODE_FOR_THIS_TRACK);
-            }
-            return;
-        }
-        if (transfer_request == 0xf0 &&
-            cdrom_cue_range_matches_expected(s->cue, lba, nb_sectors, 2)) {
-            /* Mode 1 Sync + Header + User Data + EDC/ECC = 2352B */
-            ide_atapi_cmd_read(s, lba, nb_sectors, 2352);
-            return;
-        }
-    } else if (expected_type == 1) {
+    if (expected_type == 1) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
                             ASC_ILLEGAL_MODE_FOR_THIS_TRACK);
         return;
     }
 
+    /* Check validity of BCL before transferring data */
+    if (!validate_bcl(s)) {
+        return;
+    }
+
+    s->cd_read_flags = 0;
+    s->cd_read_subch = 0;
+    s->cd_cur_lba = lba;
     switch (transfer_request) {
     case 0x10:
         /* normal read */
@@ -1172,11 +1227,11 @@ static void cmd_read_cd(IDEState *s, uint8_t* buf)
     uint32_t nb_sectors = (buf[6] << 16) | (buf[7] << 8) | buf[8];
     uint32_t lba = ldl_be_p(buf + 2);
     uint8_t expected_type = (buf[1] >> 2) & 0x07;
-    uint8_t transfer_request = buf[9] & 0xf8;
+    uint8_t read_flags = buf[9] & 0xfe;
     uint8_t subchannel = buf[10] & 0x07;
 
     cmd_read_cd_common(s, lba, nb_sectors, expected_type,
-                       transfer_request, subchannel);
+                       read_flags, subchannel);
 }
 
 static void cmd_read_cd_msf(IDEState *s, uint8_t *buf)
@@ -1184,7 +1239,7 @@ static void cmd_read_cd_msf(IDEState *s, uint8_t *buf)
     int start_lba = msf_to_lba(buf[3], buf[4], buf[5]);
     int end_lba = msf_to_lba(buf[6], buf[7], buf[8]);
     uint8_t expected_type = (buf[1] >> 2) & 0x07;
-    uint8_t transfer_request = buf[9] & 0xf8;
+    uint8_t read_flags = buf[9] & 0xfe;
     uint8_t subchannel = buf[10] & 0x07;
 
     if (start_lba < 0 || end_lba < start_lba) {
@@ -1192,7 +1247,7 @@ static void cmd_read_cd_msf(IDEState *s, uint8_t *buf)
         return;
     }
     cmd_read_cd_common(s, (uint32_t)start_lba, (uint32_t)(end_lba - start_lba),
-                       expected_type, transfer_request, subchannel);
+                       expected_type, read_flags, subchannel);
 }
 
 static void cmd_seek(IDEState *s, uint8_t* buf)
@@ -1206,6 +1261,7 @@ static void cmd_seek(IDEState *s, uint8_t* buf)
         return;
     }
 
+    s->cd_cur_lba = lba;
     ide_atapi_cmd_ok(s);
 }
 
@@ -1321,7 +1377,7 @@ static void cmd_read_subchannel(IDEState *s, uint8_t *buf)
     int len;
 
     len = cdrom_cue_read_subchannel(s->cue, buf, msf, subq, format,
-                                    track_num, 0);
+                                    track_num, s->cd_cur_lba);
     if (len < 0) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
         return;
@@ -1401,6 +1457,44 @@ static void cmd_read_disc_information(IDEState *s, uint8_t* buf)
     /* 33: number of OPC tables */
 
     ide_atapi_cmd_reply(s, 34, max_len);
+}
+
+static void cmd_read_track_information(IDEState *s, uint8_t *buf)
+{
+    uint8_t addr_type = buf[1] & 0x03;
+    uint32_t addr = ldl_be_p(buf + 2);
+    int max_len = lduw_be_p(buf + 7);
+    uint64_t total_sectors = s->nb_sectors >> 2;
+    int len;
+
+    if (s->cue) {
+        len = cdrom_cue_read_track_info(s->cue, addr_type, addr, buf);
+        if (len < 0) {
+            ide_atapi_cmd_error(s, ILLEGAL_REQUEST,
+                                ASC_INV_FIELD_IN_CMD_PACKET);
+            return;
+        }
+        ide_atapi_cmd_reply(s, len, max_len);
+        return;
+    }
+
+    if ((addr_type == 0x00 && addr >= total_sectors) ||
+        (addr_type == 0x01 && addr != 1) ||
+        (addr_type == 0x02 && addr != 1) ||
+        addr_type > 0x02) {
+        ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
+        return;
+    }
+
+    memset(buf, 0, 36);
+    stw_be_p(buf + 0, 34);
+    buf[2] = 1; /* Logical Track Number */
+    buf[3] = 1; /* Session Number */
+    buf[5] = 0x04; /* Data track */
+    buf[6] = 0x01; /* Mode 1 */
+    stl_be_p(buf + 8, 0);
+    stl_be_p(buf + 24, (uint32_t)total_sectors);
+    ide_atapi_cmd_reply(s, 36, max_len);
 }
 
 static void cmd_read_dvd_structure(IDEState *s, uint8_t* buf)
@@ -1511,6 +1605,7 @@ static const struct AtapiCmd {
     [ 0x46 ] = { cmd_get_configuration,             ALLOW_UA },
     [ 0x4a ] = { cmd_get_event_status_notification, ALLOW_UA },
     [ 0x51 ] = { cmd_read_disc_information,         CHECK_READY },
+    [ 0x52 ] = { cmd_read_track_information,        CHECK_READY },
     [ 0x5a ] = { cmd_mode_sense, /* (10) */         0 },
     [ 0xa8 ] = { cmd_read, /* (12) */               CHECK_READY },
     [ 0xad ] = { cmd_read_dvd_structure,            CHECK_READY },

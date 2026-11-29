@@ -1234,6 +1234,9 @@ static bool ide_cd_refresh_cue(IDEState *s, Error **errp)
 
     cdrom_cue_close(s->cue);
     s->cue = NULL;
+    s->cd_cur_lba = 0;
+    s->cd_read_flags = 0;
+    s->cd_read_subch = 0;
 
     if (!blk_is_inserted(s->blk)) {
         return true;
@@ -1472,11 +1475,17 @@ static void ide_reset(IDEState *s, IDEResetKind kind)
     /* ATAPI specific */
     s->sense_key = 0;
     s->asc = 0;
+    s->ascq = 0;
+    s->sense_info = 0;
+    s->sense_info_valid = false;
     s->cdrom_changed = 0;
     s->packet_transfer_size = 0;
     s->elementary_transfer_size = 0;
     s->io_buffer_index = 0;
     s->cd_sector_size = 0;
+    s->cd_cur_lba = 0;
+    s->cd_read_flags = 0;
+    s->cd_read_subch = 0;
     s->atapi_dma = 0;
     s->tray_locked = 0;
     s->tray_open = 0;

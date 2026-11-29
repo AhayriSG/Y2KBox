@@ -16,7 +16,14 @@
 #define CDROM_COOKED_SECTOR_SIZE    2048
 #define CDROM_MODE2_FORM2_DATA_SIZE 2324
 #define CDROM_SUBCHANNEL_SIZE       96
+#define CDROM_MAX_C2_SIZE           296
+#define CDROM_CUE_MAX_SECTOR_SIZE   (CDROM_RAW_SECTOR_SIZE + CDROM_MAX_C2_SIZE + CDROM_SUBCHANNEL_SIZE)
 #define CDROM_FRAMES_PER_SEC        75
+
+/* Distinct negative return codes for raw data sector integrity errors */
+#define CDROM_CUE_ERR_LEC           (-1001) /* 03/11/05 L-EC uncorrectable error */
+#define CDROM_CUE_ERR_CIRC          (-1002) /* 03/11/06 CIRC unrecovered error */
+#define CDROM_CUE_ERR_ILLEGAL_MODE  (-1003) /* 05/64/00 Illegal mode for track */
 
 /* MMC-3 Audio Status codes (Table 342) */
 #define CDROM_AUDIO_NO_STATUS       0x15
@@ -149,6 +156,13 @@ int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
                                uint8_t *buf);
 int cdrom_cue_read_raw_sector(const CdromCueImage *img, uint32_t lba,
                               uint8_t *buf);
+int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, uint32_t lba,
+                               uint32_t count, uint8_t flags, uint8_t subch);
+int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
+                             uint8_t flags, uint8_t subch,
+                             uint8_t *buf, int *out_len);
+int cdrom_cue_read_track_info(const CdromCueImage *img, uint8_t addr_type,
+                              uint32_t addr, uint8_t *buf);
 
 int cdrom_cue_read_toc(const CdromCueImage *img, uint8_t *buf, int msf,
                        int start_track);
