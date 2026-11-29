@@ -11,6 +11,7 @@
 #include "ui/y2kbox-diagnostics.h"
 #include "ui/y2kbox-ui-cdrom.h"
 #include "ui/y2kbox-ui-floppy.h"
+#include "ui/y2kbox-ui-help.h"
 extern "C" {
 #include "system/runstate.h"
 }
@@ -530,113 +531,14 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::EndPopup();
     }
 
-    if (y2kbox_ui_show_restart_warning) {
-        ImGui::OpenPopup("Restart Required");
-        y2kbox_ui_show_restart_warning = false;
-    }
-    ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Restart Required")) {
-        ImGui::TextWrapped("The HDD image setting has been saved.");
-        ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
-        if (ImGui::Button("OK")) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
+    y2kbox_ui_render_help_dialogs(y2kbox_ui_show_restart_warning,
+                                   y2kbox_ui_show_diagnostic_restart_warning,
+                                   y2kbox_ui_show_usage_guide,
+                                   y2kbox_ui_hide_usage_guide,
+                                   y2kbox_ui_usage_guide_save_error,
+                                   y2kbox_ui_show_about);
 
-    if (y2kbox_ui_show_diagnostic_restart_warning) {
-        ImGui::OpenPopup("Diagnostic Logging Restart Required");
-        y2kbox_ui_show_diagnostic_restart_warning = false;
-    }
-    ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Diagnostic Logging Restart Required")) {
-        ImGui::TextWrapped("The diagnostic logging preference has been saved.");
-        ImGui::TextWrapped("Restart Y2KBox for the new diagnostic mode to take effect.");
-        if (ImGui::Button("OK")) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-
-
-    if (y2kbox_ui_show_usage_guide) {
-        ImGui::SetNextWindowSize(ImVec2(700.0f, 560.0f), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Y2KBox Usage Guide", &y2kbox_ui_show_usage_guide)) {
-            if (ImGui::BeginTabBar("UsageGuideTabs")) {
-                if (ImGui::BeginTabItem("Usage")) {
-                    ImGui::BeginChild("UsageGuideUsage", ImVec2(0.0f, 420.0f), false);
-                    ImGui::TextWrapped("1. Create a virtual hard disk using qemu-img (which is not included with Y2KBox). Choose the size you want, for example 10 GB:");
-                    ImGui::TextWrapped("qemu-img create -f qcow2 xp.qcow2 10G");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("2. In Y2KBox, open Settings > System > HDD Image and select the created .qcow2 file. Restart Y2KBox after changing the boot disk.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("3. Obtain the VirtIO driver floppy image virtio-win-0.1.141_x86.vfd:");
-                    if (ImGui::Button("Open VirtIO 0.1.141 archive")) {
-                        SDL_OpenURL("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive/virtio-win-0.1.141-1/");
-                    }
-                    ImGui::TextWrapped("Keep this floppy attached during Windows XP installation. Press F6 during text-mode Setup to load an additional storage driver, then select the XP x86 VirtIO Block (viostor) driver. XP needs this boot-start driver to access and boot from the VirtIO system disk. Install the XP x86 NetKVM driver from the same floppy for networking. Keep the floppy mounted until both drivers are installed; you can eject it afterward.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("4. You also need your own Windows XP installation disc image. Mount it as the CD-ROM, start the machine, and choose the CD-ROM from the boot menu to begin installation, just like on real hardware.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("5. Install VMware Tools 10.0.12 to get the VMware SVGA II 12.01.08 display driver:");
-                    if (ImGui::Button("Open VMware Tools 10.0.12 ISO")) {
-                        SDL_OpenURL("https://packages.vmware.com/tools/frozen/windows/winPreVista.iso");
-                    }
-                    ImGui::TextWrapped("Tip: choose Custom setup and deselect everything except the SVGA Driver to avoid installing unnecessary VMware background services.");
-                    ImGui::EndChild();
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Additional Info")) {
-                    ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 420.0f), false);
-                    ImGui::TextWrapped("Display refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("Mouse: Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("Networking and retro web browsing: Install the XP x86 NetKVM driver from virtio-win-0.1.141_x86.vfd before using VirtIO networking.");
-                    ImGui::TextWrapped("For Protoweb in Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter wayback.protoweb.org with port 7851 as the HTTP proxy.");
-                    ImGui::TextWrapped("Protoweb periodically changes its server list. If the proxy stops working, check the current server and proxy configuration; alternate servers and optional automatic proxy configuration may be listed there:");
-                    if (ImGui::Button("Open Protoweb server and proxy settings")) {
-                        SDL_OpenURL("https://protoweb.org/wiki/servers/");
-                    }
-                    ImGui::EndChild();
-                    ImGui::EndTabItem();
-                }
-                ImGui::EndTabBar();
-            }
-            ImGui::Separator();
-            if (ImGui::Checkbox("Do not show this again", &y2kbox_ui_hide_usage_guide)) {
-                if (!y2kbox_preferences_set_hide_usage_guide(y2kbox_ui_hide_usage_guide)) {
-                    y2kbox_ui_usage_guide_save_error = true;
-                    y2kbox_ui_hide_usage_guide = !y2kbox_ui_hide_usage_guide;
-                } else {
-                    y2kbox_ui_usage_guide_save_error = false;
-                }
-            }
-            if (y2kbox_ui_usage_guide_save_error) {
-                ImGui::TextWrapped("Could not save this preference to preferences.ini.");
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Close")) {
-                y2kbox_ui_show_usage_guide = false;
-            }
-        }
-        ImGui::End();
-    }
-
-    if (y2kbox_ui_show_about) {
-        ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("About Y2KBox", &y2kbox_ui_show_about,
-                         ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted("Y2KBox");
-            ImGui::TextUnformatted("A Windows XP experience in a box.");
-            ImGui::Separator();
-            ImGui::TextUnformatted("QEMU + SDL2 + Dear ImGui");
-            ImGui::TextUnformatted("Frontend integration preview");
-        }
-        ImGui::End();
-    }
-
-    ImGui::Render();
+        ImGui::Render();
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
