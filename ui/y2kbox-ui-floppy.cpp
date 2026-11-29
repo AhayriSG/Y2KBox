@@ -16,8 +16,7 @@ static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
 {
     std::error_code ec;
     auto absolute = std::filesystem::absolute(path, ec);
-    if (ec || !std::filesystem::is_regular_file(absolute, ec) || ec ||
-        false) {
+    if (ec || !std::filesystem::is_regular_file(absolute, ec) || ec) {
         error = "Select an existing floppy image file. QEMU will probe its format.";
         return;
     }
