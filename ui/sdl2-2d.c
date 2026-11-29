@@ -86,7 +86,7 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
     y2kbox_sdl_log_full_capture(
         "Y2KBOX-DIAG SDL_2D_SWITCH begin console=%d size=%dx%d format=%08x "
         "placeholder=%d window=%p renderer=%p texture=%p",
-        scon->idx, width, height, surface_format(new_surface),
+        scon->idx, width, height, (unsigned int)surface_format(new_surface),
         surface_is_placeholder(new_surface), (void *)scon->real_window,
         (void *)scon->real_renderer, (void *)scon->texture);
     scon->surface = new_surface;
@@ -193,7 +193,7 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
     }
     y2kbox_sdl_log_full_capture(
         "Y2KBOX-DIAG SDL_TEXTURE_CREATE begin console=%d size=%dx%d format=%08x",
-        scon->idx, width, height, format);
+        scon->idx, width, height, (unsigned int)format);
     scon->texture = SDL_CreateTexture(scon->real_renderer, format,
                                       SDL_TEXTUREACCESS_STREAMING,
                                       width, height);
