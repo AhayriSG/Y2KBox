@@ -538,7 +538,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                    y2kbox_ui_usage_guide_save_error,
                                    y2kbox_ui_show_about);
 
-        ImGui::Render();
+    ImGui::Render();
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
