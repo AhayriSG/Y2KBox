@@ -851,6 +851,7 @@ Guest-side 3D stacks for old Windows (alternatives / building blocks)
 
 CD-ROM, BIN/CUE parsing, and disc-drive behavior
 * libcdio C library: https://github.com/libcdio/libcdio-C - reference implementation/library for optical-disc and CUE/BIN handling.
+* qemu-cue-bin fork: https://github.com/zirize/qemu-cue-bin - QEMU-based reference for implementing BIN/CUE disc-image support.
 * 86Box CD-ROM implementation: https://github.com/86Box/86Box/tree/master/src/cdrom - reference for CD-ROM device and media behavior.
 * libaaruformat: https://github.com/aaru-dps/libaaruformat - C library for reading and writing AaruFormat images; useful for archival disc-image metadata and sector data.
 * 86Box AaruFormat implementation: https://github.com/86Box/86Box/pull/7424 - emulator integration reference for AaruFormat image support.
