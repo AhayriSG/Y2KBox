@@ -89,6 +89,7 @@ int main(int argc, char **argv)
         int product_argc = 0;
         int i;
         bool custom_media = false;
+        bool custom_floppy = false;
 
         /* Consume frontend media arguments before QEMU parses its own options. */
         for (i = 1; i < argc; i++) {
@@ -96,8 +97,9 @@ int main(int argc, char **argv)
                 bool is_cdrom = !strcmp(argv[i], "-cdvd");
                 char **target = is_cdrom ? &cdrom_image : &floppy_image;
 
-                if (i + 1 >= argc || !argv[i + 1][0]) {
-                    fprintf(stderr, "Y2KBox: %s requires an image path.\\n",
+                if (i + 1 >= argc || !argv[i + 1][0] ||
+                    argv[i + 1][0] == '-') {
+                    fprintf(stderr, "Y2KBox: %s requires an image path.\n",
                             argv[i]);
                     g_free(hdd_image);
                     g_free(floppy_image);
@@ -106,6 +108,9 @@ int main(int argc, char **argv)
                 g_free(*target);
                 *target = g_strdup(argv[++i]);
                 custom_media = true;
+                if (!is_cdrom) {
+                    custom_floppy = true;
+                }
             }
         }
 
@@ -116,7 +121,7 @@ int main(int argc, char **argv)
                 g_free(hdd_image);
                 hdd_image = NULL;
             }
-            if (!custom_media && floppy_image &&
+            if (!custom_floppy && floppy_image &&
                 !g_file_test(floppy_image, G_FILE_TEST_IS_REGULAR)) {
                 g_free(floppy_image);
                 floppy_image = NULL;
