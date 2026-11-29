@@ -584,8 +584,8 @@ SRST
     timestamped ``y2kbox-log-YYYYMMDD-HHMMSS.log`` file for each interval.
     Existing files are never overwritten. Each capture starts with reset
     ``Y2KBOX-PERF`` counters and timing baselines, so its summary covers only
-    that interval; the VM is not restarted. Enabling diagnostic mode does not
-    start capture; use the shortcut to start and stop each capture interval.
+    that interval; the VM is not restarted. Selecting a mode does not start
+    capture; use the shortcut to start and stop each capture interval.
     Simple captures remain manual and uncompressed. Full captures stop after
     two seconds (or earlier with the shortcut) and use zlib level 9 gzip in a background worker after capture stops.
 
