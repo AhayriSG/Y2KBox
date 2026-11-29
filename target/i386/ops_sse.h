@@ -525,9 +525,158 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
 #define FPU_MAX(size, a, b)                                     \
     (float ## size ## _lt(b, a, &env->sse_status) ? (a) : (b))
 
+#if defined(__x86_64__) && defined(__SSE2__)
+#define SSE_HELPER_P_FAST(name, F, SAFE32, SAFE64, MM_PS, MM_PD)        \
+    static __attribute__((noinline, cold)) void                         \
+    glue(sse_slow_ ## name ## ps, SUFFIX)(CPUX86State *env,             \
+            Reg *d, Reg *v, Reg *s)                                     \
+    {                                                                   \
+        int i;                                                          \
+        for (i = 0; i < 2 << SHIFT; i++) {                              \
+            d->ZMM_S(i) = F(32, v->ZMM_S(i), s->ZMM_S(i));              \
+        }                                                               \
+    }                                                                   \
+                                                                        \
+    void HELPER(glue(name ## ps, SUFFIX))(CPUX86State *env,             \
+            Reg *d, Reg *v, Reg *s)                                     \
+    {                                                                   \
+        int i;                                                          \
+        if (likely(sse_fast_ready(env))) {                              \
+            bool ok = true;                                             \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                if (!SAFE32(v->ZMM_L(i)) || !SAFE32(s->ZMM_L(i))) {     \
+                    ok = false;                                         \
+                    break;                                              \
+                }                                                       \
+            }                                                           \
+            if (likely(ok)) {                                           \
+                for (i = 0; i < 2 << SHIFT; i += 4) {                   \
+                    __m128 a, b, r;                                     \
+                    memcpy(&a, &v->ZMM_L(i), sizeof(a));                \
+                    memcpy(&b, &s->ZMM_L(i), sizeof(b));                \
+                    r = MM_PS(a, b);                                    \
+                    memcpy(&d->ZMM_L(i), &r, sizeof(r));                \
+                }                                                       \
+                return;                                                 \
+            }                                                           \
+        }                                                               \
+        glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s);            \
+    }                                                                   \
+                                                                        \
+    static __attribute__((noinline, cold)) void                         \
+    glue(sse_slow_ ## name ## pd, SUFFIX)(CPUX86State *env,             \
+            Reg *d, Reg *v, Reg *s)                                     \
+    {                                                                   \
+        int i;                                                          \
+        for (i = 0; i < 1 << SHIFT; i++) {                              \
+            d->ZMM_D(i) = F(64, v->ZMM_D(i), s->ZMM_D(i));              \
+        }                                                               \
+    }                                                                   \
+                                                                        \
+    void HELPER(glue(name ## pd, SUFFIX))(CPUX86State *env,             \
+            Reg *d, Reg *v, Reg *s)                                     \
+    {                                                                   \
+        int i;                                                          \
+        if (likely(sse_fast_ready(env))) {                              \
+            bool ok = true;                                             \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                if (!SAFE64(v->ZMM_Q(i)) || !SAFE64(s->ZMM_Q(i))) {     \
+                    ok = false;                                         \
+                    break;                                              \
+                }                                                       \
+            }                                                           \
+            if (likely(ok)) {                                           \
+                for (i = 0; i < 1 << SHIFT; i += 2) {                   \
+                    __m128d a, b, r;                                    \
+                    memcpy(&a, &v->ZMM_Q(i), sizeof(a));                \
+                    memcpy(&b, &s->ZMM_Q(i), sizeof(b));                \
+                    r = MM_PD(a, b);                                    \
+                    memcpy(&d->ZMM_Q(i), &r, sizeof(r));                \
+                }                                                       \
+                return;                                                 \
+            }                                                           \
+        }                                                               \
+        glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s);            \
+    }
+
+#if SHIFT == 1
+#define SSE_HELPER_S_FAST(name, F, SAFE32, SAFE64, MM_PS, MM_PD, MM_SS, MM_SD) \
+    SSE_HELPER_P_FAST(name, F, SAFE32, SAFE64, MM_PS, MM_PD)            \
+                                                                        \
+    static __attribute__((noinline, cold)) void                         \
+    sse_slow_ ## name ## ss(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
+    {                                                                   \
+        int i;                                                          \
+        d->ZMM_S(0) = F(32, v->ZMM_S(0), s->ZMM_S(0));                  \
+        for (i = 1; i < 2 << SHIFT; i++) {                              \
+            d->ZMM_L(i) = v->ZMM_L(i);                                  \
+        }                                                               \
+    }                                                                   \
+                                                                        \
+    void HELPER(name ## ss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
+    {                                                                   \
+        int i;                                                          \
+        if (likely(sse_fast_ready(env) &&                               \
+                   SAFE32(v->ZMM_L(0)) && SAFE32(s->ZMM_L(0)))) {       \
+            float fa, fb, fr;                                           \
+            memcpy(&fa, &v->ZMM_L(0), sizeof(fa));                      \
+            memcpy(&fb, &s->ZMM_L(0), sizeof(fb));                      \
+            fr = _mm_cvtss_f32(MM_SS(_mm_set_ss(fa), _mm_set_ss(fb)));  \
+            memcpy(&d->ZMM_L(0), &fr, sizeof(fr));                      \
+            for (i = 1; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_L(i) = v->ZMM_L(i);                              \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
+        sse_slow_ ## name ## ss(env, d, v, s);                          \
+    }                                                                   \
+                                                                        \
+    static __attribute__((noinline, cold)) void                         \
+    sse_slow_ ## name ## sd(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
+    {                                                                   \
+        int i;                                                          \
+        d->ZMM_D(0) = F(64, v->ZMM_D(0), s->ZMM_D(0));                  \
+        for (i = 1; i < 1 << SHIFT; i++) {                              \
+            d->ZMM_Q(i) = v->ZMM_Q(i);                                  \
+        }                                                               \
+    }                                                                   \
+                                                                        \
+    void HELPER(name ## sd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
+    {                                                                   \
+        int i;                                                          \
+        if (likely(sse_fast_ready(env) &&                               \
+                   SAFE64(v->ZMM_Q(0)) && SAFE64(s->ZMM_Q(0)))) {       \
+            double da, db, dr;                                          \
+            memcpy(&da, &v->ZMM_Q(0), sizeof(da));                      \
+            memcpy(&db, &s->ZMM_Q(0), sizeof(db));                      \
+            dr = _mm_cvtsd_f64(MM_SD(_mm_set_sd(da), _mm_set_sd(db)));  \
+            memcpy(&d->ZMM_Q(0), &dr, sizeof(dr));                      \
+            for (i = 1; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_Q(i) = v->ZMM_Q(i);                              \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
+        sse_slow_ ## name ## sd(env, d, v, s);                          \
+    }
+#else
+#define SSE_HELPER_S_FAST(name, F, SAFE32, SAFE64, MM_PS, MM_PD, MM_SS, MM_SD) \
+    SSE_HELPER_P_FAST(name, F, SAFE32, SAFE64, MM_PS, MM_PD)
+#endif
+
+SSE_HELPER_S_FAST(add, FPU_ADD, sse_f32_safe_add, sse_f64_safe_add,
+                  _mm_add_ps, _mm_add_pd, _mm_add_ss, _mm_add_sd)
+SSE_HELPER_S_FAST(sub, FPU_SUB, sse_f32_safe_add, sse_f64_safe_add,
+                  _mm_sub_ps, _mm_sub_pd, _mm_sub_ss, _mm_sub_sd)
+SSE_HELPER_S_FAST(mul, FPU_MUL, sse_f32_safe_mul, sse_f64_safe_mul,
+                  _mm_mul_ps, _mm_mul_pd, _mm_mul_ss, _mm_mul_sd)
+
+#undef SSE_HELPER_P_FAST
+#undef SSE_HELPER_S_FAST
+#else
 SSE_HELPER_S(add, FPU_ADD)
 SSE_HELPER_S(sub, FPU_SUB)
 SSE_HELPER_S(mul, FPU_MUL)
+#endif
 SSE_HELPER_S(div, FPU_DIV)
 SSE_HELPER_S(min, FPU_MIN)
 SSE_HELPER_S(max, FPU_MAX)
