@@ -56,10 +56,6 @@ typedef struct vmsvga3d_dxvk_retired_screen_readback_s
 #define VMSVGA3D_DXVK_SHADER_VARIANT_KEY_LIMIT 4u
 #define VMSVGA3D_DXVK_SCREEN_READBACK_RECTS 32u
 
-/* A device-lost or wedged GPU must not freeze a guest mode switch forever. */
-#define VMSVGA3D_DXVK_SCREEN_READBACK_WAIT_TIMEOUT_US \
-    (2 * G_USEC_PER_SEC)
-
 typedef struct vmsvga3d_dxvk_d3d9_vertex_declaration_key_s {
     uint32_t element_count;
     VMSVGA3DD3D9VertexElement elements[SVGA3D_MAX_VERTEX_ARRAYS + 1];
@@ -13763,24 +13759,13 @@ vmsvga3d_dxvk_d3d9_screen_readback_staging_poll(
         slot->d3d9_staging_submitted = true;
     }
 
-    if (wait) {
-        gint64 wait_deadline = g_get_monotonic_time() +
-                               VMSVGA3D_DXVK_SCREEN_READBACK_WAIT_TIMEOUT_US;
-
-        do {
-            result = get_data(slot->query, &query_data, sizeof(query_data),
-                              VMSVGA3D_DXVK_D3DGETDATA_FLUSH);
-            if (result == VMSVGA3D_DXVK_D3D_S_FALSE) {
-                if (g_get_monotonic_time() >= wait_deadline) {
-                    return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_PENDING;
-                }
-                g_thread_yield();
-            }
-        } while (result == VMSVGA3D_DXVK_D3D_S_FALSE);
-    } else {
+    do {
         result = get_data(slot->query, &query_data, sizeof(query_data),
                           VMSVGA3D_DXVK_D3DGETDATA_FLUSH);
-    }
+        if (result == VMSVGA3D_DXVK_D3D_S_FALSE && wait) {
+            g_thread_yield();
+        }
+    } while (result == VMSVGA3D_DXVK_D3D_S_FALSE && wait);
     if (result == VMSVGA3D_DXVK_D3D_S_FALSE) {
         return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_PENDING;
     }
@@ -14183,16 +14168,10 @@ vmsvga3d_dxvk_d3d9_screen_readback_poll(
     }
 
     if (wait && !slot->d3d9_staging_submitted) {
-        gint64 wait_deadline = g_get_monotonic_time() +
-                               VMSVGA3D_DXVK_SCREEN_READBACK_WAIT_TIMEOUT_US;
-
         do {
             result = get_data(slot->query, &query_data, sizeof(query_data),
                               VMSVGA3D_DXVK_D3DGETDATA_FLUSH);
             if (result == VMSVGA3D_DXVK_D3D_S_FALSE) {
-                if (g_get_monotonic_time() >= wait_deadline) {
-                    return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_PENDING;
-                }
                 g_thread_yield();
             }
         } while (result == VMSVGA3D_DXVK_D3D_S_FALSE);
@@ -15305,16 +15284,10 @@ vmsvga3d_dxvk_d3d11_screen_readback_poll_internal(
     }
 
     if (wait) {
-        gint64 wait_deadline = g_get_monotonic_time() +
-                               VMSVGA3D_DXVK_SCREEN_READBACK_WAIT_TIMEOUT_US;
-
         do {
             result = get_data(dxvk->d3d11_context, slot->query, &query_data,
                               sizeof(query_data), 0);
             if (result == VMSVGA3D_DXVK_D3D_S_FALSE) {
-                if (g_get_monotonic_time() >= wait_deadline) {
-                    return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_PENDING;
-                }
                 g_thread_yield();
             }
         } while (result == VMSVGA3D_DXVK_D3D_S_FALSE);
@@ -15697,16 +15670,10 @@ vmsvga3d_dxvk_d3d9_retired_screen_readback_poll(
 
     if (!slot->d3d9_staging_submitted) {
         if (wait) {
-            gint64 wait_deadline = g_get_monotonic_time() +
-                                   VMSVGA3D_DXVK_SCREEN_READBACK_WAIT_TIMEOUT_US;
-
             do {
                 result = get_data(slot->query, &query_data, sizeof(query_data),
                                   VMSVGA3D_DXVK_D3DGETDATA_FLUSH);
                 if (result == VMSVGA3D_DXVK_D3D_S_FALSE) {
-                    if (g_get_monotonic_time() >= wait_deadline) {
-                        return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_PENDING;
-                    }
                     g_thread_yield();
                 }
             } while (result == VMSVGA3D_DXVK_D3D_S_FALSE);
@@ -16273,16 +16240,10 @@ vmsvga3d_dxvk_d3d11_retired_screen_readback_poll(
     }
 
     if (wait) {
-        gint64 wait_deadline = g_get_monotonic_time() +
-                               VMSVGA3D_DXVK_SCREEN_READBACK_WAIT_TIMEOUT_US;
-
         do {
             result = get_data(dxvk->d3d11_context, slot->query, &query_data,
                               sizeof(query_data), 0);
             if (result == VMSVGA3D_DXVK_D3D_S_FALSE) {
-                if (g_get_monotonic_time() >= wait_deadline) {
-                    return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_PENDING;
-                }
                 g_thread_yield();
             }
         } while (result == VMSVGA3D_DXVK_D3D_S_FALSE);
