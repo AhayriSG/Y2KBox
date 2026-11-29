@@ -177,6 +177,7 @@ static QDict *machine_opts_dict;
 static QTAILQ_HEAD(, ObjectOption) object_opts = QTAILQ_HEAD_INITIALIZER(object_opts);
 static QTAILQ_HEAD(, DeviceOption) device_opts = QTAILQ_HEAD_INITIALIZER(device_opts);
 static int display_remote;
+static bool y2kbox_start_fullscreen;
 static int snapshot;
 static bool preconfig_requested;
 static QemuPluginList plugin_list = QTAILQ_HEAD_INITIALIZER(plugin_list);
@@ -2994,6 +2995,9 @@ void qemu_init(int argc, char **argv)
                 if (qemu_global_option(optarg) != 0)
                     exit(1);
                 break;
+            case QEMU_OPTION_y2kbox_fullscreen:
+                y2kbox_start_fullscreen = true;
+                break;
             case QEMU_OPTION_y2kboxdebugmode:
                 if (g_str_equal(optarg, "simple")) {
                     if (qemu_global_option("vmvga.debug=on") != 0 ||
@@ -3746,6 +3750,11 @@ void qemu_init(int argc, char **argv)
      * Best done right after the loop.  Do not insert code here!
      */
     loc_set_none();
+
+    if (y2kbox_start_fullscreen) {
+        dpy.has_full_screen = true;
+        dpy.full_screen = true;
+    }
 
     qemu_validate_options(machine_opts_dict);
     qemu_process_sugar_options();
