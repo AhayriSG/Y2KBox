@@ -243,13 +243,13 @@ void sdl2_window_resize(struct sdl2_console *scon)
 
     width = surface_width(scon->surface);
     height = surface_height(scon->surface);
-    y2kbox_sdl_log_full_capture(
+    y2kbox_sdl_log_full_capture_message(g_strdup_printf(
         "Y2KBOX-DIAG SDL_WINDOW_RESIZE begin console=%d size=%dx%d",
-        scon->idx, width, height);
+        scon->idx, width, height));
     SDL_SetWindowSize(scon->real_window, width, height);
-    y2kbox_sdl_log_full_capture(
+    y2kbox_sdl_log_full_capture_message(g_strdup_printf(
         "Y2KBOX-DIAG SDL_WINDOW_RESIZE end console=%d size=%dx%d",
-        scon->idx, width, height);
+        scon->idx, width, height));
 }
 
 static void sdl2_redraw(struct sdl2_console *scon)
@@ -339,13 +339,13 @@ void y2kbox_sdl_log_capture_message(const char *message)
     }
 }
 
-/*
- * SDL transition diagnostics are intentionally restricted to Full captures.
- * The call-site macro performs formatting only while a Full capture is active.
- */
-bool y2kbox_sdl_full_capture_enabled(void)
+/* SDL transition diagnostics are restricted to Full captures. */
+void y2kbox_sdl_log_full_capture_message(char *message)
 {
-    return sdl_log_capture_enabled && sdl_log_capture_full;
+    if (sdl_log_capture_enabled && sdl_log_capture_full && message) {
+        fprintf(stderr, "%s\n", message);
+    }
+    g_free(message);
 }
 
 static bool sdl_debug_mode_enabled(Object **vmvga)
