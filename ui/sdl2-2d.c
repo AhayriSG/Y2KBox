@@ -49,6 +49,16 @@ static void sdl2_2d_present(struct sdl2_console *scon)
         y2kbox_ui_render(scon->real_renderer,
                          surface_width(scon->surface),
                          surface_height(scon->surface));
+
+        /*
+         * Dear ImGui's SDL renderer backend changes viewport/scale state
+         * while drawing. Restore the guest's logical dimensions afterwards
+         * so the next frame and SDL mouse-coordinate conversion cannot keep
+         * a viewport from the previous guest resolution.
+         */
+        SDL_RenderSetLogicalSize(scon->real_renderer,
+                                 surface_width(scon->surface),
+                                 surface_height(scon->surface));
     }
     SDL_RenderPresent(scon->real_renderer);
 }
