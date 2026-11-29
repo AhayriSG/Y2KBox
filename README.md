@@ -113,6 +113,33 @@ QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
 every floppy image is raw. Floppy media can be mounted and ejected while the VM
 is running, and the selected path is remembered in `preferences.ini`.
 
+### Launching with a frontend (LaunchBox / ES-DE)
+
+Y2KBox accepts two media arguments for game-library frontends that pass the
+selected ROM/image path to the emulator:
+
+- `-cdvd <path>` — mount the specified disc image in the CD-ROM drive at startup
+  (typically an `.iso`).
+- `-fd <path>` — mount the specified floppy image in the floppy drive at startup
+  (including `.vfd`).
+
+These arguments override the corresponding saved media selection for that launch;
+they do not change `preferences.ini`. You can use both together. Quote paths that
+contain spaces.
+
+For example, set the emulator's command-line parameters in LaunchBox or ES-DE to:
+
+```text
+-cdvd "%1"
+```
+
+For a floppy-based title, use:
+
+```text
+-fd "%1"
+```
+
+
 Example Windows Command Prompt launch for a Windows XP VM:
 
 ```bat
