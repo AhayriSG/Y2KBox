@@ -146,37 +146,14 @@ For a floppy-based title, use:
 ```
 
 
-Example Windows Command Prompt launch for a Windows XP VM:
-
-```bat
-y2kbox -nodefaults -rtc base=localtime -monitor stdio -display sdl ^
-  -name "Windows XP" ^
-  -M pc,kernel-irqchip=off ^
-  -device vmvga ^
-  -audiodev sdl,id=audio0,in.voices=0 ^
-  -device AC97,audiodev=audio0 ^
-  -netdev user,id=net0 ^
-  -device virtio-net-pci,netdev=net0 ^
-  -drive id=fld01,if=floppy,format=raw,file="virtio-win-0.1.141_x86.vfd" ^
-  -drive id=system,if=none,file=xp.qcow2,format=qcow2 ^
-  -device virtio-blk-pci,drive=system ^
-  -drive id=cdrom,if=ide,media=cdrom,readonly=on ^
-  -boot menu=on
-```
-The example expects [virtio-win-0.1.141_x86.vfd](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.141-1/) in the current directory. It uses
-VirtIO Block for the system disk and VirtIO Net for networking; the floppy provides
-the XP `viostor` and NetKVM drivers during setup. Keep the floppy attached (`virtio-win-0.1.141_x86.vfd`) until
-both drivers are installed, then remove that drive if desired.
-Press **F6** during text-mode Windows XP Setup to load an additional storage driver,
-and select the XP x86 **VirtIO Block (`viostor`)** driver;
-otherwise XP setup will lack the boot-start storage driver and fail to start. The CD-ROM is
-explicitly attached to the PIIX IDE controller. To boot an installer ISO, replace the blank CD-ROM line with
-`-drive id=cdrom,if=ide,media=cdrom,readonly=on,file="xpinstalldisc.iso"`
-and select the CD-ROM from the boot menu.
+To start the VM, launch **Y2KBox** and use the integrated GUI. Select your existing
+system disk under **Settings → System**, attach optional floppy or CD/DVD media
+from the **Machine** menu, then use the VM controls to start the guest. No manual
+QEMU command line is needed for normal use.
 
 VMware SVGA II 12.01.08 driver that compatible with Windows XP: [VMware Tools 10.0.12](https://packages.vmware.com/tools/frozen/windows/winPreVista.iso) *(Tip: choose **Custom** setup and uncheck everything except the **SVGA Driver** to avoid installing unneeded VMware background services).*
 <br/>- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
-<br/>- Interactive display output uses **SDL2** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). The in-process Dear ImGui frontend is being developed as part of T12.
+<br/>- Interactive display output uses **SDL2** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). The integrated Dear ImGui frontend is the normal user interface.
 <br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`y2kbox` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
 usual shared libraries from your distribution, including glib2, pixman,
 libslirp, libfdt, SDL2, and Vulkan (`libvulkan1`, plus `mesa-vulkan-drivers`
@@ -189,7 +166,7 @@ for lavapipe software fallback).
 - **Display refresh rate:** Set the guest display to **maximum** for the selected resolution and VMware SVGA display mode. In XP, open Display Properties > Settings > Advanced > Monitor.
 - **Mouse:** Y2KBox's supported and default pointing device is the **PS/2 IntelliMouse**. QEMU-emulated USB mouse or tablet devices are not recommended because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In XP, open Control Panel > Mouse > Pointer Options and clear **Enhance pointer precision** to disable mouse acceleration.
 - **Networking and retro web browsing:** The standard launch profile uses `-netdev user,id=net0 -device virtio-net-pci,netdev=net0`. Windows XP needs the XP x86 **NetKVM** driver from `virtio-win-0.1.141_x86.vfd`; install it in the guest before relying on VirtIO networking. RTL8139 remains available as an independent fallback with `-nic user,model=rtl8139` and uses XP's in-box driver. To browse [Protoweb](https://protoweb.org/wiki/servers/) from Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter **wayback.protoweb.org** with port **7851** for the current primary HTTP proxy. Protoweb periodically changes its server list, so check its [current server and proxy settings](https://protoweb.org/wiki/servers/) if the address or port stops working; alternate servers and optional automatic proxy configuration are listed there.
-- **CD-ROM and CD images (BIN/CUE):** The emulated CD-ROM stays on the PIIX IDE controller by default (`-drive id=cdrom,if=ide,media=cdrom,readonly=on`), independently of the system-disk controller. Its slower optical-drive behavior and direct control of the emulated CD device are intentional; VirtIO Block does not replace this CD-ROM path. A future frontend option (T12) may offer a VirtIO SCSI CD-ROM as an alternative, but that requires restoring and validating the VirtIO SCSI device and XP driver path first; it is not enabled in current builds. The T12 frontend branch now has an initial GUI implementation for mounting and ejecting **ISO** images through the existing IDE CD-ROM; Linux/Windows CI and owner runtime validation are still pending. Full BIN/CUE support—including the complete set of CUE flags (such as `DCP`)—is not implemented. For BIN/CUE multi-disc games, use **Daemon Tools 3.47** inside Windows XP: transfer the BIN/CUE files into the guest, then mount them with Daemon Tools.
+- **CD-ROM and CD images (BIN/CUE):** The emulated CD-ROM stays on the PIIX IDE controller by default (`-drive id=cdrom,if=ide,media=cdrom,readonly=on`), independently of the system-disk controller. Its slower optical-drive behavior and direct control of the emulated CD device are intentional; VirtIO Block does not replace this CD-ROM path. The integrated GUI can mount and eject **ISO** images through the existing IDE CD-ROM while the VM is running. A VirtIO SCSI CD-ROM alternative is not enabled; it would require restoring and validating the VirtIO SCSI device and XP driver path first. Full BIN/CUE support—including the complete set of CUE flags (such as `DCP`)—is not implemented. For BIN/CUE multi-disc games, use **Daemon Tools 3.47** inside Windows XP: transfer the BIN/CUE files into the guest, then mount them with Daemon Tools.
 
 ## FAQ
 
