@@ -102,8 +102,15 @@ qemu-img create -f qcow2 xp.qcow2 10G
 
 Y2KBox does not bundle `qemu-img` or provide a disk-image creation tool in its
 GUI. Obtain `qemu-img` separately (for example, from a standard QEMU distribution),
-create your virtual disk before launching Y2KBox, and then select or attach that
-existing image.
+create your virtual disk before launching Y2KBox, and then select that existing
+image in Settings → System. Paths inside the Y2KBox folder are stored relative
+to the executable, so moving the complete folder preserves them; external image
+paths remain absolute.
+
+An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
+It accepts raw floppy images including `.vfd` (Virtual Floppy Disk), `.img`,
+`.ima`, `.flp`, and `.dsk`. Floppy media can be mounted and ejected while
+the VM is running, and the selected path is remembered in `preferences.ini`.
 
 Example Windows Command Prompt launch for a Windows XP VM:
 

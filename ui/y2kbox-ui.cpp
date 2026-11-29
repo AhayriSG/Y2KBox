@@ -10,6 +10,7 @@
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
 #include "ui/y2kbox-ui-cdrom.h"
+#include "ui/y2kbox-ui-floppy.h"
 extern "C" {
 #include "system/runstate.h"
 }
@@ -27,6 +28,10 @@ static bool y2kbox_ui_show_about;
 static bool y2kbox_ui_show_system_settings;
 static bool y2kbox_ui_show_hdd_browser;
 static bool y2kbox_ui_show_cd_browser;
+static bool y2kbox_ui_show_floppy_browser;
+static bool y2kbox_ui_show_missing_hdd_dialog;
+static bool y2kbox_ui_hdd_image_missing;
+static bool y2kbox_ui_floppy_image_missing;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
 static bool y2kbox_ui_mouse_in_menu_bar;
@@ -41,6 +46,9 @@ static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
 static std::string y2kbox_ui_cd_directory;
 static std::string y2kbox_ui_cd_error;
+static std::string y2kbox_ui_floppy_directory;
+static std::string y2kbox_ui_floppy_image;
+static std::string y2kbox_ui_floppy_error;
 static std::string y2kbox_ui_settings_error;
 static int y2kbox_ui_diagnostic_mode;
 
@@ -75,6 +83,7 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
     }
 
     y2kbox_ui_hdd_image = selected_path;
+    y2kbox_ui_hdd_image_missing = false;
     y2kbox_ui_show_hdd_browser = false;
     ImGui::CloseCurrentPopup();
     y2kbox_ui_show_restart_warning = true;
@@ -114,12 +123,21 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     char *configured_hdd = y2kbox_preferences_get_hdd_image();
     y2kbox_ui_hdd_image = configured_hdd ? configured_hdd : "";
     g_free(configured_hdd);
+    y2kbox_ui_hdd_image_missing = !y2kbox_ui_hdd_image.empty() &&
+        !g_file_test(y2kbox_ui_hdd_image.c_str(), G_FILE_TEST_IS_REGULAR);
+    y2kbox_ui_show_missing_hdd_dialog = y2kbox_ui_hdd_image_missing;
+    char *configured_floppy = y2kbox_preferences_get_floppy_image();
+    y2kbox_ui_floppy_image = configured_floppy ? configured_floppy : "";
+    g_free(configured_floppy);
+    y2kbox_ui_floppy_image_missing = !y2kbox_ui_floppy_image.empty() &&
+        !g_file_test(y2kbox_ui_floppy_image.c_str(), G_FILE_TEST_IS_REGULAR);
     y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
 
     y2kbox_ui_show_about = false;
     y2kbox_ui_show_system_settings = false;
     y2kbox_ui_show_hdd_browser = false;
     y2kbox_ui_show_cd_browser = false;
+    y2kbox_ui_show_floppy_browser = false;
     y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_show_diagnostic_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
@@ -267,8 +285,16 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 y2kbox_ui_cd_error.clear();
                 y2kbox_ui_show_cd_browser = true;
             }
+            if (ImGui::MenuItem("Mount/Eject Floppy Image")) {
+                char *base_path = SDL_GetBasePath();
+                y2kbox_ui_floppy_directory = base_path ? base_path : ".";
+                SDL_free(base_path);
+                y2kbox_ui_floppy_error.clear();
+                y2kbox_ui_show_floppy_browser = true;
+            }
             bool machine_running = runstate_is_running();
-            bool has_hdd_image = !y2kbox_ui_hdd_image.empty();
+            bool has_hdd_image = !y2kbox_ui_hdd_image.empty() &&
+                !y2kbox_ui_hdd_image_missing;
             if (ImGui::MenuItem("Start Machine", nullptr, false,
                                 !machine_running && has_hdd_image)) {
                 vm_start();
@@ -328,6 +354,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             if (ImGui::Button("Clear") && !y2kbox_ui_hdd_image.empty()) {
                 if (y2kbox_preferences_set_hdd_image("")) {
                     y2kbox_ui_hdd_image.clear();
+                    y2kbox_ui_hdd_image_missing = false;
                     y2kbox_ui_show_restart_warning = true;
                 }
             }
@@ -385,6 +412,50 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     y2kbox_ui_render_cdrom_dialog(y2kbox_ui_show_cd_browser,
                                   y2kbox_ui_cd_directory,
                                   y2kbox_ui_cd_error);
+    y2kbox_ui_render_floppy_dialog(y2kbox_ui_show_floppy_browser,
+                                   y2kbox_ui_floppy_directory,
+                                   y2kbox_ui_floppy_image,
+                                   y2kbox_ui_floppy_image_missing,
+                                   y2kbox_ui_floppy_error);
+
+    if (y2kbox_ui_show_missing_hdd_dialog) {
+        ImGui::OpenPopup("HDD Image Not Found");
+        y2kbox_ui_show_missing_hdd_dialog = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("HDD Image Not Found", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("The configured HDD image could not be found:");
+        ImGui::TextWrapped("%s", y2kbox_ui_hdd_image.c_str());
+        ImGui::Separator();
+        if (ImGui::Button("Browse...")) {
+            char *base_path = SDL_GetBasePath();
+            y2kbox_ui_browser_directory = base_path ? base_path : ".";
+            SDL_free(base_path);
+            y2kbox_ui_browser_error.clear();
+            ImGui::CloseCurrentPopup();
+            y2kbox_ui_show_hdd_browser = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Path")) {
+            if (y2kbox_preferences_set_hdd_image("")) {
+                y2kbox_ui_hdd_image.clear();
+                y2kbox_ui_hdd_image_missing = false;
+                ImGui::CloseCurrentPopup();
+            } else {
+                y2kbox_ui_browser_error = "Could not update preferences.ini.";
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Exit")) {
+            qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST_QMP_QUIT);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!y2kbox_ui_browser_error.empty()) {
+            ImGui::TextWrapped("%s", y2kbox_ui_browser_error.c_str());
+        }
+        ImGui::EndPopup();
+    }
 
     if (y2kbox_ui_show_hdd_browser) {
         ImGui::OpenPopup("Select HDD Image");

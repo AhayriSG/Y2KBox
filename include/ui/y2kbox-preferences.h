@@ -10,6 +10,8 @@ extern "C" {
 /* Returned string is allocated with g_malloc() and must be freed with g_free(). */
 char *y2kbox_preferences_get_hdd_image(void);
 bool y2kbox_preferences_set_hdd_image(const char *path);
+char *y2kbox_preferences_get_floppy_image(void);
+bool y2kbox_preferences_set_floppy_image(const char *path);
 int y2kbox_preferences_get_diagnostic_mode(void);
 bool y2kbox_preferences_set_diagnostic_mode(int mode);
 

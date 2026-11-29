@@ -170,6 +170,8 @@ if sdl.found()
     'y2kbox-ui.cpp',
     'y2kbox-ui-cdrom.cpp',
     'y2kbox-cdrom.c',
+    'y2kbox-ui-floppy.cpp',
+    'y2kbox-floppy.c',
     'y2kbox-preferences.c',
     'sdl2-2d.c',
     'sdl2-input.c',
