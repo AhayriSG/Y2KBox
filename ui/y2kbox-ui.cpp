@@ -103,7 +103,7 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
 
     Error *error = nullptr;
     qmp_blockdev_change_medium("cdrom", nullptr, absolute_path.string().c_str(),
-                               nullptr, true, true, false,
+                               nullptr, true, false, false,
                                BLOCKDEV_CHANGE_READ_ONLY_MODE_RETAIN, &error);
     if (error) {
         y2kbox_ui_cd_error = error_get_pretty(error);
@@ -118,7 +118,7 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
 static void y2kbox_ui_eject_cd_image(void)
 {
     Error *error = nullptr;
-    qmp_eject("cdrom", nullptr, true, true, &error);
+    qmp_eject("cdrom", nullptr, false, false, &error);
     if (error) {
         y2kbox_ui_cd_error = error_get_pretty(error);
         error_free(error);
