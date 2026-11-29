@@ -144,6 +144,12 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
         sdl2_window_resize(scon);
     }
 
+    /*
+     * SDL can retain the previous renderer viewport when logical dimensions
+     * change after a display-mode switch. Disable logical sizing first to
+     * reset that viewport, then apply the new guest dimensions.
+     */
+    SDL_RenderSetLogicalSize(scon->real_renderer, 0, 0);
     SDL_RenderSetLogicalSize(scon->real_renderer,
                              surface_width(new_surface),
                              surface_height(new_surface));
