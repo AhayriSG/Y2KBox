@@ -36,21 +36,12 @@ static void sdl2_2d_present(struct sdl2_console *scon)
         return;
     }
 
-    /* Reapply the active guest dimensions before drawing. */
-    SDL_RenderSetLogicalSize(scon->real_renderer,
-                             surface_width(scon->surface),
-                             surface_height(scon->surface));
-
     SDL_RenderClear(scon->real_renderer);
     SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
     if (scon->idx == 0) {
         y2kbox_ui_render(scon->real_renderer,
                          surface_width(scon->surface),
                          surface_height(scon->surface));
-
-        SDL_RenderSetLogicalSize(scon->real_renderer,
-                                 surface_width(scon->surface),
-                                 surface_height(scon->surface));
     }
     SDL_RenderPresent(scon->real_renderer);
 }
