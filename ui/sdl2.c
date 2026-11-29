@@ -168,6 +168,15 @@ void sdl2_window_create(struct sdl2_console *scon)
 #endif
     } else {
         /* The SDL renderer is only used by sdl2-2D, when OpenGL is disabled */
+        /*
+         * Use linear filtering when SDL scales the guest display (notably
+         * when entering fullscreen at a host resolution with a different
+         * aspect ratio or pixel size). Keep this a Y2KBox default while
+         * allowing an explicit SDL environment/application hint to override
+         * it.
+         */
+        SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "1",
+                                SDL_HINT_DEFAULT);
         scon->real_renderer = SDL_CreateRenderer(scon->real_window, -1, 0);
         if (scon->idx == 0 && scon->real_renderer &&
             !y2kbox_ui_init(scon->real_window, scon->real_renderer)) {
@@ -1076,14 +1085,14 @@ static void sdl_update_caption(struct sdl2_console *scon)
     }
 
     if (qemu_name) {
-        snprintf(win_title, sizeof(win_title), "QEMU (%s-%d)%s%s%s%s", qemu_name,
+        snprintf(win_title, sizeof(win_title), "Y2KBox (%s-%d)%s%s%s%s", qemu_name,
                  scon->idx, stopped_status, grab_status, fullscreen_status,
                  log_status);
-        snprintf(icon_title, sizeof(icon_title), "QEMU (%s)", qemu_name);
+        snprintf(icon_title, sizeof(icon_title), "Y2KBox (%s)", qemu_name);
     } else {
-        snprintf(win_title, sizeof(win_title), "QEMU%s%s%s%s", stopped_status,
+        snprintf(win_title, sizeof(win_title), "Y2KBox%s%s%s%s", stopped_status,
                  grab_status, fullscreen_status, log_status);
-        snprintf(icon_title, sizeof(icon_title), "QEMU");
+        snprintf(icon_title, sizeof(icon_title), "Y2KBox");
     }
 
     if (scon->real_window) {
