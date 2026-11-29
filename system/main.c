@@ -103,7 +103,7 @@ int main(int argc, char **argv)
                 }
             }
         }
-        floppy_drive_arg = g_strdup_printf("id=floppy,if=floppy,index=0,format=raw%s%s",
+        floppy_drive_arg = g_strdup_printf("id=floppy,if=floppy,index=0%s%s",
                                            floppy_image ? ",file=" : "",
                                            escaped->str);
         g_string_free(escaped, TRUE);

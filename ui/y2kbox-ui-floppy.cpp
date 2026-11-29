@@ -12,12 +12,8 @@
 
 static bool y2kbox_ui_is_floppy_image(const std::filesystem::path &path)
 {
-    std::string ext = path.extension().string();
-    return g_ascii_strcasecmp(ext.c_str(), ".vfd") == 0 ||
-           g_ascii_strcasecmp(ext.c_str(), ".img") == 0 ||
-           g_ascii_strcasecmp(ext.c_str(), ".ima") == 0 ||
-           g_ascii_strcasecmp(ext.c_str(), ".flp") == 0 ||
-           g_ascii_strcasecmp(ext.c_str(), ".dsk") == 0;
+    /* QEMU's block layer probes the image format; .vfd is a key use case. */
+    return true;
 }
 
 static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
@@ -28,7 +24,7 @@ static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
     auto absolute = std::filesystem::absolute(path, ec);
     if (ec || !std::filesystem::is_regular_file(absolute, ec) || ec ||
         !y2kbox_ui_is_floppy_image(absolute)) {
-        error = "Select an existing .vfd, .img, .ima, .flp, or .dsk image.";
+        error = "Select an existing floppy image file. QEMU will probe its format.";
         return;
     }
     char *message = nullptr;
@@ -76,7 +72,7 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
     ImGui::SetNextWindowSize(ImVec2(620.0f, 0.0f), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Mount/Eject Floppy Image", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Select a floppy image (.vfd, .img, .ima, .flp, or .dsk).");
+        ImGui::TextWrapped("Select a floppy image. .vfd is supported; QEMU probes the image format.");
         ImGui::Separator();
         ImGui::TextWrapped("%s", image_missing ?
             "The saved floppy image was not found:" : "Current floppy image:");

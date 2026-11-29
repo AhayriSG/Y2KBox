@@ -108,9 +108,10 @@ to the executable, so moving the complete folder preserves them; external image
 paths remain absolute.
 
 An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
-It accepts raw floppy images including `.vfd` (Virtual Floppy Disk), `.img`,
-`.ima`, `.flp`, and `.dsk`. Floppy media can be mounted and ejected while
-the VM is running, and the selected path is remembered in `preferences.ini`.
+It supports `.vfd` (Virtual Floppy Disk) and other image formats accepted by
+QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
+every floppy image is raw. Floppy media can be mounted and ejected while the VM
+is running, and the selected path is remembered in `preferences.ini`.
 
 Example Windows Command Prompt launch for a Windows XP VM:
 
