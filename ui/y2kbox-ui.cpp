@@ -9,9 +9,8 @@
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
+#include "ui/y2kbox-cdrom.h"
 extern "C" {
-#include "qapi/qapi-commands-block.h"
-#include "qapi/error.h"
 #include "system/runstate.h"
 }
 
@@ -101,13 +100,11 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
         return;
     }
 
-    Error *error = nullptr;
-    qmp_blockdev_change_medium("cdrom", nullptr, absolute_path.string().c_str(),
-                               nullptr, true, false, false,
-                               BLOCKDEV_CHANGE_READ_ONLY_MODE_RETAIN, &error);
-    if (error) {
-        y2kbox_ui_cd_error = error_get_pretty(error);
-        error_free(error);
+    char *error_message = nullptr;
+    if (!y2kbox_cdrom_mount_iso(absolute_path.string().c_str(),
+                                &error_message)) {
+        y2kbox_ui_cd_error = error_message ? error_message : "Unable to mount ISO.";
+        g_free(error_message);
         return;
     }
 
@@ -117,11 +114,10 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
 
 static void y2kbox_ui_eject_cd_image(void)
 {
-    Error *error = nullptr;
-    qmp_eject("cdrom", nullptr, false, false, &error);
-    if (error) {
-        y2kbox_ui_cd_error = error_get_pretty(error);
-        error_free(error);
+    char *error_message = nullptr;
+    if (!y2kbox_cdrom_eject(&error_message)) {
+        y2kbox_ui_cd_error = error_message ? error_message : "Unable to eject CD-ROM.";
+        g_free(error_message);
         return;
     }
     y2kbox_ui_cd_error.clear();
