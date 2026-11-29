@@ -27,6 +27,24 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/y2kbox-ui.h"
+#include "ui/y2kbox-diagnostics.h"
+
+static void sdl2_2d_present(struct sdl2_console *scon)
+{
+    if (!scon->real_renderer || !scon->texture || !scon->surface) {
+        return;
+    }
+
+    SDL_RenderClear(scon->real_renderer);
+    SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
+    if (scon->idx == 0) {
+        y2kbox_ui_render(scon->real_renderer,
+                         surface_width(scon->surface),
+                         surface_height(scon->surface));
+    }
+    SDL_RenderPresent(scon->real_renderer);
+}
 
 void sdl2_2d_update(DisplayChangeListener *dcl,
                     int x, int y, int w, int h)
@@ -51,43 +69,99 @@ void sdl2_2d_update(DisplayChangeListener *dcl,
     SDL_UpdateTexture(scon->texture, &rect,
                       surface_data(surf) + surface_data_offset,
                       surface_stride(surf));
-    SDL_RenderClear(scon->real_renderer);
-    SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
-    SDL_RenderPresent(scon->real_renderer);
+
 }
 
 void sdl2_2d_switch(DisplayChangeListener *dcl,
                     DisplaySurface *new_surface)
 {
     struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
-    DisplaySurface *old_surface = scon->surface;
     int format = 0;
+    int width = surface_width(new_surface);
+    int height = surface_height(new_surface);
+    int result;
 
     assert(!scon->opengl);
 
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_2D_SWITCH begin console=%d size=%dx%d format=%08x "
+        "placeholder=%d window=%p renderer=%p texture=%p",
+        scon->idx, width, height, (unsigned int)surface_format(new_surface),
+        surface_is_placeholder(new_surface), (void *)scon->real_window,
+        (void *)scon->real_renderer, (void *)scon->texture) : NULL);
     scon->surface = new_surface;
 
     if (scon->texture) {
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_TEXTURE_DESTROY begin console=%d texture=%p",
+            scon->idx, (void *)scon->texture) : NULL);
         SDL_DestroyTexture(scon->texture);
         scon->texture = NULL;
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_TEXTURE_DESTROY end console=%d", scon->idx) : NULL);
     }
 
     if (surface_is_placeholder(new_surface) && qemu_console_get_index(dcl->con)) {
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_PLACEHOLDER_WINDOW_DESTROY begin console=%d",
+            scon->idx) : NULL);
         sdl2_window_destroy(scon);
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_PLACEHOLDER_WINDOW_DESTROY end console=%d",
+            scon->idx) : NULL);
         return;
     }
 
     if (!scon->real_window) {
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_CREATE begin console=%d", scon->idx) : NULL);
         sdl2_window_create(scon);
-    } else if (old_surface &&
-               ((surface_width(old_surface)  != surface_width(new_surface)) ||
-                (surface_height(old_surface) != surface_height(new_surface)))) {
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_CREATE end console=%d window=%p renderer=%p",
+            scon->idx, (void *)scon->real_window, (void *)scon->real_renderer) : NULL);
+    } else {
+        /* Reapply the windowed size whenever QEMU switches display
+         * surfaces so it follows the active guest resolution. */
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_RESIZE_CALL begin console=%d",
+            scon->idx) : NULL);
         sdl2_window_resize(scon);
+        y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_RESIZE_CALL end console=%d",
+            scon->idx) : NULL);
     }
 
-    SDL_RenderSetLogicalSize(scon->real_renderer,
-                             surface_width(new_surface),
-                             surface_height(new_surface));
+    /*
+     * SDL can retain the previous renderer viewport when logical dimensions
+     * change after a display-mode switch. Disable logical sizing first to
+     * reset that viewport, then apply the new guest dimensions.
+     */
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_LOGICAL_SIZE_RESET begin console=%d",
+        scon->idx) : NULL);
+    result = SDL_RenderSetLogicalSize(scon->real_renderer, 0, 0);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_LOGICAL_SIZE_RESET end console=%d result=%d",
+        scon->idx, result) : NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_VIEWPORT_RESET begin console=%d", scon->idx) : NULL);
+    result = SDL_RenderSetViewport(scon->real_renderer, NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_VIEWPORT_RESET end console=%d result=%d",
+        scon->idx, result) : NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_LOGICAL_SIZE_APPLY begin console=%d size=%dx%d",
+        scon->idx, width, height) : NULL);
+    result = SDL_RenderSetLogicalSize(scon->real_renderer, width, height);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_LOGICAL_SIZE_APPLY end console=%d result=%d",
+        scon->idx, result) : NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_VIEWPORT_APPLY begin console=%d", scon->idx) : NULL);
+    result = SDL_RenderSetViewport(scon->real_renderer, NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_VIEWPORT_APPLY end console=%d result=%d",
+        scon->idx, result) : NULL);
 
     switch (surface_format(scon->surface)) {
     case PIXMAN_x1r5g5b5:
@@ -117,11 +191,24 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
     default:
         g_assert_not_reached();
     }
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_TEXTURE_CREATE begin console=%d size=%dx%d format=%08x",
+        scon->idx, width, height, (unsigned int)format) : NULL);
     scon->texture = SDL_CreateTexture(scon->real_renderer, format,
                                       SDL_TEXTUREACCESS_STREAMING,
-                                      surface_width(new_surface),
-                                      surface_height(new_surface));
+                                      width, height);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_TEXTURE_CREATE end console=%d texture=%p error=%s",
+        scon->idx, (void *)scon->texture, scon->texture ? "none" : SDL_GetError()) : NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_REDRAW begin console=%d", scon->idx) : NULL);
     sdl2_2d_redraw(scon);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_REDRAW end console=%d", scon->idx) : NULL);
+    y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
+        "Y2KBOX-DIAG SDL_2D_SWITCH end console=%d size=%dx%d",
+        scon->idx, width, height) : NULL);
+
 }
 
 void sdl2_2d_refresh(DisplayChangeListener *dcl)
@@ -130,6 +217,7 @@ void sdl2_2d_refresh(DisplayChangeListener *dcl)
 
     assert(!scon->opengl);
     qemu_console_hw_update(dcl->con);
+    sdl2_2d_present(scon);
     sdl2_poll_events(scon);
 }
 
@@ -143,6 +231,7 @@ void sdl2_2d_redraw(struct sdl2_console *scon)
     sdl2_2d_update(&scon->dcl, 0, 0,
                    surface_width(scon->surface),
                    surface_height(scon->surface));
+    sdl2_2d_present(scon);
 }
 
 bool sdl2_2d_check_format(DisplayChangeListener *dcl,

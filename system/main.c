@@ -15,8 +15,8 @@
  *
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
  * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
  * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
@@ -27,16 +27,12 @@
 #include "qemu/main-loop.h"
 #include "system/replay.h"
 #include "system/system.h"
-
+#ifdef CONFIG_Y2KBOX_PRODUCT
+#include "ui/y2kbox-preferences.h"
+#endif
 #ifdef CONFIG_SDL
-/*
- * SDL insists on wrapping the main() function with its own implementation on
- * some platforms; it does so via a macro that renames our main function, so
- * <SDL.h> must be #included here even with no SDL code called from this file.
- */
 #include <SDL.h>
 #endif
-
 #ifdef CONFIG_DARWIN
 #include <CoreFoundation/CoreFoundation.h>
 #endif
@@ -44,14 +40,12 @@
 static void *qemu_default_main(void *opaque)
 {
     int status;
-
     replay_mutex_lock();
     bql_lock();
     status = qemu_main_loop();
     qemu_cleanup(status);
     bql_unlock();
     replay_mutex_unlock();
-
     exit(status);
 }
 
@@ -66,17 +60,153 @@ static int os_darwin_cfrunloop_main(void)
 int (*qemu_main)(void) = os_darwin_cfrunloop_main;
 #endif
 
+#ifdef CONFIG_Y2KBOX_PRODUCT
+static char *y2kbox_escape_drive_path(const char *path)
+{
+    GString *escaped = g_string_new(NULL);
+    for (const char *p = path; *p; p++) {
+        g_string_append_c(escaped, *p);
+        if (*p == ',') {
+            g_string_append_c(escaped, ',');
+        }
+    }
+    return g_string_free(escaped, FALSE);
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef CONFIG_Y2KBOX_PRODUCT
+    {
+        char **product_argv;
+        char *hdd_image = y2kbox_preferences_get_hdd_image();
+        char *floppy_image = y2kbox_preferences_get_floppy_image();
+        char *cdrom_image = NULL;
+        char *hdd_drive_arg = NULL;
+        char *cdrom_drive_arg;
+        char *floppy_drive_arg;
+        int i;
+        bool custom_media = false;
+        bool custom_floppy = false;
+
+        /* Consume frontend media arguments before QEMU parses its own options. */
+        for (i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
+                bool is_cdrom = !strcmp(argv[i], "-cdvd");
+                char **target = is_cdrom ? &cdrom_image : &floppy_image;
+
+                if (i + 1 >= argc || !argv[i + 1][0] ||
+                    argv[i + 1][0] == '-') {
+                    fprintf(stderr, "Y2KBox: %s requires an image path.\n",
+                            argv[i]);
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    return 1;
+                }
+                g_free(*target);
+                *target = g_strdup(argv[++i]);
+                custom_media = true;
+                if (!is_cdrom) {
+                    custom_floppy = true;
+                }
+            }
+        }
+
+        /* Without custom media arguments, retain normal QEMU CLI behavior. */
+        if (argc == 1 || custom_media) {
+            int product_argc = 0;
+
+            product_argv = g_newa(char *, argc + 32);
+            if (hdd_image && !g_file_test(hdd_image, G_FILE_TEST_IS_REGULAR)) {
+                g_free(hdd_image);
+                hdd_image = NULL;
+            }
+            if (!custom_floppy && floppy_image &&
+                !g_file_test(floppy_image, G_FILE_TEST_IS_REGULAR)) {
+                g_free(floppy_image);
+                floppy_image = NULL;
+            }
+
+            product_argv[product_argc++] = argv[0];
+            product_argv[product_argc++] = (char *)"-audiodev";
+            product_argv[product_argc++] = (char *)"sdl,id=audio0,in.voices=0";
+            product_argv[product_argc++] = (char *)"-device";
+            product_argv[product_argc++] = (char *)"AC97,audiodev=audio0";
+            product_argv[product_argc++] = (char *)"-netdev";
+            product_argv[product_argc++] = (char *)"user,id=net0";
+            product_argv[product_argc++] = (char *)"-device";
+            product_argv[product_argc++] = (char *)"virtio-net-pci,netdev=net0";
+
+            {
+                GString *escaped = g_string_new(NULL);
+                if (cdrom_image) {
+                    char *escaped_path = y2kbox_escape_drive_path(cdrom_image);
+                    g_string_append(escaped, escaped_path);
+                    g_free(escaped_path);
+                }
+                cdrom_drive_arg = g_strdup_printf(
+                    "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s",
+                    cdrom_image ? ",file=" : "", escaped->str);
+                g_string_free(escaped, TRUE);
+            }
+            product_argv[product_argc++] = (char *)"-drive";
+            product_argv[product_argc++] = cdrom_drive_arg;
+
+            {
+                GString *escaped = g_string_new(NULL);
+                if (floppy_image) {
+                    char *escaped_path = y2kbox_escape_drive_path(floppy_image);
+                    g_string_append(escaped, escaped_path);
+                    g_free(escaped_path);
+                }
+                floppy_drive_arg = g_strdup_printf(
+                    "id=floppy,if=floppy,index=0%s%s",
+                    floppy_image ? ",file=" : "", escaped->str);
+                g_string_free(escaped, TRUE);
+            }
+            product_argv[product_argc++] = (char *)"-drive";
+            product_argv[product_argc++] = floppy_drive_arg;
+
+            if (hdd_image && hdd_image[0]) {
+                char *escaped_path = y2kbox_escape_drive_path(hdd_image);
+                hdd_drive_arg = g_strdup_printf(
+                    "id=system,if=none,file=%s,format=qcow2", escaped_path);
+                g_free(escaped_path);
+                product_argv[product_argc++] = (char *)"-drive";
+                product_argv[product_argc++] = hdd_drive_arg;
+                product_argv[product_argc++] = (char *)"-device";
+                product_argv[product_argc++] =
+                    (char *)"virtio-blk-pci,drive=system";
+            } else {
+                product_argv[product_argc++] = (char *)"-S";
+            }
+
+            /* Preserve additional QEMU options while removing Y2KBox media flags. */
+            for (i = 1; i < argc; i++) {
+                if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
+                    i++;
+                } else {
+                    product_argv[product_argc++] = argv[i];
+                }
+            }
+            product_argv[product_argc] = NULL;
+            argc = product_argc;
+            argv = product_argv;
+        }
+        g_free(hdd_image);
+        g_free(floppy_image);
+        g_free(cdrom_image);
+    }
+#endif
     qemu_init(argc, argv);
 
     /*
      * qemu_init acquires the BQL and replay mutex lock. BQL is acquired when
-     * initializing cpus, to block associated threads until initialization is
-     * complete. Replay_mutex lock is acquired on initialization, because it
+     * initializing cpus, to block associated threads until initialization
+     * is complete. Replay_mutex lock is acquired on initialization, because it
      * must be held when configuring icount_mode.
      *
-     * On MacOS, qemu main event loop runs in a background thread, as main
+     * On MacOS, QEMU main event loop runs in a background thread, as main
      * thread must be reserved for UI. Thus, we need to transfer lock ownership,
      * and the simplest way to do that is to release them, and reacquire them
      * from qemu_default_main.

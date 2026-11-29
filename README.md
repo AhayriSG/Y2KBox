@@ -86,25 +86,70 @@ Any non-Markdown change and manual workflow dispatch run the full build and arti
 pipeline. Open the [latest successful build run](https://github.com/AhayriSG/Y2KBox/actions/workflows/build.yml)
 and choose the latest successful run where the Linux and Windows jobs completed (a Markdown-only run shows those jobs as skipped), then download the artifact for your platform:
 
-- Linux: `qemu-system-i386`, `qemu-img`, `pc-bios/`, and bundled `dxvk-native`
-  3.1.1 `.so.0` libraries for SVGA3D.
-- Windows: `qemu-system-i386.exe`, `qemu-img.exe`, `pc-bios/`, and the required
-  runtime DLLs, including SDL2 (uses inbox Windows `d3d9.dll`/`d3d11.dll` by
-  default, or optional DXVK Windows DLLs placed beside `qemu-system-i386.exe`).
+- Linux: `y2kbox`, `pc-bios/`, and bundled `dxvk-native` 3.1.1 `.so.0`
+  libraries for SVGA3D.
+- Windows: `y2kbox.exe`, `pc-bios/`, and the required runtime DLLs, including
+  SDL2-compat runtime DLLs (`SDL2.dll` and its dynamically loaded `SDL3.dll` dependency; Y2KBox still uses the SDL2 API), plus the inbox Windows `d3d9.dll`/`d3d11.dll` by default or optional DXVK Windows DLLs placed beside `y2kbox.exe`.
 
 Extract the **entire** archive. Keep `pc-bios/` beside the executable; QEMU finds
 it automatically, so you do not need `-L` when launching from that directory.
 
-Create a 10 GB QCOW2 disk image:
+Create a 10 GB QCOW2 disk image with a separately obtained `qemu-img` utility:
 
 ```console
 qemu-img create -f qcow2 xp.qcow2 10G
 ```
 
+Y2KBox does not bundle `qemu-img` or provide a disk-image creation tool in its
+GUI. Obtain `qemu-img` separately (for example, from a standard QEMU distribution),
+create your virtual disk before launching Y2KBox, and then select that existing
+image in Settings → System. Paths inside the Y2KBox folder are stored relative
+to the executable, so moving the complete folder preserves them; external image
+paths remain absolute.
+
+An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
+It supports `.vfd` (Virtual Floppy Disk) and other image formats accepted by
+QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
+every floppy image is raw. Floppy media can be mounted and ejected while the VM
+is running, and the selected path is remembered in `preferences.ini`.
+
+The frontend also remembers the startup display preference in
+`preferences.ini`: open **Settings → Display** and enable **Start in
+Fullscreen mode**. This takes effect on the next launch. To start fullscreen
+for one launch without changing the saved preference, pass **`-f`** on the
+command line.
+
+### Launching with a frontend (LaunchBox / ES-DE)
+
+Y2KBox accepts two media arguments for game-library frontends that pass the
+selected ROM/image path to the emulator:
+
+- `-cdvd <path>` — mount the specified disc image in the CD-ROM drive at startup
+  (typically an `.iso`).
+- `-fd <path>` — mount the specified floppy image in the floppy drive at startup
+  (including `.vfd`).
+
+These arguments override the corresponding saved media selection for that launch;
+they do not change `preferences.ini`. You can use both together. Quote paths that
+contain spaces.
+
+For example, set the emulator's command-line parameters in LaunchBox or ES-DE to:
+
+```text
+-cdvd "%1"
+```
+
+For a floppy-based title, use:
+
+```text
+-fd "%1"
+```
+
+
 Example Windows Command Prompt launch for a Windows XP VM:
 
 ```bat
-qemu-system-i386 -nodefaults -rtc base=localtime -monitor stdio -display sdl ^
+y2kbox -nodefaults -rtc base=localtime -monitor stdio -display sdl ^
   -name "Windows XP" ^
   -M pc,kernel-irqchip=off ^
   -device vmvga ^
@@ -131,8 +176,8 @@ and select the CD-ROM from the boot menu.
 
 VMware SVGA II 12.01.08 driver that compatible with Windows XP: [VMware Tools 10.0.12](https://packages.vmware.com/tools/frozen/windows/winPreVista.iso) *(Tip: choose **Custom** setup and uncheck everything except the **SVGA Driver** to avoid installing unneeded VMware background services).*
 <br/>- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
-<br/>- Interactive display output uses **SDL** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). A Dear ImGui frontend integrated with SDL2 is planned (T12).
-<br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`qemu-system-i386` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
+<br/>- Interactive display output uses **SDL2** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). The in-process Dear ImGui frontend is being developed as part of T12.
+<br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`y2kbox` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
 usual shared libraries from your distribution, including glib2, pixman,
 libslirp, libfdt, SDL2, and Vulkan (`libvulkan1`, plus `mesa-vulkan-drivers`
 for lavapipe software fallback).
@@ -144,7 +189,7 @@ for lavapipe software fallback).
 - **Display refresh rate:** Set the guest display to **maximum** for the selected resolution and VMware SVGA display mode. In XP, open Display Properties > Settings > Advanced > Monitor.
 - **Mouse:** Y2KBox's supported and default pointing device is the **PS/2 IntelliMouse**. QEMU-emulated USB mouse or tablet devices are not recommended because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In XP, open Control Panel > Mouse > Pointer Options and clear **Enhance pointer precision** to disable mouse acceleration.
 - **Networking and retro web browsing:** The standard launch profile uses `-netdev user,id=net0 -device virtio-net-pci,netdev=net0`. Windows XP needs the XP x86 **NetKVM** driver from `virtio-win-0.1.141_x86.vfd`; install it in the guest before relying on VirtIO networking. RTL8139 remains available as an independent fallback with `-nic user,model=rtl8139` and uses XP's in-box driver. To browse [Protoweb](https://protoweb.org/wiki/servers/) from Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter **wayback.protoweb.org** with port **7851** for the current primary HTTP proxy. Protoweb periodically changes its server list, so check its [current server and proxy settings](https://protoweb.org/wiki/servers/) if the address or port stops working; alternate servers and optional automatic proxy configuration are listed there.
-- **CD-ROM and CD images (BIN/CUE):** The emulated CD-ROM stays on the PIIX IDE controller by default (`-drive id=cdrom,if=ide,media=cdrom,readonly=on`), independently of the system-disk controller. Its slower optical-drive behavior and direct control of the emulated CD device are intentional; VirtIO Block does not replace this CD-ROM path. A future frontend option (T12) may offer a VirtIO SCSI CD-ROM as an alternative, but that requires restoring and validating the VirtIO SCSI device and XP driver path first; it is not enabled in current builds. Until Y2KBox's emulated CD-ROM supports the full BIN/CUE format—including the complete set of CUE flags (such as `DCP`)—and supports inserting/ejecting disc images in the emulated drive for multi-disc swapping, we recommend using **Daemon Tools 3.47** inside the Windows XP guest. First transfer the BIN/CUE image files from the host into the XP guest, then mount the image with Daemon Tools.
+- **CD-ROM and CD images (BIN/CUE):** The emulated CD-ROM stays on the PIIX IDE controller by default (`-drive id=cdrom,if=ide,media=cdrom,readonly=on`), independently of the system-disk controller. Its slower optical-drive behavior and direct control of the emulated CD device are intentional; VirtIO Block does not replace this CD-ROM path. A future frontend option (T12) may offer a VirtIO SCSI CD-ROM as an alternative, but that requires restoring and validating the VirtIO SCSI device and XP driver path first; it is not enabled in current builds. The T12 frontend branch now has an initial GUI implementation for mounting and ejecting **ISO** images through the existing IDE CD-ROM; Linux/Windows CI and owner runtime validation are still pending. Full BIN/CUE support—including the complete set of CUE flags (such as `DCP`)—is not implemented. For BIN/CUE multi-disc games, use **Daemon Tools 3.47** inside Windows XP: transfer the BIN/CUE files into the guest, then mount them with Daemon Tools.
 
 ## FAQ
 
@@ -156,41 +201,42 @@ for lavapipe software fallback).
 
 ### How do I capture diagnostic logs and performance information?
 
-Diagnostic logging is an opt-in tester feature and is **off by default**.
-Choose the diagnostic level with `-y2kboxdebugmode off|simple|on` (the
-default is `off`):
+Y2KBox provides two diagnostic capture modes: **Simple** and **Full**. The
+integrated frontend defaults to **Simple**; there is no Off profile. Diagnostic
+output is interval-based: selecting a mode does not continuously write logs
+while you play.
 
-- `off`: diagnostics disabled; Ctrl+Alt+L is unavailable.
-- `simple`: compact capture with bounded samples of repetitive VMVGA events
-  and interval summaries. It preserves explicit warnings for malformed or
-  unknown commands, rejected operations, invalid register accesses, allocation
-  failures, stalls, and other important state changes.
-- `on`: Full logging, with the selected per-event VMVGA SYNC, fence, and
-  3D-command stream, including CPU-shadow vertex-position and UV bounds for
-  supported float vertex formats.
+The command-line equivalent is `-y2kboxdebugmode simple|on`:
+
+- **Simple** (`simple`): compact capture with bounded samples of repetitive
+  VMVGA events and interval summaries. It preserves explicit warnings for
+  malformed or unknown commands, rejected operations, invalid register
+  accesses, allocation failures, stalls, and other important state changes.
+- **Full** (`on`): detailed selected per-event VMVGA SYNC, fence, and 3D-command
+  output, including CPU-shadow vertex-position and UV bounds for supported
+  float vertex formats.
 
 Simple mode samples the first four SYNC writes/results, fence events, and
 FIFO-run-end records, plus the first eight selected 3D-command records. It also
 writes interval-scoped VMVGA flight-recorder totals when capture stops.
 The `Y2KBOX-PERF command` records retain per-command counts and timing
 measurements; sampling repetitive event lines does not discard command-level
-performance data. Simple mode is intended to reduce routine log volume, not
-to hide warnings or errors. Some malformed FIFO packets are reported through
+performance data. Simple mode reduces routine log volume without hiding
+warnings or errors. Some malformed FIFO packets are reported through
 `VMVGA-FIFO-STALL` diagnostics.
 
-With debug mode enabled, the SDL title advertises **Ctrl+Alt+L**. Press it to
-start a capture in a new timestamped
+With the frontend running, the SDL title advertises **Ctrl+Alt+L**. Press it
+to start a capture in a new timestamped
 `y2kbox-log-YYYYMMDD-HHMMSS.log` file in the launch working directory.
 Existing files are never overwritten, and the VM continues running. Each
-capture starts with fresh `Y2KBOX-PERF` counters and timing baselines; it does
-not restart the VM or guest state.
+capture starts with fresh `Y2KBOX-PERF` counters and timing baselines; it
+does not restart the VM or guest state.
 
 - **Simple capture** continues until Ctrl+Alt+L is pressed again. It remains a
   plain-text `.log` file.
 - **Full capture** automatically stops after two seconds. Once started, it
   cannot be manually stopped with Ctrl+Alt+L; the hotkey is not a cancel
-  command during Full capture. The SDL title indicates the active two-second
-  capture.
+  command during Full capture. The SDL title indicates the active capture.
 
 When Full capture stops, Y2KBox attempts to save one PNG screenshot of the
 guest display surface, using the same filename as the log with a `.png`
@@ -203,21 +249,22 @@ is removed only after compression succeeds; if compression fails, it is
 preserved. The PNG remains alongside the compressed log.
 
 The hotkey enables the relevant VMVGA, VMPort GuestRPC, vdagent, and
-performance diagnostics only for the selected capture interval. When debug mode
-is enabled but capture is inactive, these diagnostic streams remain disabled.
-No separate `-trace "vdagent*"` option is needed. Do **not** use shell-level
-`2> y2kbox-log.log` redirection with this feature: it redirects stderr before
-QEMU starts and defeats interval capture.
+performance diagnostics only for the selected capture interval. These streams
+remain disabled between captures. No separate `-trace "vdagent*"` option is
+needed. Do **not** use shell-level `2> y2kbox-log.log` redirection with this
+feature: it redirects stderr before QEMU starts and defeats interval capture.
 
 **Performance guidance:** Recording diagnostics adds overhead from timestamp
 collection, counter updates, and diagnostic output. For performance analysis
-and comparisons, use **only `PERF STATS` from Simple mode** as the reference.
+and comparisons, use **only PERF STATS from Simple mode** as the reference.
 Full mode enables substantially more instrumentation and can affect timing, so
-ignore its `PERF STATS` when evaluating normal emulation performance. Full
-logs are for detailed technical investigation—event traces and state snapshots
-can help diagnose graphics or rendering problems, but Full-mode performance
-statistics are not a benchmarking reference. For comparisons, reproduce the
-same game scene, resolution, settings, and similar capture duration.
+ignore its PERF STATS when evaluating normal emulation performance. Full logs
+are for detailed technical investigation—event traces and state snapshots can
+help diagnose graphics or rendering problems, but Full-mode performance
+statistics are not a benchmarking reference. Simple captures are lightweight,
+but should not be treated as a perfectly uninstrumented baseline. For
+comparisons, reproduce the same game scene, resolution, settings, and similar
+capture duration.
 
 **Helping optimize games:** If a game runs poorly, share the Simple-mode log
 and describe the game, scene, resolution, settings, and reproduction steps.

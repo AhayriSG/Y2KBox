@@ -1,0 +1,33 @@
+#include <winver.h>
+#include "config-host.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+{
+  BLOCK "StringFileInfo"
+  {
+    BLOCK "040904E4"
+    {
+      VALUE "CompanyName", "Y2KBox contributors"
+      VALUE "FileDescription", "Y2KBox - Windows XP PC Emulator"
+      VALUE "FileVersion", "0.1.0.0 (Y2KBox commit @Y2KBOX_GIT_COMMIT@)"
+      VALUE "Comments", "Y2KBox commit @Y2KBOX_GIT_COMMIT@"
+      VALUE "ProductVersion", "0.1.0.0"
+      VALUE "LegalCopyright", "Copyright (C) Y2KBox contributors. Licensed under GNU GPL v2.0."
+      VALUE "ProductName", "Y2KBox"
+    }
+  }
+  BLOCK "VarFileInfo"
+  {
+    VALUE "Translation", 0x0409, 1252
+  }
+}
+
+/* Use a numeric group-icon resource ID for broad shell/archive-tool compatibility. */
+#define IDI_ICON1 1
+IDI_ICON1 ICON "Y2KBox.ico"

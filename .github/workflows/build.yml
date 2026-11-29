@@ -85,7 +85,7 @@ jobs:
           mkdir build && cd build
           ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc --enable-kvm
       - name: Build
-        run: ninja -C build qemu-system-i386 qemu-img
+        run: ninja -C build qemu-system-i386 y2kbox
       - name: Checks (boot + memory-op test + CPUID)
         run: |
           cd build
@@ -126,14 +126,13 @@ jobs:
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=packunpacktest.img,format=raw,if=ide \
             -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee packunpacktest.out || true
           grep -q '^OK' packunpacktest.out
-          ./qemu-img create -f qcow2 t.qcow2 1G
       - name: x87 differential test (host fast path vs softfloat)
         run: bash xp/bench/x87cmp.sh build 2000
       - name: Package
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
           mkdir -p dist/pc-bios
-          cp build/qemu-system-i386 build/qemu-img dist/
+          cp build/y2kbox dist/y2kbox
           cp pc-bios/*.bin pc-bios/*.rom dist/pc-bios/
           cp -r pc-bios/keymaps dist/pc-bios/keymaps
           if [ -d build/pc-bios/keymaps ]; then
@@ -152,15 +151,15 @@ jobs:
         run: |
           ls -la dist dist/pc-bios | head -40
           cd dist
-          ./qemu-system-i386 -display help | tee ../display.txt; grep -qw sdl ../display.txt
-          ./qemu-system-i386 -accel tcg -display none -monitor none -serial none -no-reboot \
+          ./y2kbox -display help | tee ../display.txt; grep -qw sdl ../display.txt
+          ./y2kbox -accel tcg -display none -monitor none -serial none -no-reboot \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=../build/vectest.img,format=raw,if=ide \
             -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee ../packaged.out || true
           grep -q '^OK' ../packaged.out
           if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then
             export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
           fi
-          Y2KBOX_3D_HEADLESS=1 ./qemu-system-i386 -accel tcg -display none -monitor none -serial none -no-reboot \
+          Y2KBOX_3D_HEADLESS=1 ./y2kbox -accel tcg -display none -monitor none -serial none -no-reboot \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=../build/vmport_ring3.img,format=raw,if=ide \
             -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d \
             > ../packaged3d.out 2> ../packaged3d.err || true
@@ -221,7 +220,7 @@ jobs:
       - name: Build
         run: |
           set +e
-          ninja -C build qemu-system-i386.exe qemu-img.exe 2>&1 | tee build.log
+          ninja -C build qemu-system-i386.exe y2kbox.exe 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           if [ $rc -ne 0 ]; then
             grep -n -E "error|FAILED|undefined" build.log | head -25 > err.txt
@@ -268,7 +267,7 @@ jobs:
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
           mkdir -p dist/pc-bios
-          cp build/qemu-system-i386.exe build/qemu-img.exe dist/
+          cp build/y2kbox.exe dist/y2kbox.exe
           cp pc-bios/*.bin pc-bios/*.rom dist/pc-bios/
           cp -r pc-bios/keymaps dist/pc-bios/keymaps
           rm -f dist/pc-bios/keymaps/meson.build
@@ -282,8 +281,8 @@ jobs:
         run: |
           ls -la dist dist/pc-bios | head -50
           cd dist
-          ./qemu-system-i386.exe -display help | tee ../display.txt; grep -qw sdl ../display.txt
-          ./qemu-system-i386.exe -accel tcg -display none -monitor none -serial none -no-reboot \
+          ./y2kbox.exe -display help | tee ../display.txt; grep -qw sdl ../display.txt
+          ./y2kbox.exe -accel tcg -display none -monitor none -serial none -no-reboot \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=../build/vectest.img,format=raw,if=ide \
             -chardev file,id=d,path=../packaged.out -device isa-debugcon,iobase=0x402,chardev=d || true
           cat ../packaged.out; grep -q '^OK' ../packaged.out

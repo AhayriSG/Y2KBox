@@ -573,22 +573,31 @@ DEF("global", HAS_ARG, QEMU_OPTION_global,
     "                set a global default for a driver property\n",
     QEMU_ARCH_ALL)
 
-DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
-    "-y2kboxdebugmode off|simple|on\n"
-    "                disable diagnostics, enable compact logging, or enable full logging\n"
-    "                (default: off)\n",
+DEF("f", 0, QEMU_OPTION_y2kbox_fullscreen,
+    "-f                  start Y2KBox in fullscreen mode\n",
     QEMU_ARCH_ALL)
 SRST
-``-y2kboxdebugmode on|off``
-    Enable or disable Y2KBox diagnostic mode. The default is off. When enabled,
-    the SDL **Ctrl+Alt+L** shortcut can capture diagnostic output to a new
+``-f``
+    Start Y2KBox in fullscreen mode. This overrides the saved
+    **Settings -> Display -> Start in Fullscreen mode** preference for
+    the current launch.
+ERST
+
+DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
+    "-y2kboxdebugmode simple|on\n"
+    "                enable compact logging or full logging\n",
+    QEMU_ARCH_ALL)
+SRST
+``-y2kboxdebugmode simple|on``
+    Select compact (Simple) or detailed (Full) Y2KBox diagnostic capture. The integrated frontend defaults to Simple.
+    The SDL **Ctrl+Alt+L** shortcut captures diagnostic output to a new
     timestamped ``y2kbox-log-YYYYMMDD-HHMMSS.log`` file for each interval.
     Existing files are never overwritten. Each capture starts with reset
     ``Y2KBOX-PERF`` counters and timing baselines, so its summary covers only
-    that interval; the VM is not restarted. Enabling diagnostic mode does not
-    start capture; use the shortcut to start and stop each capture interval.
-    Simple captures remain manual and uncompressed. Full captures stop after
-    two seconds (or earlier with the shortcut) and use zlib level 9 gzip in a background worker after capture stops.
+    that interval; the VM is not restarted. Selecting a mode does not start
+    capture; use the shortcut to start and stop each capture interval.
+    Simple captures remain manual and uncompressed. Full captures automatically
+    stop after two seconds and use zlib level 9 gzip in a background worker.
 
 ERST
 SRST

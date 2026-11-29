@@ -30,6 +30,9 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/y2kbox-ui.h"
+#include "ui/y2kbox-preferences.h"
+#include "ui/y2kbox-diagnostics.h"
 #include "ui/qemu-pixman.h"
 #include "system/runstate.h"
 #include "system/runstate-action.h"
@@ -48,6 +51,9 @@
 #endif
 
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#endif
 #include <glib/gstdio.h>
 
 #ifdef CONFIG_X11
@@ -56,6 +62,8 @@
 
 static int sdl2_num_outputs;
 static struct sdl2_console *sdl2_console;
+static bool sdl2_ui_suppressed_keys[SDL_NUM_SCANCODES];
+static Uint32 sdl2_ui_suppressed_mouse_buttons;
 
 static SDL_Surface *guest_sprite_surface;
 static int gui_grab; /* if true, all keyboard/mouse events are grabbed */
@@ -74,6 +82,7 @@ static bool sdl_log_hotkey_lshift_down;
 static bool sdl_log_hotkey_rctrl_down;
 static bool sdl_log_hotkey_l_down;
 static int sdl_log_capture_saved_stderr = -1;
+static int sdl_log_capture_stderr_stream = -1;
 static char *sdl_log_capture_filename;
 static struct sdl2_console *sdl_log_capture_console;
 static QEMUTimer *sdl_log_capture_timer;
@@ -159,7 +168,20 @@ void sdl2_window_create(struct sdl2_console *scon)
 #endif
     } else {
         /* The SDL renderer is only used by sdl2-2D, when OpenGL is disabled */
+        /*
+         * Use linear filtering when SDL scales the guest display (notably
+         * when entering fullscreen at a host resolution with a different
+         * aspect ratio or pixel size). Keep this a Y2KBox default while
+         * allowing an explicit SDL environment/application hint to override
+         * it.
+         */
+        SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "1",
+                                SDL_HINT_DEFAULT);
         scon->real_renderer = SDL_CreateRenderer(scon->real_window, -1, 0);
+        if (scon->idx == 0 && scon->real_renderer &&
+            !y2kbox_ui_init(scon->real_window, scon->real_renderer)) {
+            error_report("Failed to initialize the Y2KBox Dear ImGui frontend");
+        }
     }
 
     sdl_update_caption(scon);
@@ -176,6 +198,9 @@ void sdl2_window_destroy(struct sdl2_console *scon)
         scon->winctx = NULL;
     }
     if (scon->real_renderer) {
+        if (scon->idx == 0) {
+            y2kbox_ui_shutdown();
+        }
         SDL_DestroyRenderer(scon->real_renderer);
         scon->real_renderer = NULL;
     }
@@ -209,13 +234,26 @@ static void sdl_get_viewport(int scr_w, int scr_h, int surf_w, int surf_h,
 
 void sdl2_window_resize(struct sdl2_console *scon)
 {
+    int width;
+    int height;
+
     if (!scon->real_window || !scon->surface || gui_fullscreen) {
         return;
     }
 
-    SDL_SetWindowSize(scon->real_window,
-                      surface_width(scon->surface),
-                      surface_height(scon->surface));
+    width = surface_width(scon->surface);
+    height = surface_height(scon->surface);
+    if (y2kbox_sdl_full_capture_enabled()) {
+        y2kbox_sdl_log_full_capture_message(g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_RESIZE begin console=%d size=%dx%d",
+            scon->idx, width, height));
+    }
+    SDL_SetWindowSize(scon->real_window, width, height);
+    if (y2kbox_sdl_full_capture_enabled()) {
+        y2kbox_sdl_log_full_capture_message(g_strdup_printf(
+            "Y2KBOX-DIAG SDL_WINDOW_RESIZE end console=%d size=%dx%d",
+            scon->idx, width, height));
+    }
 }
 
 static void sdl2_redraw(struct sdl2_console *scon)
@@ -265,6 +303,58 @@ static const char *sdl_fullscreen_hotkey(void)
     }
     return "Ctrl-Alt-F";
 #endif
+}
+
+bool y2kbox_sdl_set_diagnostic_mode(int mode)
+{
+    Object *vmvga = object_resolve_path_type("", "vmvga", NULL);
+    Error *err = NULL;
+    bool enabled;
+    bool detail;
+
+    if (mode < Y2KBOX_DIAGNOSTIC_SIMPLE || mode > Y2KBOX_DIAGNOSTIC_FULL ||
+        sdl_log_capture_enabled || !vmvga) {
+        return false;
+    }
+
+    enabled = true;
+    detail = mode == Y2KBOX_DIAGNOSTIC_FULL;
+
+    if (!object_property_set_bool(vmvga, "debug-detail", detail, &err)) {
+        error_report_err(err);
+        return false;
+    }
+    if (!object_property_set_bool(vmvga, "debug", enabled, &err)) {
+        error_report_err(err);
+        return false;
+    }
+    return true;
+}
+
+bool y2kbox_sdl_diagnostic_capture_active(void)
+{
+    return sdl_log_capture_enabled;
+}
+
+void y2kbox_sdl_log_capture_message(const char *message)
+{
+    if (sdl_log_capture_enabled && message) {
+        fprintf(stderr, "%s\n", message);
+    }
+}
+
+/* SDL transition diagnostics are restricted to Full captures. */
+bool y2kbox_sdl_full_capture_enabled(void)
+{
+    return sdl_log_capture_enabled && sdl_log_capture_full;
+}
+
+void y2kbox_sdl_log_full_capture_message(char *message)
+{
+    if (sdl_log_capture_enabled && sdl_log_capture_full && message) {
+        fprintf(stderr, "%s\n", message);
+    }
+    g_free(message);
 }
 
 static bool sdl_debug_mode_enabled(Object **vmvga)
@@ -682,6 +772,31 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
                              strerror(errno));
                 return;
             }
+#ifdef _WIN32
+            /*
+             * GUI-subsystem Windows processes start without an attached
+             * stderr stream. MinGW reports fileno(stderr) as -2 in that
+             * state, even when CRT descriptor 2 has a valid OS handle.
+             * Reopen stderr on the NUL device to give the FILE stream a real
+             * CRT descriptor before redirecting either destination.
+             */
+            if (fileno(stderr) < 0 && freopen("NUL", "w", stderr) == NULL) {
+                int saved_errno = errno;
+                close(sdl_log_capture_saved_stderr);
+                sdl_log_capture_saved_stderr = -1;
+                error_report("Could not initialize the Windows stderr stream: %s",
+                             strerror(saved_errno));
+                return;
+            }
+#endif
+            sdl_log_capture_stderr_stream = fileno(stderr);
+            if (sdl_log_capture_stderr_stream < 0) {
+                close(sdl_log_capture_saved_stderr);
+                sdl_log_capture_saved_stderr = -1;
+                error_report("Could not get the stderr stream descriptor: %s",
+                             strerror(errno));
+                return;
+            }
         }
 
 #ifdef O_BINARY
@@ -718,8 +833,12 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
 
         fflush(stderr);
-        if (dup2(fd, STDERR_FILENO) < 0) {
+        if (dup2(fd, sdl_log_capture_stderr_stream) < 0 ||
+            (sdl_log_capture_stderr_stream != STDERR_FILENO &&
+             dup2(fd, STDERR_FILENO) < 0)) {
             saved_errno = errno;
+            dup2(sdl_log_capture_saved_stderr, sdl_log_capture_stderr_stream);
+            dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
             g_close(fd, NULL);
             error_report("Could not redirect stderr to %s: %s",
                          filename, strerror(saved_errno));
@@ -728,24 +847,102 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
         g_close(fd, NULL);
         /*
-         * Buffer stderr while capturing to a file so Windows MinGW stdio
-         * does not issue a 1-byte WriteFile syscall per character while
-         * holding the BQL inside VMVGA-SYNC logging.
+         * Do not change stderr buffering here: setvbuf() is only valid before
+         * the stream has been used, and QEMU has already written to stderr.
+         * Keep the existing stderr mode while redirecting its file descriptor.
+         *
+         * A GUI-subsystem Windows build may have attempted earlier stderr
+         * writes without a valid console handle. Clear any resulting FILE
+         * error indicator after replacing descriptor 2, or later fprintf()
+         * calls can continue failing despite the successful dup2().
          */
-        setvbuf(stderr, NULL, _IOFBF, 65536);
+        clearerr(stderr);
+
+        /*
+         * Probe the redirected descriptor independently of stdio. If this
+         * marker is absent, the problem is below FILE *stderr (descriptor
+         * redirection or the Windows CRT descriptor table).
+         */
+        {
+            static const char marker[] =
+                "Y2KBOX-DIAG fd_probe=redirected\n";
+            ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
+            if (written != (ssize_t)(sizeof(marker) - 1)) {
+                fprintf(stderr,
+                        "Y2KBOX-DIAG fd_probe_write_failed bytes=%zd errno=%d\n",
+                        written, errno);
+                fflush(stderr);
+            }
+        }
+
+        /*
+         * Inspect the FILE stream and its CRT descriptor separately from
+         * descriptor 2. Capture errno/ferror immediately after each stdio
+         * operation so a later call cannot overwrite the evidence.
+         */
+        {
+            char report[320];
+            int stream_fd = fileno(stderr);
+            int error_before = ferror(stderr);
+            int fprintf_result;
+            int fprintf_errno;
+            int fprintf_error;
+            int fflush_result;
+            int fflush_errno;
+            int fflush_error;
+#ifdef _WIN32
+            intptr_t stream_handle = _get_osfhandle(stream_fd);
+            intptr_t stderr_handle = _get_osfhandle(STDERR_FILENO);
+#else
+            intptr_t stream_handle = -1;
+            intptr_t stderr_handle = -1;
+#endif
+            int report_len;
+
+            errno = 0;
+            fprintf_result = fprintf(stderr,
+                                     "Y2KBOX-DIAG stdio_probe=written\n");
+            fprintf_errno = errno;
+            fprintf_error = ferror(stderr);
+
+            errno = 0;
+            fflush_result = fflush(stderr);
+            fflush_errno = errno;
+            fflush_error = ferror(stderr);
+
+            report_len = g_snprintf(
+                report, sizeof(report),
+                "Y2KBOX-DIAG stdio_probe_result="
+                "fd:%d fd2_handle:%" PRIdPTR " stream_handle:%" PRIdPTR
+                " before:%d fprintf:%d/%d/%d fflush:%d/%d/%d\n",
+                stream_fd, stderr_handle, stream_handle, error_before,
+                fprintf_result, fprintf_errno, fprintf_error,
+                fflush_result, fflush_errno, fflush_error);
+            if (report_len > 0) {
+                size_t report_size = MIN((size_t)report_len,
+                                          sizeof(report) - 1);
+                (void)write(STDERR_FILENO, report, report_size);
+            }
+        }
 
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
-            setvbuf(stderr, NULL, _IONBF, 0);
+            dup2(sdl_log_capture_saved_stderr, sdl_log_capture_stderr_stream);
             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
+            clearerr(stderr);
             error_report_err(err);
             g_free(filename);
             return;
         }
-        sdl_set_debug_trace(true);
+        /* Per-register QEMU tracepoints are reserved for Full captures. */
+        sdl_set_debug_trace(debug_detail);
         qemu_perf_stats_start();
         fprintf(stderr, "Y2KBOX-DIAG capture_mode=%s\n",
                 debug_detail ? "on" : "simple");
+        if (fflush(stderr) != 0) {
+            error_report("Could not flush diagnostic capture header: %s",
+                         strerror(errno));
+        }
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
         if (debug_detail) {
             fprintf(stderr, "Y2KBOX-DIAG pixel_snapshot=one_png_on_stop "
@@ -787,13 +984,26 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
         sdl_set_debug_trace(false);
         qemu_perf_stats_stop();
+        /*
+         * A second raw descriptor write distinguishes a broken stdio stream
+         * from a descriptor that stopped targeting the capture file.
+         */
+        {
+            static const char marker[] =
+                "Y2KBOX-DIAG fd_probe=before_restore\n";
+            (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
+        }
         fflush(stderr);
-        setvbuf(stderr, NULL, _IONBF, 0);
-        if (dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0) {
+        if (dup2(sdl_log_capture_saved_stderr,
+                 sdl_log_capture_stderr_stream) < 0 ||
+            (sdl_log_capture_stderr_stream != STDERR_FILENO &&
+             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0)) {
             saved_errno = errno;
-            setvbuf(stderr, NULL, _IOFBF, 65536);
+            if (sdl_log_capture_stderr_stream != STDERR_FILENO) {
+                dup2(STDERR_FILENO, sdl_log_capture_stderr_stream);
+            }
             object_property_set_bool(vmvga, "debug-log", true, NULL);
-            sdl_set_debug_trace(true);
+            sdl_set_debug_trace(debug_detail);
             qemu_perf_stats_start();
             if (debug_detail && sdl_log_capture_timer) {
                 timer_mod(sdl_log_capture_timer,
@@ -804,6 +1014,7 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
                          strerror(saved_errno));
             return;
         }
+        clearerr(stderr);
         sdl_log_capture_enabled = false;
         sdl_log_capture_full = false;
         sdl_log_capture_hotkey_maybe_unlatch();
@@ -838,7 +1049,8 @@ static void sdl_update_caption(struct sdl2_console *scon)
     char icon_title[1024];
     char log_status[160] = "";
     char fullscreen_status[96] = "";
-    const char *status = "";
+    char stopped_status[32] = "";
+    char grab_status[96] = "";
     const char *hotkey = sdl_log_capture_hotkey();
     const char *fullscreen_hotkey = sdl_fullscreen_hotkey();
     Object *vmvga;
@@ -847,21 +1059,32 @@ static void sdl_update_caption(struct sdl2_console *scon)
         object_property_get_bool(vmvga, "debug-detail", NULL);
 
     if (!runstate_is_running()) {
-        status = " [Stopped]";
-    } else if (gui_grab) {
+        pstrcpy(stopped_status, sizeof(stopped_status), " [Stopped]");
+    }
+
+    /*
+     * Input-grab controls are SDL window controls, so keep their hint visible
+     * independently of whether the guest machine is running.
+     */
+    if (gui_grab) {
         if (alt_grab) {
 #ifdef CONFIG_DARWIN
-            status = " - Press ⌃⌥⇧G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press ⌃⌥⇧G to exit grab");
 #else
-            status = " - Press Ctrl-Alt-Shift-G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press Ctrl-Alt-Shift-G to exit grab");
 #endif
         } else if (ctrl_grab) {
-            status = " - Press Right-Ctrl-G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press Right-Ctrl-G to exit grab");
         } else {
 #ifdef CONFIG_DARWIN
-            status = " - Press ⌃⌥G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press ⌃⌥G to exit grab");
 #else
-            status = " - Press Ctrl-Alt-G to exit grab";
+            pstrcpy(grab_status, sizeof(grab_status),
+                    " - Press Ctrl-Alt-G to exit grab");
 #endif
         }
     }
@@ -889,13 +1112,14 @@ static void sdl_update_caption(struct sdl2_console *scon)
     }
 
     if (qemu_name) {
-        snprintf(win_title, sizeof(win_title), "QEMU (%s-%d)%s%s%s", qemu_name,
-                 scon->idx, status, fullscreen_status, log_status);
-        snprintf(icon_title, sizeof(icon_title), "QEMU (%s)", qemu_name);
-    } else {
-        snprintf(win_title, sizeof(win_title), "QEMU%s%s%s", status, fullscreen_status,
+        snprintf(win_title, sizeof(win_title), "Y2KBox (%s-%d)%s%s%s%s", qemu_name,
+                 scon->idx, stopped_status, grab_status, fullscreen_status,
                  log_status);
-        snprintf(icon_title, sizeof(icon_title), "QEMU");
+        snprintf(icon_title, sizeof(icon_title), "Y2KBox (%s)", qemu_name);
+    } else {
+        snprintf(win_title, sizeof(win_title), "Y2KBox%s%s%s%s", stopped_status,
+                 grab_status, fullscreen_status, log_status);
+        snprintf(icon_title, sizeof(icon_title), "Y2KBox");
     }
 
     if (scon->real_window) {
@@ -1104,6 +1328,31 @@ static int get_mod_state(void)
         return (mod & KMOD_RCTRL) == KMOD_RCTRL;
     } else {
         return (mod & gui_grab_code) == gui_grab_code;
+    }
+}
+
+static bool sdl2_is_host_hotkey(const SDL_KeyboardEvent *key)
+{
+    if (key->repeat || !get_mod_state()) {
+        return false;
+    }
+
+    switch (key->keysym.scancode) {
+    case SDL_SCANCODE_F:
+    case SDL_SCANCODE_G:
+    case SDL_SCANCODE_L:
+    case SDL_SCANCODE_0:
+    case SDL_SCANCODE_2:
+    case SDL_SCANCODE_3:
+    case SDL_SCANCODE_4:
+    case SDL_SCANCODE_5:
+    case SDL_SCANCODE_6:
+    case SDL_SCANCODE_7:
+    case SDL_SCANCODE_8:
+    case SDL_SCANCODE_9:
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -1467,20 +1716,45 @@ void sdl2_poll_events(struct sdl2_console *scon)
     }
 
     while (SDL_PollEvent(ev)) {
+        /* Give the in-process frontend first access, as Xemu does. */
+        y2kbox_ui_process_event(ev);
+
         switch (ev->type) {
         case SDL_KEYDOWN:
             idle = 0;
             sdl_log_capture_hotkey_update(&ev->key, true);
+            if (y2kbox_ui_wants_capture_keyboard() &&
+                !sdl2_is_host_hotkey(&ev->key)) {
+                if (ev->key.keysym.scancode >= 0 &&
+                    ev->key.keysym.scancode < SDL_NUM_SCANCODES) {
+                    sdl2_ui_suppressed_keys[ev->key.keysym.scancode] = true;
+                }
+                break;
+            }
             handle_keydown(ev);
             break;
         case SDL_KEYUP:
             idle = 0;
             sdl_log_capture_hotkey_update(&ev->key, false);
+            if (ev->key.keysym.scancode >= 0 &&
+                ev->key.keysym.scancode < SDL_NUM_SCANCODES &&
+                sdl2_ui_suppressed_keys[ev->key.keysym.scancode]) {
+                struct sdl2_console *event_scon =
+                    get_scon_from_window(ev->key.windowID);
+                sdl2_ui_suppressed_keys[ev->key.keysym.scancode] = false;
+                if (event_scon) {
+                    event_scon->ignore_hotkeys = false;
+                }
+                sdl_log_capture_hotkey_maybe_unlatch();
+                break;
+            }
             handle_keyup(ev);
             break;
         case SDL_TEXTINPUT:
             idle = 0;
-            handle_textinput(ev);
+            if (!y2kbox_ui_wants_capture_keyboard()) {
+                handle_textinput(ev);
+            }
             break;
         case SDL_QUIT:
             if (scon->opts->has_window_close && !scon->opts->window_close) {
@@ -1493,18 +1767,38 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_MOUSEMOTION:
             idle = 0;
-            handle_mousemotion(ev);
+            if (!y2kbox_ui_wants_capture_mouse()) {
+                handle_mousemotion(ev);
+            }
             break;
         case SDL_MOUSEBUTTONDOWN:
+            idle = 0;
+            if (y2kbox_ui_wants_capture_mouse()) {
+                sdl2_ui_suppressed_mouse_buttons |= SDL_BUTTON(ev->button.button);
+            } else {
+                handle_mousebutton(ev);
+            }
+            break;
         case SDL_MOUSEBUTTONUP:
             idle = 0;
-            handle_mousebutton(ev);
+            if (sdl2_ui_suppressed_mouse_buttons & SDL_BUTTON(ev->button.button)) {
+                sdl2_ui_suppressed_mouse_buttons &= ~SDL_BUTTON(ev->button.button);
+            } else {
+                handle_mousebutton(ev);
+            }
             break;
         case SDL_MOUSEWHEEL:
             idle = 0;
-            handle_mousewheel(ev);
+            if (!y2kbox_ui_wants_capture_mouse()) {
+                handle_mousewheel(ev);
+            }
             break;
         case SDL_WINDOWEVENT:
+            if (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                memset(sdl2_ui_suppressed_keys, 0,
+                       sizeof(sdl2_ui_suppressed_keys));
+                sdl2_ui_suppressed_mouse_buttons = 0;
+            }
             handle_windowevent(ev);
             break;
         default:
@@ -1753,7 +2047,11 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     memset(&info, 0, sizeof(info));
     SDL_VERSION(&info.version);
 
-    gui_fullscreen = o->has_full_screen && o->full_screen;
+    /* The portable frontend preference overrides the developer CLI default. */
+    y2kbox_sdl_set_diagnostic_mode(y2kbox_preferences_get_diagnostic_mode());
+
+    gui_fullscreen = o->has_full_screen ? o->full_screen :
+        y2kbox_preferences_get_start_fullscreen();
 
     if (o->u.sdl.has_grab_mod) {
         if (o->u.sdl.grab_mod == HOT_KEY_MOD_LSHIFT_LCTRL_LALT) {

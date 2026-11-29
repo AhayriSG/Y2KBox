@@ -2552,3 +2552,29 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Hardened `tlb_flush_page_locked()` / `tlb_flush_page_by_mmuidx_async_0()` (`accel/tcg/cputlb.c`) to call full `tcg_flush_jmp_cache()` when `INVLPG` hits a large page (4 MiB / 2 MiB) so preserved global TBs on sibling 4 KiB sub-pages are always invalidated.
   - Zero changes to `vmware_vga*`, BQL/GART/FIFO locking, SDL2/SDL3 packaging, or Linux KVM runtime.
 - **Local validation (standalone harnesses only — no full QEMU build, CI, or XP runtime capture yet):** Verified `git diff --check`, standalone `gcc -std=gnu11 -Wall -Wextra -Werror -O2` harnesses mirroring the exact jump-cache state machine under ASan/UBSan (`-fsanitize=address,undefined -DCONFIG_SOFTMMU`), multithreaded TSan (`-pthread -fsanitize=thread -DCONFIG_SOFTMMU` against concurrent `tcg_flush_jmp_cache` + `tb_jmp_cache_inval_tb`), `CONFIG_USER_ONLY` build check, and Win64 x64 codegen (`gcc -O2 -S -mabi=ms`). Next: GitHub Actions Linux/Windows CI and owner Windows XP testing (NFSU2 + Hugo Bukkazoom / Hitman 2 / general regression check).
+
+### Session 154 — 2026-11-29 — SDL2 guest-resolution viewport recovery, linear filtering default, and Y2KBox window title
+
+- **Owner resolution-switch capture (`4f578a3a`, 2026-11-29):** Corrected test interpretation: the guest changed from **640×480 to 800×600**. The capture shows that Windows XP/VMVGA successfully requested and created the 800×600 guest surface and SDL created an 800×600 texture/window, but the renderer diagnostic still reported a 640×480 logical viewport. This isolates the mismatch to SDL renderer state after the display-surface switch, rather than a failure to change the guest mode.
+- **SDL2 renderer-state correction (`ui/sdl2-2d.c`):** After drawing the Dear ImGui overlay, reapply `SDL_RenderSetLogicalSize()` using the current guest surface dimensions. This restores the guest logical viewport after the ImGui SDL renderer backend has changed renderer state, so the next frame and SDL's logical mouse-coordinate mapping use the active guest dimensions rather than stale dimensions from the previous mode.
+- **Linear filtering default (`ui/sdl2.c`):** Set `SDL_HINT_RENDER_SCALE_QUALITY` to `"1"` at `SDL_HINT_DEFAULT` priority before creating the SDL 2D renderer. This makes linear filtering the Y2KBox default for scaled guest output, including fullscreen presentation, while allowing an explicit higher-priority SDL environment/application setting to override it. The owner identified this setting from Discord user DimMan88 and reports that it produces the desired smoother appearance. This is now a known filtering setting, not merely the earlier subjective guess.
+- **Window branding (`ui/sdl2.c`):** Replace the SDL window caption's hardcoded `QEMU` prefix with `Y2KBox`, including the instance-number and status-text variants.
+- **Verification status:** Source edits committed to PR #3 branch `t12/dear-imgui-frontend`. No Linux/Windows CI result or owner runtime retest is available yet. Confirm the 640×480 → 800×600 transition in windowed and fullscreen modes, mouse alignment, fullscreen linear filtering, and the title-bar branding on the resulting CI artifact.
+
+
+## Session 155 (GPT-6), 2026-11-29 — Revert ineffective FIFA freeze mitigation and simplify diagnostics
+
+- Corrected the FIFA 2003 transition description: the expected sequence is 800×600 desktop → 640×480 → 800×600 desktop → 640×480 → EA SPORTS intro. The intermittent freeze occurs at the **second 800×600 desktop**, before the guest should transition back to 640×480 and show the intro.
+- Reverted the unsuccessful ScreenTarget timeout / retired-readback-yield experiments from commits `7b199f2` and `01e12dd` by restoring `hw/display/vmware_vga_dxvk.c` and `hw/display/vmware_vga_3d.c` to their pre-experiment state. This is a new forward commit; shared branch history is not rewritten.
+- Simplified diagnostic profiles from Off / Simple / Full to **Simple / Full**, with Simple as the integrated frontend default. Off is no longer selectable or accepted by the `-y2kboxdebugmode` CLI option. Simple remains manual start/stop; Full remains a two-second capture with PNG and asynchronous gzip.
+- Kept persisted values for Simple (1) and Full (2). Existing `preferences.ini` values of Off (0) migrate to Simple, while existing Simple and Full selections retain their meaning.
+- Recorded the freeze as a continuous T12 investigation, not a confirmed ScreenTarget readback defect. Full and Simple captures appeared to mask the issue; that timing observation does not establish logging as the root cause.
+- Static source/documentation edits only. No local QEMU build, Linux/Windows CI, or owner runtime verification was performed.
+
+### Session 156 — 2026-11-29 — T12 frontend owner acceptance
+
+- The owner completed a broad manual test pass of PR #3's integrated SDL2 + Dear ImGui frontend and reported that the implemented features work and no regressions were spotted.
+- The latest PR head before this documentation update, `dd2e9a999700c181189c01188d3efd6710a309cd`, passed the GitHub Actions `build` workflow (run `46272299554`, conclusion `success`). The workflow covers the repository's Linux and Windows build/package jobs.
+- Marked T12 **IMPLEMENTED** (yellow), not DONE. This records completion and owner acceptance of the agreed single-machine frontend milestone while explicitly leaving future enhancements outside the milestone.
+- Replaced the stale instance-manager / per-instance hardware-selector plan in T12 with the implemented single-instance product scope, owner acceptance, and deferred work. The intermittent FIFA 2003 transition freeze remains a separate investigation and is not claimed fixed by this milestone.
+- This entry records owner-reported runtime testing; it does not claim independent reproduction by an agent or a fix for unrelated game-specific issues.

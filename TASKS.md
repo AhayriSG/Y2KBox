@@ -33,8 +33,8 @@ Status values: `TODO`, `CLAIMED by ...`, `IN PROGRESS`, `IMPLEMENTED` (implement
 
 ## T01 (P0) Fixed XP machine — 🟡 PAUSED
 **Status:** PAUSED (parts 1, 2a, 2b done)
-Goal: exactly one machine, no user-facing machine/CPU/RAM/SMP options.
-* DONE part 1: fixed RAM 2 GiB and exactly 1 vCPU, with `default_cpus = max_cpus = 1` (`hw/i386/pc.c`). The QEMU `-smp` CLI option and its parser have been removed; multi-vCPU/SMP configurations are unsupported.
+Goal: exactly one fixed XP machine type, CPU model, and vCPU; RAM remains user-adjustable through the future GUI (2048 MiB default).
+* DONE part 1: set the default RAM to 2 GiB and fixed the machine to exactly 1 vCPU, with `default_cpus = max_cpus = 1` (`hw/i386/pc.c`). RAM sizing remains supported for the future GUI setting. The QEMU `-smp` CLI option and its parser have been removed; multi-vCPU/SMP configurations are unsupported.
 * DONE part 2a (`xp/strip/08-fixed-machine-memory.py`): minimal `pc_memory_init` (all RAM below 4 GiB,
   asserts above-4G == 0), memory-device/DIMM/NVDIMM/SP-MEM/HV-balloon hotplug handlers, CXL, device
   memory, `pc_max_used_gpa`, and in `acpi-build.c` the NVDIMM/memory-hotplug AML, CXL, SRAT device
@@ -47,8 +47,7 @@ Goal: exactly one machine, no user-facing machine/CPU/RAM/SMP options.
 * DONE part 2c-1: removed dead above-4G / `max_ram_below_4g` / `pci_hole64` / `gigabyte_align` /
   `enforce_amd_1tb_hole` / `pc_init1` memory-split code across `hw/i386/{pc,pc_piix,x86,acpi-build}.c`,
   `hw/pci-host/i440fx.c`, and `include/hw/i386/{pc,x86}.h`.
-* Resume here (part 2c-2): remove remaining `ram-slots`/`maxmem` fields if unused; (3) remove the remaining `-m/-machine/-cpu`
-  CLI paths now that defaults are fixed (`-smp` has already been removed); (4) rename the machine to something like `xp` (drop the version suffix); (5) ACPI
+* Resume here (part 2c-2): remove remaining `ram-slots`/`maxmem` fields if unused; (3) migrate the current product-required `kernel-irqchip=off` property from the README's `-M` launch argument into the built-in machine defaults, then remove the user-selectable `-machine` / `-M` path after auditing and migrating internal callers/tests. Prevent user QEMU config files from overriding the product machine. Keep RAM configurable: retain the memory-sizing path needed for the future GUI RAM setting (2048 MiB default), but do not require users to pass raw `-m` arguments in the normal product workflow. The `-cpu` cleanup belongs to T02; `-smp` has already been removed; (4) rename the machine to something like `xp` (drop the version suffix); (5) ACPI
   CPU hotplug AML (`build_cpus_aml`) is still needed for the CPU objects - keep it, drop the
   hotplug-only parts later; (6) re-run dead-source pass (HANDOFF 5b), standard checks.
 * DoD: fresh configure+build; one machine in `-machine help`; standard checks (HANDOFF 7);
@@ -217,57 +216,24 @@ the Chromium-based 3D host service from VirtualBox v5.2.x (GPLv2; the service is
 Research notes: HANDOFF 8b. Sub-pieces if ever started: T16a VBoxVGA+HGSMI/VBVA, T16b VMMDev+HGCM,
 T16c GL stream receiver/replay (consider a separate process).
 
-## T12 (P2) Own front end: launcher + display — 🔴 TODO
-**Status:** TODO
-Our own executable with an **SDL2 + Dear ImGui** frontend, using Xemu's `ui/xui/` as an architectural reference. Dear ImGui is the primary GUI choice; wxWidgets is a fallback alternative, not a parallel implementation target. Keep QEMU's existing **SDL2 display backend**: do not migrate to SDL3 or replace the VMVGA renderer, display path, fullscreen handling, or mouse/input behavior as part of frontend work. Reuse Xemu's relevant frontend patterns, but do not import its Xbox-specific systems or unnecessary dependencies wholesale. Keep the dependency footprint and SDL2/QEMU event-loop integration complexity as explicit design considerations; begin with Dear ImGui core and its SDL2 integration, adding components only when Y2KBox needs them. The only interactive display/windowing backend we plan to support is **SDL2**; do not spend time supporting VNC or `-display none` as user-facing display choices (`-display none` remains useful for headless CI/checks).
+## T12 (P2) Own front end: launcher + display — 🟡 IMPLEMENTED
+**Status:** IMPLEMENTED 2026-11-29 (PR #3; owner-tested on Windows XP guest)
 
-The launcher should act as an **instance manager**, not a chooser among application-defined machine presets. Users should be able to create and manage multiple independent Windows XP VM instances. During instance creation, the user gives the instance a name and chooses its virtual hardware, including the virtual GPU when more than one supported GPU backend exists. Y2KBox stores each instance's configuration independently and associates it with that instance's own system qcow2 disk image and guest installation. The instance list should show the user's instances and their relevant configuration; it must not be a hard-coded list of vendor/demo profiles. Users may create as many instances as their host storage and resources reasonably allow.
+T12's agreed product scope is implemented: Y2KBox is a **single integrated application** with an **SDL2 + Dear ImGui** frontend around the existing QEMU/VMVGA runtime. It is not a multi-instance manager. The normal user-facing executable is `y2kbox.exe` on Windows and `y2kbox` on Linux; the product uses the fixed XP machine configuration and does not expose arbitrary QEMU command construction or virtual-hardware selectors.
 
-**Per-instance virtual GPU direction:**
-* **VMware SVGA II / SVGA3D:** the existing VMVGA device and VMware XP guest-driver stack. This remains the currently supported/default graphics path and the Direct3D 9-focused option. Existing instances using it must continue to work independently of experimental backends.
-* **VBoxVGA 5.2.x / SharedOpenGL (proposed, unproven):** a possible additional virtual GPU choice for newly created instances, being investigated as an alternative route to **Windows XP guest OpenGL support**. It would use the matching VirtualBox 5.2.x Guest Additions/driver stack and Chromium-based SharedOpenGL host service. This is a research candidate, not an implemented Y2KBox backend. VirtualBox 5.2.x documentation describes experimental Windows XP guest 3D support, but that does not establish that its device/protocol/host-service stack can be ported to or works in Y2KBox. Keep T16's research and feasibility gates; do not advertise or offer this GPU as selectable until a minimal end-to-end proof of concept succeeds and licensing/source compatibility have been audited.
-* The virtual GPU is an instance-level hardware choice, not a global application setting or a fixed preset. Do not silently change the GPU of existing instances when another backend is added. Preserve each instance's selected hardware configuration.
+* **Frontend and input:** integrated Dear ImGui menu/settings UI in the existing SDL2 window and event loop; no second SDL event pump or SDL3 migration. UI-captured input is withheld from the guest, including matching releases, while host shortcuts remain functional. Guest rendering, VMVGA/SVGA3D/DXVK, display sizing, mouse capture, and fullscreen behavior are preserved.
+* **VM lifecycle and startup:** single-machine start/resume, pause, reset, and power-off controls; preferences and required HDD selection are handled before guest initialization. The frontend remains usable without a configured HDD and guides the user to select an existing image before starting the VM.
+* **Storage and media:** existing system HDD image selection, optional floppy and CD/DVD images, portable executable-relative paths, missing-image recovery, and live floppy/ISO mount/eject through QMP without restarting the VM. Disk-image creation remains external; Y2KBox does not bundle or expose `qemu-img`.
+* **Preferences:** portable `preferences.ini` beside the executable; RAM setting (2048 MiB default); persistent **Start in Fullscreen Mode** (off by default); persistent **Simple / Full** diagnostic mode (Simple default); first-run guidance and clear preference-write errors.
+* **Display and help:** guest-resolution-aware SDL viewport and mouse-coordinate handling, linear filtering default, Y2KBox window branding, fullscreen shortcut, and Help-menu links to the README FAQ and contribution guide.
+* **Diagnostics:** Simple remains the compact performance-capture mode; Full remains the detailed, automatically bounded capture with PNG and asynchronous log compression. Preserve the existing Ctrl+Alt+L semantics and use Simple PERFSTATS—not Full PERFSTATS—for performance comparisons.
+* **CLI:** `-f` forces fullscreen for that launch without changing the saved startup preference; the Display setting controls the persistent next-launch default.
 
-**Per-instance display-adapter identity (cosmetic override):**
-* In addition to selecting the actual virtual GPU backend, allow an optional guest-visible display-adapter name override for the VMware SVGA II path:
-  * **VMware SVGA II:** default and recommended; preserve current behavior.
-  * **NVIDIA GeForce 6600 GT:** optional cosmetic identity.
-  * **NVIDIA GeForce 7600 GT:** optional cosmetic identity.
-* The GUI must show a persistent description box adjacent to the display-adapter name selector. It must explain that:
-  * This setting changes only the name reported to Windows and compatible applications, not the underlying VMware SVGA II hardware.
-  * The GeForce 6600 GT and 7600 GT are offered because they belong to the Direct3D 9.0c / Shader Model 3.0 generation targeted by Y2KBox.
-  * Newer models such as the GeForce 8600 GT are intentionally not offered because they belong to the Direct3D 10 / Shader Model 4.0 generation, beyond Y2KBox's intended graphics target.
-  * Some games or utilities may use the reported name for hardware-specific compatibility decisions, so changing it can cause unexpected behavior.
-  * Applications that inspect PCI IDs or other hardware properties may still identify the underlying VMware device.
-  * VMware SVGA II is the recommended default for maximum compatibility.
-* Do not hide this information behind a tooltip or show it only after a problem occurs.
-* The override should change the name Windows XP displays in device information (including Device Manager) and the name exposed to games that query that information, where technically feasible. This is a name/reporting override, not GPU emulation.
-* Prefer changing the Windows-visible friendly name while preserving the actual VMware SVGA II PCI identity, device functionality, and XP driver matching. Do not change PCI vendor/device IDs merely to display a different name. Games that identify hardware through PCI IDs or other non-name properties may continue to identify the underlying VMware device; document this limitation rather than implying universal game detection support.
-* The selected name must not imply or expose the real GeForce's rendering capabilities, VRAM, API support, or performance. Do not let the name override change the underlying device's capabilities or cause a GeForce driver to be selected or installed.
-* Keep this setting separate from the virtual GPU backend selector: the backend determines the emulated device; this option changes only its guest-visible name where supported.
+**Owner acceptance (2026-11-29):** The owner reports testing the frontend and its implemented features, with no regressions spotted. The latest PR #3 head passed the GitHub Actions build on Linux and Windows. This is sufficient to mark the T12 frontend milestone **IMPLEMENTED**, not DONE.
 
-**Optional host CPU clock display:**
-* Provide a per-instance option to report reliable host CPU clock information as the guest's displayed/reported CPU speed, where technically feasible.
-* This changes displayed/reported clock information only. It must not change the fixed `xp-p4` CPU model, guest timing, TCG execution speed, virtual CPU scheduling, or emulated CPU behavior.
-* Do not use transient or fluctuating host boost frequencies as a stable guest clock. If a reliable host clock value cannot be obtained or represented compatibly, retain the existing guest-reported value.
-**Per-instance CPU identity display:**
-* Provide a CPU identity selector with the following entries:
-  * **Intel Pentium 4 (Northwood):** Available; this remains the only implemented and active CPU identity, using the existing `xp-p4` CPU model.
-  * **AMD Athlon 64 3200+:** Not implemented; show this as a disabled, non-selectable option.
-* Place an explanatory description adjacent to the CPU identity selector. Explain that the Athlon 64 3200+ is a historically relevant alternative because it supports SSE2 and is a single-core processor, which broadly fits Y2KBox's current instruction-set and single-vCPU target. However, the corresponding CPU identity/profile has not been implemented yet, so the option is displayed for information only and cannot currently be selected.
-* The disabled Athlon entry must not change CPUID values, the CPU vendor/family/model, the fixed `xp-p4` model, or any guest-visible CPU behavior. It must not imply that selecting or emulating an Athlon 64 profile is already supported.
-* Do not implement an alternative CPU identity or emulation profile as part of this task. A functional Athlon 64 profile would require a separate implementation and compatibility assessment; SSE2 support and a single-vCPU configuration alone do not make two CPU models equivalent.
+**Deferred / outside this milestone:** multi-instance management; alternative virtual GPU backends (including VBoxVGA/SharedOpenGL); alternate CPU identity profiles; further optional hardware selectors; and other future frontend enhancements. These are not required for the current single-machine Y2KBox product scope and must be separately evaluated/tracked before implementation.
 
-
-The launcher should let users select a qcow2 disk (made with qemu-img), floppy image, and CD/ISO for an instance. Add guest CD-ROM **insert/eject** controls so users can swap disc images in the emulated drive for multi-disc games. The initial frontend keeps RAM fixed at 2048 MB, automatic, with no RAM setting; possible later memory presets are tracked separately in T23. Add a **Debug mode** Off/Simple/On setting, default **Off**; it selects disabled, compact, or full diagnostic capture without enabling continuous output. This maps to the `-y2kboxdebugmode off|simple|on` command-line setting; keep it separate from the `-device vmvga` declaration. When enabled, SDL exposes Ctrl+Alt+L for interval-based diagnostic logging.
-
-Add three independent per-instance device selectors:
-* Network adapter: **VirtIO Net** as the default, with **RTL8139** as the fallback.
-* System-disk controller: **VirtIO Block** as the default, with **PIIX IDE** as the fallback.
-* CD-ROM controller: **PIIX IDE** as the default, with an optional **VirtIO SCSI CD-ROM** choice once the VirtIO SCSI device and XP driver path have been restored and validated. This is a separate optical-drive choice; do not couple it to the system-disk controller. Preserve the existing PIIX IDE CD-ROM behavior as the default.
-* Pointing device: no selector; retain the PC machine's default **PS/2 IntelliMouse** as the only supported pointing device. Do not expose USB mouse or USB tablet choices in the launcher.
-
-The launcher must make the `virtio-win-0.1.141_x86.vfd` driver floppy attachable during XP setup and warn that an existing XP installation cannot boot from VirtIO Block until its `viostor` driver is installed. It should also expose the appropriate guest driver guidance for VirtIO Net and, if the optional VirtIO SCSI CD-ROM path is implemented, its XP storage driver. Needs a display/input embedding path (DisplayChangeListener).
+**Separate known investigation:** the intermittent FIFA 2003 launch/display-transition freeze previously reproduced on older commits within PR #3 remains a timing-sensitive investigation unless later owner testing establishes it is resolved. Do not claim this frontend milestone fixed that issue; it is not used to describe the current PR as a fully verified fix for the freeze.
 ## T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
 **Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
 
@@ -442,14 +408,14 @@ they are not assumed to make translated guest instruction execution faster.
 Add an SDL2 host-side keyboard shortcut that captures a selected diagnostic
 interval across Y2KBox, without continuously generating diagnostic output.
 
-* Diagnostic level is a separate opt-in setting, default **off**, configured
-  independently of device creation with `-y2kboxdebugmode off|simple|on`.
+* Diagnostic verbosity is configured independently of device creation with
+  `-y2kboxdebugmode simple|on`; the integrated frontend defaults to Simple.
   This is the command-line equivalent of T12's future **Debug mode** GUI
   setting. Do not put the debug property inside the
   `-device vmvga` declaration or expose the internal VMVGA property to users.
-* With debug mode off, Ctrl+Alt+L is unavailable and no diagnostic capture is
-  performed. With it on, the SDL title advertises the shortcut; debug mode enables
-  diagnostic capability but does not itself start continuous output.
+* The frontend always has diagnostic capability available in Simple or Full
+  mode. The SDL title advertises Ctrl+Alt+L; selecting a mode does not itself start
+  continuous output, and diagnostic streams remain quiet between captures.
 * Use the existing SDL host-hotkey modifier chord and add **Ctrl+Alt+L** to toggle
   capture; consume the key so it is not sent to the guest.
 * On activation, create a new timestamped `y2kbox-log-YYYYMMDD-HHMMSS.log`
@@ -507,7 +473,7 @@ interval across Y2KBox, without continuously generating diagnostic output.
   - Add operand-level records for legacy 2D `SURFACE_COPY`, `SURFACE_FILL`, and `RECT_COPY`; existing `RECT_FILL` and `UPDATE` rectangle records remain in place.
   - Full mode now activates the previously opt-in deep D3D9 draw and state/target diagnostics, including detailed draw planning/submission and render-target/texture state activity. The compile-time developer switches remain disabled for ordinary/simple captures; the runtime full-mode selection enables the detail.
   - This improves visibility into the 2D FIFO and D3D9 rendering paths, but does not label a command as a minimap/HUD element or prove the cause of flicker. The minimap may itself be rendered as textured 3D geometry. Correlate the new event sequence with the visible symptom and existing readback/presentation records.
-  - Expected log volume is substantially higher in full mode. Simple mode and the default-off/inactive paths are unchanged. No rendering, scheduling, or synchronization behavior was intentionally changed.
+  - Expected log volume is substantially higher in Full mode. Simple mode remains the default and diagnostic streams are inactive between captures. No rendering, scheduling, or synchronization behavior was intentionally changed.
   - Static source review only; no local build, runtime test, XP capture, or CI run was performed. The next owner test should use one full-mode capture spanning the minimap flicker, rather than separate tests for each trace category.
 
 * **Simple-mode warning retention and dispatch classification (Sessions 124–125; static review only):**
@@ -658,8 +624,8 @@ Extend T19's opt-in full capture using the 2026-11-24 NFS Underground 2 capture 
   * **Verification:** A standalone `gcc -Wall -Wextra -Werror -Wformat=2 -std=gnu11` unit harness passed promotion, idempotency, negative cases (X8/X8, geometry/MSAA/mip/cubemap mismatches), and readback-preservation gating. No full QEMU build or Linux/Windows CI was run as part of that verification.
   * **Owner acceptance (2026-11-25):** The owner confirmed the flicker is gone both on the in-race minimap and the menu track-selection map. T27 is complete; do not reopen absent a demonstrated regression.
 * **Scope clarification:** T26 is diagnostic follow-up, not an outstanding NFSU2 minimap fix. The minimap flicker was fixed and owner-tested under T27; the Joint Operations canopy/reflection issue was also fixed in Session 141. These completed visual fixes do not depend on T26 acceptance.
-* **Remaining work:** owner full-mode NFSU2 capture must confirm that the decoded vertex-declaration diagnostics provide useful information. Add support for other vertex declaration formats only when capture evidence demonstrates a need. T26 remains IN PROGRESS until the diagnostic capture evidence and Linux/Windows build/CI validation are complete. Simple mode and inactive/default-off paths must remain unchanged.
-* **Verification:** static source review only. No QEMU build, local tests, owner capture validating the decoded diagnostics, or CI was run. Keep T26 IN PROGRESS until the owner full-mode capture confirms the decoded records are useful and Linux/Windows build/CI validation passes. Simple and inactive/default-off paths are intended to remain unchanged.
+* **Remaining work:** owner full-mode NFSU2 capture must confirm that the decoded vertex-declaration diagnostics provide useful information. Add support for other vertex declaration formats only when capture evidence demonstrates a need. T26 remains IN PROGRESS until the diagnostic capture evidence and Linux/Windows build/CI validation are complete. Simple mode and inactive-between-captures behavior must remain unchanged.
+* **Verification:** static source review only. No QEMU build, local tests, owner capture validating the decoded diagnostics, or CI was run. Keep T26 IN PROGRESS until the owner full-mode capture confirms the decoded records are useful and Linux/Windows build/CI validation passes. Simple mode and inactive-between-captures behavior are intended to remain unchanged.
 
 * **Session 130–131 follow-up (2026-11-24):** full captures now have a two-second
   QEMU realtime-timer limit. Full captures cannot be manually cancelled with
@@ -679,7 +645,7 @@ Investigate and add capture-gated diagnostics at the guest virtual-GPU protocol 
 * Start with a focused audit of existing VMVGA/FIFO/SVGA3D records and T19/T26 coverage. Identify the specific guest-driver behavior that cannot already be reconstructed from those records; produce a small proof of concept before proposing broad instrumentation.
 * Where the existing protocol handling exposes the information, summarize guest graphics-driver initialization and negotiated protocol/capability versions; relevant FIFO/SVGA3D command activity; resource, surface, and context creation/binding/update/destruction; and fence or synchronization behavior. Record unsupported operations, invalid command sequences, and relevant capability mismatches with enough context to diagnose them.
 * Correlate guest-side command/request sequence information with the existing VMVGA and T26 host-side D3D9 records where a reliable relationship exists. Mark missing or approximate correlations explicitly; do not infer guest-driver intent from host behavior alone.
-* Keep high-volume records restricted to Full mode (-y2kboxdebugmode on) during an active Ctrl+Alt+L capture. Preserve off, simple, inactive/default-off behavior and rendering behavior. Reuse existing diagnostic infrastructure and avoid adding dependencies.
+* Keep high-volume records restricted to Full mode (-y2kboxdebugmode on) during an active Ctrl+Alt+L capture. Preserve Simple-mode behavior, inactive-between-captures behavior, and rendering behavior. Reuse existing diagnostic infrastructure and avoid adding dependencies.
 * The host can observe protocol traffic and device interactions, not the guest driver's private internal decisions or source-level call paths. Do not claim direct guest-driver introspection; do not scan guest memory or require guest-side instrumentation as part of the initial scope.
 * **DoD:** an owner-run Windows XP capture demonstrates actionable guest-driver/protocol behavior that was not already available from T19/T26 records, with useful correlation to host-side handling where possible. Document remaining observability limits. Linux/Windows build and CI validation required for implementation completion.
 

@@ -1,4 +1,4 @@
-project('qemu', ['c'], meson_version: '>=1.6.0',
+project('qemu', ['c', 'cpp'], meson_version: '>=1.6.0',
         default_options: ['warning_level=1', 'c_std=gnu11', 'cpp_std=gnu++23', 'b_colorout=auto',
                           'b_staticpic=false', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
 
@@ -81,12 +81,8 @@ git = find_program('git', required: false)
 python = import('python').find_installation()
 
 cc = meson.get_compiler('c')
-all_languages = ['c']
-enable_cpp = host_os == 'windows' or get_option('plugins')
-if enable_cpp and add_languages('cpp', required: false, native: false)
-  all_languages += ['cpp']
-  cxx = meson.get_compiler('cpp')
-endif
+cxx = meson.get_compiler('cpp')
+all_languages = ['c', 'cpp']
 if host_os == 'darwin' and \
    add_languages('objc', required: true, native: false)
   all_languages += ['objc']
@@ -812,6 +808,7 @@ util = cc.find_library('util', required: false)
 winmm = []
 socket = []
 version_res = []
+y2kbox_icon_res = []
 coref = []
 iokit = []
 pvg = not_found
@@ -835,6 +832,22 @@ if host_os == 'windows'
   version_res = win.compile_resources('version.rc',
                                       depend_files: files('pc-bios/qemu-nsis.ico'),
                                       include_directories: include_directories('.'))
+
+  # Generate product-specific version metadata with the source commit ID.
+  y2kbox_git_commit = run_command('git', 'rev-parse', '--short=12', 'HEAD',
+                                  check: false).stdout().strip()
+  if y2kbox_git_commit == ''
+    y2kbox_git_commit = 'unknown'
+  endif
+  y2kbox_version_conf = configuration_data()
+  y2kbox_version_conf.set('Y2KBOX_GIT_COMMIT', y2kbox_git_commit)
+  y2kbox_version_rc = configure_file(
+    input: 'assets/y2kbox-version.rc.in',
+    output: 'y2kbox-version.rc',
+    configuration: y2kbox_version_conf)
+  y2kbox_version_res = win.compile_resources(
+    y2kbox_version_rc,
+    include_directories: include_directories('.', 'assets'))
   host_dsosuf = '.dll'
 endif
 
@@ -1483,6 +1496,9 @@ if not get_option('sdl').auto() or have_system
   sdl_image = not_found
 endif
 if sdl.found()
+  if not sdl.version().version_compare('>=2.0.18')
+    error('Y2KBox Dear ImGui SDL_Renderer backend requires SDL 2.0.18 or newer')
+  endif
   # Some versions of SDL have problems with -Wundef
   if not cc.compiles('''
                      #include <SDL.h>
@@ -3643,7 +3659,7 @@ libqemuutil = static_library('qemuutil',
                              sources: util_ss.sources() + stub_ss.sources() + genh,
                              dependencies: [util_ss.dependencies(), libm, threads, glib, socket, malloc, rt, pixman, opengl])
 qemuutil = declare_dependency(link_with: libqemuutil,
-                              sources: genh + version_res,
+                              sources: genh,
                               dependencies: [event_loop_base])
 
 if have_system or have_user
@@ -4298,6 +4314,17 @@ foreach target : target_dirs
         'dependencies': [sdl, target_stubs],
       }]
     endif
+    # Keep the user-facing Y2KBox product entry point separate from the
+    # generic QEMU command-line executable used by developers and CI tests.
+    if target_name == 'i386'
+      execs += [{
+        'name': 'y2kbox',
+        'win_subsystem': 'windows',
+        'sources': [main_rs, files('system/main.c')],
+        'dependencies': [sdl, target_stubs],
+        'c_args': ['-DCONFIG_Y2KBOX_PRODUCT'],
+      }]
+    endif
     if get_option('fuzzing')
       specific_fuzz = specific_fuzz_ss.apply(config_target, strict: false)
       execs += [{
@@ -4321,9 +4348,19 @@ foreach target : target_dirs
       exe_name += '-unsigned'
     endif
 
-    emulator = executable(exe_name, exe['sources'],
+    exe_sources = exe['sources']
+    if host_os == 'windows'
+      if exe_name == 'y2kbox'
+        exe_sources += y2kbox_version_res
+      else
+        exe_sources += version_res
+      endif
+    endif
+
+    exe_c_args = c_args + exe.get('c_args', [])
+    emulator = executable(exe_name, exe_sources,
                install: true,
-               c_args: c_args,
+               c_args: exe_c_args,
                dependencies: arch_deps + exe['dependencies'],
                objects: lib.extract_all_objects(recursive: true),
                link_depends: [block_syms, qemu_syms],
