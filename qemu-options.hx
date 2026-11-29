@@ -580,14 +580,14 @@ DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
 SRST
 ``-y2kboxdebugmode simple|on``
     Select compact (Simple) or detailed (Full) Y2KBox diagnostic capture. The integrated frontend defaults to Simple.
-    the SDL **Ctrl+Alt+L** shortcut can capture diagnostic output to a new
+    The SDL **Ctrl+Alt+L** shortcut captures diagnostic output to a new
     timestamped ``y2kbox-log-YYYYMMDD-HHMMSS.log`` file for each interval.
     Existing files are never overwritten. Each capture starts with reset
     ``Y2KBOX-PERF`` counters and timing baselines, so its summary covers only
     that interval; the VM is not restarted. Selecting a mode does not start
     capture; use the shortcut to start and stop each capture interval.
-    Simple captures remain manual and uncompressed. Full captures stop after
-    two seconds (or earlier with the shortcut) and use zlib level 9 gzip in a background worker after capture stops.
+    Simple captures remain manual and uncompressed. Full captures automatically
+    stop after two seconds and use zlib level 9 gzip in a background worker.
 
 ERST
 SRST
