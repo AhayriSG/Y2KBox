@@ -234,13 +234,22 @@ static void sdl_get_viewport(int scr_w, int scr_h, int surf_w, int surf_h,
 
 void sdl2_window_resize(struct sdl2_console *scon)
 {
+    int width;
+    int height;
+
     if (!scon->real_window || !scon->surface || gui_fullscreen) {
         return;
     }
 
-    SDL_SetWindowSize(scon->real_window,
-                      surface_width(scon->surface),
-                      surface_height(scon->surface));
+    width = surface_width(scon->surface);
+    height = surface_height(scon->surface);
+    y2kbox_sdl_log_full_capture(
+        "Y2KBOX-DIAG SDL_WINDOW_RESIZE begin console=%d size=%dx%d",
+        scon->idx, width, height);
+    SDL_SetWindowSize(scon->real_window, width, height);
+    y2kbox_sdl_log_full_capture(
+        "Y2KBOX-DIAG SDL_WINDOW_RESIZE end console=%d size=%dx%d",
+        scon->idx, width, height);
 }
 
 static void sdl2_redraw(struct sdl2_console *scon)
@@ -328,6 +337,24 @@ void y2kbox_sdl_log_capture_message(const char *message)
     if (sdl_log_capture_enabled && message) {
         fprintf(stderr, "%s\n", message);
     }
+}
+
+/*
+ * SDL transition diagnostics are intentionally restricted to Full captures.
+ * Keep the normal and Simple paths free of formatting and I/O overhead.
+ */
+void y2kbox_sdl_log_full_capture(const char *format, ...)
+{
+    va_list ap;
+
+    if (!sdl_log_capture_enabled || !sdl_log_capture_full || !format) {
+        return;
+    }
+
+    va_start(ap, format);
+    vfprintf(stderr, format, ap);
+    va_end(ap);
+    fputc('\n', stderr);
 }
 
 static bool sdl_debug_mode_enabled(Object **vmvga)
