@@ -2570,3 +2570,11 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - Kept persisted values for Simple (1) and Full (2). Existing `preferences.ini` values of Off (0) migrate to Simple, while existing Simple and Full selections retain their meaning.
 - Recorded the freeze as a continuous T12 investigation, not a confirmed ScreenTarget readback defect. Full and Simple captures appeared to mask the issue; that timing observation does not establish logging as the root cause.
 - Static source/documentation edits only. No local QEMU build, Linux/Windows CI, or owner runtime verification was performed.
+
+### Session 156 — 2026-11-29 — T12 frontend owner acceptance
+
+- The owner completed a broad manual test pass of PR #3's integrated SDL2 + Dear ImGui frontend and reported that the implemented features work and no regressions were spotted.
+- The latest PR head before this documentation update, `dd2e9a999700c181189c01188d3efd6710a309cd`, passed the GitHub Actions `build` workflow (run `46272299554`, conclusion `success`). The workflow covers the repository's Linux and Windows build/package jobs.
+- Marked T12 **IMPLEMENTED** (yellow), not DONE. This records completion and owner acceptance of the agreed single-machine frontend milestone while explicitly leaving future enhancements outside the milestone.
+- Replaced the stale instance-manager / per-instance hardware-selector plan in T12 with the implemented single-instance product scope, owner acceptance, and deferred work. The intermittent FIFA 2003 transition freeze remains a separate investigation and is not claimed fixed by this milestone.
+- This entry records owner-reported runtime testing; it does not claim independent reproduction by an agent or a fix for unrelated game-specific issues.
