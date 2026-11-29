@@ -18,7 +18,8 @@ static bool y2kbox_ui_is_iso(const std::filesystem::path &path)
     return g_ascii_strcasecmp(extension.c_str(), ".iso") == 0;
 }
 
-static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
+static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path,
+                                    std::string &error)
 {
     std::error_code filesystem_error;
     std::filesystem::path absolute_path =
@@ -27,31 +28,31 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
     if (filesystem_error ||
         !std::filesystem::is_regular_file(absolute_path, filesystem_error) ||
         filesystem_error || !y2kbox_ui_is_iso(absolute_path)) {
-        y2kbox_ui_cd_error = "Select an existing .iso disc image.";
+        error = "Select an existing .iso disc image.";
         return;
     }
 
     char *error_message = nullptr;
     if (!y2kbox_cdrom_mount_iso(absolute_path.string().c_str(),
                                 &error_message)) {
-        y2kbox_ui_cd_error = error_message ? error_message : "Unable to mount ISO.";
+        error = error_message ? error_message : "Unable to mount ISO.";
         g_free(error_message);
         return;
     }
 
-    y2kbox_ui_cd_error.clear();
+    error.clear();
     ImGui::CloseCurrentPopup();
 }
 
-static void y2kbox_ui_eject_cd_image(void)
+static void y2kbox_ui_eject_cd_image(std::string &error)
 {
     char *error_message = nullptr;
     if (!y2kbox_cdrom_eject(&error_message)) {
-        y2kbox_ui_cd_error = error_message ? error_message : "Unable to eject CD-ROM.";
+        error = error_message ? error_message : "Unable to eject CD-ROM.";
         g_free(error_message);
         return;
     }
-    y2kbox_ui_cd_error.clear();
+    error.clear();
 }
 
 void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
@@ -76,7 +77,7 @@ void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
         }
         ImGui::SameLine();
         if (ImGui::Button("Eject Disc##CD")) {
-            y2kbox_ui_eject_cd_image();
+            y2kbox_ui_eject_cd_image(error);
         }
         ImGui::BeginChild("CD ISO file list", ImVec2(560.0f, 280.0f), true);
         std::error_code directory_error;
@@ -96,7 +97,7 @@ void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
             } else if (!entry_error && y2kbox_ui_is_iso(entry.path())) {
                 std::string label = entry.path().filename().string();
                 if (ImGui::Selectable(label.c_str())) {
-                    y2kbox_ui_mount_cd_image(entry.path());
+                    y2kbox_ui_mount_cd_image(entry.path(), error);
                 }
             }
         }
