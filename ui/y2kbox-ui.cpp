@@ -9,7 +9,7 @@
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
-#include "ui/y2kbox-cdrom.h"
+#include "ui/y2kbox-ui-cdrom.h"
 extern "C" {
 #include "system/runstate.h"
 }
@@ -20,7 +20,6 @@ extern "C" {
 
 #include <filesystem>
 #include <string>
-#include <vector>
 
 static bool y2kbox_ui_initialized;
 static bool y2kbox_ui_show_about;
@@ -80,48 +79,6 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
     y2kbox_ui_show_restart_warning = true;
 }
 
-
-static bool y2kbox_ui_is_iso(const std::filesystem::path &path)
-{
-    std::string extension = path.extension().string();
-    return g_ascii_strcasecmp(extension.c_str(), ".iso") == 0;
-}
-
-static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
-{
-    std::error_code filesystem_error;
-    std::filesystem::path absolute_path =
-        std::filesystem::absolute(path, filesystem_error);
-
-    if (filesystem_error ||
-        !std::filesystem::is_regular_file(absolute_path, filesystem_error) ||
-        filesystem_error || !y2kbox_ui_is_iso(absolute_path)) {
-        y2kbox_ui_cd_error = "Select an existing .iso disc image.";
-        return;
-    }
-
-    char *error_message = nullptr;
-    if (!y2kbox_cdrom_mount_iso(absolute_path.string().c_str(),
-                                &error_message)) {
-        y2kbox_ui_cd_error = error_message ? error_message : "Unable to mount ISO.";
-        g_free(error_message);
-        return;
-    }
-
-    y2kbox_ui_cd_error.clear();
-    ImGui::CloseCurrentPopup();
-}
-
-static void y2kbox_ui_eject_cd_image(void)
-{
-    char *error_message = nullptr;
-    if (!y2kbox_cdrom_eject(&error_message)) {
-        y2kbox_ui_cd_error = error_message ? error_message : "Unable to eject CD-ROM.";
-        g_free(error_message);
-        return;
-    }
-    y2kbox_ui_cd_error.clear();
-}
 
 extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
 {
@@ -450,63 +407,11 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         for (std::filesystem::directory_iterator it(
                  y2kbox_ui_cd_directory, directory_error), end;
              !directory_error && it != end; it.increment(directory_error)) {
-            entries.push_back(*it);
-        }
-        for (const auto &entry : entries) {
-            std::error_code entry_error;
-            if (entry.is_directory(entry_error)) {
-                std::string label = "[DIR] " + entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) {
-                    y2kbox_ui_cd_directory = entry.path().string();
-                }
-            } else if (!entry_error && y2kbox_ui_is_iso(entry.path())) {
-                std::string label = entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) {
-                    y2kbox_ui_mount_cd_image(entry.path());
-                }
-            }
-        }
-        if (directory_error) {
-            ImGui::TextDisabled("Unable to read this directory.");
-        }
-        ImGui::EndChild();
-        if (!y2kbox_ui_cd_error.empty()) {
-            ImGui::TextWrapped("%s", y2kbox_ui_cd_error.c_str());
-        }
-        if (ImGui::Button("Close##CD")) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
+            entries    y2kbox_ui_render_cdrom_dialog(y2kbox_ui_show_cd_browser,
+                                   y2kbox_ui_cd_directory,
+                                   y2kbox_ui_cd_error);
 
-    if (y2kbox_ui_show_hdd_browser) {
-        ImGui::OpenPopup("Select HDD Image");
-        y2kbox_ui_show_hdd_browser = false;
-    }
-    if (ImGui::BeginPopupModal("Select HDD Image", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Choose an existing QCOW2 disk image.");
-        ImGui::Separator();
-        ImGui::TextWrapped("%s", y2kbox_ui_browser_directory.c_str());
-        if (ImGui::Button("Up") ) {
-            std::filesystem::path parent =
-                std::filesystem::path(y2kbox_ui_browser_directory).parent_path();
-            if (!parent.empty()) {
-                y2kbox_ui_browser_directory = parent.string();
-            }
-        }
-        ImGui::BeginChild("HDD file list", ImVec2(520.0f, 260.0f), true);
-        std::error_code directory_error;
-        std::vector<std::filesystem::directory_entry> entries;
-        for (std::filesystem::directory_iterator it(
-                 y2kbox_ui_browser_directory, directory_error), end;
-             !directory_error && it != end; it.increment(directory_error)) {
-            entries.push_back(*it);
-        }
-        for (const auto &entry : entries) {
-            std::error_code entry_error;
-            if (entry.is_directory(entry_error)) {
-                std::string label = "[DIR] " + entry.path().filename().string();
+try.path().filename().string();
                 if (ImGui::Selectable(label.c_str())) {
                     y2kbox_ui_browser_directory = entry.path().string();
                 }
