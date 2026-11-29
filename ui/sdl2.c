@@ -341,24 +341,11 @@ void y2kbox_sdl_log_capture_message(const char *message)
 
 /*
  * SDL transition diagnostics are intentionally restricted to Full captures.
- * Keep the normal and Simple paths free of formatting and I/O overhead.
+ * The call-site macro performs formatting only while a Full capture is active.
  */
-void y2kbox_sdl_log_full_capture(const char *format, ...)
+bool y2kbox_sdl_full_capture_enabled(void)
 {
-    va_list ap;
-
-    if (!sdl_log_capture_enabled || !sdl_log_capture_full || !format) {
-        return;
-    }
-
-    va_start(ap, format);
-    char *message = g_strdup_vprintf(format, ap);
-    va_end(ap);
-    if (message) {
-        fprintf(stderr, "%s\n", message);
-        g_free(message);
-    }
-    fflush(stderr);
+    return sdl_log_capture_enabled && sdl_log_capture_full;
 }
 
 static bool sdl_debug_mode_enabled(Object **vmvga)
