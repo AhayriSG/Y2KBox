@@ -496,8 +496,28 @@ or strict-subset parser. Support the complete CUE-sheet syntax and all defined
 CUE flags (including flags such as `DCP`), with correct track/index and sector
 layout handling. Use the CD-ROM references in HANDOFF.md section 9 (libcdio,
 86Box, DuckStation, and the CUE-sheet format references) when designing and
-validating the parser. Keep this distinct from frontend disc swapping: guest-
-visible insert/eject of images in the emulated CD-ROM is tracked under T12.
+validating the parser.
+
+**Implementation reference:** [zirize/qemu-cue-bin](https://github.com/zirize/qemu-cue-bin)
+is a useful QEMU-based implementation reference, not a ready-to-apply patch.
+Its parser covers common data/audio track modes, single/split BIN files,
+INDEX 00/01, and PREGAP/POSTGAP; its broader patch set also implements CD-DA
+commands and audio playback. The fork was developed against QEMU 11.1.50,
+whereas Y2KBox is based on QEMU 11.1.90, so expect API/context differences
+and integration work. Review and adapt the parser and relevant ATAPI changes
+against Y2KBox's current source; do not assume the fork's patch series applies
+cleanly or that its test coverage proves full CUE-format compliance.
+
+Keep the parser's scope clear: preserve the existing plain-ISO path and add
+correct BIN/CUE track, index, pregap/postgap, file-offset, sector-size and
+sector-format handling. Validate representative and malformed CUE sheets,
+including multiple/split BIN files and all supported track modes/flags. Treat
+CD-DA playback and its ATAPI command/audio-device integration as a separate
+scope decision if it is not required for full BIN/CUE image parsing; do not
+silently count the fork's audio features as required parser work.
+
+Keep this distinct from frontend disc swapping: guest-visible insert/eject of
+images in the emulated CD-ROM is tracked under T12.
 
 ## T21 (P2) Verify ReShade injection compatibility — 🔴 TODO
 **Status:** TODO
