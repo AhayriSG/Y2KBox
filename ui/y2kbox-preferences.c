@@ -200,3 +200,42 @@ bool y2kbox_preferences_set_hide_usage_guide(bool hide)
     g_free(filename);
     return success;
 }
+
+bool y2kbox_preferences_get_start_fullscreen(void)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    bool enabled = false;
+    if (!filename) {
+        return enabled;
+    }
+    key_file = g_key_file_new();
+    if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
+        enabled = g_key_file_get_boolean(key_file, "Display",
+                                         "StartFullscreen", NULL);
+    }
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return enabled;
+}
+
+bool y2kbox_preferences_set_start_fullscreen(bool enabled)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    char *data;
+    gsize length;
+    bool success;
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_boolean(key_file, "Display", "StartFullscreen", enabled);
+    data = g_key_file_to_data(key_file, &length, NULL);
+    success = data && g_file_set_contents(filename, data, length, NULL);
+    g_free(data);
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return success;
+}
