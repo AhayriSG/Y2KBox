@@ -160,3 +160,42 @@ bool y2kbox_preferences_set_diagnostic_mode(int mode)
     g_free(filename);
     return success;
 }
+
+bool y2kbox_preferences_get_hide_usage_guide(void)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    bool hide = false;
+    if (!filename) {
+        return hide;
+    }
+    key_file = g_key_file_new();
+    if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
+        hide = g_key_file_get_boolean(key_file, "General",
+                                      "HideUsageGuide", NULL);
+    }
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return hide;
+}
+
+bool y2kbox_preferences_set_hide_usage_guide(bool hide)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    char *data;
+    gsize length;
+    bool success;
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_boolean(key_file, "General", "HideUsageGuide", hide);
+    data = g_key_file_to_data(key_file, &length, NULL);
+    success = data && g_file_set_contents(filename, data, length, NULL);
+    g_free(data);
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return success;
+}
