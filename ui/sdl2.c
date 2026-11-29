@@ -82,6 +82,7 @@ static bool sdl_log_hotkey_lshift_down;
 static bool sdl_log_hotkey_rctrl_down;
 static bool sdl_log_hotkey_l_down;
 static int sdl_log_capture_saved_stderr = -1;
+static int sdl_log_capture_stderr_stream = -1;
 static char *sdl_log_capture_filename;
 static struct sdl2_console *sdl_log_capture_console;
 static QEMUTimer *sdl_log_capture_timer;
@@ -735,6 +736,31 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
                              strerror(errno));
                 return;
             }
+#ifdef _WIN32
+            /*
+             * GUI-subsystem Windows processes start without an attached
+             * stderr stream. MinGW reports fileno(stderr) as -2 in that
+             * state, even when CRT descriptor 2 has a valid OS handle.
+             * Reopen stderr on the NUL device to give the FILE stream a real
+             * CRT descriptor before redirecting either destination.
+             */
+            if (fileno(stderr) < 0 && freopen("NUL", "w", stderr) == NULL) {
+                int saved_errno = errno;
+                close(sdl_log_capture_saved_stderr);
+                sdl_log_capture_saved_stderr = -1;
+                error_report("Could not initialize the Windows stderr stream: %s",
+                             strerror(saved_errno));
+                return;
+            }
+#endif
+            sdl_log_capture_stderr_stream = fileno(stderr);
+            if (sdl_log_capture_stderr_stream < 0) {
+                close(sdl_log_capture_saved_stderr);
+                sdl_log_capture_saved_stderr = -1;
+                error_report("Could not get the stderr stream descriptor: %s",
+                             strerror(errno));
+                return;
+            }
         }
 
 #ifdef O_BINARY
@@ -771,8 +797,12 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
         }
 
         fflush(stderr);
-        if (dup2(fd, STDERR_FILENO) < 0) {
+        if (dup2(fd, sdl_log_capture_stderr_stream) < 0 ||
+            (sdl_log_capture_stderr_stream != STDERR_FILENO &&
+             dup2(fd, STDERR_FILENO) < 0)) {
             saved_errno = errno;
+            dup2(sdl_log_capture_saved_stderr, sdl_log_capture_stderr_stream);
+            dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
             g_close(fd, NULL);
             error_report("Could not redirect stderr to %s: %s",
                          filename, strerror(saved_errno));
@@ -861,7 +891,9 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
 
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
             fflush(stderr);
+            dup2(sdl_log_capture_saved_stderr, sdl_log_capture_stderr_stream);
             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
+            clearerr(stderr);
             error_report_err(err);
             g_free(filename);
             return;
@@ -925,8 +957,14 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
             (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
         }
         fflush(stderr);
-        if (dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0) {
+        if (dup2(sdl_log_capture_saved_stderr,
+                 sdl_log_capture_stderr_stream) < 0 ||
+            (sdl_log_capture_stderr_stream != STDERR_FILENO &&
+             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0)) {
             saved_errno = errno;
+            if (sdl_log_capture_stderr_stream != STDERR_FILENO) {
+                dup2(STDERR_FILENO, sdl_log_capture_stderr_stream);
+            }
             object_property_set_bool(vmvga, "debug-log", true, NULL);
             sdl_set_debug_trace(true);
             qemu_perf_stats_start();
