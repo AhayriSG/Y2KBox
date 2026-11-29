@@ -55,7 +55,6 @@ static bool y2kbox_preferences_set_path(const char *key, const char *path)
 {
     char *filename = y2kbox_preferences_filename();
     char *base_path = NULL, *canonical = NULL, *stored = NULL;
-    GFile *base_file = NULL, *image_file = NULL;
     GKeyFile *key_file;
     char *data;
     gsize length;
@@ -67,9 +66,25 @@ static bool y2kbox_preferences_set_path(const char *key, const char *path)
         base_path = SDL_GetBasePath();
         canonical = g_canonicalize_filename(path, base_path);
         if (base_path) {
-            base_file = g_file_new_for_path(base_path);
-            image_file = g_file_new_for_path(canonical);
-            stored = g_file_get_relative_path(base_file, image_file);
+            char *base_canonical = g_canonicalize_filename(base_path, NULL);
+            gsize base_length = strlen(base_canonical);
+#ifdef G_OS_WIN32
+            bool inside_base = g_ascii_strncasecmp(canonical, base_canonical,
+                                                    base_length) == 0;
+#else
+            bool inside_base = strncmp(canonical, base_canonical,
+                                       base_length) == 0;
+#endif
+            if (inside_base &&
+                (canonical[base_length] == '\0' ||
+                 canonical[base_length] == G_DIR_SEPARATOR)) {
+                const char *relative = canonical + base_length;
+                if (*relative == G_DIR_SEPARATOR) {
+                    relative++;
+                }
+                stored = g_strdup(relative);
+            }
+            g_free(base_canonical);
         }
         if (!stored) {
             stored = g_strdup(canonical);
@@ -86,8 +101,6 @@ static bool y2kbox_preferences_set_path(const char *key, const char *path)
     success = data && g_file_set_contents(filename, data, length, NULL);
     g_free(data);
     g_key_file_unref(key_file);
-    g_clear_object(&base_file);
-    g_clear_object(&image_file);
     g_free(base_path);
     g_free(canonical);
     g_free(stored);

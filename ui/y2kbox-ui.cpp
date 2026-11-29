@@ -24,8 +24,7 @@ extern "C" {
 #include <vector>
 
 static bool y2kbox_ui_initialized;
-static bool y2kbox_ui_show_about;
-static bool y2kbox_ui_show_system_settings;
+static bool y2kbox_ui_show_about, y2kbox_ui_show_system_settings;
 static bool y2kbox_ui_show_hdd_browser;
 static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
