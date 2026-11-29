@@ -150,9 +150,11 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
      * reset that viewport, then apply the new guest dimensions.
      */
     SDL_RenderSetLogicalSize(scon->real_renderer, 0, 0);
+    SDL_RenderSetViewport(scon->real_renderer, NULL);
     SDL_RenderSetLogicalSize(scon->real_renderer,
                              surface_width(new_surface),
                              surface_height(new_surface));
+    SDL_RenderSetViewport(scon->real_renderer, NULL);
 
     switch (surface_format(scon->surface)) {
     case PIXMAN_x1r5g5b5:
