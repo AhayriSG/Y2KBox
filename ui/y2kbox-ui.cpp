@@ -300,7 +300,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         }
 
         ImGui::SameLine(logical_width - 96.0f);
-        ImGui::TextUnformatted("GUI Preview");
+        ImGui::TextUnformatted("Alpha");
         ImGui::EndMainMenuBar();
     }
 
