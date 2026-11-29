@@ -31,6 +31,7 @@ static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
 static bool y2kbox_ui_show_missing_hdd_dialog;
 static bool y2kbox_ui_hdd_image_missing;
+static bool y2kbox_ui_hdd_restart_required;
 static bool y2kbox_ui_floppy_image_missing;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
@@ -84,6 +85,7 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
 
     y2kbox_ui_hdd_image = selected_path;
     y2kbox_ui_hdd_image_missing = false;
+    y2kbox_ui_hdd_restart_required = true;
     y2kbox_ui_show_hdd_browser = false;
     ImGui::CloseCurrentPopup();
     y2kbox_ui_show_restart_warning = true;
@@ -294,7 +296,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             }
             bool machine_running = runstate_is_running();
             bool has_hdd_image = !y2kbox_ui_hdd_image.empty() &&
-                !y2kbox_ui_hdd_image_missing;
+                !y2kbox_ui_hdd_image_missing &&
+                !y2kbox_ui_hdd_restart_required;
             if (ImGui::MenuItem("Start Machine", nullptr, false,
                                 !machine_running && has_hdd_image)) {
                 vm_start();
@@ -355,6 +358,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 if (y2kbox_preferences_set_hdd_image("")) {
                     y2kbox_ui_hdd_image.clear();
                     y2kbox_ui_hdd_image_missing = false;
+                    y2kbox_ui_hdd_restart_required = true;
                     y2kbox_ui_show_restart_warning = true;
                 }
             }
