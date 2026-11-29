@@ -516,8 +516,9 @@ CD-DA playback and its ATAPI command/audio-device integration as a separate
 scope decision if it is not required for full BIN/CUE image parsing; do not
 silently count the fork's audio features as required parser work.
 
-Keep this distinct from frontend disc swapping: guest-visible insert/eject of
-images in the emulated CD-ROM is tracked under T12.
+Keep this distinct from frontend live disc swapping. T12's GUI mount/eject
+workflow for changing the emulated CD-ROM image at runtime is already
+implemented; T20 is specifically the remaining BIN/CUE image parsing work.
 
 ## T21 (P2) Verify ReShade injection compatibility — 🔴 TODO
 **Status:** TODO
