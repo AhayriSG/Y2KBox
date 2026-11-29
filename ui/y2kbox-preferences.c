@@ -65,29 +65,19 @@ static bool y2kbox_preferences_set_path(const char *key, const char *path)
     if (path && path[0]) {
         base_path = SDL_GetBasePath();
         canonical = g_canonicalize_filename(path, base_path);
+        /* Default to the absolute path; replace it only if the image is
+         * inside the executable directory and a relative path is available. */
+        stored = g_strdup(canonical);
         if (base_path) {
-            char *base_canonical = g_canonicalize_filename(base_path, NULL);
-            gsize base_length = strlen(base_canonical);
-#ifdef G_OS_WIN32
-            bool inside_base = g_ascii_strncasecmp(canonical, base_canonical,
-                                                    base_length) == 0;
-#else
-            bool inside_base = strncmp(canonical, base_canonical,
-                                       base_length) == 0;
-#endif
-            if (inside_base &&
-                (canonical[base_length] == '\0' ||
-                 canonical[base_length] == G_DIR_SEPARATOR)) {
-                const char *relative = canonical + base_length;
-                if (*relative == G_DIR_SEPARATOR) {
-                    relative++;
-                }
-                stored = g_strdup(relative);
+            GFile *base_file = g_file_new_for_path(base_path);
+            GFile *image_file = g_file_new_for_path(canonical);
+            char *relative = g_file_get_relative_path(base_file, image_file);
+            if (relative) {
+                g_free(stored);
+                stored = relative;
             }
-            g_free(base_canonical);
-        }
-        if (!stored) {
-            stored = g_strdup(canonical);
+            g_object_unref(base_file);
+            g_object_unref(image_file);
         }
     }
     key_file = g_key_file_new();
