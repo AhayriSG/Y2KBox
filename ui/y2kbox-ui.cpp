@@ -9,6 +9,8 @@
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
+#include "qapi/qapi-commands-block.h"
+#include "qapi/error.h"
 extern "C" {
 #include "system/runstate.h"
 }
@@ -25,6 +27,7 @@ static bool y2kbox_ui_initialized;
 static bool y2kbox_ui_show_about;
 static bool y2kbox_ui_show_system_settings;
 static bool y2kbox_ui_show_hdd_browser;
+static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
 static bool y2kbox_ui_mouse_in_menu_bar;
@@ -37,6 +40,8 @@ static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
 static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
+static std::string y2kbox_ui_cd_directory;
+static std::string y2kbox_ui_cd_error;
 static std::string y2kbox_ui_settings_error;
 static int y2kbox_ui_diagnostic_mode;
 
@@ -61,6 +66,7 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
     std::string selected_path = absolute_path.string();
     if (selected_path == y2kbox_ui_hdd_image) {
         y2kbox_ui_show_hdd_browser = false;
+        y2kbox_ui_show_cd_browser = false;
         return;
     }
 
@@ -73,6 +79,52 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
     y2kbox_ui_show_hdd_browser = false;
     ImGui::CloseCurrentPopup();
     y2kbox_ui_show_restart_warning = true;
+}
+
+
+static bool y2kbox_ui_is_iso(const std::filesystem::path &path)
+{
+    std::string extension = path.extension().string();
+    return g_ascii_strcasecmp(extension.c_str(), ".iso") == 0;
+}
+
+static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path)
+{
+    std::error_code filesystem_error;
+    std::filesystem::path absolute_path =
+        std::filesystem::absolute(path, filesystem_error);
+
+    if (filesystem_error ||
+        !std::filesystem::is_regular_file(absolute_path, filesystem_error) ||
+        filesystem_error || !y2kbox_ui_is_iso(absolute_path)) {
+        y2kbox_ui_cd_error = "Select an existing .iso disc image.";
+        return;
+    }
+
+    Error *error = nullptr;
+    qmp_blockdev_change_medium("cdrom", nullptr, absolute_path.string().c_str(),
+                               nullptr, true, true, false,
+                               BLOCKDEV_CHANGE_READ_ONLY_MODE_RETAIN, &error);
+    if (error) {
+        y2kbox_ui_cd_error = error_get_pretty(error);
+        error_free(error);
+        return;
+    }
+
+    y2kbox_ui_cd_error.clear();
+    ImGui::CloseCurrentPopup();
+}
+
+static void y2kbox_ui_eject_cd_image(void)
+{
+    Error *error = nullptr;
+    qmp_eject("cdrom", nullptr, true, true, &error);
+    if (error) {
+        y2kbox_ui_cd_error = error_get_pretty(error);
+        error_free(error);
+        return;
+    }
+    y2kbox_ui_cd_error.clear();
 }
 
 extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
@@ -112,6 +164,7 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_show_about = false;
     y2kbox_ui_show_system_settings = false;
     y2kbox_ui_show_hdd_browser = false;
+    y2kbox_ui_show_cd_browser = false;
     y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_show_diagnostic_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
@@ -252,6 +305,17 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
 
     if (show_menu_bar && ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Machine")) {
+            if (ImGui::MenuItem("Mount/Eject Disc Image")) {
+                char *base_path = SDL_GetBasePath();
+                y2kbox_ui_cd_directory = base_path ? base_path : ".";
+                SDL_free(base_path);
+                y2kbox_ui_cd_error.clear();
+                y2kbox_ui_show_cd_browser = true;
+            }
+            if (ImGui::MenuItem("Eject Disc")) {
+                y2kbox_ui_eject_cd_image();
+            }
+            ImGui::Separator();
             bool machine_running = runstate_is_running();
             bool has_hdd_image = !y2kbox_ui_hdd_image.empty();
             if (ImGui::MenuItem("Start Machine", nullptr, false,
@@ -364,6 +428,63 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             }
         }
         ImGui::End();
+    }
+
+
+    if (y2kbox_ui_show_cd_browser) {
+        ImGui::OpenPopup("Mount/Eject Disc Image");
+        y2kbox_ui_show_cd_browser = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(600.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Mount/Eject Disc Image", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("Select an ISO image to insert into the emulated CD-ROM.");
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", y2kbox_ui_cd_directory.c_str());
+        if (ImGui::Button("Up##CD")) {
+            std::filesystem::path parent =
+                std::filesystem::path(y2kbox_ui_cd_directory).parent_path();
+            if (!parent.empty()) {
+                y2kbox_ui_cd_directory = parent.string();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Eject Disc##CD")) {
+            y2kbox_ui_eject_cd_image();
+        }
+        ImGui::BeginChild("CD ISO file list", ImVec2(560.0f, 280.0f), true);
+        std::error_code directory_error;
+        std::vector<std::filesystem::directory_entry> entries;
+        for (std::filesystem::directory_iterator it(
+                 y2kbox_ui_cd_directory, directory_error), end;
+             !directory_error && it != end; it.increment(directory_error)) {
+            entries.push_back(*it);
+        }
+        for (const auto &entry : entries) {
+            std::error_code entry_error;
+            if (entry.is_directory(entry_error)) {
+                std::string label = "[DIR] " + entry.path().filename().string();
+                if (ImGui::Selectable(label.c_str())) {
+                    y2kbox_ui_cd_directory = entry.path().string();
+                }
+            } else if (!entry_error && y2kbox_ui_is_iso(entry.path())) {
+                std::string label = entry.path().filename().string();
+                if (ImGui::Selectable(label.c_str())) {
+                    y2kbox_ui_mount_cd_image(entry.path());
+                }
+            }
+        }
+        if (directory_error) {
+            ImGui::TextDisabled("Unable to read this directory.");
+        }
+        ImGui::EndChild();
+        if (!y2kbox_ui_cd_error.empty()) {
+            ImGui::TextWrapped("%s", y2kbox_ui_cd_error.c_str());
+        }
+        if (ImGui::Button("Close##CD")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 
     if (y2kbox_ui_show_hdd_browser) {
