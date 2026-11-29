@@ -78,13 +78,21 @@ int main(int argc, char **argv)
      * and CI workflows) on QEMU's normal autostart path.
      */
     if (argc == 1) {
-        char **product_argv = g_newa(char *, 5);
+        char **product_argv = g_newa(char *, 15);
         char *hdd_image = y2kbox_preferences_get_hdd_image();
         char *drive_arg = NULL;
 
         product_argv[0] = argv[0];
         product_argv[1] = (char *)"-S";
-        argc = 2;
+        product_argv[2] = (char *)"-audiodev";
+        product_argv[3] = (char *)"sdl,id=audio0,in.voices=0";
+        product_argv[4] = (char *)"-device";
+        product_argv[5] = (char *)"AC97,audiodev=audio0";
+        product_argv[6] = (char *)"-netdev";
+        product_argv[7] = (char *)"user,id=net0";
+        product_argv[8] = (char *)"-device";
+        product_argv[9] = (char *)"virtio-net-pci,netdev=net0";
+        argc = 10;
 
         if (hdd_image && hdd_image[0]) {
             /*
@@ -100,11 +108,13 @@ int main(int argc, char **argv)
                 }
             }
             drive_arg = g_strdup_printf(
-                "file=%s,if=ide,index=0,media=disk,format=qcow2",
+                "id=system,if=none,file=%s,format=qcow2",
                 escaped_path->str);
             g_string_free(escaped_path, TRUE);
             product_argv[argc++] = (char *)"-drive";
             product_argv[argc++] = drive_arg;
+            product_argv[argc++] = (char *)"-device";
+            product_argv[argc++] = (char *)"virtio-blk-pci,drive=system";
         }
 
         product_argv[argc] = NULL;
