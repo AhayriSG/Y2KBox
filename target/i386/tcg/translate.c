@@ -1583,6 +1583,231 @@ static void gen_fpreg_ptr(TCGv_ptr ptr, TCGv_i32 idx)
     tcg_gen_add_ptr(ptr, tcg_env, ptr);
 }
 
+static void gen_flds_ST0(TCGv_i32 val)
+{
+    TCGLabel *l_zero_or_slow = gen_new_label();
+    TCGLabel *l_slow = gen_new_label();
+    TCGLabel *l_store = gen_new_label();
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i32 exp = tcg_temp_new_i32();
+    TCGv_i32 tmp = tcg_temp_new_i32();
+    TCGv_i32 high = tcg_temp_new_i32();
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i32 stt = tcg_temp_new_i32();
+    TCGv_ptr ptr = tcg_temp_new_ptr();
+    TCGv_ptr tag_ptr = tcg_temp_new_ptr();
+
+    /* Normal float32: 1 <= exp <= 254 (exact, flag-free across all PC/RC) */
+    tcg_gen_extract_i32(exp, val, 23, 8);
+    tcg_gen_subi_i32(tmp, exp, 1);
+    tcg_gen_brcondi_i32(TCG_COND_GEU, tmp, 254, l_zero_or_slow);
+
+    tcg_gen_shri_i32(tmp, val, 16);
+    tcg_gen_andi_i32(tmp, tmp, 0x8000);
+    tcg_gen_addi_i32(high, exp, 16383 - 127);
+    tcg_gen_or_i32(high, high, tmp);
+
+    tcg_gen_andi_i32(tmp, val, 0x7fffff);
+    tcg_gen_extu_i32_i64(low, tmp);
+    tcg_gen_shli_i64(low, low, 40);
+    tcg_gen_ori_i64(low, low, 1ULL << 63);
+    tcg_gen_br(l_store);
+
+    gen_set_label(l_zero_or_slow);
+    /* Signed zero: (val & 0x7fffffff) == 0 */
+    tcg_gen_andi_i32(tmp, val, 0x7fffffff);
+    tcg_gen_brcondi_i32(TCG_COND_NE, tmp, 0, l_slow);
+    tcg_gen_shri_i32(high, val, 16);
+    tcg_gen_movi_i64(low, 0);
+
+    gen_set_label(l_store);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_subi_i32(stt, stt, 1);
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_st_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    gen_fpreg_ptr(ptr, stt);
+    tcg_gen_st_i64(low, ptr, offsetof(CPUX86State, fpregs[0].d.low));
+    tcg_gen_st16_i32(high, ptr, offsetof(CPUX86State, fpregs[0].d.high));
+    tcg_gen_ext_i32_ptr(tag_ptr, stt);
+    tcg_gen_add_ptr(tag_ptr, tcg_env, tag_ptr);
+    tcg_gen_st8_i32(tcg_constant_i32(0), tag_ptr, offsetof(CPUX86State, fptags));
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_slow);
+    gen_helper_flds_ST0(tcg_env, val);
+
+    gen_set_label(l_done);
+}
+
+static void gen_fldl_ST0(TCGv_i64 val)
+{
+    TCGLabel *l_zero_or_slow = gen_new_label();
+    TCGLabel *l_slow = gen_new_label();
+    TCGLabel *l_store = gen_new_label();
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i64 exp64 = tcg_temp_new_i64();
+    TCGv_i64 tmp64 = tcg_temp_new_i64();
+    TCGv_i32 high = tcg_temp_new_i32();
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i32 stt = tcg_temp_new_i32();
+    TCGv_ptr ptr = tcg_temp_new_ptr();
+    TCGv_ptr tag_ptr = tcg_temp_new_ptr();
+
+    /* Normal float64: 1 <= exp <= 2046 (exact, flag-free across all PC/RC) */
+    tcg_gen_extract_i64(exp64, val, 52, 11);
+    tcg_gen_subi_i64(tmp64, exp64, 1);
+    tcg_gen_brcondi_i64(TCG_COND_GEU, tmp64, 2046, l_zero_or_slow);
+
+    tcg_gen_shri_i64(tmp64, val, 48);
+    tcg_gen_andi_i64(tmp64, tmp64, 0x8000);
+    tcg_gen_addi_i64(exp64, exp64, 16383 - 1023);
+    tcg_gen_or_i64(tmp64, tmp64, exp64);
+    tcg_gen_extrl_i64_i32(high, tmp64);
+
+    tcg_gen_andi_i64(low, val, 0xfffffffffffffULL);
+    tcg_gen_shli_i64(low, low, 11);
+    tcg_gen_ori_i64(low, low, 1ULL << 63);
+    tcg_gen_br(l_store);
+
+    gen_set_label(l_zero_or_slow);
+    /* Signed zero: (val & 0x7fffffffffffffffULL) == 0 */
+    tcg_gen_andi_i64(tmp64, val, 0x7fffffffffffffffULL);
+    tcg_gen_brcondi_i64(TCG_COND_NE, tmp64, 0, l_slow);
+    tcg_gen_shri_i64(tmp64, val, 48);
+    tcg_gen_extrl_i64_i32(high, tmp64);
+    tcg_gen_movi_i64(low, 0);
+
+    gen_set_label(l_store);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_subi_i32(stt, stt, 1);
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_st_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    gen_fpreg_ptr(ptr, stt);
+    tcg_gen_st_i64(low, ptr, offsetof(CPUX86State, fpregs[0].d.low));
+    tcg_gen_st16_i32(high, ptr, offsetof(CPUX86State, fpregs[0].d.high));
+    tcg_gen_ext_i32_ptr(tag_ptr, stt);
+    tcg_gen_add_ptr(tag_ptr, tcg_env, tag_ptr);
+    tcg_gen_st8_i32(tcg_constant_i32(0), tag_ptr, offsetof(CPUX86State, fptags));
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_slow);
+    gen_helper_fldl_ST0(tcg_env, val);
+
+    gen_set_label(l_done);
+}
+
+static void gen_fsts_ST0(TCGv_i32 res)
+{
+    TCGLabel *l_zero_or_slow = gen_new_label();
+    TCGLabel *l_slow = gen_new_label();
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i32 stt = tcg_temp_new_i32();
+    TCGv_ptr ptr = tcg_temp_new_ptr();
+    TCGv_i32 high = tcg_temp_new_i32();
+    TCGv_i32 exp = tcg_temp_new_i32();
+    TCGv_i32 tmp = tcg_temp_new_i32();
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i64 mask = tcg_temp_new_i64();
+
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    gen_fpreg_ptr(ptr, stt);
+    tcg_gen_ld_i64(low, ptr, offsetof(CPUX86State, fpregs[0].d.low));
+    tcg_gen_ld16u_i32(high, ptr, offsetof(CPUX86State, fpregs[0].d.high));
+
+    /*
+     * Exact normal float32 fast path (zero rounding, zero exceptions,
+     * independent of RC/PC):
+     *   16257 <= exp <= 16510 (unbiased [-126, 127])
+     *   low bit 63 == 1 (normal) and low bits 39..0 == 0 (exact in float32)
+     */
+    tcg_gen_andi_i32(exp, high, 0x7fff);
+    tcg_gen_subi_i32(tmp, exp, 16257);
+    tcg_gen_brcondi_i32(TCG_COND_GEU, tmp, 254, l_zero_or_slow);
+
+    tcg_gen_andi_i64(mask, low, 0x800000ffffffffffULL);
+    tcg_gen_brcondi_i64(TCG_COND_NE, mask, 0x8000000000000000ULL, l_slow);
+
+    tcg_gen_shri_i64(mask, low, 40);
+    tcg_gen_extrl_i64_i32(res, mask);
+    tcg_gen_andi_i32(res, res, 0x7fffff);
+    tcg_gen_addi_i32(tmp, tmp, 1);
+    tcg_gen_shli_i32(tmp, tmp, 23);
+    tcg_gen_or_i32(res, res, tmp);
+    tcg_gen_andi_i32(tmp, high, 0x8000);
+    tcg_gen_shli_i32(tmp, tmp, 16);
+    tcg_gen_or_i32(res, res, tmp);
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_zero_or_slow);
+    /* Signed zero: exp == 0 && low == 0 */
+    tcg_gen_brcondi_i32(TCG_COND_NE, exp, 0, l_slow);
+    tcg_gen_brcondi_i64(TCG_COND_NE, low, 0, l_slow);
+    tcg_gen_shli_i32(res, high, 16);
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_slow);
+    gen_helper_fsts_ST0(res, tcg_env);
+
+    gen_set_label(l_done);
+}
+
+static void gen_fstl_ST0(TCGv_i64 res)
+{
+    TCGLabel *l_zero_or_slow = gen_new_label();
+    TCGLabel *l_slow = gen_new_label();
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i32 stt = tcg_temp_new_i32();
+    TCGv_ptr ptr = tcg_temp_new_ptr();
+    TCGv_i32 high = tcg_temp_new_i32();
+    TCGv_i32 exp = tcg_temp_new_i32();
+    TCGv_i32 tmp = tcg_temp_new_i32();
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i64 tmp64 = tcg_temp_new_i64();
+
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    gen_fpreg_ptr(ptr, stt);
+    tcg_gen_ld_i64(low, ptr, offsetof(CPUX86State, fpregs[0].d.low));
+    tcg_gen_ld16u_i32(high, ptr, offsetof(CPUX86State, fpregs[0].d.high));
+
+    /*
+     * Exact normal float64 fast path (zero rounding, zero exceptions,
+     * independent of RC/PC):
+     *   15361 <= exp <= 17406 (unbiased [-1022, 1023])
+     *   low bit 63 == 1 (normal) and low bits 10..0 == 0 (exact in float64)
+     */
+    tcg_gen_andi_i32(exp, high, 0x7fff);
+    tcg_gen_subi_i32(tmp, exp, 15361);
+    tcg_gen_brcondi_i32(TCG_COND_GEU, tmp, 2046, l_zero_or_slow);
+
+    tcg_gen_andi_i64(tmp64, low, 0x80000000000007ffULL);
+    tcg_gen_brcondi_i64(TCG_COND_NE, tmp64, 0x8000000000000000ULL, l_slow);
+
+    tcg_gen_shri_i64(res, low, 11);
+    tcg_gen_andi_i64(res, res, 0xfffffffffffffULL);
+    tcg_gen_addi_i32(tmp, tmp, 1);
+    tcg_gen_extu_i32_i64(tmp64, tmp);
+    tcg_gen_shli_i64(tmp64, tmp64, 52);
+    tcg_gen_or_i64(res, res, tmp64);
+    tcg_gen_andi_i32(tmp, high, 0x8000);
+    tcg_gen_extu_i32_i64(tmp64, tmp);
+    tcg_gen_shli_i64(tmp64, tmp64, 48);
+    tcg_gen_or_i64(res, res, tmp64);
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_zero_or_slow);
+    /* Signed zero: exp == 0 && low == 0 */
+    tcg_gen_brcondi_i32(TCG_COND_NE, exp, 0, l_slow);
+    tcg_gen_brcondi_i64(TCG_COND_NE, low, 0, l_slow);
+    tcg_gen_extu_i32_i64(res, high);
+    tcg_gen_shli_i64(res, res, 48);
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_slow);
+    gen_helper_fstl_ST0(res, tcg_env);
+
+    gen_set_label(l_done);
+}
+
 static void gen_fmov_ST0_STN(int st_index)
 {
     TCGv_i32 stt, src_idx, high;
@@ -1778,8 +2003,7 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
         gen_helper_fcoms_ST0(tcg_env, val);
         break;
     case 3:
-        gen_helper_fcoms_ST0(tcg_env, val);
-        gen_fpop();
+        gen_helper_fcomps_ST0(tcg_env, val);
         break;
     case 4:
         gen_helper_fsubs_ST0(tcg_env, val);
@@ -1809,8 +2033,7 @@ static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
         gen_helper_fcoml_ST0(tcg_env, val);
         break;
     case 3:
-        gen_helper_fcoml_ST0(tcg_env, val);
-        gen_fpop();
+        gen_helper_fcompl_ST0(tcg_env, val);
         break;
     case 4:
         gen_helper_fsubl_ST0(tcg_env, val);
@@ -1841,8 +2064,7 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
         gen_helper_fcom_ST0_STN(tcg_env, tmp);
         break;
     case 3:
-        gen_helper_fcom_ST0_STN(tcg_env, tmp);
-        gen_fpop();
+        gen_helper_fcomp_ST0_STN(tcg_env, tmp);
         break;
     case 4:
         gen_helper_fsub_ST0_STN(tcg_env, tmp);
@@ -1881,6 +2103,32 @@ static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
         break;
     case 7:
         gen_helper_fdiv_STN_ST0(tcg_env, tmp);
+        break;
+    }
+}
+
+/* NOTE the exception in "r" op ordering (popping variants) */
+static void gen_helper_fp_arith_STN_ST0_pop(int op, int opreg)
+{
+    TCGv_i32 tmp = tcg_constant_i32(opreg);
+    switch (op) {
+    case 0:
+        gen_helper_faddp_STN_ST0(tcg_env, tmp);
+        break;
+    case 1:
+        gen_helper_fmulp_STN_ST0(tcg_env, tmp);
+        break;
+    case 4:
+        gen_helper_fsubrp_STN_ST0(tcg_env, tmp);
+        break;
+    case 5:
+        gen_helper_fsubp_STN_ST0(tcg_env, tmp);
+        break;
+    case 6:
+        gen_helper_fdivrp_STN_ST0(tcg_env, tmp);
+        break;
+    case 7:
+        gen_helper_fdivp_STN_ST0(tcg_env, tmp);
         break;
     }
 }
@@ -2604,7 +2852,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
-            gen_helper_flds_ST0(tcg_env, t32);
+            gen_flds_ST0(t32);
             break;
         case 0x18: /* fildl */
             t32 = tcg_temp_new_i32();
@@ -2616,7 +2864,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t64 = tcg_temp_new_i64();
             tcg_gen_qemu_ld_i64(t64, s->A0,
                                 s->mem_index, MO_LEUQ);
-            gen_helper_fldl_ST0(tcg_env, t64);
+            gen_fldl_ST0(t64);
             break;
         case 0x38: /* filds */
             t32 = tcg_temp_new_i32();
@@ -2649,7 +2897,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
 
         case 0x0a: case 0x0b: /* fsts, fstps */
             t32 = tcg_temp_new_i32();
-            gen_helper_fsts_ST0(t32, tcg_env);
+            gen_fsts_ST0(t32);
             tcg_gen_qemu_st_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
             if ((op & 7) == 3) {
@@ -2667,7 +2915,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x2a: case 0x2b: /* fstl, fstpl */
             t64 = tcg_temp_new_i64();
-            gen_helper_fstl_ST0(t64, tcg_env);
+            gen_fstl_ST0(t64);
             tcg_gen_qemu_st_i64(t64, s->A0,
                                 s->mem_index, MO_LEUQ);
             if ((op & 7) == 3) {
@@ -2919,11 +3167,10 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
 
         case 0x20: case 0x21: case 0x24 ... 0x27: /* fxxx sti, st */
-        case 0x30: case 0x31: case 0x34 ... 0x37: /* fxxxp sti, st */
             gen_helper_fp_arith_STN_ST0(op & 7, opreg);
-            if (op >= 0x30) {
-                gen_fpop();
-            }
+            break;
+        case 0x30: case 0x31: case 0x34 ... 0x37: /* fxxxp sti, st */
+            gen_helper_fp_arith_STN_ST0_pop(op & 7, opreg);
             break;
         case 0x15: /* da/5 */
             switch (rm) {
@@ -3012,9 +3259,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
 	     */
             switch (rm) {
             case 1: /* fcompp */
-                gen_helper_fcom_ST0_STN(tcg_env, tcg_constant_i32(1));
-                gen_fpop();
-                gen_fpop();
+                gen_helper_fcompp_ST0_ST1(tcg_env);
                 break;
             default:
                 goto illegal_op;

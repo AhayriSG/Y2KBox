@@ -1652,6 +1652,7 @@ static void handle_windowevent(SDL_Event *ev)
     case SDL_WINDOWEVENT_FOCUS_GAINED:
         /* fall through */
     case SDL_WINDOWEVENT_ENTER:
+        scon->present_dirty = true;
         if (!gui_grab && (qemu_input_is_absolute(scon->dcl.con) || absolute_enabled)) {
             absolute_mouse_grab(scon);
         }
@@ -1664,7 +1665,11 @@ static void handle_windowevent(SDL_Event *ev)
          */
         scon->ignore_hotkeys = get_mod_state();
         break;
+    case SDL_WINDOWEVENT_LEAVE:
+        scon->present_dirty = true;
+        break;
     case SDL_WINDOWEVENT_FOCUS_LOST:
+        scon->present_dirty = true;
         sdl_log_hotkey_lctrl_down = false;
         sdl_log_hotkey_lalt_down = false;
         sdl_log_hotkey_lshift_down = false;
@@ -1676,6 +1681,7 @@ static void handle_windowevent(SDL_Event *ev)
         }
         break;
     case SDL_WINDOWEVENT_RESTORED:
+        scon->present_dirty = true;
         qemu_console_listener_set_refresh(&scon->dcl, GUI_REFRESH_INTERVAL_DEFAULT);
         break;
     case SDL_WINDOWEVENT_MINIMIZED:
@@ -1697,6 +1703,7 @@ static void handle_windowevent(SDL_Event *ev)
         break;
     case SDL_WINDOWEVENT_SHOWN:
         scon->hidden = false;
+        scon->present_dirty = true;
         break;
     case SDL_WINDOWEVENT_HIDDEN:
         scon->hidden = true;
@@ -1713,15 +1720,26 @@ void sdl2_poll_events(struct sdl2_console *scon)
     if (scon->last_vm_running != runstate_is_running()) {
         scon->last_vm_running = runstate_is_running();
         sdl_update_caption(scon);
+        scon->present_dirty = true;
     }
 
     while (SDL_PollEvent(ev)) {
+        bool ui_mouse_before = y2kbox_ui_wants_capture_mouse();
+        bool ui_kbd_before = y2kbox_ui_wants_capture_keyboard();
+        bool ui_overlay_before = y2kbox_ui_has_active_overlay();
+
         /* Give the in-process frontend first access, as Xemu does. */
         y2kbox_ui_process_event(ev);
 
         switch (ev->type) {
         case SDL_KEYDOWN:
             idle = 0;
+            if ((ui_kbd_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_keyboard() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             sdl_log_capture_hotkey_update(&ev->key, true);
             if (y2kbox_ui_wants_capture_keyboard() &&
                 !sdl2_is_host_hotkey(&ev->key)) {
@@ -1735,6 +1753,12 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_KEYUP:
             idle = 0;
+            if ((ui_kbd_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_keyboard() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             sdl_log_capture_hotkey_update(&ev->key, false);
             if (ev->key.keysym.scancode >= 0 &&
                 ev->key.keysym.scancode < SDL_NUM_SCANCODES &&
@@ -1752,6 +1776,12 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_TEXTINPUT:
             idle = 0;
+            if ((ui_kbd_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_keyboard() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             if (!y2kbox_ui_wants_capture_keyboard()) {
                 handle_textinput(ev);
             }
@@ -1767,12 +1797,24 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_MOUSEMOTION:
             idle = 0;
+            if ((ui_mouse_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_mouse() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             if (!y2kbox_ui_wants_capture_mouse()) {
                 handle_mousemotion(ev);
             }
             break;
         case SDL_MOUSEBUTTONDOWN:
             idle = 0;
+            if ((ui_mouse_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_mouse() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             if (y2kbox_ui_wants_capture_mouse()) {
                 sdl2_ui_suppressed_mouse_buttons |= SDL_BUTTON(ev->button.button);
             } else {
@@ -1781,6 +1823,12 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_MOUSEBUTTONUP:
             idle = 0;
+            if ((ui_mouse_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_mouse() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             if (sdl2_ui_suppressed_mouse_buttons & SDL_BUTTON(ev->button.button)) {
                 sdl2_ui_suppressed_mouse_buttons &= ~SDL_BUTTON(ev->button.button);
             } else {
@@ -1789,6 +1837,12 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_MOUSEWHEEL:
             idle = 0;
+            if ((ui_mouse_before || ui_overlay_before ||
+                 y2kbox_ui_wants_capture_mouse() ||
+                 y2kbox_ui_has_active_overlay()) &&
+                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
+            }
             if (!y2kbox_ui_wants_capture_mouse()) {
                 handle_mousewheel(ev);
             }

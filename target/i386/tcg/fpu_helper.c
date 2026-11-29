@@ -19,6 +19,9 @@
 
 #include "qemu/osdep.h"
 #include <math.h>
+#if defined(__x86_64__) && defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include "cpu.h"
 #include "tcg-cpu.h"
 #include "exec/cputlb.h"
@@ -1185,6 +1188,19 @@ void HELPER(fcom_ST0_STN)(CPUX86State *env, int st_index)
     fx_fcom_do(env, ST0, ST(st_index), false);
 }
 
+void HELPER(fcomp_ST0_STN)(CPUX86State *env, int st_index)
+{
+    fx_fcom_do(env, ST0, ST(st_index), false);
+    fpop(env);
+}
+
+void HELPER(fcompp_ST0_ST1)(CPUX86State *env)
+{
+    fx_fcom_do(env, ST0, ST1, false);
+    fpop(env);
+    fpop(env);
+}
+
 void HELPER(fucom_ST0_STN)(CPUX86State *env, int st_index)
 {
     fx_fcom_do(env, ST0, ST(st_index), true);
@@ -1230,6 +1246,12 @@ void HELPER(fcoms_ST0)(CPUX86State *env, uint32_t val)
     fx_fcoms_slow(env, val);
 }
 
+void HELPER(fcomps_ST0)(CPUX86State *env, uint32_t val)
+{
+    HELPER(fcoms_ST0)(env, val);
+    fpop(env);
+}
+
 static __attribute__((noinline, cold)) void
 fx_fcoml_slow(CPUX86State *env, uint64_t val)
 {
@@ -1258,6 +1280,12 @@ void HELPER(fcoml_ST0)(CPUX86State *env, uint64_t val)
         return;
     }
     fx_fcoml_slow(env, val);
+}
+
+void HELPER(fcompl_ST0)(CPUX86State *env, uint64_t val)
+{
+    HELPER(fcoml_ST0)(env, val);
+    fpop(env);
 }
 
 void HELPER(fadd_ST0_FT0)(CPUX86State *env)
@@ -1434,6 +1462,50 @@ void HELPER(fdivr_STN_ST0)(CPUX86State *env, int st_index)
 {
     floatx80 *p = &ST(st_index);
     fx_arith_do(env, HX_DIV, p, &ST0, p);
+}
+
+/* fused popping fp operations between STN and ST0 */
+
+void HELPER(faddp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    floatx80 *p = &ST(st_index);
+    fx_arith_do(env, HX_ADD, p, p, &ST0);
+    fpop(env);
+}
+
+void HELPER(fmulp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    floatx80 *p = &ST(st_index);
+    fx_arith_do(env, HX_MUL, p, p, &ST0);
+    fpop(env);
+}
+
+void HELPER(fsubp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    floatx80 *p = &ST(st_index);
+    fx_arith_do(env, HX_SUB, p, p, &ST0);
+    fpop(env);
+}
+
+void HELPER(fsubrp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    floatx80 *p = &ST(st_index);
+    fx_arith_do(env, HX_SUB, p, &ST0, p);
+    fpop(env);
+}
+
+void HELPER(fdivp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    floatx80 *p = &ST(st_index);
+    fx_arith_do(env, HX_DIV, p, p, &ST0);
+    fpop(env);
+}
+
+void HELPER(fdivrp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    floatx80 *p = &ST(st_index);
+    fx_arith_do(env, HX_DIV, p, &ST0, p);
+    fpop(env);
 }
 
 /* misc FPU operations */
@@ -4180,6 +4252,50 @@ void HELPER(emms)(CPUX86State *env)
     *(uint32_t *)(env->fptags) = 0x01010101;
     *(uint32_t *)(env->fptags + 4) = 0x01010101;
 }
+
+#if defined(__x86_64__) && defined(__SSE2__)
+/*
+ * Native host SSE2 fast-path predicates for add/sub/mul (ss/ps/sd/pd).
+ *
+ * When guest MXCSR has all exceptions masked + round-to-nearest-even
+ * ((mxcsr & 0x7f80) == 0x1f80) and the sticky inexact flag (PE) is already
+ * set in env->sse_status, operations whose inputs lie strictly within safe
+ * normal-or-zero exponent ranges cannot raise IE/DE/ZE/OE/UE and cannot be
+ * affected by DAZ/FTZ. Native SSE2 instructions therefore produce bit-exact
+ * IEEE-754 results and preserve env->sse_status without stmxcsr/ldmxcsr.
+ * Respects Y2KBOX_NO_HOST_X87 (hx87_off) for deterministic softfloat testing.
+ */
+static inline bool sse_fast_ready(CPUX86State *env)
+{
+    return !hx87_off &&
+           (env->mxcsr & 0x7f80) == 0x1f80 &&
+           (env->sse_status.float_exception_flags & float_flag_inexact) != 0;
+}
+
+static inline bool sse_f32_safe_add(uint32_t u)
+{
+    uint32_t e = (u >> 23) & 0xff;
+    return (uint32_t)(e - 25) <= (253 - 25) || (u << 1) == 0;
+}
+
+static inline bool sse_f32_safe_mul(uint32_t u)
+{
+    uint32_t e = (u >> 23) & 0xff;
+    return (uint32_t)(e - 65) <= (189 - 65) || (u << 1) == 0;
+}
+
+static inline bool sse_f64_safe_add(uint64_t u)
+{
+    uint32_t e = (uint32_t)((u >> 52) & 0x7ff);
+    return (uint32_t)(e - 54) <= (2044 - 54) || (u << 1) == 0;
+}
+
+static inline bool sse_f64_safe_mul(uint64_t u)
+{
+    uint32_t e = (uint32_t)((u >> 52) & 0x7ff);
+    return (uint32_t)(e - 514) <= (1533 - 514) || (u << 1) == 0;
+}
+#endif
 
 #define SHIFT 0
 #include "ops_sse.h"
