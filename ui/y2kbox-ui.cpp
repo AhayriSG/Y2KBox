@@ -26,6 +26,9 @@ extern "C" {
 
 static bool y2kbox_ui_initialized;
 static bool y2kbox_ui_show_about, y2kbox_ui_show_system_settings;
+static bool y2kbox_ui_show_display_settings;
+static bool y2kbox_ui_start_fullscreen;
+static std::string y2kbox_ui_display_error;
 static bool y2kbox_ui_show_usage_guide;
 static bool y2kbox_ui_hide_usage_guide;
 static bool y2kbox_ui_usage_guide_save_error;
@@ -142,11 +145,13 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_floppy_image_missing = !y2kbox_ui_floppy_image.empty() &&
         !g_file_test(y2kbox_ui_floppy_image.c_str(), G_FILE_TEST_IS_REGULAR);
     y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
+    y2kbox_ui_start_fullscreen = y2kbox_preferences_get_start_fullscreen();
     y2kbox_ui_hide_usage_guide = y2kbox_preferences_get_hide_usage_guide();
     y2kbox_ui_show_usage_guide = !y2kbox_ui_hide_usage_guide;
 
     y2kbox_ui_show_about = false;
     y2kbox_ui_show_system_settings = false;
+    y2kbox_ui_show_display_settings = false;
     y2kbox_ui_show_hdd_browser = false;
     y2kbox_ui_show_cd_browser = false;
     y2kbox_ui_show_floppy_browser = false;
@@ -326,7 +331,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             if (ImGui::MenuItem("System")) {
                 y2kbox_ui_show_system_settings = true;
             }
-            ImGui::MenuItem("Display", nullptr, false, false);
+            if (ImGui::MenuItem("Display")) {
+                y2kbox_ui_show_display_settings = true;
+            }
             ImGui::MenuItem("Diagnostics", nullptr, false, false);
             ImGui::EndMenu();
         }
@@ -430,6 +437,26 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::End();
     }
 
+
+    if (y2kbox_ui_show_display_settings) {
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 150.0f), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Display Settings", &y2kbox_ui_show_display_settings)) {
+            bool start_fullscreen = y2kbox_ui_start_fullscreen;
+            if (ImGui::Checkbox("Start in Fullscreen mode", &start_fullscreen)) {
+                if (y2kbox_preferences_set_start_fullscreen(start_fullscreen)) {
+                    y2kbox_ui_start_fullscreen = start_fullscreen;
+                    y2kbox_ui_display_error.clear();
+                } else {
+                    y2kbox_ui_display_error = "Could not save display preference.";
+                }
+            }
+            ImGui::TextDisabled("Applies the next time Y2KBox is launched.");
+            if (!y2kbox_ui_display_error.empty()) {
+                ImGui::TextWrapped("%s", y2kbox_ui_display_error.c_str());
+            }
+        }
+        ImGui::End();
+    }
 
     y2kbox_ui_render_cdrom_dialog(y2kbox_ui_show_cd_browser,
                                   y2kbox_ui_cd_directory,
