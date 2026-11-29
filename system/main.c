@@ -83,16 +83,15 @@ int main(int argc, char **argv)
         char *drive_arg = NULL;
 
         product_argv[0] = argv[0];
-        product_argv[1] = (char *)"-S";
-        product_argv[2] = (char *)"-audiodev";
-        product_argv[3] = (char *)"sdl,id=audio0,in.voices=0";
-        product_argv[4] = (char *)"-device";
-        product_argv[5] = (char *)"AC97,audiodev=audio0";
-        product_argv[6] = (char *)"-netdev";
-        product_argv[7] = (char *)"user,id=net0";
-        product_argv[8] = (char *)"-device";
-        product_argv[9] = (char *)"virtio-net-pci,netdev=net0";
-        argc = 10;
+        product_argv[1] = (char *)"-audiodev";
+        product_argv[2] = (char *)"sdl,id=audio0,in.voices=0";
+        product_argv[3] = (char *)"-device";
+        product_argv[4] = (char *)"AC97,audiodev=audio0";
+        product_argv[5] = (char *)"-netdev";
+        product_argv[6] = (char *)"user,id=net0";
+        product_argv[7] = (char *)"-device";
+        product_argv[8] = (char *)"virtio-net-pci,netdev=net0";
+        argc = 9;
 
         if (hdd_image && hdd_image[0]) {
             /*
@@ -115,6 +114,12 @@ int main(int argc, char **argv)
             product_argv[argc++] = drive_arg;
             product_argv[argc++] = (char *)"-device";
             product_argv[argc++] = (char *)"virtio-blk-pci,drive=system";
+        } else {
+            /*
+             * Without a configured boot disk, leave the guest stopped so
+             * the frontend can be used to select one in System Settings.
+             */
+            product_argv[argc++] = (char *)"-S";
         }
 
         product_argv[argc] = NULL;
