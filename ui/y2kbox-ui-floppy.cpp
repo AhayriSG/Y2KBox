@@ -10,12 +10,6 @@
 #include <string>
 #include <vector>
 
-static bool y2kbox_ui_is_floppy_image(const std::filesystem::path &path)
-{
-    /* QEMU's block layer probes the image format; .vfd is a key use case. */
-    return true;
-}
-
 static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
                                    std::string &image, bool &missing,
                                    std::string &error)
@@ -23,7 +17,7 @@ static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
     std::error_code ec;
     auto absolute = std::filesystem::absolute(path, ec);
     if (ec || !std::filesystem::is_regular_file(absolute, ec) || ec ||
-        !y2kbox_ui_is_floppy_image(absolute)) {
+        false) {
         error = "Select an existing floppy image file. QEMU will probe its format.";
         return;
     }
@@ -102,7 +96,7 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
                 if (ImGui::Selectable(label.c_str())) {
                     directory = entry.path().string();
                 }
-            } else if (!entry_error && y2kbox_ui_is_floppy_image(entry.path())) {
+            } else if (!entry_error && entry.is_regular_file(entry_error) && !entry_error) {
                 std::string label = entry.path().filename().string();
                 if (ImGui::Selectable(label.c_str())) {
                     y2kbox_ui_mount_floppy(entry.path(), image, image_missing, error);

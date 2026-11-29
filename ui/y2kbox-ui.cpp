@@ -73,6 +73,11 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
 
     std::string selected_path = absolute_path.string();
     if (selected_path == y2kbox_ui_hdd_image) {
+        if (y2kbox_ui_hdd_image_missing) {
+            y2kbox_ui_hdd_image_missing = false;
+            y2kbox_ui_hdd_restart_required = true;
+            y2kbox_ui_show_restart_warning = true;
+        }
         y2kbox_ui_show_hdd_browser = false;
         y2kbox_ui_show_cd_browser = false;
         return;
