@@ -312,10 +312,6 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 y2kbox_ui_cd_error.clear();
                 y2kbox_ui_show_cd_browser = true;
             }
-            if (ImGui::MenuItem("Eject Disc")) {
-                y2kbox_ui_eject_cd_image();
-            }
-            ImGui::Separator();
             bool machine_running = runstate_is_running();
             bool has_hdd_image = !y2kbox_ui_hdd_image.empty();
             if (ImGui::MenuItem("Start Machine", nullptr, false,
