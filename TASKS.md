@@ -489,8 +489,8 @@ interval across Y2KBox, without continuously generating diagnostic output.
   - Both full-buffer DISCARD uploads and range-based uploads are included. Renderer teardown/recreation reattaches surfaces to the profiling registry without losing the active capture interval. Counters update only after successful unlock, except explicit allocation/lock failure counts. No per-upload output, allocation, or lock was added; capture-off upload path only checks the profiling-active flag. Allocator decisions and Session 115 behavior are unchanged.
   - T19 remains IMPLEMENTED pending Linux/Windows CI and owner verification of simple and full capture contents, including repeated intervals in an XP guest. ScreenTarget/GART profiling remains deferred.
 
-## T20 (P2) Full BIN/CUE CD-image parsing — 🔴 TODO
-**Status:** TODO
+## T20 (P2) Full BIN/CUE CD-image parsing — 🟡 IMPLEMENTED
+**Status:** IMPLEMENTED (Session 158, PR branch `feat/bincue-cdrom-support`, commit `1bcf08a5`; pending Linux/Windows CI and owner Windows XP runtime verification)
 Implement full BIN/CUE parsing for Y2KBox's emulated CD-ROM, not merely a limited
 or strict-subset parser. Support the complete CUE-sheet syntax and all defined
 CUE flags (including flags such as `DCP`), with correct track/index and sector
@@ -519,6 +519,13 @@ silently count the fork's audio features as required parser work.
 Keep this distinct from frontend live disc swapping. T12's GUI mount/eject
 workflow for changing the emulated CD-ROM image at runtime is already
 implemented; T20 is specifically the remaining BIN/CUE image parsing work.
+
+**Implemented in Session 158 (`1bcf08a5`):**
+- Full CUE-sheet parser & sector backend (`include/hw/ide/cdrom-cue.h`, `hw/ide/cdrom-cue.c`) supporting all 13 CUE commands (`REM`, `CATALOG`, `CDTEXTFILE`, `TITLE`, `PERFORMER`, `SONGWRITER`, `FILE`, `TRACK`, `FLAGS`, `ISRC`, `PREGAP`, `INDEX 00..99`, `POSTGAP`), all 10 track modes (`AUDIO`, `CDG`, `MODE1/2048`, `MODE1/2352`, `MODE2/2048`, `MODE2/2324`, `MODE2/2336`, `MODE2/2352`, `CDI/2336`, `CDI/2352`), all 4 flags (`PRE`, `DCP`, `4CH`, `SCMS`), and `BINARY` / `MOTOROLA` / `WAVE` / `AIFF` (`AIFC` `NONE`/`sowt`) backing files (with explicit `MP3` rejection).
+- Handles single-BIN, Redump/EAC split-BIN cross-file pregaps, mixed sector sizes within one file, Windows backslash/case-insensitive backing path lookup, and cross-platform positioned I/O (`CreateFileW` + `ReadFile` `OVERLAPPED` on Win32; `open` + `pread` on POSIX).
+- Integrated into `hw/ide/core.c` and `hw/ide/atapi.c` (PIO/DMA 2048B & 2352B reads, `READ CD` / `READ CD MSF` with CD-DA DAE, `READ TOC` Format 0/1/2, `READ SUB-CHANNEL` Format 1/2/3, `READ HEADER`, `READ DISC INFORMATION`, `MODE SENSE 0x2A` CD-DA capability bits, audio-range rejection on `READ(10)/(12)`, and CD profile preservation for >74-minute BIN/CUE discs) while leaving plain ISO (`s->cue == NULL`) untouched.
+- Wired live disc swapping and CLI startup (`ui/y2kbox-cdrom.h`, `ui/y2kbox-cdrom.c`, `ui/y2kbox-ui-cdrom.cpp`, `system/main.c`) with `.cue` pre-validation before QMP eject, `format=raw` for `.cue` in QMP and `-cdvd`, error propagation in `ide_cd_change_cb`/`ide_init_drive`, and `.iso`/`.cue` selection in the Dear ImGui CD-ROM dialog.
+- **Deferred scope:** Analog CD-DA playback (`PLAY AUDIO` / `AudioBackend` routing) remains intentionally out of scope for T20; Windows XP `redbook.sys` digital audio extraction (DAE) via `READ CD` / `READ CD MSF` is supported.
 
 ## T21 (P2) Verify ReShade injection compatibility — 🔴 TODO
 **Status:** TODO
