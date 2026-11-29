@@ -9,9 +9,9 @@
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
+extern "C" {
 #include "qapi/qapi-commands-block.h"
 #include "qapi/error.h"
-extern "C" {
 #include "system/runstate.h"
 }
 
