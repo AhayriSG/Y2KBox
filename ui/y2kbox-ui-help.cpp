@@ -46,11 +46,13 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
 
 
     if (show_usage_guide) {
-        ImGui::SetNextWindowSize(ImVec2(700.0f, 560.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(600.0f, 400.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                                ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if (ImGui::Begin("Y2KBox Usage Guide", &show_usage_guide)) {
             if (ImGui::BeginTabBar("UsageGuideTabs")) {
                 if (ImGui::BeginTabItem("Usage")) {
-                    ImGui::BeginChild("UsageGuideUsage", ImVec2(0.0f, 420.0f), false);
+                    ImGui::BeginChild("UsageGuideUsage", ImVec2(0.0f, 270.0f), false);
                     ImGui::TextWrapped("1. Create a virtual hard disk using qemu-img (which is not included with Y2KBox). Choose the size you want, for example 10 GB:");
                     ImGui::TextWrapped("qemu-img create -f qcow2 xp.qcow2 10G");
                     ImGui::Spacing();
@@ -73,7 +75,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Additional Info")) {
-                    ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 420.0f), false);
+                    ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 270.0f), false);
                     ImGui::TextWrapped("Display refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
                     ImGui::Spacing();
                     ImGui::TextWrapped("Mouse: Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
