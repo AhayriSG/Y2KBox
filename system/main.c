@@ -135,10 +135,28 @@ int main(int argc, char **argv)
     }
 #endif
     qemu_init(argc, argv);
-    if (!qemu_init_main_loop()) {
+
+    /*
+     * qemu_init acquires the BQL and replay mutex lock. BQL is acquired when
+     * initializing cpus, to block associated threads until initialization
+     * is complete. Replay_mutex lock is acquired on initialization, because it
+     * must be held when configuring icount_mode.
+     *
+     * On MacOS, QEMU main event loop runs in a background thread, as main
+     * thread must be reserved for UI. Thus, we need to transfer lock ownership,
+     * and the simplest way to do that is to release them, and reacquire them
+     * from qemu_default_main.
+     */
+    bql_unlock();
+    replay_mutex_unlock();
+
+    if (qemu_main) {
+        QemuThread main_loop_thread;
+        qemu_thread_create(&main_loop_thread, "qemu_main",
+                           qemu_default_main, NULL, QEMU_THREAD_DETACHED);
+        return qemu_main();
+    } else {
         qemu_default_main(NULL);
+        g_assert_not_reached();
     }
-    qemu_main_loop();
-    qemu_cleanup(0);
-    return 0;
 }
