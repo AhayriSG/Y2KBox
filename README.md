@@ -113,6 +113,12 @@ QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
 every floppy image is raw. Floppy media can be mounted and ejected while the VM
 is running, and the selected path is remembered in `preferences.ini`.
 
+The frontend also remembers the startup display preference in
+`preferences.ini`: open **Settings → Display** and enable **Start in
+Fullscreen mode**. This takes effect on the next launch. To start fullscreen
+for one launch without changing the saved preference, pass **`-f`** on the
+command line.
+
 ### Launching with a frontend (LaunchBox / ES-DE)
 
 Y2KBox accepts two media arguments for game-library frontends that pass the
