@@ -898,7 +898,8 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
             g_free(filename);
             return;
         }
-        sdl_set_debug_trace(true);
+        /* Per-register QEMU tracepoints are reserved for Full captures. */
+        sdl_set_debug_trace(debug_detail);
         qemu_perf_stats_start();
         fprintf(stderr, "Y2KBOX-DIAG capture_mode=%s\n",
                 debug_detail ? "on" : "simple");
@@ -966,7 +967,7 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
                 dup2(STDERR_FILENO, sdl_log_capture_stderr_stream);
             }
             object_property_set_bool(vmvga, "debug-log", true, NULL);
-            sdl_set_debug_trace(true);
+            sdl_set_debug_trace(debug_detail);
             qemu_perf_stats_start();
             if (debug_detail && sdl_log_capture_timer) {
                 timer_mod(sdl_log_capture_timer,
