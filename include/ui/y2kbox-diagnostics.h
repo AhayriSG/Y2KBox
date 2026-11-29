@@ -15,6 +15,7 @@ extern "C" {
 bool y2kbox_sdl_set_diagnostic_mode(int mode);
 bool y2kbox_sdl_diagnostic_capture_active(void);
 void y2kbox_sdl_log_capture_message(const char *message);
+void y2kbox_sdl_log_full_capture(const char *format, ...);
 
 #ifdef __cplusplus
 }
