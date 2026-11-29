@@ -73,9 +73,10 @@ int main(int argc, char **argv)
 {
 #ifdef CONFIG_Y2KBOX_PRODUCT
     /*
-     * A normal Y2KBox launch opens the frontend with the guest initialized
-     * but stopped. Keep explicit command-line invocations (used by developer
-     * and CI workflows) on QEMU's normal autostart path.
+     * A normal Y2KBox launch boots the selected system disk with Y2KBox's
+     * default audio and network devices. Without a selected disk, keep the
+     * guest stopped so the user can configure one in the frontend. Explicit
+     * command-line invocations retain QEMU's normal argument handling.
      */
     if (argc == 1) {
         char **product_argv = g_newa(char *, 15);
