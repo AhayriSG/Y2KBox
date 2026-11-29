@@ -29,7 +29,7 @@ bool y2kbox_sdl_full_capture_enabled(void);
 #define y2kbox_sdl_log_full_capture(...) do { \
     if (y2kbox_sdl_full_capture_enabled()) { \
         fprintf(stderr, __VA_ARGS__); \
-        fputc('\\n', stderr); \
+        fputc('\n', stderr); \
         fflush(stderr); \
     } \
 } while (0)
