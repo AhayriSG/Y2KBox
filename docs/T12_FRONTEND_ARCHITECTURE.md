@@ -51,7 +51,7 @@ Build a cohesive Xemu-inspired GUI for the existing Y2KBox VM, including:
 - A **RAM** setting, defaulting to **2048 MiB**, applied on the next VM start. Keep the fixed machine/CPU/vCPU and all other virtual hardware choices out of the settings UI.
 - Storage and media controls: select an existing qcow2 system hard-disk image, with optional floppy disk image and CD/DVD disc image; remember the selected paths for the single machine, and support removable-media insert/eject or replacement operations. A system disk must be selected before starting a guest installation; floppy and CD/DVD media are optional. Do not create or convert images in the GUI.
 - Display preferences, including **Start in Fullscreen Mode** (off by default).
-- Diagnostic mode selection: **Off / Simple / Full** (Off by default).
+- Diagnostic logging selection: **Simple / Full** (Simple by default; no Off profile).
 - Runtime status, useful error reporting, and appropriate confirmation for destructive operations.
 
 Keep the configuration surface intentionally limited to Y2KBox's supported hardware and workflows. Do not build a generic QEMU configuration editor.
@@ -81,7 +81,7 @@ Persist at least:
 - Optional floppy and CD/DVD image paths.
 - RAM allocation (2048 MiB default).
 - Start in Fullscreen Mode (off by default).
-- Debug Mode (Off by default; Simple and Full remain available).
+- Diagnostic Logging (Simple by default; Full is optional).
 - Whether the first-launch tutorial has been shown.
 
 The first launch, when no preferences file exists, must show a concise tutorial message box. Explain that users must create an existing virtual HDD image themselves with a separately obtained `qemu-img`; Y2KBox does not bundle `qemu-img` and does not create images. Direct the user to **Settings → HDD Image** to select that image. The tutorial must not be a dead end: dismissing it leaves the application open and its settings accessible.
@@ -128,7 +128,7 @@ Record the exact upstream revision, license, files included, and any local patch
 1. **Minimal integration:** integrate Dear ImGui into the existing SDL2/QEMU application and render a basic UI without changing guest rendering or input behavior.
 2. **Event and lifecycle correctness:** route SDL events through the existing event pump, implement correct UI keyboard/mouse capture, and ensure clean initialization/shutdown.
 3. **Xemu-inspired interface:** build the main menu, navigation, settings views, and runtime status around the existing single VM.
-4. **Persistent preferences:** implement Start in Fullscreen Mode, RAM (2048 MiB default), and Debug Mode Off/Simple/Full with the established defaults, persistence, restart requirements, and shortcut/capture semantics.
+4. **Persistent preferences:** implement Start in Fullscreen Mode, RAM (2048 MiB default), and Diagnostic Logging Simple/Full (Simple default) with the established defaults, persistence, restart requirements, and shortcut/capture semantics.
 5. **Supported VM controls:** expose existing qcow2 hard-disk selection, optional ISO/CD and floppy selection/eject/replacement, and single-VM lifecycle operations with safe file pickers and clear error handling.
 6. **Polish and validation:** finish documentation and run Windows/Linux CI; owner performs XP guest visual, input, fullscreen, and media-operation checks on CI artifacts.
 

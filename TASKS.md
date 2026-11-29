@@ -230,6 +230,7 @@ Our own **single-instance Y2KBox application** with an integrated **SDL2 + Dear 
 **User-selectable storage and media:**
 * Let the user select an existing qcow2 system hard-disk image. Y2KBox does not create or convert disk images; users create them externally with a separately obtained `qemu-img`.
 * Allow optional selection of a floppy disk image and an optional CD/DVD disc image. Remember the selected paths for this single machine. Require a system disk selection before starting the guest; floppy and CD/DVD images remain optional.
+* **Intermittent FIFA 2003 display-transition freeze — continuous investigation (not currently a release blocker).** The expected launch sequence is desktop 800×600 → 640×480 → 800×600 → 640×480 → EA SPORTS intro. The intermittent hang occurs at the **second 800×600 desktop**; the guest should continue to 640×480 and then show the intro, but instead Y2KBox becomes unresponsive at that second 800×600 stage. The wallpaper remains visible, audio stops, host hotkeys stop responding, and Windows reports the frontend as Not Responding. The symptom was reproduced on older builds and is timing-sensitive: Full and Simple captures appeared to mask it, while the removed Off profile most often exposed it. This observation is not proof that logging is the cause. Do not claim the unsuccessful bounded ScreenTarget readback experiments fixed it; commits `7b199f2` and `01e12dd` were reverted after owner testing showed no improvement. Continue investigation from the freeze/working captures and code paths; avoid speculative synchronization changes without a concrete lead.
 * **Live CD/DVD media swapping — implementation started 2026-11-29 (owner-authorized; diagnostic logging work is handled separately).** The configured optical drive is the IDE CD-ROM block backend `cdrom` (`-drive id=cdrom,if=ide,media=cdrom,readonly=on`). QEMU supports the requested HMP commands `eject cdrom` and `change cdrom <path>`; the frontend calls equivalent QMP command handlers directly, without opening a monitor console or restarting the VM. Initial UI adds Machine → Mount/Eject Disc Image, an ISO browser, an Eject action, and QEMU error reporting. It targets the existing `cdrom` backend and accepts `.iso` files only. **Status: source implementation started; Linux/Windows CI and owner runtime validation pending.** Keep this feature separate from diagnostic logging changes.
 * **Portable HDD paths and missing-image recovery — implementation started 2026-11-29.** Paths inside the executable folder are stored relative to that folder and resolved against it at startup; external paths remain absolute. A missing configured HDD is not passed to QEMU, allowing the frontend to offer Browse, Reset Path, or Exit instead of failing before the GUI opens. **Status: source implementation started; Linux/Windows CI and owner runtime validation pending.**
 * **Live floppy media swapping — implementation started 2026-11-29 (owner-authorized).** A dedicated floppy backend is created at startup and addressed as `floppy` for QMP media changes/ejects. Machine → Mount/Eject Floppy Image explicitly supports `.vfd` and lets QEMU's block layer probe the format for other image files; selected paths are remembered in `preferences.ini`. Missing saved floppy images are skipped at startup so they cannot prevent the frontend from opening. **Status: source implementation started; Linux/Windows CI and owner runtime validation pending.**
@@ -247,7 +248,7 @@ Our own **single-instance Y2KBox application** with an integrated **SDL2 + Dear 
 * Provide the integrated VM lifecycle controls appropriate to the single machine: start/resume, pause, reset, and power off, with confirmation for destructive actions where appropriate.
 * Add a persistent **Start in Fullscreen Mode** preference, default **Off**. Preserve the existing `Ctrl+Alt+F` fullscreen toggle and `Ctrl+Alt+G` mouse-release shortcut.
 * Add a persistent **RAM** setting, default **2048 MiB**, applied to the next VM start (not a live resize unless a separately validated mechanism is introduced). Clearly indicate when a restart is required.
-* Add a persistent **Debug Mode** setting: **Off / Simple / Full**, default **Off**. Map it to the existing diagnostic modes (`-y2kboxdebugmode off|simple|on`) without changing their semantics. Keep it separate from the `vmvga` device declaration. Preserve `Ctrl+Alt+L`: Simple capture remains manually started/stopped; Full capture retains its automatic two-second stop and PNG behavior. Full-mode PERFSTATS are diagnostic only; Simple-mode PERFSTATS are the performance-comparison source.
+* Add a persistent **Diagnostic Logging** setting with **Simple / Full** modes, default **Simple**. There is no Off profile. Map it to `-y2kboxdebugmode simple|on`, keeping it separate from the `vmvga` device declaration. Preserve `Ctrl+Alt+L`: Simple capture remains manually started/stopped; Full capture retains its automatic two-second stop and PNG behavior. Full-mode PERFSTATS are diagnostic only; Simple-mode PERFSTATS are the performance-comparison source. Migrate legacy `DiagnosticLogging=0` preferences to Simple.
 * Show useful runtime status, storage/media state, and actionable error messages. The UI must remain integrated in the same process and executable as QEMU/SDL2; do not add a separate supervising launcher.
 
 **Display/input integration:** use the existing SDL2/QEMU event loop and display callbacks. The GUI must not introduce a second SDL event pump or competing display path. Preserve guest rendering and input when the UI is not capturing events; UI-consumed keyboard/mouse events must not leak into the XP guest, including matching key/button releases.
@@ -428,14 +429,14 @@ they are not assumed to make translated guest instruction execution faster.
 Add an SDL2 host-side keyboard shortcut that captures a selected diagnostic
 interval across Y2KBox, without continuously generating diagnostic output.
 
-* Diagnostic level is a separate opt-in setting, default **off**, configured
-  independently of device creation with `-y2kboxdebugmode off|simple|on`.
+* Diagnostic verbosity is configured independently of device creation with
+  `-y2kboxdebugmode simple|on`; the integrated frontend defaults to Simple.
   This is the command-line equivalent of T12's future **Debug mode** GUI
   setting. Do not put the debug property inside the
   `-device vmvga` declaration or expose the internal VMVGA property to users.
-* With debug mode off, Ctrl+Alt+L is unavailable and no diagnostic capture is
-  performed. With it on, the SDL title advertises the shortcut; debug mode enables
-  diagnostic capability but does not itself start continuous output.
+* The frontend always has diagnostic capability available in Simple or Full
+  mode. The SDL title advertises Ctrl+Alt+L; selecting a mode does not itself start
+  continuous output, and diagnostic streams remain quiet between captures.
 * Use the existing SDL host-hotkey modifier chord and add **Ctrl+Alt+L** to toggle
   capture; consume the key so it is not sent to the guest.
 * On activation, create a new timestamped `y2kbox-log-YYYYMMDD-HHMMSS.log`
@@ -493,7 +494,7 @@ interval across Y2KBox, without continuously generating diagnostic output.
   - Add operand-level records for legacy 2D `SURFACE_COPY`, `SURFACE_FILL`, and `RECT_COPY`; existing `RECT_FILL` and `UPDATE` rectangle records remain in place.
   - Full mode now activates the previously opt-in deep D3D9 draw and state/target diagnostics, including detailed draw planning/submission and render-target/texture state activity. The compile-time developer switches remain disabled for ordinary/simple captures; the runtime full-mode selection enables the detail.
   - This improves visibility into the 2D FIFO and D3D9 rendering paths, but does not label a command as a minimap/HUD element or prove the cause of flicker. The minimap may itself be rendered as textured 3D geometry. Correlate the new event sequence with the visible symptom and existing readback/presentation records.
-  - Expected log volume is substantially higher in full mode. Simple mode and the default-off/inactive paths are unchanged. No rendering, scheduling, or synchronization behavior was intentionally changed.
+  - Expected log volume is substantially higher in Full mode. Simple mode remains the default and diagnostic streams are inactive between captures. No rendering, scheduling, or synchronization behavior was intentionally changed.
   - Static source review only; no local build, runtime test, XP capture, or CI run was performed. The next owner test should use one full-mode capture spanning the minimap flicker, rather than separate tests for each trace category.
 
 * **Simple-mode warning retention and dispatch classification (Sessions 124–125; static review only):**
