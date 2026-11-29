@@ -7,6 +7,7 @@
 #include "qemu/osdep.h"
 #include "ui/y2kbox-preferences.h"
 #include <SDL.h>
+#include <gio/gio.h>
 
 static char *y2kbox_preferences_filename(void)
 {
