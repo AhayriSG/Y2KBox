@@ -574,13 +574,12 @@ DEF("global", HAS_ARG, QEMU_OPTION_global,
     QEMU_ARCH_ALL)
 
 DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
-    "-y2kboxdebugmode off|simple|on\n"
-    "                disable diagnostics, enable compact logging, or enable full logging\n"
-    "                (default: off)\n",
+    "-y2kboxdebugmode simple|on\n"
+    "                enable compact logging or full logging\n",
     QEMU_ARCH_ALL)
 SRST
-``-y2kboxdebugmode on|off``
-    Enable or disable Y2KBox diagnostic mode. The default is off. When enabled,
+``-y2kboxdebugmode simple|on``
+    Select compact (Simple) or detailed (Full) Y2KBox diagnostic capture. The integrated frontend defaults to Simple.
     the SDL **Ctrl+Alt+L** shortcut can capture diagnostic output to a new
     timestamped ``y2kbox-log-YYYYMMDD-HHMMSS.log`` file for each interval.
     Existing files are never overwritten. Each capture starts with reset

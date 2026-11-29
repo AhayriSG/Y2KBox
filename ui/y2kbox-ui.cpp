@@ -393,17 +393,18 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextUnformatted("Diagnostic Logging");
             ImGui::SameLine(160.0f);
             {
-                static const char *modes[] = { "Off", "Simple", "On" };
-                int selected_mode = y2kbox_ui_diagnostic_mode;
+                static const char *modes[] = { "Simple", "Full" };
+                int selected_mode = y2kbox_ui_diagnostic_mode - Y2KBOX_DIAGNOSTIC_SIMPLE;
                 bool capture_active = y2kbox_sdl_diagnostic_capture_active();
 
                 ImGui::BeginDisabled(capture_active);
                 if (ImGui::Combo("##DiagnosticLogging", &selected_mode,
                                  modes, IM_ARRAYSIZE(modes))) {
                     int previous_mode = y2kbox_ui_diagnostic_mode;
-                    if (y2kbox_sdl_set_diagnostic_mode(selected_mode)) {
-                        if (y2kbox_preferences_set_diagnostic_mode(selected_mode)) {
-                            y2kbox_ui_diagnostic_mode = selected_mode;
+                    int diagnostic_mode = selected_mode + Y2KBOX_DIAGNOSTIC_SIMPLE;
+                    if (y2kbox_sdl_set_diagnostic_mode(diagnostic_mode)) {
+                        if (y2kbox_preferences_set_diagnostic_mode(diagnostic_mode)) {
+                            y2kbox_ui_diagnostic_mode = diagnostic_mode;
                             y2kbox_ui_settings_error.clear();
                             y2kbox_ui_show_diagnostic_restart_warning = true;
                         } else {
@@ -419,8 +420,6 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 }
                 if (capture_active) {
                     ImGui::TextDisabled("Stop the active capture before changing this setting.");
-                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_OFF) {
-                    ImGui::TextDisabled("Ctrl+Alt+L capture is disabled.");
                 } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_SIMPLE) {
                     ImGui::TextDisabled("Ctrl+Alt+L starts/stops a compact performance log.");
                 } else {
