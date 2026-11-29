@@ -15,8 +15,8 @@
  *
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
  * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
  * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
@@ -74,12 +74,13 @@ int main(int argc, char **argv)
 #ifdef CONFIG_Y2KBOX_PRODUCT
     /*
      * A normal Y2KBox launch boots the selected system disk with Y2KBox's
-     * default audio and network devices. Without a selected disk, keep the
-     * guest stopped so the user can configure one in the frontend. Explicit
-     * command-line invocations retain QEMU's normal argument handling.
+     * default audio, network, and empty CD-ROM devices. Without a selected
+     * disk, keep the guest stopped so the user can configure one in the
+     * frontend. Explicit command-line invocations retain QEMU's normal
+     * argument handling.
      */
     if (argc == 1) {
-        char **product_argv = g_newa(char *, 15);
+        char **product_argv = g_newa(char *, 16);
         char *hdd_image = y2kbox_preferences_get_hdd_image();
         char *drive_arg = NULL;
 
@@ -92,7 +93,9 @@ int main(int argc, char **argv)
         product_argv[6] = (char *)"user,id=net0";
         product_argv[7] = (char *)"-device";
         product_argv[8] = (char *)"virtio-net-pci,netdev=net0";
-        argc = 9;
+        product_argv[9] = (char *)"-drive";
+        product_argv[10] = (char *)"id=cdrom,if=ide,media=cdrom,readonly=on";
+        argc = 11;
 
         if (hdd_image && hdd_image[0]) {
             /*
