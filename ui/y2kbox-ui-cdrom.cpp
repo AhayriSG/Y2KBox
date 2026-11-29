@@ -12,10 +12,11 @@
 #include <string>
 #include <vector>
 
-static bool y2kbox_ui_is_iso(const std::filesystem::path &path)
+static bool y2kbox_ui_is_disc_image(const std::filesystem::path &path)
 {
     std::string extension = path.extension().string();
-    return g_ascii_strcasecmp(extension.c_str(), ".iso") == 0;
+    return g_ascii_strcasecmp(extension.c_str(), ".iso") == 0 ||
+           g_ascii_strcasecmp(extension.c_str(), ".cue") == 0;
 }
 
 static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path,
@@ -27,15 +28,15 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path,
 
     if (filesystem_error ||
         !std::filesystem::is_regular_file(absolute_path, filesystem_error) ||
-        filesystem_error || !y2kbox_ui_is_iso(absolute_path)) {
-        error = "Select an existing .iso disc image.";
+        filesystem_error || !y2kbox_ui_is_disc_image(absolute_path)) {
+        error = "Select an existing .iso or .cue disc image.";
         return;
     }
 
     char *error_message = nullptr;
-    if (!y2kbox_cdrom_mount_iso(absolute_path.string().c_str(),
-                                &error_message)) {
-        error = error_message ? error_message : "Unable to mount ISO.";
+    if (!y2kbox_cdrom_mount_image(absolute_path.string().c_str(),
+                                  &error_message)) {
+        error = error_message ? error_message : "Unable to mount disc image.";
         g_free(error_message);
         return;
     }
@@ -65,7 +66,7 @@ void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
     ImGui::SetNextWindowSize(ImVec2(600.0f, 0.0f), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Mount/Eject Disc Image", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Select an ISO image to insert into the emulated CD-ROM.");
+        ImGui::TextWrapped("Select an ISO or CUE disc image to insert into the emulated CD-ROM.");
         ImGui::Separator();
         ImGui::TextWrapped("%s", directory.c_str());
         if (ImGui::Button("Up##CD")) {
@@ -94,7 +95,7 @@ void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
                 if (ImGui::Selectable(label.c_str())) {
                     directory = entry.path().string();
                 }
-            } else if (!entry_error && y2kbox_ui_is_iso(entry.path())) {
+            } else if (!entry_error && y2kbox_ui_is_disc_image(entry.path())) {
                 std::string label = entry.path().filename().string();
                 if (ImGui::Selectable(label.c_str())) {
                     y2kbox_ui_mount_cd_image(entry.path(), error);

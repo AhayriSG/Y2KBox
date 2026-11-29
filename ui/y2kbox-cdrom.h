@@ -1,8 +1,5 @@
 /*
- * Y2KBox CD-ROM QMP helpers.
- *
- * Keep generated QAPI headers in C: some generated field names are valid C
- * identifiers but reserved words in C++.
+ * Y2KBox CD-ROM QMP helper interface.
  */
 
 #ifndef Y2KBOX_CDROM_H
@@ -14,7 +11,7 @@
 extern "C" {
 #endif
 
-bool y2kbox_cdrom_mount_iso(const char *filename, char **error_message);
+bool y2kbox_cdrom_mount_image(const char *filename, char **error_message);
 bool y2kbox_cdrom_eject(char **error_message);
 
 #ifdef __cplusplus

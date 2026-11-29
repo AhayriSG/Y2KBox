@@ -27,6 +27,7 @@
 typedef struct IDEDevice IDEDevice;
 typedef struct IDEState IDEState;
 typedef struct IDEBus IDEBus;
+typedef struct CdromCueImage CdromCueImage;
 
 typedef void EndTransferFunc(IDEState *);
 
@@ -104,6 +105,7 @@ struct IDEState {
     int lba;
     int cd_sector_size;
     int atapi_dma; /* true if dma is requested for the packet cmd */
+    CdromCueImage *cue;
     BlockAcctCookie acct;
     BlockAIOCB *pio_aiocb;
     QEMUIOVector qiov;

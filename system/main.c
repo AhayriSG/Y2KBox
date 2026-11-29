@@ -29,6 +29,7 @@
 #include "system/system.h"
 #ifdef CONFIG_Y2KBOX_PRODUCT
 #include "ui/y2kbox-preferences.h"
+#include "hw/ide/cdrom-cue.h"
 #endif
 #ifdef CONFIG_SDL
 #include <SDL.h>
@@ -139,14 +140,18 @@ int main(int argc, char **argv)
 
             {
                 GString *escaped = g_string_new(NULL);
+                const char *format_opt = "";
                 if (cdrom_image) {
                     char *escaped_path = y2kbox_escape_drive_path(cdrom_image);
                     g_string_append(escaped, escaped_path);
                     g_free(escaped_path);
+                    if (cdrom_cue_filename_is_cue(cdrom_image)) {
+                        format_opt = ",format=raw";
+                    }
                 }
                 cdrom_drive_arg = g_strdup_printf(
-                    "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s",
-                    cdrom_image ? ",file=" : "", escaped->str);
+                    "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s%s",
+                    cdrom_image ? ",file=" : "", escaped->str, format_opt);
                 g_string_free(escaped, TRUE);
             }
             product_argv[product_argc++] = (char *)"-drive";
