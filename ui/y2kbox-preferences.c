@@ -120,7 +120,7 @@ int y2kbox_preferences_get_diagnostic_mode(void)
 {
     char *filename = y2kbox_preferences_filename();
     GKeyFile *key_file;
-    int mode = 0;
+    int mode = 1;
     if (!filename) {
         return mode;
     }
@@ -130,8 +130,9 @@ int y2kbox_preferences_get_diagnostic_mode(void)
     }
     g_key_file_unref(key_file);
     g_free(filename);
-    if (mode < 0 || mode > 2) {
-        mode = 0;
+    /* Legacy Off (0) and invalid values migrate to the Simple default. */
+    if (mode < 1 || mode > 2) {
+        mode = 1;
     }
     return mode;
 }
@@ -143,7 +144,7 @@ bool y2kbox_preferences_set_diagnostic_mode(int mode)
     char *data;
     gsize length;
     bool success;
-    if (mode < 0 || mode > 2) {
+    if (mode < 1 || mode > 2) {
         return false;
     }
     filename = y2kbox_preferences_filename();

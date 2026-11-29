@@ -308,13 +308,13 @@ bool y2kbox_sdl_set_diagnostic_mode(int mode)
     bool enabled;
     bool detail;
 
-    if (mode < Y2KBOX_DIAGNOSTIC_OFF || mode > Y2KBOX_DIAGNOSTIC_ON ||
+    if (mode < Y2KBOX_DIAGNOSTIC_SIMPLE || mode > Y2KBOX_DIAGNOSTIC_FULL ||
         sdl_log_capture_enabled || !vmvga) {
         return false;
     }
 
-    enabled = mode != Y2KBOX_DIAGNOSTIC_OFF;
-    detail = mode == Y2KBOX_DIAGNOSTIC_ON;
+    enabled = true;
+    detail = mode == Y2KBOX_DIAGNOSTIC_FULL;
 
     if (!object_property_set_bool(vmvga, "debug-detail", detail, &err)) {
         error_report_err(err);

@@ -4,9 +4,8 @@
 #include <stdbool.h>
 
 /* Values persisted in preferences.ini and shown in Settings -> System. */
-#define Y2KBOX_DIAGNOSTIC_OFF 0
 #define Y2KBOX_DIAGNOSTIC_SIMPLE 1
-#define Y2KBOX_DIAGNOSTIC_ON 2
+#define Y2KBOX_DIAGNOSTIC_FULL 2
 
 #ifdef __cplusplus
 extern "C" {
