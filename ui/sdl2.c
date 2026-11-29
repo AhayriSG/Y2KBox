@@ -355,6 +355,7 @@ void y2kbox_sdl_log_full_capture(const char *format, ...)
     vfprintf(stderr, format, ap);
     va_end(ap);
     fputc('\n', stderr);
+    fflush(stderr);
 }
 
 static bool sdl_debug_mode_enabled(Object **vmvga)
