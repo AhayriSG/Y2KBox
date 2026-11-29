@@ -334,6 +334,12 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             if (ImGui::MenuItem("Usage Guide")) {
                 y2kbox_ui_show_usage_guide = true;
             }
+            if (ImGui::MenuItem("FAQ")) {
+                SDL_OpenURL("https://github.com/AhayriSG/Y2KBox#faq");
+            }
+            if (ImGui::MenuItem("Contribute")) {
+                SDL_OpenURL("https://github.com/AhayriSG/Y2KBox#contribution");
+            }
             if (ImGui::MenuItem("About Y2KBox")) {
                 y2kbox_ui_show_about = true;
             }
