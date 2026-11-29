@@ -107,6 +107,21 @@ image in Settings → System. Paths inside the Y2KBox folder are stored relative
 to the executable, so moving the complete folder preserves them; external image
 paths remain absolute.
 
+### Installing Windows XP with VirtIO storage and networking
+
+The standard system-disk and networking devices use **VirtIO Block** and
+**VirtIO Net**, respectively. Windows XP Setup does not include these drivers,
+so prepare the VirtIO driver floppy before installing XP:
+
+1. Download the archived [`virtio-win-0.1.141_x86.vfd`](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.141-1/) floppy image and place it in the Y2KBox working directory (or another convenient location).
+2. In Y2KBox, attach `virtio-win-0.1.141_x86.vfd` using **Machine → Mount/Eject Floppy Image** before starting Windows XP Setup. Keep it attached during installation.
+3. When text-mode Windows XP Setup prompts for additional storage drivers, press **F6** and select the XP x86 **VirtIO Block (`viostor`)** driver. Without this boot-start storage driver, XP Setup cannot access the VirtIO system disk and installation will fail.
+4. After Windows XP has been installed and booted, install the XP x86 **VirtIO Net (`NetKVM`)** driver from the same floppy so networking works.
+5. Once both `viostor` and `NetKVM` are installed, you can eject the floppy if desired.
+
+The floppy supplies both the storage and network drivers; keep it attached until
+both have been installed.
+
 An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
 It supports `.vfd` (Virtual Floppy Disk) and other image formats accepted by
 QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
