@@ -30,37 +30,64 @@
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-diagnostics.h"
 
+static void sdl2_2d_log_renderer_state(struct sdl2_console *scon,
+                                         const char *stage)
+{
+    int output_width = 0, output_height = 0;
+    int logical_width = 0, logical_height = 0;
+    float scale_x = 1.0f, scale_y = 1.0f;
+    SDL_Rect viewport;
+    char message[512];
+
+    SDL_GetRendererOutputSize(scon->real_renderer,
+                              &output_width, &output_height);
+    SDL_RenderGetLogicalSize(scon->real_renderer,
+                             &logical_width, &logical_height);
+    SDL_RenderGetViewport(scon->real_renderer, &viewport);
+    SDL_RenderGetScale(scon->real_renderer, &scale_x, &scale_y);
+
+    snprintf(message, sizeof(message),
+             "Y2KBox renderer stage=%s console=%d surface=%dx%d "
+             "output=%dx%d logical=%dx%d viewport=%d,%d %dx%d "
+             "scale=%.3f,%.3f",
+             stage, scon->idx,
+             surface_width(scon->surface), surface_height(scon->surface),
+             output_width, output_height, logical_width, logical_height,
+             viewport.x, viewport.y, viewport.w, viewport.h,
+             scale_x, scale_y);
+    y2kbox_sdl_log_capture_message(message);
+}
+
 static void sdl2_2d_present(struct sdl2_console *scon)
 {
     if (!scon->real_renderer || !scon->texture || !scon->surface) {
         return;
     }
 
-    /* Reapply the active guest dimensions before drawing. The ImGui SDL
-     * renderer backend also changes renderer state; keeping the logical
-     * output synchronized here prevents a previous guest mode's viewport
-     * from being reused after a display-surface switch. */
+    sdl2_2d_log_renderer_state(scon, "present-begin");
+
+    /* Reapply the active guest dimensions before drawing. */
     SDL_RenderSetLogicalSize(scon->real_renderer,
                              surface_width(scon->surface),
                              surface_height(scon->surface));
+    sdl2_2d_log_renderer_state(scon, "after-logical-size-before-guest");
+
     SDL_RenderClear(scon->real_renderer);
     SDL_RenderCopy(scon->real_renderer, scon->texture, NULL, NULL);
+    sdl2_2d_log_renderer_state(scon, "after-guest-copy");
     if (scon->idx == 0) {
         y2kbox_ui_render(scon->real_renderer,
                          surface_width(scon->surface),
                          surface_height(scon->surface));
+        sdl2_2d_log_renderer_state(scon, "after-imgui");
 
-        /*
-         * Dear ImGui's SDL renderer backend changes viewport/scale state
-         * while drawing. Restore the guest's logical dimensions afterwards
-         * so the next frame and SDL mouse-coordinate conversion cannot keep
-         * a viewport from the previous guest resolution.
-         */
         SDL_RenderSetLogicalSize(scon->real_renderer,
                                  surface_width(scon->surface),
                                  surface_height(scon->surface));
+        sdl2_2d_log_renderer_state(scon, "after-logical-size-restore");
     }
     SDL_RenderPresent(scon->real_renderer);
+    sdl2_2d_log_renderer_state(scon, "after-present");
 }
 
 void sdl2_2d_update(DisplayChangeListener *dcl,
