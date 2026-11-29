@@ -85,8 +85,6 @@ int main(int argc, char **argv)
         char *hdd_drive_arg = NULL;
         char *cdrom_drive_arg;
         char *floppy_drive_arg;
-        GString *escaped;
-        int product_argc = 0;
         int i;
         bool custom_media = false;
         bool custom_floppy = false;
@@ -116,6 +114,8 @@ int main(int argc, char **argv)
 
         /* Without custom media arguments, retain normal QEMU CLI behavior. */
         if (argc == 1 || custom_media) {
+            int product_argc = 0;
+
             product_argv = g_newa(char *, argc + 32);
             if (hdd_image && !g_file_test(hdd_image, G_FILE_TEST_IS_REGULAR)) {
                 g_free(hdd_image);
@@ -137,29 +137,33 @@ int main(int argc, char **argv)
             product_argv[product_argc++] = (char *)"-device";
             product_argv[product_argc++] = (char *)"virtio-net-pci,netdev=net0";
 
-            escaped = g_string_new(NULL);
-            if (cdrom_image) {
-                char *escaped_path = y2kbox_escape_drive_path(cdrom_image);
-                g_string_append(escaped, escaped_path);
-                g_free(escaped_path);
+            {
+                GString *escaped = g_string_new(NULL);
+                if (cdrom_image) {
+                    char *escaped_path = y2kbox_escape_drive_path(cdrom_image);
+                    g_string_append(escaped, escaped_path);
+                    g_free(escaped_path);
+                }
+                cdrom_drive_arg = g_strdup_printf(
+                    "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s",
+                    cdrom_image ? ",file=" : "", escaped->str);
+                g_string_free(escaped, TRUE);
             }
-            cdrom_drive_arg = g_strdup_printf(
-                "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s",
-                cdrom_image ? ",file=" : "", escaped->str);
-            g_string_free(escaped, TRUE);
             product_argv[product_argc++] = (char *)"-drive";
             product_argv[product_argc++] = cdrom_drive_arg;
 
-            escaped = g_string_new(NULL);
-            if (floppy_image) {
-                char *escaped_path = y2kbox_escape_drive_path(floppy_image);
-                g_string_append(escaped, escaped_path);
-                g_free(escaped_path);
+            {
+                GString *escaped = g_string_new(NULL);
+                if (floppy_image) {
+                    char *escaped_path = y2kbox_escape_drive_path(floppy_image);
+                    g_string_append(escaped, escaped_path);
+                    g_free(escaped_path);
+                }
+                floppy_drive_arg = g_strdup_printf(
+                    "id=floppy,if=floppy,index=0%s%s",
+                    floppy_image ? ",file=" : "", escaped->str);
+                g_string_free(escaped, TRUE);
             }
-            floppy_drive_arg = g_strdup_printf("id=floppy,if=floppy,index=0%s%s",
-                                               floppy_image ? ",file=" : "",
-                                               escaped->str);
-            g_string_free(escaped, TRUE);
             product_argv[product_argc++] = (char *)"-drive";
             product_argv[product_argc++] = floppy_drive_arg;
 
