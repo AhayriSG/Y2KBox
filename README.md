@@ -99,15 +99,8 @@ step-by-step instructions. It explains how to configure a virtual hard disk and
 installation media, install Windows XP with the required VirtIO drivers, restore
 the normal boot priority, and install the VMware SVGA display driver.
 
-An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
-It supports `.vfd` (Virtual Floppy Disk) and other image formats accepted by
-QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
-every floppy image is raw. Floppy media can be mounted and ejected while the VM
-is running, and the selected path is remembered in `preferences.ini`.
-
-The frontend remembers the startup display preference in
-`preferences.ini`: open **Settings → Display** and enable **Start in
-Fullscreen mode**. This takes effect on the next launch.
+Y2KBox saves your options in `preferences.ini` alongside the application,
+so your configuration is remembered and remains portable.
 
 ### Command-line options
 
@@ -146,8 +139,7 @@ For a floppy-based title, use:
 ```
 
 
-VMware SVGA II 12.01.08 driver that compatible with Windows XP: [VMware Tools 10.0.12](https://packages.vmware.com/tools/frozen/windows/winPreVista.iso) *(Tip: choose **Custom** setup and uncheck everything except the **SVGA Driver** to avoid installing unneeded VMware background services).*
-<br/>- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
+- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
 <br/>- Interactive display output uses **SDL2** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). The integrated Dear ImGui frontend is the normal user interface.
 <br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`y2kbox` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
 usual shared libraries from your distribution, including glib2, pixman,
