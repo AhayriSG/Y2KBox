@@ -97,9 +97,9 @@ int main(int argc, char **argv)
 
         /*
          * Consume Y2KBox-only arguments before QEMU parses its own options.
-         * The CDVD-ATAPI GUI preference or -atapi-trace enables IDE ATAPI
-         * tracing and writes atapi.log beside the executable. Neither changes
-         * the process working directory.
+         * The CDVD-ATAPI GUI preference, -atapi-trace, or
+         * -y2kboxdebugmode cdvd-atapi enables IDE ATAPI tracing and writes
+         * atapi.log beside the executable. Neither changes the working directory.
          */
         for (i = 1; i < argc; i++) {
             if (!strcmp(argv[i], "-atapi-trace")) {
