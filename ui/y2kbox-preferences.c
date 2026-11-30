@@ -115,6 +115,14 @@ bool y2kbox_preferences_set_floppy_image(const char *path)
 {
     return y2kbox_preferences_set_path("FloppyImage", path);
 }
+char *y2kbox_preferences_get_cdrom_image(void)
+{
+    return y2kbox_preferences_resolve_path("CDROMImage");
+}
+bool y2kbox_preferences_set_cdrom_image(const char *path)
+{
+    return y2kbox_preferences_set_path("CDROMImage", path);
+}
 
 int y2kbox_preferences_get_diagnostic_mode(void)
 {

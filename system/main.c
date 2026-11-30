@@ -83,13 +83,14 @@ int main(int argc, char **argv)
         char **product_argv;
         char *hdd_image = y2kbox_preferences_get_hdd_image();
         char *floppy_image = y2kbox_preferences_get_floppy_image();
-        char *cdrom_image = NULL;
+        char *cdrom_image = y2kbox_preferences_get_cdrom_image();
         char *hdd_drive_arg = NULL;
         char *cdrom_drive_arg;
         char *floppy_drive_arg;
         int i;
         bool custom_media = false;
         bool custom_floppy = false;
+        bool custom_cdrom = false;
         bool atapi_trace =
             y2kbox_preferences_get_diagnostic_mode() ==
             Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
@@ -120,7 +121,9 @@ int main(int argc, char **argv)
                 g_free(*target);
                 *target = g_strdup(argv[++i]);
                 custom_media = true;
-                if (!is_cdrom) {
+                if (is_cdrom) {
+                    custom_cdrom = true;
+                } else {
                     custom_floppy = true;
                 }
             }
@@ -143,6 +146,11 @@ int main(int argc, char **argv)
                 !g_file_test(floppy_image, G_FILE_TEST_IS_REGULAR)) {
                 g_free(floppy_image);
                 floppy_image = NULL;
+            }
+            if (!custom_cdrom && cdrom_image &&
+                !g_file_test(cdrom_image, G_FILE_TEST_IS_REGULAR)) {
+                g_free(cdrom_image);
+                cdrom_image = NULL;
             }
 
             product_argv[product_argc++] = argv[0];
@@ -193,6 +201,15 @@ int main(int argc, char **argv)
                     cdrom_image ? ",file=" : "", escaped->str, format_opt);
                 g_string_free(escaped, TRUE);
             }
+            /* When an installation disc is configured, boot CD first, then the
+             * system HDD, and only then the non-bootable VirtIO driver floppy.
+             * This keeps the floppy available to XP Setup after F6 without
+             * letting SeaBIOS stop at its boot sector first. */
+            if (cdrom_image && cdrom_image[0]) {
+                product_argv[product_argc++] = (char *)"-boot";
+                product_argv[product_argc++] = (char *)"order=dca";
+            }
+
             product_argv[product_argc++] = (char *)"-drive";
             product_argv[product_argc++] = cdrom_drive_arg;
 

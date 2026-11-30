@@ -5,6 +5,7 @@
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui-cdrom.h"
 #include "ui/y2kbox-cdrom.h"
+#include "ui/y2kbox-preferences.h"
 
 #include "imgui.h"
 
@@ -41,6 +42,11 @@ static void y2kbox_ui_mount_cd_image(const std::filesystem::path &path,
         return;
     }
 
+    if (!y2kbox_preferences_set_cdrom_image(absolute_path.string().c_str())) {
+        error = "Disc mounted, but preferences.ini could not be saved.";
+        return;
+    }
+
     error.clear();
     ImGui::CloseCurrentPopup();
 }
@@ -51,6 +57,10 @@ static void y2kbox_ui_eject_cd_image(std::string &error)
     if (!y2kbox_cdrom_eject(&error_message)) {
         error = error_message ? error_message : "Unable to eject CD-ROM.";
         g_free(error_message);
+        return;
+    }
+    if (!y2kbox_preferences_set_cdrom_image("")) {
+        error = "Disc ejected, but its saved startup path could not be cleared.";
         return;
     }
     error.clear();
