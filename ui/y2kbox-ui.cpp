@@ -37,6 +37,7 @@ static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
 static bool y2kbox_ui_show_missing_hdd_dialog;
 static bool y2kbox_ui_show_missing_cdrom_dialog;
+static bool y2kbox_ui_show_missing_floppy_dialog;
 static bool y2kbox_ui_hdd_image_missing;
 static bool y2kbox_ui_hdd_restart_required;
 static bool y2kbox_ui_floppy_image_missing;
@@ -54,6 +55,8 @@ static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
 static std::string y2kbox_ui_missing_cdrom_path;
 static std::string y2kbox_ui_missing_cdrom_error;
+static std::string y2kbox_ui_missing_floppy_path;
+static std::string y2kbox_ui_missing_floppy_error;
 static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
 static std::string y2kbox_ui_cd_directory;
@@ -77,6 +80,7 @@ static bool y2kbox_ui_any_dialog_open(void)
            y2kbox_ui_show_floppy_browser ||
            y2kbox_ui_show_missing_hdd_dialog ||
            y2kbox_ui_show_missing_cdrom_dialog ||
+           y2kbox_ui_show_missing_floppy_dialog ||
            y2kbox_ui_show_restart_warning ||
            y2kbox_ui_show_diagnostic_restart_warning ||
            y2kbox_ui_show_boot_priority_restart_warning;
@@ -184,9 +188,21 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
 
     char *configured_floppy = y2kbox_preferences_get_floppy_image();
     y2kbox_ui_floppy_image = configured_floppy ? configured_floppy : "";
+    if (!y2kbox_ui_floppy_image.empty() &&
+        !g_file_test(y2kbox_ui_floppy_image.c_str(), G_FILE_TEST_IS_REGULAR)) {
+        /* Match saved CD-ROM recovery: warn once and clear the stale path. */
+        y2kbox_ui_missing_floppy_path = y2kbox_ui_floppy_image;
+        if (y2kbox_preferences_set_floppy_image("")) {
+            y2kbox_ui_floppy_image.clear();
+            y2kbox_ui_floppy_image_missing = false;
+        } else {
+            y2kbox_ui_floppy_image_missing = true;
+            y2kbox_ui_missing_floppy_error =
+                "Y2KBox could not clear the missing image path from preferences.ini.";
+        }
+        y2kbox_ui_show_missing_floppy_dialog = true;
+    }
     g_free(configured_floppy);
-    y2kbox_ui_floppy_image_missing = !y2kbox_ui_floppy_image.empty() &&
-        !g_file_test(y2kbox_ui_floppy_image.c_str(), G_FILE_TEST_IS_REGULAR);
     y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
     y2kbox_ui_boot_priority = y2kbox_preferences_get_boot_priority();
     y2kbox_ui_start_fullscreen = y2kbox_preferences_get_start_fullscreen();
@@ -617,6 +633,26 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextWrapped("The saved CD-ROM image path has been reset. Select the image again from Machine > Mount/Eject Disc Image if you still want to use it.");
         } else {
             ImGui::TextWrapped("%s", y2kbox_ui_missing_cdrom_error.c_str());
+        }
+        if (ImGui::Button("OK")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (y2kbox_ui_show_missing_floppy_dialog) {
+        ImGui::OpenPopup("Floppy Image Not Found");
+        y2kbox_ui_show_missing_floppy_dialog = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Floppy Image Not Found", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("The previously configured floppy image could not be found:");
+        ImGui::TextWrapped("%s", y2kbox_ui_missing_floppy_path.c_str());
+        if (y2kbox_ui_missing_floppy_error.empty()) {
+            ImGui::TextWrapped("The saved floppy image path has been reset. Select the image again from Machine > Mount/Eject Floppy Image if you still want to use it.");
+        } else {
+            ImGui::TextWrapped("%s", y2kbox_ui_missing_floppy_error.c_str());
         }
         if (ImGui::Button("OK")) {
             ImGui::CloseCurrentPopup();
