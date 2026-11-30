@@ -214,9 +214,9 @@ int main(int argc, char **argv)
                     "order=adc", /* Floppy, CD-ROM, Hard Disk */
                 };
                 int boot_priority = y2kbox_preferences_get_boot_priority();
-                if (boot_priority < 0 || boot_priority >=
-                    (int)ARRAY_SIZE(boot_orders)) {
-                    boot_priority = 0;
+                if (boot_priority < Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY ||
+                    boot_priority > Y2KBOX_BOOT_PRIORITY_FLOPPY_CDROM_HDD) {
+                    boot_priority = Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY;
                 }
                 product_argv[product_argc++] = (char *)"-boot";
                 product_argv[product_argc++] = (char *)boot_orders[boot_priority];
