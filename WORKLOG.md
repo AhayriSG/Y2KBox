@@ -2671,3 +2671,10 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - Added `CDROMImage` path persistence through the existing path helper, saved selected `.iso`/`.cue` images from the CD-ROM dialog, restored valid saved images before QEMU initialization, and retained live QMP mount/eject behavior. The CD dialog now notes that Y2KBox must be restarted to boot from the selected disc.
 - When a CD image is configured, startup adds `-boot order=dca`: first CD-ROM, then the first hard disk, then floppy. The VirtIO `.vfd` remains attached for F6 driver loading but no longer blocks the installer boot. The existing HDD preference and QCOW2 handling are unchanged.
 - **Validation:** Source-level review and preference/startup-path checks completed; GitHub Actions workflow runs and combined status checks were not yet reported for the new PR head. Owner Windows XP testing is still required, including first install boot, F6 driver loading, and restarting Setup without deleting the QCOW2 image.
+
+
+### Session 160 — Explicit persistent BIOS boot priority (PR #5)
+- Replaced the implicit “CD image present means CD boots first” behavior with a user-controlled **Settings > System > Boot Priority** preference.
+- Added three persisted orders in `preferences.ini`: **Hard Disk > CD-ROM > Floppy** (default), **CD-ROM > Hard Disk > Floppy**, and **Floppy > CD-ROM > Hard Disk**. These map to QEMU boot orders `cda`, `dca`, and `adc` respectively. The default now keeps an installed XP HDD first even when a CD image is attached; users explicitly select CD-ROM first when installing or recovering XP.
+- Boot order is applied at QEMU startup independently of which HDD, CD-ROM, or floppy images are attached. Existing media persistence and QCOW2 handling remain unchanged. Changing the setting takes effect on the next launch.
+- **Validation:** Source-level review only so far; no local full QEMU build, GitHub Actions result, or Windows XP runtime test has been claimed. Verify all three BIOS orders, especially the normal HDD-first case with an attached CD and the XP installer case with the VirtIO F6 floppy attached.
