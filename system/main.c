@@ -116,6 +116,7 @@ int main(int argc, char **argv)
                             argv[i]);
                     g_free(hdd_image);
                     g_free(floppy_image);
+                    g_free(cdrom_image);
                     return 1;
                 }
                 g_free(*target);
