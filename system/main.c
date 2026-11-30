@@ -91,25 +91,51 @@ int main(int argc, char **argv)
         bool custom_media = false;
         bool custom_floppy = false;
         bool custom_cdrom = false;
-        bool atapi_trace =
-            y2kbox_preferences_get_diagnostic_mode() ==
-            Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+        bool y2kbox_cli_option = false;
+        bool atapi_trace = false;
+        bool atapi_trace_cli = false;
+        int diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
+        bool diagnostic_mode_cli = false;
 
         /*
          * Consume Y2KBox-only arguments before QEMU parses its own options.
-         * The CDVD-ATAPI GUI preference, -atapi-trace, or
-         * -y2kboxdebugmode cdvd-atapi enables IDE ATAPI tracing and writes
-         * atapi.log beside the executable. Neither changes the working directory.
+         * Launch overrides are process-local and never modify preferences.ini.
          */
         for (i = 1; i < argc; i++) {
             if (!strcmp(argv[i], "-atapi-trace")) {
-                atapi_trace = true;
+                atapi_trace_cli = true;
+                y2kbox_cli_option = true;
                 continue;
             }
-            if (!strcmp(argv[i], "-y2kboxdebugmode") &&
-                i + 1 < argc &&
-                !strcmp(argv[i + 1], "cdvd-atapi")) {
-                atapi_trace = true;
+            if (!strcmp(argv[i], "-f")) {
+                y2kbox_preferences_set_start_fullscreen_override(true);
+                y2kbox_cli_option = true;
+                continue;
+            }
+            if (!strcmp(argv[i], "-y2kboxdebugmode")) {
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "Y2KBox: -y2kboxdebugmode requires simple, on, or cdvd-atapi.\\n");
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    g_free(cdrom_image);
+                    return 1;
+                }
+                if (!strcmp(argv[i + 1], "simple")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_SIMPLE;
+                } else if (!strcmp(argv[i + 1], "on")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_FULL;
+                } else if (!strcmp(argv[i + 1], "cdvd-atapi")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+                } else {
+                    fprintf(stderr, "Y2KBox: invalid -y2kboxdebugmode value '%s'; expected simple, on, or cdvd-atapi.\\n",
+                            argv[i + 1]);
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    g_free(cdrom_image);
+                    return 1;
+                }
+                diagnostic_mode_cli = true;
+                y2kbox_cli_option = true;
                 i++;
                 continue;
             }
@@ -137,12 +163,21 @@ int main(int argc, char **argv)
             }
         }
 
+        atapi_trace = atapi_trace_cli ||
+            diagnostic_mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+        if (atapi_trace_cli && !diagnostic_mode_cli) {
+            diagnostic_mode = Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+        }
+        if (diagnostic_mode_cli || atapi_trace_cli) {
+            y2kbox_preferences_set_diagnostic_mode_override(diagnostic_mode);
+        }
+
         /*
          * Build the normal Y2KBox machine when launched without QEMU options,
-         * with custom media, or with the Y2KBox-only ATAPI trace switch. The
-         * trace switch must not bypass configured HDD/floppy media injection.
+         * with custom media, or with any Y2KBox-only startup option. These
+         * switches must not bypass configured HDD/floppy/CD-ROM media injection.
          */
-        if (argc == 1 || custom_media || atapi_trace) {
+        if (argc == 1 || custom_media || atapi_trace || y2kbox_cli_option) {
             int product_argc = 0;
 
             product_argv = g_newa(char *, argc + 32);
@@ -265,12 +300,11 @@ int main(int argc, char **argv)
             for (i = 1; i < argc; i++) {
                 if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
                     i++;
-                } else if (!strcmp(argv[i], "-atapi-trace")) {
-                    /* Consumed above; do not pass this frontend switch to QEMU. */
-                } else if (!strcmp(argv[i], "-y2kboxdebugmode") &&
-                           i + 1 < argc &&
-                           !strcmp(argv[i + 1], "cdvd-atapi")) {
-                    /* ATAPI tracing is configured above; consume its value. */
+                } else if (!strcmp(argv[i], "-atapi-trace") ||
+                           !strcmp(argv[i], "-f")) {
+                    /* Consumed above; do not pass frontend switches to QEMU. */
+                } else if (!strcmp(argv[i], "-y2kboxdebugmode")) {
+                    /* Diagnostic mode is configured above; consume its value. */
                     i++;
                 } else {
                     product_argv[product_argc++] = argv[i];
