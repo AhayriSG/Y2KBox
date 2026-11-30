@@ -78,6 +78,15 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
             }
         }
         ImGui::SameLine();
+        if (ImGui::Button("Set as Favorite##Floppy")) {
+            if (y2kbox_preferences_set_floppy_favorite_directory(
+                    directory.c_str())) {
+                error = "Favorite floppy folder saved.";
+            } else {
+                error = "Could not save the favorite folder to preferences.ini.";
+            }
+        }
+        ImGui::SameLine();
         if (ImGui::Button("Eject Floppy")) {
             y2kbox_ui_eject_floppy(image, image_missing, error);
         }
