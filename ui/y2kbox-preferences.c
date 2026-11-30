@@ -203,8 +203,6 @@ int y2kbox_preferences_get_diagnostic_mode(void)
         return y2kbox_diagnostic_mode_override;
     }
     filename = y2kbox_preferences_filename();
-    GKeyFile *key_file;
-    int mode = 1;
     if (!filename) {
         return mode;
     }
@@ -295,8 +293,6 @@ bool y2kbox_preferences_get_start_fullscreen(void)
         return y2kbox_start_fullscreen_override;
     }
     filename = y2kbox_preferences_filename();
-    GKeyFile *key_file;
-    bool enabled = false;
     if (!filename) {
         return enabled;
     }
