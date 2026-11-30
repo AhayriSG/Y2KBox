@@ -715,28 +715,3 @@ Investigate whether narrowly scoped guest-state inspection could answer a concre
 * Any proposed inspection must be targeted, read-only, bounded, and capture-gated. Do not dump arbitrary guest memory, scan broadly for signatures, or collect unrelated guest/application data. Do not attempt to recover proprietary driver source or reconstruct its private implementation.
 * Research only; no implementation is authorized by this task. Any implementation proposal requires a separate review and explicit owner approval, with scope, safeguards, compatibility impact, and validation plan stated first.
 * **DoD:** provide evidence of a specific T28 observability gap, assess whether targeted guest-state inspection can answer it safely and reliably, and recommend either a narrowly scoped follow-up or no further work. Do not proceed to implementation without approval.
-
-
-### Session 160 — Explicit persistent BIOS boot priority (PR #5)
-- Replaced the implicit “CD image present means CD boots first” behavior with a user-controlled **Settings > System > Boot Priority** preference.
-- Added three persisted orders in `preferences.ini`: **Hard Disk > CD-ROM > Floppy** (default), **CD-ROM > Hard Disk > Floppy**, and **Floppy > CD-ROM > Hard Disk**. These map to QEMU boot orders `cda`, `dca`, and `adc` respectively. The default now keeps an installed XP HDD first even when a CD image is attached; users explicitly select CD-ROM first when installing or recovering XP.
-- Boot order is applied at QEMU startup independently of which HDD, CD-ROM, or floppy images are attached. Existing media persistence and QCOW2 handling remain unchanged. Changing the setting takes effect on the next launch.
-- **Validation:** Source-level review only so far; no local full QEMU build, GitHub Actions result, or Windows XP runtime test has been claimed. Verify all three BIOS orders, especially the normal HDD-first case with an attached CD and the XP installer case with the VirtIO F6 floppy attached.
-
-### Session 161 — Missing saved CD image recovery and boot-priority setup guidance (PR #5)
-- Startup now checks the persisted CDROMImage path. If the file no longer exists, Y2KBox displays a **CD-ROM Image Not Found** dialog showing the stale path and clears CDROMImage from preferences.ini so the warning does not recur on later launches. If preferences cannot be updated, the dialog reports that failure rather than claiming the path was reset.
-- Updated the in-app Setup Guide to instruct users to attach the XP installation CD and VirtIO floppy, select **CD-ROM > Hard Disk > Floppy** before Setup, then switch back to **Hard Disk > CD-ROM > Floppy** after installation. Boot-priority changes apply on the next launch.
-- Updated README installation and launch guidance with the same boot-priority workflow.
-- **Validation:** Source-level review only; Linux/Windows CI and Windows XP runtime checks remain pending.
-
-### Session 162 — Boot Priority restart notification consistency
-- Updated the Boot Priority combo to show a dedicated **Boot Priority Restart Required** modal after a successfully saved selection change, matching the existing HDD-image and diagnostic-logging restart notification pattern. Failed preference writes do not show a success/restart alert.
-- **Validation:** Source-level review only; CI and runtime checks pending.
-
-### Session 163 — Host-folder-to-virtual-CD/DVD follow-up (PR #5)
-- Added future T20a for exposing a selected host directory to XP as read-only optical media. No implementation was claimed.
-
-### Session 164 — T20a writable-folder alternative (PR #5)
-- Expanded T20a into two alternative approaches for owner review: (A) expose a host directory as read-only virtual CD/DVD media, or (B) expose it as a writable virtual FAT disk, investigating QEMU's existing `vvfat` block driver and `rw` mode for two-way guest/host file transfer.
-- Clarified that the two options have different guest semantics and drive types: Option A is a CD/DVD drive and is read-only; Option B is a normal disk drive and may permit XP to copy files back to the host directory.
-- Added research requirements for `vvfat` maturity, filesystem/data-integrity limitations, host-file changes, XP compatibility, and cross-platform behavior. Both options remain research-only until one is recommended and explicitly approved; existing ISO/BIN/CUE support is unchanged.
