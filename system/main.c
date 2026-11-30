@@ -202,13 +202,24 @@ int main(int argc, char **argv)
                     cdrom_image ? ",file=" : "", escaped->str, format_opt);
                 g_string_free(escaped, TRUE);
             }
-            /* When an installation disc is configured, boot CD first, then the
-             * system HDD, and only then the non-bootable VirtIO driver floppy.
-             * This keeps the floppy available to XP Setup after F6 without
-             * letting SeaBIOS stop at its boot sector first. */
-            if (cdrom_image && cdrom_image[0]) {
+            /*
+             * Boot priority is an explicit user preference. Attaching a CD-ROM
+             * image must not silently change which device the BIOS tries first.
+             * c = first hard disk, d = CD-ROM, a = floppy.
+             */
+            {
+                static const char *boot_orders[] = {
+                    "order=cda", /* Hard Disk, CD-ROM, Floppy */
+                    "order=dca", /* CD-ROM, Hard Disk, Floppy */
+                    "order=adc", /* Floppy, CD-ROM, Hard Disk */
+                };
+                int boot_priority = y2kbox_preferences_get_boot_priority();
+                if (boot_priority < 0 || boot_priority >=
+                    (int)ARRAY_SIZE(boot_orders)) {
+                    boot_priority = 0;
+                }
                 product_argv[product_argc++] = (char *)"-boot";
-                product_argv[product_argc++] = (char *)"order=dca";
+                product_argv[product_argc++] = (char *)boot_orders[boot_priority];
             }
 
             product_argv[product_argc++] = (char *)"-drive";
