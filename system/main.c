@@ -29,6 +29,7 @@
 #include "system/system.h"
 #ifdef CONFIG_Y2KBOX_PRODUCT
 #include "ui/y2kbox-preferences.h"
+#include "ui/y2kbox-diagnostics.h"
 #include "hw/ide/cdrom-cue.h"
 #endif
 #ifdef CONFIG_SDL
@@ -89,12 +90,15 @@ int main(int argc, char **argv)
         int i;
         bool custom_media = false;
         bool custom_floppy = false;
-        bool atapi_trace = false;
+        bool atapi_trace =
+            y2kbox_preferences_get_diagnostic_mode() ==
+            Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
 
         /*
          * Consume Y2KBox-only arguments before QEMU parses its own options.
-         * -atapi-trace enables the IDE ATAPI trace and writes atapi.log beside
-         * the executable; it does not change the process working directory.
+         * The CDVD-ATAPI GUI preference or -atapi-trace enables IDE ATAPI
+         * tracing and writes atapi.log beside the executable. Neither changes
+         * the process working directory.
          */
         for (i = 1; i < argc; i++) {
             if (!strcmp(argv[i], "-atapi-trace")) {
