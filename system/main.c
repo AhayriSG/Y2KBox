@@ -165,7 +165,7 @@ int main(int argc, char **argv)
 
         atapi_trace = atapi_trace_cli ||
             diagnostic_mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
-        if (atapi_trace_cli && !diagnostic_mode_cli) {
+        if (atapi_trace_cli) {
             diagnostic_mode = Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
         }
         if (diagnostic_mode_cli || atapi_trace_cli) {
