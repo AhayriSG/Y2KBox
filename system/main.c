@@ -106,6 +106,13 @@ int main(int argc, char **argv)
                 atapi_trace = true;
                 continue;
             }
+            if (!strcmp(argv[i], "-y2kboxdebugmode") &&
+                i + 1 < argc &&
+                !strcmp(argv[i + 1], "cdvd-atapi")) {
+                atapi_trace = true;
+                i++;
+                continue;
+            }
             if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
                 bool is_cdrom = !strcmp(argv[i], "-cdvd");
                 char **target = is_cdrom ? &cdrom_image : &floppy_image;
@@ -260,6 +267,11 @@ int main(int argc, char **argv)
                     i++;
                 } else if (!strcmp(argv[i], "-atapi-trace")) {
                     /* Consumed above; do not pass this frontend switch to QEMU. */
+                } else if (!strcmp(argv[i], "-y2kboxdebugmode") &&
+                           i + 1 < argc &&
+                           !strcmp(argv[i + 1], "cdvd-atapi")) {
+                    /* ATAPI tracing is configured above; consume its value. */
+                    i++;
                 } else {
                     product_argv[product_argc++] = argv[i];
                 }
