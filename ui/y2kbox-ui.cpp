@@ -59,6 +59,8 @@ static std::string y2kbox_ui_floppy_image;
 static std::string y2kbox_ui_floppy_error;
 static std::string y2kbox_ui_settings_error;
 static int y2kbox_ui_diagnostic_mode;
+static int y2kbox_ui_boot_priority;
+static std::string y2kbox_ui_boot_priority_error;
 
 static bool y2kbox_ui_any_dialog_open(void)
 {
@@ -160,6 +162,7 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_floppy_image_missing = !y2kbox_ui_floppy_image.empty() &&
         !g_file_test(y2kbox_ui_floppy_image.c_str(), G_FILE_TEST_IS_REGULAR);
     y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
+    y2kbox_ui_boot_priority = y2kbox_preferences_get_boot_priority();
     y2kbox_ui_start_fullscreen = y2kbox_preferences_get_start_fullscreen();
     y2kbox_ui_hide_usage_guide = y2kbox_preferences_get_hide_usage_guide();
     y2kbox_ui_show_usage_guide = !y2kbox_ui_hide_usage_guide;
@@ -427,7 +430,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     }
 
     if (y2kbox_ui_show_system_settings) {
-        ImGui::SetNextWindowSize(ImVec2(560.0f, 270.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(560.0f, 390.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("System Settings", &y2kbox_ui_show_system_settings)) {
             ImGui::TextUnformatted("Hard Disk Drive");
             ImGui::Separator();
@@ -460,6 +463,35 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextDisabled("The selected .qcow2 image is used as the boot disk.");
             if (y2kbox_ui_hdd_image.empty()) {
                 ImGui::TextWrapped("Select a disk image before starting the machine.");
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextUnformatted("Boot Priority");
+            ImGui::SameLine(160.0f);
+            {
+                static const char *priorities[] = {
+                    "Hard Disk > CD-ROM > Floppy",
+                    "CD-ROM > Hard Disk > Floppy",
+                    "Floppy > CD-ROM > Hard Disk"
+                };
+                int selected_priority = y2kbox_ui_boot_priority;
+                if (ImGui::Combo("##BootPriority", &selected_priority,
+                                 priorities, IM_ARRAYSIZE(priorities))) {
+                    if (y2kbox_preferences_set_boot_priority(selected_priority)) {
+                        y2kbox_ui_boot_priority = selected_priority;
+                        y2kbox_ui_boot_priority_error.clear();
+                    } else {
+                        y2kbox_ui_boot_priority_error =
+                            "Could not save boot priority preference.";
+                    }
+                }
+                ImGui::TextDisabled(
+                    "Controls BIOS startup order; changing it applies on the next launch.");
+                if (!y2kbox_ui_boot_priority_error.empty()) {
+                    ImGui::TextWrapped("%s",
+                                       y2kbox_ui_boot_priority_error.c_str());
+                }
             }
 
             ImGui::Spacing();
