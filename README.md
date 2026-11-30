@@ -111,6 +111,7 @@ These options can be passed when launching Y2KBox:
 | `-f` | Start fullscreen for this launch without changing the saved fullscreen preference. |
 | `-y2kboxdebugmode simple` | Enable compact Simple diagnostic logging. |
 | `-y2kboxdebugmode on` | Enable detailed Full diagnostic logging. |
+| `-y2kboxdebugmode cdvd-atapi` | Enable CD-ROM ATAPI tracing from startup and write `atapi.log` beside Y2KBox. |
 
 ### Launching with a frontend (LaunchBox / ES-DE)
 
@@ -171,11 +172,13 @@ for lavapipe software fallback).
 ### How do I capture diagnostic logs and performance information?
 
 Y2KBox provides two diagnostic capture modes: **Simple** and **Full**. The
-integrated frontend defaults to **Simple**; there is no Off profile. Diagnostic
-output is interval-based: selecting a mode does not continuously write logs
-while you play.
+integrated frontend defaults to **Simple**; there is no Off profile. These
+capture modes are interval-based: selecting one does not continuously write
+logs while you play. CDVD-ATAPI is a separate, continuous tracing option
+explained below.
 
-The command-line equivalent is `-y2kboxdebugmode simple|on`:
+The command-line equivalents are `-y2kboxdebugmode simple` and
+`-y2kboxdebugmode on`:
 
 - **Simple** (`simple`): compact capture with bounded samples of repetitive
   VMVGA events and interval summaries. It preserves explicit warnings for
@@ -206,6 +209,12 @@ does not restart the VM or guest state.
 - **Full capture** automatically stops after two seconds. Once started, it
   cannot be manually stopped with Ctrl+Alt+L; the hotkey is not a cancel
   command during Full capture. The SDL title indicates the active capture.
+
+**CDVD-ATAPI tracing** is independent of Simple and Full capture. Select
+**CDVD-ATAPI** in Settings → System, or launch with
+`-y2kboxdebugmode cdvd-atapi`. Tracing starts with the VM's first boot and
+continues until Y2KBox exits. It writes `atapi.log` beside the Y2KBox
+executable. It does not use Ctrl+Alt+L and does not create a timed capture.
 
 When Full capture stops, Y2KBox attempts to save one PNG screenshot of the
 guest display surface, using the same filename as the log with a `.png`
