@@ -467,7 +467,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextUnformatted("Diagnostic Logging");
             ImGui::SameLine(160.0f);
             {
-                static const char *modes[] = { "Simple", "Full" };
+                static const char *modes[] = {
+                    "Simple", "Full", "CDVD-ATAPI"
+                };
                 int selected_mode = y2kbox_ui_diagnostic_mode - Y2KBOX_DIAGNOSTIC_SIMPLE;
                 bool capture_active = y2kbox_sdl_diagnostic_capture_active();
 
@@ -476,13 +478,19 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                  modes, IM_ARRAYSIZE(modes))) {
                     int previous_mode = y2kbox_ui_diagnostic_mode;
                     int diagnostic_mode = selected_mode + Y2KBOX_DIAGNOSTIC_SIMPLE;
-                    if (y2kbox_sdl_set_diagnostic_mode(diagnostic_mode)) {
+                    bool runtime_mode_applied =
+                        diagnostic_mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI ||
+                        y2kbox_sdl_set_diagnostic_mode(diagnostic_mode);
+
+                    if (runtime_mode_applied) {
                         if (y2kbox_preferences_set_diagnostic_mode(diagnostic_mode)) {
                             y2kbox_ui_diagnostic_mode = diagnostic_mode;
                             y2kbox_ui_settings_error.clear();
                             y2kbox_ui_show_diagnostic_restart_warning = true;
                         } else {
-                            y2kbox_sdl_set_diagnostic_mode(previous_mode);
+                            if (diagnostic_mode != Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) {
+                                y2kbox_sdl_set_diagnostic_mode(previous_mode);
+                            }
                             y2kbox_ui_settings_error =
                                 "Could not save diagnostic logging preference.";
                         }
@@ -496,8 +504,11 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                     ImGui::TextDisabled("Stop the active capture before changing this setting.");
                 } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_SIMPLE) {
                     ImGui::TextDisabled("Ctrl+Alt+L starts/stops a compact performance log.");
-                } else {
+                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_FULL) {
                     ImGui::TextDisabled("Ctrl+Alt+L starts a full 2-second diagnostic capture.");
+                } else {
+                    ImGui::TextDisabled(
+                        "Starts ATAPI tracing on next launch; saves atapi.log beside Y2KBox.exe.");
                 }
             }
         }
