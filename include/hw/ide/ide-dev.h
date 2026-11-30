@@ -109,7 +109,7 @@ struct IDEState {
     int cd_sector_size;
     int atapi_dma; /* true if dma is requested for the packet cmd */
     CdromCueImage *cue;
-    uint32_t cd_cur_lba;
+    int32_t cd_cur_lba;
     uint8_t cd_read_flags;
     uint8_t cd_read_subch;
     uint8_t cd_rw_error_page[6];

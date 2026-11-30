@@ -26,13 +26,20 @@
 #define CDROM_CUE_MAX_TEXT_SIZE (16 * 1024 * 1024)
 #define CDROM_CUE_MAX_CHUNKS    1024
 
-static void cue_lba_to_msf(uint8_t *buf, uint32_t lba)
+static void cue_lba_to_msf(uint8_t *buf, int32_t lba)
 {
-    uint32_t total = lba + 150;
+    int64_t total_i = (int64_t)lba + CDROM_PREGAP_SECTORS;
+    uint32_t total = total_i < 0 ? 0u : (uint32_t)total_i;
     uint32_t mins = (total / CDROM_FRAMES_PER_SEC) / 60;
     buf[0] = (uint8_t)(mins > 255 ? 255 : mins);
     buf[1] = (uint8_t)((total / CDROM_FRAMES_PER_SEC) % 60);
     buf[2] = (uint8_t)(total % CDROM_FRAMES_PER_SEC);
+}
+
+static inline bool cue_is_track1_pregap(const CdromCueImage *img, int32_t lba)
+{
+    return img && img->nb_tracks > 0 &&
+           lba >= -CDROM_PREGAP_SECTORS && lba < 0;
 }
 
 static void cue_frames_to_msf(uint8_t *buf, uint32_t frames)
@@ -1632,21 +1639,27 @@ const CdromCueExtent *cdrom_cue_find_extent(const CdromCueImage *img,
 }
 
 const CdromCueTrack *cdrom_cue_find_track(const CdromCueImage *img,
-                                          uint32_t lba)
+                                          int32_t lba)
 {
     int lo = 0;
     int hi;
+    uint32_t ulba;
 
-    if (!img || img->nb_tracks == 0 || lba >= img->total_sectors) {
+    if (cue_is_track1_pregap(img, lba)) {
+        return &img->tracks[0];
+    }
+    if (!img || img->nb_tracks == 0 || lba < 0 ||
+        (uint32_t)lba >= img->total_sectors) {
         return NULL;
     }
+    ulba = (uint32_t)lba;
     hi = img->nb_tracks - 1;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
         const CdromCueTrack *tr = &img->tracks[mid];
-        if (lba < tr->start_lba) {
+        if (ulba < tr->start_lba) {
             hi = mid - 1;
-        } else if (lba >= tr->end_lba) {
+        } else if (ulba >= tr->end_lba) {
             lo = mid + 1;
         } else {
             return tr;
@@ -1671,28 +1684,31 @@ const CdromCueTrack *cdrom_cue_find_track_by_number(const CdromCueImage *img,
     return NULL;
 }
 
-bool cdrom_cue_lba_is_audio(const CdromCueImage *img, uint32_t lba)
+bool cdrom_cue_lba_is_audio(const CdromCueImage *img, int32_t lba)
 {
     const CdromCueTrack *tr = cdrom_cue_find_track(img, lba);
     return tr != NULL && cdrom_cue_track_is_audio(tr->mode);
 }
 
-bool cdrom_cue_range_has_audio(const CdromCueImage *img, uint32_t lba,
+bool cdrom_cue_range_has_audio(const CdromCueImage *img, int32_t lba,
                                uint32_t count)
 {
-    uint32_t end_lba;
+    int64_t start = lba;
+    int64_t end_lba = start + (int64_t)count;
     int i;
 
     if (!img || count == 0) {
         return false;
     }
-    end_lba = lba + count;
     for (i = 0; i < img->nb_tracks; i++) {
         const CdromCueTrack *tr = &img->tracks[i];
-        if (tr->end_lba <= lba) {
+        int64_t tr_start = (i == 0) ? -CDROM_PREGAP_SECTORS : (int64_t)tr->start_lba;
+        int64_t tr_end = (int64_t)tr->end_lba;
+
+        if (tr_end <= start) {
             continue;
         }
-        if (tr->start_lba >= end_lba) {
+        if (tr_start >= end_lba) {
             break;
         }
         if (cdrom_cue_track_is_audio(tr->mode)) {
@@ -1702,22 +1718,25 @@ bool cdrom_cue_range_has_audio(const CdromCueImage *img, uint32_t lba,
     return false;
 }
 
-bool cdrom_cue_range_has_data(const CdromCueImage *img, uint32_t lba,
+bool cdrom_cue_range_has_data(const CdromCueImage *img, int32_t lba,
                               uint32_t count)
 {
-    uint32_t end_lba;
+    int64_t start = lba;
+    int64_t end_lba = start + (int64_t)count;
     int i;
 
     if (!img || count == 0) {
         return false;
     }
-    end_lba = lba + count;
     for (i = 0; i < img->nb_tracks; i++) {
         const CdromCueTrack *tr = &img->tracks[i];
-        if (tr->end_lba <= lba) {
+        int64_t tr_start = (i == 0) ? -CDROM_PREGAP_SECTORS : (int64_t)tr->start_lba;
+        int64_t tr_end = (int64_t)tr->end_lba;
+
+        if (tr_end <= start) {
             continue;
         }
-        if (tr->start_lba >= end_lba) {
+        if (tr_start >= end_lba) {
             break;
         }
         if (!cdrom_cue_track_is_audio(tr->mode)) {
@@ -1727,24 +1746,26 @@ bool cdrom_cue_range_has_data(const CdromCueImage *img, uint32_t lba,
     return false;
 }
 
-bool cdrom_cue_range_matches_expected(const CdromCueImage *img, uint32_t lba,
+bool cdrom_cue_range_matches_expected(const CdromCueImage *img, int32_t lba,
                                       uint32_t count, uint8_t expected_type)
 {
-    uint32_t end_lba;
+    int64_t start = lba;
+    int64_t end_lba = start + (int64_t)count;
     int i;
 
     if (!img || count == 0 || expected_type == 0) {
         return true;
     }
-    end_lba = lba + count;
     for (i = 0; i < img->nb_tracks; i++) {
         const CdromCueTrack *tr = &img->tracks[i];
+        int64_t tr_start = (i == 0) ? -CDROM_PREGAP_SECTORS : (int64_t)tr->start_lba;
+        int64_t tr_end = (int64_t)tr->end_lba;
         uint8_t dmode;
 
-        if (tr->end_lba <= lba) {
+        if (tr_end <= start) {
             continue;
         }
-        if (tr->start_lba >= end_lba) {
+        if (tr_start >= end_lba) {
             break;
         }
         dmode = cdrom_cue_track_data_mode(tr->mode);
@@ -1994,9 +2015,10 @@ static void cue_swap_pcm16(uint8_t *buf, size_t len)
     }
 }
 
-static void cue_write_sync_header(uint8_t *buf, uint32_t lba, uint8_t mode_byte)
+static void cue_write_sync_header(uint8_t *buf, int32_t lba, uint8_t mode_byte)
 {
-    uint32_t abs_f = lba + 150u;
+    int64_t abs_f_i = (int64_t)lba + CDROM_PREGAP_SECTORS;
+    uint32_t abs_f = abs_f_i < 0 ? 0u : (uint32_t)abs_f_i;
 
     buf[0] = 0x00;
     memset(buf + 1, 0xff, 10);
@@ -2005,6 +2027,33 @@ static void cue_write_sync_header(uint8_t *buf, uint32_t lba, uint8_t mode_byte)
     buf[13] = cue_bin2bcd((abs_f / 75u) % 60u);
     buf[14] = cue_bin2bcd(abs_f % 75u);
     buf[15] = mode_byte;
+}
+
+static void cue_synthesize_zero_sector(CdromTrackMode mode, int32_t lba,
+                                       uint8_t *raw)
+{
+    memset(raw, 0, CDROM_RAW_SECTOR_SIZE);
+    if (!cdrom_cue_track_is_audio(mode)) {
+        uint8_t dm = cdrom_cue_track_data_mode(mode);
+        cue_write_sync_header(raw, lba, dm);
+        if (dm == 0x01) {
+            cue_generate_mode1_edc_ecc(raw);
+        } else if (dm == 0x02) {
+            if (mode == CDROM_TRACK_MODE2_2324) {
+                static const uint8_t m2f2_subhdr[8] = {
+                    0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x00
+                };
+                memcpy(raw + 16, m2f2_subhdr, 8);
+                cue_generate_mode2_f2_edc(raw);
+            } else {
+                static const uint8_t m2f1_subhdr[8] = {
+                    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00
+                };
+                memcpy(raw + 16, m2f1_subhdr, 8);
+                cue_generate_mode2_f1_edc_ecc(raw);
+            }
+        }
+    }
 }
 
 /*
@@ -2021,20 +2070,7 @@ static int cue_load_raw_sector(const CdromCueImage *img,
     int ret;
 
     if (ext->file_idx < 0) {
-        memset(raw, 0, CDROM_RAW_SECTOR_SIZE);
-        if (!cdrom_cue_track_is_audio(ext->mode)) {
-            uint8_t dm = cdrom_cue_track_data_mode(ext->mode);
-            cue_write_sync_header(raw, lba, dm);
-            if (dm == 0x01) {
-                cue_generate_mode1_edc_ecc(raw);
-            } else if (dm == 0x02) {
-                static const uint8_t m2f1_subhdr[8] = {
-                    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00
-                };
-                memcpy(raw + 16, m2f1_subhdr, 8);
-                cue_generate_mode2_f1_edc_ecc(raw);
-            }
-        }
+        cue_synthesize_zero_sector(ext->mode, (int32_t)lba, raw);
         return 0;
     }
 
@@ -2065,7 +2101,7 @@ static int cue_load_raw_sector(const CdromCueImage *img,
         return 0;
 
     case CDROM_TRACK_MODE1_2048:
-        cue_write_sync_header(raw, lba, 0x01);
+        cue_write_sync_header(raw, (int32_t)lba, 0x01);
         ret = cue_file_pread(f, raw + 16, CDROM_COOKED_SECTOR_SIZE, offset);
         if (ret < 0) {
             return ret;
@@ -2077,7 +2113,7 @@ static int cue_load_raw_sector(const CdromCueImage *img,
         static const uint8_t m2f1_subhdr[8] = {
             0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00
         };
-        cue_write_sync_header(raw, lba, 0x02);
+        cue_write_sync_header(raw, (int32_t)lba, 0x02);
         memcpy(raw + 16, m2f1_subhdr, 8);
         ret = cue_file_pread(f, raw + 24, CDROM_COOKED_SECTOR_SIZE, offset);
         if (ret < 0) {
@@ -2091,7 +2127,7 @@ static int cue_load_raw_sector(const CdromCueImage *img,
         static const uint8_t m2f2_subhdr[8] = {
             0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x00
         };
-        cue_write_sync_header(raw, lba, 0x02);
+        cue_write_sync_header(raw, (int32_t)lba, 0x02);
         memcpy(raw + 16, m2f2_subhdr, 8);
         ret = cue_file_pread(f, raw + 24, CDROM_MODE2_FORM2_DATA_SIZE, offset);
         if (ret < 0) {
@@ -2103,18 +2139,34 @@ static int cue_load_raw_sector(const CdromCueImage *img,
 
     case CDROM_TRACK_MODE2_2336:
     case CDROM_TRACK_CDI_2336:
-        cue_write_sync_header(raw, lba, 0x02);
+        cue_write_sync_header(raw, (int32_t)lba, 0x02);
         return cue_file_pread(f, raw + 16, 2336, offset);
     }
 
     return -EINVAL;
 }
 
-int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
-                               uint8_t *buf)
+int cdrom_cue_read_data_sector(const CdromCueImage *img, int32_t lba,
+                               uint8_t *buf, bool validate_ecc)
 {
-    const CdromCueExtent *ext = cdrom_cue_find_extent(img, lba);
+    const CdromCueExtent *ext;
     int64_t offset;
+    uint32_t ulba;
+
+    if (cue_is_track1_pregap(img, lba)) {
+        CdromTrackMode mode = img->tracks[0].mode;
+        if (cdrom_cue_track_is_audio(mode) ||
+            mode == CDROM_TRACK_MODE2_2324) {
+            return -EINVAL;
+        }
+        memset(buf, 0, CDROM_COOKED_SECTOR_SIZE);
+        return 0;
+    }
+    if (lba < 0) {
+        return -EINVAL;
+    }
+    ulba = (uint32_t)lba;
+    ext = cdrom_cue_find_extent(img, ulba);
 
     if (!ext || cdrom_cue_track_is_audio(ext->mode) ||
         ext->mode == CDROM_TRACK_MODE2_2324) {
@@ -2129,7 +2181,7 @@ int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
     /* Raw 2352-byte data sectors must pass Sync/Mode/EDC/ECC verification */
     if (ext->sector_size == CDROM_RAW_SECTOR_SIZE) {
         uint8_t raw[CDROM_RAW_SECTOR_SIZE];
-        int ret = cue_load_raw_sector(img, ext, lba, raw, true);
+        int ret = cue_load_raw_sector(img, ext, ulba, raw, validate_ecc);
 
         if (ret < 0) {
             return ret;
@@ -2140,21 +2192,30 @@ int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
     }
 
     offset = ext->file_offset +
-             (int64_t)(lba - ext->disc_lba) * ext->sector_size +
+             (int64_t)(ulba - ext->disc_lba) * ext->sector_size +
              ext->data_offset;
     return cue_file_pread(&img->files[ext->file_idx], buf,
                           CDROM_COOKED_SECTOR_SIZE, offset);
 }
 
-int cdrom_cue_read_raw_sector(const CdromCueImage *img, uint32_t lba,
-                              uint8_t *buf)
+int cdrom_cue_read_raw_sector(const CdromCueImage *img, int32_t lba,
+                              uint8_t *buf, bool validate_ecc)
 {
-    const CdromCueExtent *ext = cdrom_cue_find_extent(img, lba);
+    const CdromCueExtent *ext;
+
+    if (cue_is_track1_pregap(img, lba)) {
+        cue_synthesize_zero_sector(img->tracks[0].mode, lba, buf);
+        return 0;
+    }
+    if (lba < 0) {
+        return -EINVAL;
+    }
+    ext = cdrom_cue_find_extent(img, (uint32_t)lba);
 
     if (!ext) {
         return -EINVAL;
     }
-    return cue_load_raw_sector(img, ext, lba, buf, true);
+    return cue_load_raw_sector(img, ext, (uint32_t)lba, buf, validate_ecc);
 }
 
 static int cue_sector_main_len(CdromTrackMode mode, uint8_t flags)
@@ -2266,10 +2327,11 @@ static int cue_extra_len(uint8_t flags, uint8_t subch)
     return extra;
 }
 
-int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, uint32_t lba,
+int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, int32_t lba,
                                uint32_t count, uint8_t flags, uint8_t subch)
 {
-    uint32_t end_lba;
+    int64_t start = lba;
+    int64_t end_lba = start + (int64_t)count;
     int extra, expected_len = -1;
     int i;
 
@@ -2282,15 +2344,16 @@ int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, uint32_t lba,
         return -EINVAL;
     }
 
-    end_lba = lba + count;
     for (i = 0; i < img->nb_tracks; i++) {
         const CdromCueTrack *tr = &img->tracks[i];
+        int64_t tr_start = (i == 0) ? -CDROM_PREGAP_SECTORS : (int64_t)tr->start_lba;
+        int64_t tr_end = (int64_t)tr->end_lba;
         int main_len, total;
 
-        if (tr->end_lba <= lba) {
+        if (tr_end <= start) {
             continue;
         }
-        if (tr->start_lba >= end_lba) {
+        if (tr_start >= end_lba) {
             break;
         }
         main_len = cue_sector_main_len(tr->mode, flags);
@@ -2310,22 +2373,24 @@ int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, uint32_t lba,
 }
 
 static void cue_build_q_subchannel(const CdromCueImage *img,
-                                   const CdromCueExtent *ext, uint32_t lba,
+                                   const CdromCueExtent *ext, int32_t lba,
                                    uint8_t q[12], bool *p_bit_out)
 {
     const CdromCueTrack *tr = cdrom_cue_find_track(img, lba);
     uint8_t control = tr ? tr->control : 0x14;
     uint8_t tnum = tr ? tr->number : 1;
-    uint8_t inum = ext ? ext->index_num : 1;
-    uint32_t abs_f = lba + 150u;
+    uint8_t inum = ext ? ext->index_num : (lba < 0 ? 0 : 1);
+    int64_t abs_f_i = (int64_t)lba + CDROM_PREGAP_SECTORS;
+    uint32_t abs_f = abs_f_i < 0 ? 0u : (uint32_t)abs_f_i;
     uint32_t rel_f = 0;
     uint16_t crc;
 
     if (tr) {
-        if (lba < tr->index1_lba) {
-            rel_f = tr->index1_lba - lba;
+        int64_t idx1 = (int64_t)tr->index1_lba;
+        if ((int64_t)lba < idx1) {
+            rel_f = (uint32_t)(idx1 - (int64_t)lba);
         } else {
-            rel_f = lba - tr->index1_lba;
+            rel_f = (uint32_t)((int64_t)lba - idx1);
         }
     }
 
@@ -2348,33 +2413,46 @@ static void cue_build_q_subchannel(const CdromCueImage *img,
     }
 }
 
-int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
+int cdrom_cue_read_cd_sector(const CdromCueImage *img, int32_t lba,
                              uint8_t flags, uint8_t subch,
-                             uint8_t *buf, int *out_len)
+                             uint8_t *buf, int *out_len, bool validate_ecc)
 {
-    const CdromCueExtent *ext = cdrom_cue_find_extent(img, lba);
+    const CdromCueExtent *ext = NULL;
+    CdromTrackMode mode;
     uint8_t raw[CDROM_RAW_SECTOR_SIZE];
     uint8_t main_flags = flags & 0xf8u;
     uint8_t *p = buf;
     int ret;
 
-    if (!ext) {
-        return -EINVAL;
-    }
-
-    if (main_flags != 0 || !cdrom_cue_track_is_audio(ext->mode)) {
-        ret = cue_load_raw_sector(img, ext, lba, raw, true);
-        if (ret < 0) {
-            return ret;
+    if (cue_is_track1_pregap(img, lba)) {
+        mode = img->tracks[0].mode;
+        if (main_flags != 0 || !cdrom_cue_track_is_audio(mode)) {
+            cue_synthesize_zero_sector(mode, lba, raw);
+        }
+    } else {
+        if (lba < 0) {
+            return -EINVAL;
+        }
+        ext = cdrom_cue_find_extent(img, (uint32_t)lba);
+        if (!ext) {
+            return -EINVAL;
+        }
+        mode = ext->mode;
+        if (main_flags != 0 || !cdrom_cue_track_is_audio(mode)) {
+            ret = cue_load_raw_sector(img, ext, (uint32_t)lba, raw,
+                                      validate_ecc);
+            if (ret < 0) {
+                return ret;
+            }
         }
     }
 
     if (main_flags != 0) {
-        if (cdrom_cue_track_is_audio(ext->mode)) {
+        if (cdrom_cue_track_is_audio(mode)) {
             memcpy(p, raw, CDROM_RAW_SECTOR_SIZE);
             p += CDROM_RAW_SECTOR_SIZE;
-        } else if (ext->mode == CDROM_TRACK_MODE1_2048 ||
-                   ext->mode == CDROM_TRACK_MODE1_2352) {
+        } else if (mode == CDROM_TRACK_MODE1_2048 ||
+                   mode == CDROM_TRACK_MODE1_2352) {
             if (main_flags & 0x80u) {
                 memcpy(p, raw, 12);
                 p += 12;
@@ -2395,7 +2473,7 @@ int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
                 memcpy(p, raw + 2064, 288);
                 p += 288;
             }
-        } else if (ext->mode == CDROM_TRACK_MODE2_2324) {
+        } else if (mode == CDROM_TRACK_MODE2_2324) {
             if (main_flags & 0x80u) {
                 memcpy(p, raw, 12);
                 p += 12;
@@ -2456,10 +2534,10 @@ int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
         int bi, bj;
 
         memset(p, 0, CDROM_SUBCHANNEL_SIZE);
-        if (ext->mode == CDROM_TRACK_CDG && ext->file_idx >= 0) {
+        if (ext && ext->mode == CDROM_TRACK_CDG && ext->file_idx >= 0) {
             int64_t off = ext->file_offset +
-                          (int64_t)(lba - ext->disc_lba) * ext->sector_size +
-                          CDROM_RAW_SECTOR_SIZE;
+                          (int64_t)((uint32_t)lba - ext->disc_lba) *
+                          ext->sector_size + CDROM_RAW_SECTOR_SIZE;
             (void)cue_file_pread(&img->files[ext->file_idx], p,
                                  CDROM_SUBCHANNEL_SIZE, off);
         }
@@ -2489,10 +2567,10 @@ int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
     }
     case 0x04: /* De-interleaved R-W subchannel (96 bytes) */
         memset(p, 0, CDROM_SUBCHANNEL_SIZE);
-        if (ext->mode == CDROM_TRACK_CDG && ext->file_idx >= 0) {
+        if (ext && ext->mode == CDROM_TRACK_CDG && ext->file_idx >= 0) {
             int64_t off = ext->file_offset +
-                          (int64_t)(lba - ext->disc_lba) * ext->sector_size +
-                          CDROM_RAW_SECTOR_SIZE;
+                          (int64_t)((uint32_t)lba - ext->disc_lba) *
+                          ext->sector_size + CDROM_RAW_SECTOR_SIZE;
             (void)cue_file_pread(&img->files[ext->file_idx], p,
                                  CDROM_SUBCHANNEL_SIZE, off);
         }
@@ -2522,6 +2600,10 @@ int cdrom_cue_read_track_info(const CdromCueImage *img, uint8_t addr_type,
 
     switch (addr_type & 0x03u) {
     case 0x00: /* Logical Block Address */
+        if (cue_is_track1_pregap(img, (int32_t)addr)) {
+            idx = 0;
+            break;
+        }
         for (i = 0; i < img->nb_tracks; i++) {
             if (addr >= img->tracks[i].start_lba &&
                 addr < img->tracks[i].end_lba) {
@@ -2750,7 +2832,7 @@ int cdrom_cue_read_toc_raw(const CdromCueImage *img, uint8_t *buf, int msf,
 
 int cdrom_cue_read_subchannel(const CdromCueImage *img, uint8_t *buf, int msf,
                               int subq, int format, uint8_t track_num,
-                              uint32_t cur_lba)
+                              int32_t cur_lba)
 {
     memset(buf, 0, 24);
     buf[0] = 0;
@@ -2766,19 +2848,15 @@ int cdrom_cue_read_subchannel(const CdromCueImage *img, uint8_t *buf, int msf,
     {
         const CdromCueTrack *tr = img ? cdrom_cue_find_track(img, cur_lba)
                                       : NULL;
-        const CdromCueExtent *ext = img ? cdrom_cue_find_extent(img, cur_lba)
-                                        : NULL;
+        const CdromCueExtent *ext = (img && cur_lba >= 0) ?
+            cdrom_cue_find_extent(img, (uint32_t)cur_lba) : NULL;
         uint8_t control = tr ? tr->control : 0x14;
         uint8_t tnum = tr ? tr->number : 1;
-        uint8_t inum = ext ? ext->index_num : 1;
-        int32_t rel_lba = (int32_t)cur_lba;
+        uint8_t inum = ext ? ext->index_num : (cur_lba < 0 ? 0 : 1);
+        int64_t rel_lba = (int64_t)cur_lba;
 
         if (tr) {
-            if (cur_lba < tr->index1_lba) {
-                rel_lba = -((int32_t)(tr->index1_lba - cur_lba));
-            } else {
-                rel_lba = (int32_t)(cur_lba - tr->index1_lba);
-            }
+            rel_lba = (int64_t)cur_lba - (int64_t)tr->index1_lba;
         }
 
         stw_be_p(buf + 2, 12);
@@ -2793,8 +2871,8 @@ int cdrom_cue_read_subchannel(const CdromCueImage *img, uint8_t *buf, int msf,
             cue_frames_to_msf(buf + 13,
                               (uint32_t)(rel_lba < 0 ? -rel_lba : rel_lba));
         } else {
-            stl_be_p(buf + 8, cur_lba);
-            stl_be_p(buf + 12, (uint32_t)rel_lba);
+            stl_be_p(buf + 8, (uint32_t)cur_lba);
+            stl_be_p(buf + 12, (uint32_t)(int32_t)rel_lba);
         }
         return 16;
     }

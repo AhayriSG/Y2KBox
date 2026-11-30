@@ -19,6 +19,7 @@
 #define CDROM_MAX_C2_SIZE           296
 #define CDROM_CUE_MAX_SECTOR_SIZE   (CDROM_RAW_SECTOR_SIZE + CDROM_MAX_C2_SIZE + CDROM_SUBCHANNEL_SIZE)
 #define CDROM_FRAMES_PER_SEC        75
+#define CDROM_PREGAP_SECTORS        150 /* 2s Track 1 pregap (LBA -150..-1) */
 
 /* Distinct negative return codes for raw data sector integrity errors */
 #define CDROM_CUE_ERR_LEC           (-1001) /* 03/11/05 L-EC uncorrectable error */
@@ -136,31 +137,31 @@ CdromCueImage *cdrom_cue_open(const char *cue_path, Error **errp);
 void cdrom_cue_close(CdromCueImage *img);
 
 const CdromCueTrack *cdrom_cue_find_track(const CdromCueImage *img,
-                                          uint32_t lba);
+                                          int32_t lba);
 const CdromCueTrack *cdrom_cue_find_track_by_number(const CdromCueImage *img,
                                                     uint8_t track_num);
 const CdromCueExtent *cdrom_cue_find_extent(const CdromCueImage *img,
                                             uint32_t lba);
 
 bool cdrom_cue_track_is_audio(CdromTrackMode mode);
-bool cdrom_cue_lba_is_audio(const CdromCueImage *img, uint32_t lba);
-bool cdrom_cue_range_has_audio(const CdromCueImage *img, uint32_t lba,
+bool cdrom_cue_lba_is_audio(const CdromCueImage *img, int32_t lba);
+bool cdrom_cue_range_has_audio(const CdromCueImage *img, int32_t lba,
                                uint32_t count);
-bool cdrom_cue_range_has_data(const CdromCueImage *img, uint32_t lba,
+bool cdrom_cue_range_has_data(const CdromCueImage *img, int32_t lba,
                               uint32_t count);
-bool cdrom_cue_range_matches_expected(const CdromCueImage *img, uint32_t lba,
+bool cdrom_cue_range_matches_expected(const CdromCueImage *img, int32_t lba,
                                       uint32_t count, uint8_t expected_type);
 uint8_t cdrom_cue_track_data_mode(CdromTrackMode mode);
 
-int cdrom_cue_read_data_sector(const CdromCueImage *img, uint32_t lba,
-                               uint8_t *buf);
-int cdrom_cue_read_raw_sector(const CdromCueImage *img, uint32_t lba,
-                              uint8_t *buf);
-int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, uint32_t lba,
+int cdrom_cue_read_data_sector(const CdromCueImage *img, int32_t lba,
+                               uint8_t *buf, bool validate_ecc);
+int cdrom_cue_read_raw_sector(const CdromCueImage *img, int32_t lba,
+                              uint8_t *buf, bool validate_ecc);
+int cdrom_cue_calc_read_cd_len(const CdromCueImage *img, int32_t lba,
                                uint32_t count, uint8_t flags, uint8_t subch);
-int cdrom_cue_read_cd_sector(const CdromCueImage *img, uint32_t lba,
+int cdrom_cue_read_cd_sector(const CdromCueImage *img, int32_t lba,
                              uint8_t flags, uint8_t subch,
-                             uint8_t *buf, int *out_len);
+                             uint8_t *buf, int *out_len, bool validate_ecc);
 int cdrom_cue_read_track_info(const CdromCueImage *img, uint8_t addr_type,
                               uint32_t addr, uint8_t *buf);
 
@@ -171,6 +172,6 @@ int cdrom_cue_read_toc_raw(const CdromCueImage *img, uint8_t *buf, int msf,
                            int session_num);
 int cdrom_cue_read_subchannel(const CdromCueImage *img, uint8_t *buf, int msf,
                               int subq, int format, uint8_t track_num,
-                              uint32_t cur_lba);
+                              int32_t cur_lba);
 
 #endif /* HW_IDE_CDROM_CUE_H */

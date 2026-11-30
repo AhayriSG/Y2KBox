@@ -34,6 +34,7 @@
 
 #define ATAPI_SECTOR_BITS (2 + BDRV_SECTOR_BITS)
 #define ATAPI_SECTOR_SIZE (1 << ATAPI_SECTOR_BITS)
+#define IDE_ATAPI_NO_LBA  INT32_MIN
 
 static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret);
 
@@ -56,12 +57,20 @@ static void lba_to_msf(uint8_t *buf, int lba)
     buf[2] = lba % 75;
 }
 
-static int msf_to_lba(uint8_t m, uint8_t s, uint8_t f)
+static bool msf_to_lba(uint8_t m, uint8_t s, uint8_t f, int32_t *lba_out)
 {
     if (s >= 60 || f >= 75) {
-        return -1;
+        return false;
     }
-    return ((int)m * 60 + (int)s) * 75 + (int)f - 150;
+    *lba_out = ((int32_t)m * 60 + (int32_t)s) * 75 + (int32_t)f -
+               CDROM_PREGAP_SECTORS;
+    return true;
+}
+
+static inline bool ide_atapi_validate_ecc(const IDEState *s)
+{
+    /* Mode Page 0x01 byte 2 bit 0 (DCR): Disable Correction */
+    return (s->cd_rw_error_page[0] & 0x01) == 0;
 }
 
 static inline int media_present(IDEState *s)
@@ -172,6 +181,7 @@ static int cd_read_sector(IDEState *s)
     if (s->cue) {
         int i, ret;
         uint8_t *buf;
+        bool validate_ecc = ide_atapi_validate_ecc(s);
 
         trace_cd_read_sector(s->lba);
         block_acct_start(blk_get_stats(s->blk), &s->acct,
@@ -181,11 +191,14 @@ static int cd_read_sector(IDEState *s)
             if (s->cd_read_flags != 0 || s->cd_read_subch != 0) {
                 ret = cdrom_cue_read_cd_sector(s->cue, s->lba + i,
                                                s->cd_read_flags,
-                                               s->cd_read_subch, dst, NULL);
+                                               s->cd_read_subch, dst, NULL,
+                                               validate_ecc);
             } else if (s->cd_sector_size == 2352) {
-                ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i, dst);
+                ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i, dst,
+                                                validate_ecc);
             } else {
-                ret = cdrom_cue_read_data_sector(s->cue, s->lba + i, dst);
+                ret = cdrom_cue_read_data_sector(s->cue, s->lba + i, dst,
+                                                 validate_ecc);
             }
             if (ret < 0) {
                 s->lba += i;
@@ -277,13 +290,15 @@ void ide_atapi_io_error(IDEState *s, int ret)
 {
     /* XXX: handle more errors */
     if (ret == CDROM_CUE_ERR_LEC) {
+        bool valid = (s->lba != IDE_ATAPI_NO_LBA);
         ide_atapi_cmd_error_ext(s, MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR,
                                 ASCQ_L_EC_UNCORRECTABLE_ERROR,
-                                s->lba >= 0, s->lba >= 0 ? (uint32_t)s->lba : 0);
+                                valid, valid ? (uint32_t)s->lba : 0);
     } else if (ret == CDROM_CUE_ERR_CIRC) {
+        bool valid = (s->lba != IDE_ATAPI_NO_LBA);
         ide_atapi_cmd_error_ext(s, MEDIUM_ERROR, ASC_UNRECOVERED_READ_ERROR,
                                 ASCQ_CIRC_UNRECOVERED_ERROR,
-                                s->lba >= 0, s->lba >= 0 ? (uint32_t)s->lba : 0);
+                                valid, valid ? (uint32_t)s->lba : 0);
     } else if (ret == -ENOMEDIUM) {
         ide_atapi_cmd_error(s, NOT_READY,
                             ASC_MEDIUM_NOT_PRESENT);
@@ -313,7 +328,7 @@ void ide_atapi_cmd_reply_end(IDEState *s)
                                   s->elementary_transfer_size,
                                   s->io_buffer_index);
 
-    if (s->lba != -1 && s->packet_transfer_size > 0) {
+    if (s->lba != IDE_ATAPI_NO_LBA && s->packet_transfer_size > 0) {
         byte_count_limit = atapi_byte_count_limit(s);
         trace_ide_atapi_cmd_reply_end_bcl(s, byte_count_limit);
         size = s->packet_transfer_size;
@@ -379,7 +394,7 @@ static void ide_atapi_cmd_reply(IDEState *s, int size, int max_size)
 {
     if (size > max_size)
         size = max_size;
-    s->lba = -1; /* no sector read */
+    s->lba = IDE_ATAPI_NO_LBA; /* no sector read */
     s->packet_transfer_size = size;
     s->io_buffer_size = size;    /* dma: send the reply data as one chunk */
     s->elementary_transfer_size = 0;
@@ -400,7 +415,9 @@ static void ide_atapi_cmd_reply(IDEState *s, int size, int max_size)
 static void ide_atapi_cmd_read_pio(IDEState *s, int lba, int nb_sectors,
                                    int sector_size)
 {
-    assert(0 <= lba && lba < (s->nb_sectors >> 2));
+    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
+
+    assert(min_lba <= lba && lba < (int64_t)(s->nb_sectors >> 2));
 
     s->lba = lba;
     s->packet_transfer_size = nb_sectors * sector_size;
@@ -436,8 +453,9 @@ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
         }
     }
 
-    if (s->cue && s->lba != -1) {
+    if (s->cue && s->lba != IDE_ATAPI_NO_LBA) {
         int max_sec = (IDE_DMA_BUF_SECTORS * 512) / s->cd_sector_size;
+        bool validate_ecc = ide_atapi_validate_ecc(s);
         while (s->packet_transfer_size > 0) {
             int rem = s->packet_transfer_size / s->cd_sector_size;
             int i;
@@ -450,11 +468,14 @@ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
                 if (s->cd_read_flags != 0 || s->cd_read_subch != 0) {
                     ret = cdrom_cue_read_cd_sector(s->cue, s->lba + i,
                                                    s->cd_read_flags,
-                                                   s->cd_read_subch, dst, NULL);
+                                                   s->cd_read_subch, dst, NULL,
+                                                   validate_ecc);
                 } else if (s->cd_sector_size == 2352) {
-                    ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i, dst);
+                    ret = cdrom_cue_read_raw_sector(s->cue, s->lba + i, dst,
+                                                    validate_ecc);
                 } else {
-                    ret = cdrom_cue_read_data_sector(s->cue, s->lba + i, dst);
+                    ret = cdrom_cue_read_data_sector(s->cue, s->lba + i, dst,
+                                                     validate_ecc);
                 }
                 if (ret < 0) {
                     s->lba += i;
@@ -486,13 +507,13 @@ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
 
     if (s->io_buffer_size > 0) {
         /*
-         * For a cdrom read sector command (s->lba != -1),
+         * For a cdrom read sector command (s->lba != IDE_ATAPI_NO_LBA),
          * adjust the lba for the next s->io_buffer_size chunk
          * and dma the current chunk.
-         * For a command != read (s->lba == -1), just transfer
+         * For a command != read (s->lba == IDE_ATAPI_NO_LBA), just transfer
          * the reply data.
          */
-        if (s->lba != -1) {
+        if (s->lba != IDE_ATAPI_NO_LBA) {
             if (s->cd_sector_size == 2352) {
                 n = 1;
                 cd_data_to_raw(s->io_buffer, s->lba);
@@ -554,7 +575,9 @@ eot:
 static void ide_atapi_cmd_read_dma(IDEState *s, int lba, int nb_sectors,
                                    int sector_size)
 {
-    assert(0 <= lba && lba < (s->nb_sectors >> 2));
+    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
+
+    assert(min_lba <= lba && lba < (int64_t)(s->nb_sectors >> 2));
 
     s->lba = lba;
     s->packet_transfer_size = nb_sectors * sector_size;
@@ -1419,7 +1442,7 @@ static void cmd_mode_select(IDEState *s, uint8_t *buf)
 
     s->cd_mode_select_opcode = opcode;
     s->cd_mode_select_len = param_len;
-    s->lba = -1;
+    s->lba = IDE_ATAPI_NO_LBA;
     s->io_buffer_index = 0;
     s->io_buffer_size = (int32_t)param_len;
     s->packet_transfer_size = (int)param_len;
@@ -1449,15 +1472,18 @@ static void cmd_prevent_allow_medium_removal(IDEState *s, uint8_t* buf)
 
 static void cmd_read(IDEState *s, uint8_t* buf)
 {
-    unsigned int nb_sectors, lba;
+    uint32_t nb_sectors;
+    int32_t lba;
+    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
+    int64_t start, end;
 
     /* Total logical sectors of ATAPI_SECTOR_SIZE(=2048) bytes */
     uint64_t total_sectors = s->nb_sectors >> 2;
 
     if (buf[0] == GPCMD_READ_6) {
         nb_sectors = buf[4] ? buf[4] : 256;
-        lba = (((unsigned int)buf[1] & 0x1f) << 16) |
-              ((unsigned int)buf[2] << 8) | buf[3];
+        lba = (int32_t)((((uint32_t)buf[1] & 0x1f) << 16) |
+                        ((uint32_t)buf[2] << 8) | buf[3]);
     } else {
         if (buf[0] == GPCMD_READ_10) {
             nb_sectors = lduw_be_p(buf + 7);
@@ -1468,9 +1494,12 @@ static void cmd_read(IDEState *s, uint8_t* buf)
             ide_atapi_cmd_ok(s);
             return;
         }
-        lba = ldl_be_p(buf + 2);
+        lba = (int32_t)ldl_be_p(buf + 2);
     }
-    if (lba >= total_sectors || nb_sectors > total_sectors - lba) {
+    start = (int64_t)lba;
+    end = start + (int64_t)nb_sectors;
+    if (start < min_lba || start >= (int64_t)total_sectors ||
+        end > (int64_t)total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }
@@ -1487,12 +1516,15 @@ static void cmd_read(IDEState *s, uint8_t* buf)
     ide_atapi_cmd_read(s, lba, nb_sectors, 2048);
 }
 
-static void cmd_read_cd_common(IDEState *s, uint32_t lba, uint32_t nb_sectors,
+static void cmd_read_cd_common(IDEState *s, int32_t lba, uint32_t nb_sectors,
                                uint8_t expected_type, uint8_t read_flags,
                                uint8_t subchannel)
 {
     /* Total logical sectors of ATAPI_SECTOR_SIZE(=2048) bytes */
     uint64_t total_sectors = s->nb_sectors >> 2;
+    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
+    int64_t start = (int64_t)lba;
+    int64_t end = start + (int64_t)nb_sectors;
     uint8_t transfer_request = read_flags & 0xf8;
 
     if (nb_sectors == 0) {
@@ -1500,7 +1532,8 @@ static void cmd_read_cd_common(IDEState *s, uint32_t lba, uint32_t nb_sectors,
         return;
     }
 
-    if (lba >= total_sectors || nb_sectors > total_sectors - lba) {
+    if (start < min_lba || start >= (int64_t)total_sectors ||
+        end > (int64_t)total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }
@@ -1589,7 +1622,7 @@ static void cmd_read_cd_common(IDEState *s, uint32_t lba, uint32_t nb_sectors,
 static void cmd_read_cd(IDEState *s, uint8_t* buf)
 {
     uint32_t nb_sectors = (buf[6] << 16) | (buf[7] << 8) | buf[8];
-    uint32_t lba = ldl_be_p(buf + 2);
+    int32_t lba = (int32_t)ldl_be_p(buf + 2);
     uint8_t expected_type = (buf[1] >> 2) & 0x07;
     uint8_t read_flags = buf[9] & 0xfe;
     uint8_t subchannel = buf[10] & 0x07;
@@ -1600,27 +1633,31 @@ static void cmd_read_cd(IDEState *s, uint8_t* buf)
 
 static void cmd_read_cd_msf(IDEState *s, uint8_t *buf)
 {
-    int start_lba = msf_to_lba(buf[3], buf[4], buf[5]);
-    int end_lba = msf_to_lba(buf[6], buf[7], buf[8]);
+    int32_t start_lba, end_lba;
     uint8_t expected_type = (buf[1] >> 2) & 0x07;
     uint8_t read_flags = buf[9] & 0xfe;
     uint8_t subchannel = buf[10] & 0x07;
 
-    if (start_lba < 0 || end_lba < start_lba) {
+    if (!msf_to_lba(buf[3], buf[4], buf[5], &start_lba) ||
+        !msf_to_lba(buf[6], buf[7], buf[8], &end_lba)) {
+        ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
+        return;
+    }
+    if (end_lba < start_lba) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }
-    cmd_read_cd_common(s, (uint32_t)start_lba, (uint32_t)(end_lba - start_lba),
+    cmd_read_cd_common(s, start_lba, (uint32_t)(end_lba - start_lba),
                        expected_type, read_flags, subchannel);
 }
 
 static void cmd_seek(IDEState *s, uint8_t* buf)
 {
-    unsigned int lba;
+    int32_t lba = (int32_t)ldl_be_p(buf + 2);
     uint64_t total_sectors = s->nb_sectors >> 2;
+    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
 
-    lba = ldl_be_p(buf + 2);
-    if (lba >= total_sectors) {
+    if ((int64_t)lba < min_lba || (int64_t)lba >= (int64_t)total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }
@@ -1752,12 +1789,13 @@ static void cmd_read_subchannel(IDEState *s, uint8_t *buf)
 static void cmd_read_header(IDEState *s, uint8_t *buf)
 {
     int msf = (buf[1] >> 1) & 1;
-    uint32_t lba = ldl_be_p(buf + 2);
+    int32_t lba = (int32_t)ldl_be_p(buf + 2);
     int max_len = lduw_be_p(buf + 7);
     uint64_t total_sectors = s->nb_sectors >> 2;
+    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
     uint8_t data_mode = 0x01;
 
-    if (lba >= total_sectors) {
+    if ((int64_t)lba < min_lba || (int64_t)lba >= (int64_t)total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }
