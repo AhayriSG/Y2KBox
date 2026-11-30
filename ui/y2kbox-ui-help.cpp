@@ -71,21 +71,26 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextWrapped("1. Create a virtual hard disk using qemu-img (which is not included with Y2KBox). Choose the size you want, for example 10 GB:");
                     ImGui::TextWrapped("qemu-img create -f qcow2 xp.qcow2 10G");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("2. In Y2KBox, open Settings > System > HDD Image and select the created .qcow2 file. Restart Y2KBox after changing the boot disk.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("3. Obtain the VirtIO driver floppy image virtio-win-0.1.141_x86.vfd:");
+                    ImGui::TextWrapped("2. Before restarting Y2KBox, configure the system disk, attach both installation images, and set the boot priority:");
+                    ImGui::BulletText("Open Settings > System > HDD Image and select the created .qcow2 file.");
+                    ImGui::BulletText("Obtain virtio-win-0.1.141_x86.vfd and attach it through Machine > Mount/Eject Floppy Image. Keep it attached during installation.");
                     if (ImGui::Button("Open VirtIO 0.1.141 archive")) {
-                        SDL_OpenURL("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive/virtio-win-0.1.141-1/");
+                        SDL_OpenURL("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.141-1/");
                     }
-                    ImGui::TextWrapped("Keep this floppy attached during Windows XP installation. Press F6 during text-mode Setup to load an additional storage driver, then select the XP x86 VirtIO Block (viostor) driver. XP needs this boot-start driver to access and boot from the VirtIO system disk. Install the XP x86 NetKVM driver from the same floppy for networking. Keep the floppy mounted until both drivers are installed; you can eject it afterward.");
+                    ImGui::BulletText("Select your Windows XP installation disc image through Machine > Mount/Eject Disc Image.");
+                    ImGui::BulletText("Open Settings > System > Boot Priority and choose CD-ROM > Hard Disk > Floppy so the VM starts from the XP installation disc.");
+                    ImGui::TextWrapped("Restart Y2KBox after completing these settings. The system disk and boot priority changes take effect on the next launch.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("4. Select your Windows XP installation disc image from Machine > Mount/Eject Disc Image. Then open Settings > System > Boot Priority and choose CD-ROM > Hard Disk > Floppy before starting the installer. Keep the VirtIO floppy attached so you can press F6 during text-mode Setup and load the viostor driver.");
+                    ImGui::TextWrapped("Installing Windows XP");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("5. After Windows XP is installed, return to Settings > System > Boot Priority and select Hard Disk > CD-ROM > Floppy. This keeps the installed system disk first even when an installation or game disc is attached.");
+                    ImGui::TextWrapped("3. Start the VM and begin Windows XP Setup. During text-mode Setup, press F6 to load an additional storage driver, then select the XP x86 VirtIO Block (viostor) driver from the attached floppy. XP Setup needs this boot-start driver to access the VirtIO system disk. Continue with the installation.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("Changing Boot Priority takes effect the next time Y2KBox is launched.");
+                    ImGui::TextWrapped("After Windows XP Setup has completed, open Settings > System > Boot Priority and select Hard Disk > CD-ROM > Floppy. This keeps the installed system disk first instead of starting the installer again.");
+                    ImGui::TextWrapped("Restart Y2KBox to apply the new boot priority and boot into the installed Windows XP system.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("6. Install VMware Tools 10.0.12 to get the VMware SVGA II 12.01.08 display driver:");
+                    ImGui::TextWrapped("4. After Windows XP has booted from the system disk, install the XP x86 VirtIO Net (NetKVM) driver from the same floppy. Once both viostor and NetKVM are installed, eject the floppy through Machine > Mount/Eject Floppy Image.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("5. Install VMware Tools 10.0.12 to get the VMware SVGA II 12.01.08 display driver:");
                     if (ImGui::Button("Open VMware Tools 10.0.12 ISO")) {
                         SDL_OpenURL("https://packages.vmware.com/tools/frozen/windows/winPreVista.iso");
                     }
