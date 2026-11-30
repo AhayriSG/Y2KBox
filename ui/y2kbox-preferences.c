@@ -9,6 +9,23 @@
 #include <SDL.h>
 #include <gio/gio.h>
 
+static int y2kbox_diagnostic_mode_override = -1;
+static bool y2kbox_start_fullscreen_override_set;
+static bool y2kbox_start_fullscreen_override;
+
+void y2kbox_preferences_set_diagnostic_mode_override(int mode)
+{
+    if (mode >= 1 && mode <= 3) {
+        y2kbox_diagnostic_mode_override = mode;
+    }
+}
+
+void y2kbox_preferences_set_start_fullscreen_override(bool enabled)
+{
+    y2kbox_start_fullscreen_override_set = true;
+    y2kbox_start_fullscreen_override = enabled;
+}
+
 static char *y2kbox_preferences_filename(void)
 {
     char *base_path = SDL_GetBasePath();
@@ -177,7 +194,15 @@ bool y2kbox_preferences_set_boot_priority(int priority)
 
 int y2kbox_preferences_get_diagnostic_mode(void)
 {
-    char *filename = y2kbox_preferences_filename();
+    char *filename;
+    GKeyFile *key_file;
+    int mode = 1;
+
+    if (y2kbox_diagnostic_mode_override >= 1 &&
+        y2kbox_diagnostic_mode_override <= 3) {
+        return y2kbox_diagnostic_mode_override;
+    }
+    filename = y2kbox_preferences_filename();
     GKeyFile *key_file;
     int mode = 1;
     if (!filename) {
@@ -262,7 +287,14 @@ bool y2kbox_preferences_set_hide_usage_guide(bool hide)
 
 bool y2kbox_preferences_get_start_fullscreen(void)
 {
-    char *filename = y2kbox_preferences_filename();
+    char *filename;
+    GKeyFile *key_file;
+    bool enabled = false;
+
+    if (y2kbox_start_fullscreen_override_set) {
+        return y2kbox_start_fullscreen_override;
+    }
+    filename = y2kbox_preferences_filename();
     GKeyFile *key_file;
     bool enabled = false;
     if (!filename) {
