@@ -141,6 +141,23 @@ bool y2kbox_preferences_set_cdrom_image(const char *path)
     return y2kbox_preferences_set_path("CDROMImage", path);
 }
 
+char *y2kbox_preferences_get_cdrom_favorite_directory(void)
+{
+    return y2kbox_preferences_resolve_path("CDROMFavoriteDirectory");
+}
+bool y2kbox_preferences_set_cdrom_favorite_directory(const char *path)
+{
+    return y2kbox_preferences_set_path("CDROMFavoriteDirectory", path);
+}
+char *y2kbox_preferences_get_floppy_favorite_directory(void)
+{
+    return y2kbox_preferences_resolve_path("FloppyFavoriteDirectory");
+}
+bool y2kbox_preferences_set_floppy_favorite_directory(const char *path)
+{
+    return y2kbox_preferences_set_path("FloppyFavoriteDirectory", path);
+}
+
 int y2kbox_preferences_get_boot_priority(void)
 {
     char *filename = y2kbox_preferences_filename();
