@@ -91,9 +91,6 @@ and choose the latest successful run where the Linux and Windows jobs completed 
 - Windows: `y2kbox.exe`, `pc-bios/`, and the required runtime DLLs, including
   SDL2-compat runtime DLLs (`SDL2.dll` and its dynamically loaded `SDL3.dll` dependency; Y2KBox still uses the SDL2 API), plus the inbox Windows `d3d9.dll`/`d3d11.dll` by default or optional DXVK Windows DLLs placed beside `y2kbox.exe`.
 
-Extract the **entire** archive. Keep `pc-bios/` beside the executable; QEMU finds
-it automatically, so you do not need `-L` when launching from that directory.
-
 When you launch **Y2KBox**, open the integrated **Usage Guide** and follow its
 step-by-step instructions. It explains how to configure a virtual hard disk and
 installation media, install Windows XP with the required VirtIO drivers, restore
