@@ -408,16 +408,36 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     if (show_menu_bar && ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Machine")) {
             if (ImGui::MenuItem("Mount/Eject Disc Image")) {
-                char *base_path = SDL_GetBasePath();
-                y2kbox_ui_cd_directory = base_path ? base_path : ".";
-                SDL_free(base_path);
+                char *favorite =
+                    y2kbox_preferences_get_cdrom_favorite_directory();
+                std::error_code favorite_error;
+                if (favorite &&
+                    std::filesystem::is_directory(favorite, favorite_error) &&
+                    !favorite_error) {
+                    y2kbox_ui_cd_directory = favorite;
+                } else {
+                    char *base_path = SDL_GetBasePath();
+                    y2kbox_ui_cd_directory = base_path ? base_path : ".";
+                    SDL_free(base_path);
+                }
+                g_free(favorite);
                 y2kbox_ui_cd_error.clear();
                 y2kbox_ui_show_cd_browser = true;
             }
             if (ImGui::MenuItem("Mount/Eject Floppy Image")) {
-                char *base_path = SDL_GetBasePath();
-                y2kbox_ui_floppy_directory = base_path ? base_path : ".";
-                SDL_free(base_path);
+                char *favorite =
+                    y2kbox_preferences_get_floppy_favorite_directory();
+                std::error_code favorite_error;
+                if (favorite &&
+                    std::filesystem::is_directory(favorite, favorite_error) &&
+                    !favorite_error) {
+                    y2kbox_ui_floppy_directory = favorite;
+                } else {
+                    char *base_path = SDL_GetBasePath();
+                    y2kbox_ui_floppy_directory = base_path ? base_path : ".";
+                    SDL_free(base_path);
+                }
+                g_free(favorite);
                 y2kbox_ui_floppy_error.clear();
                 y2kbox_ui_show_floppy_browser = true;
             }
