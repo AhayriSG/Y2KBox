@@ -14,6 +14,14 @@ char *y2kbox_preferences_get_floppy_image(void);
 bool y2kbox_preferences_set_floppy_image(const char *path);
 char *y2kbox_preferences_get_cdrom_image(void);
 bool y2kbox_preferences_set_cdrom_image(const char *path);
+/* Boot priority values persisted in preferences.ini. */
+enum {
+    Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY = 0,
+    Y2KBOX_BOOT_PRIORITY_CDROM_HDD_FLOPPY = 1,
+    Y2KBOX_BOOT_PRIORITY_FLOPPY_CDROM_HDD = 2,
+};
+int y2kbox_preferences_get_boot_priority(void);
+bool y2kbox_preferences_set_boot_priority(int priority);
 int y2kbox_preferences_get_diagnostic_mode(void);
 bool y2kbox_preferences_set_diagnostic_mode(int mode);
 bool y2kbox_preferences_get_hide_usage_guide(void);
