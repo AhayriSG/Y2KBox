@@ -1097,7 +1097,11 @@ static void sdl_update_caption(struct sdl2_console *scon)
                  " - %s to exit fullscreen", fullscreen_hotkey);
     }
 
-    if (debug_available && sdl_log_capture_enabled) {
+    if (y2kbox_preferences_get_diagnostic_mode() ==
+        Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) {
+        snprintf(log_status, sizeof(log_status),
+                 " - CDVD-ATAPI tracing enabled (atapi.log)");
+    } else if (debug_available && sdl_log_capture_enabled) {
         if (debug_detail) {
             snprintf(log_status, sizeof(log_status),
                      " - Diagnostic logging (full; hotkey locked; auto-stops at 2s)");
