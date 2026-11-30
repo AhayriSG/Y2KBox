@@ -538,13 +538,30 @@ implemented; T20 is specifically the remaining BIN/CUE image parsing work.
   * Keep existing ISO and BIN/CUE mounting unchanged. Integrate the chosen option into the GUI with clear media semantics and mount/eject behavior. Do not present a writable `vvfat` volume as an optical drive, and do not turn either option into a general-purpose network/shared-folder feature. Document whether host-side changes are visible while mounted and any restrictions users must follow.
   * **DoD:** research both options, recommend one based on tested XP and host behavior, and obtain owner approval before implementation. If Option A is selected, XP must see read-only contents through a CD/DVD drive letter. If Option B is selected, XP must be able to read and write files through a normal disk drive letter, with guest-to-host transfers verified. Validate mount/eject, error handling, data integrity, cleanup, and Windows/Linux behavior. No implementation is authorized until the approach is chosen and approved.
 
-## T21 (P2) Verify ReShade injection compatibility — 🔴 TODO
-**Status:** TODO
+## T21 (P2) Verify ReShade injection compatibility — 🟢 DONE
+**Status:** DONE 2026-11-30 (owner-tested)
+
 Investigate and verify that ReShade injection is compatible with Y2KBox's
 Windows/SDL2 display path and the planned SDL2 + Dear ImGui frontend. Identify any
 limitations or conflicts in the current host-window/display lifecycle and
 implement only the compatibility work actually needed. This compatibility
 investigation takes priority over integrating librashader.
+
+* **Owner verification (2026-11-30, Windows):** ReShade injected successfully
+  after renaming `ReShade.dll` to `d3d9.dll`, and a shader preset was applied
+  successfully in Y2KBox. This verifies basic injection and preset operation
+  with the current Windows SDL2 frontend.
+* **Known limitation:** presets that geometrically manipulate the displayed
+  image (for example, overlay/bezel or scaling/position transforms) can cause
+  guest mouse-cursor misalignment. SDL2 receives host-window mouse coordinates
+  and Y2KBox maps them to the guest display surface before sending QEMU input
+  events to the emulated VMware VMMouse device. ReShade's post-processing
+  transformation is not reflected in that input-coordinate mapping. The
+  emulated VMMouse itself remains guest-side hardware; it is not implemented
+  by SDL2.
+* No ReShade-specific compatibility code was required for basic injection.
+  Arbitrary shader geometry transforms remain a known limitation; do not claim
+  cursor alignment for such presets. This does not block basic ReShade use.
 
 ## T22 (P3) Consider librashader integration — 🔴 TODO
 **Status:** TODO (after T12)

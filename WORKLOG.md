@@ -2688,3 +2688,20 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 ### Session 162 — Boot Priority restart notification consistency
 - Updated the Boot Priority combo to show a dedicated **Boot Priority Restart Required** modal after a successfully saved selection change, matching the existing HDD-image and diagnostic-logging restart notification pattern. Failed preference writes do not show a success/restart alert.
 - **Validation:** Source-level review only; CI and runtime checks pending.
+
+
+### Session 165 — ReShade injection verification (PR #5)
+- Owner-tested ReShade on Windows with the current SDL2 frontend: renaming
+  `ReShade.dll` to `d3d9.dll` allowed successful injection, and a shader
+  preset applied successfully.
+- Identified a display/input limitation: shader presets that geometrically
+  manipulate the output image (such as overlay/bezel or scaling/position
+  transforms) can misalign the guest cursor. SDL2 receives host mouse events;
+  Y2KBox maps them into guest-surface coordinates and queues QEMU input events
+  for the emulated VMware VMMouse device. The VMMouse is guest-side emulated
+  hardware, not an SDL mouse device. ReShade's post-processing geometry is not
+  incorporated into Y2KBox's mouse-coordinate mapping.
+- **Result:** basic ReShade injection and preset operation are verified. No
+  ReShade-specific code change was needed. Arbitrary shader geometry transforms
+  remain a documented cursor-alignment limitation; this is not an injection
+  failure. T21 is complete with this limitation recorded.
