@@ -100,6 +100,11 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextWrapped("Mouse: Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
                     ImGui::Spacing();
                     ImGui::TextWrapped("Networking and retro web browsing: Install the XP x86 NetKVM driver from virtio-win-0.1.141_x86.vfd before using VirtIO networking.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("File transfer (guest to host): Until T20a is implemented, there is no direct shared-folder or copy/paste transfer. As a workaround, shut down Y2KBox completely, then use qemu-img.exe to convert the QCOW2 system disk to a dynamic VHDX file:");
+                    ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \"source.qcow2\" -O vhdx -o subformat=dynamic \"guest-export.vhdx\"");
+                    ImGui::TextWrapped("In Windows, right-click guest-export.vhdx and choose Mount. It appears as a drive in the host, so you can copy files out of the XP filesystem. Dismount the VHDX in Windows when finished. This is an offline export/copy, not a live shared folder; convert the QCOW2 again after later guest changes to export an updated copy.");
+                    ImGui::TextWrapped("File transfer (host to guest): For now, create an ISO containing the host files and mount it through Machine > Mount/Eject Disc Image. T20a tracks future folder-based transfer options.");
                     ImGui::TextWrapped("For Protoweb in Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter wayback.protoweb.org with port 7851 as the HTTP proxy.");
                     ImGui::TextWrapped("Protoweb periodically changes its server list. If the proxy stops working, check the current server and proxy configuration; alternate servers and optional automatic proxy configuration may be listed there:");
                     if (ImGui::Button("Open Protoweb server and proxy settings")) {
