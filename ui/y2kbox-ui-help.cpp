@@ -101,6 +101,8 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                 if (ImGui::BeginTabItem("Additional Info")) {
                     ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 270.0f), false);
                     ImGui::TextWrapped("Display refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
+                    ImGui::TextWrapped("ReShade shaders: ReShade can be used with Y2KBox by placing ReShade in the Y2KBox application directory and renaming ReShade.dll to d3d9.dll. CRT shader presets can be used to apply a CRT-style effect to the display.");
+                    ImGui::TextWrapped("Overlay/bezel presets are not recommended: presets that resize, reposition, or otherwise geometrically transform the displayed image can cause the guest mouse cursor to become misaligned, because Y2KBox mouse-coordinate mapping does not account for ReShade post-processing transformations.");
                     ImGui::Spacing();
                     ImGui::TextWrapped("Mouse: Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
                     ImGui::Spacing();
