@@ -36,6 +36,7 @@ static bool y2kbox_ui_show_hdd_browser;
 static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
 static bool y2kbox_ui_show_missing_hdd_dialog;
+static bool y2kbox_ui_show_missing_cdrom_dialog;
 static bool y2kbox_ui_hdd_image_missing;
 static bool y2kbox_ui_hdd_restart_required;
 static bool y2kbox_ui_floppy_image_missing;
@@ -50,6 +51,8 @@ static int y2kbox_ui_logical_width;
 static int y2kbox_ui_logical_height;
 static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
+static std::string y2kbox_ui_missing_cdrom_path;
+static std::string y2kbox_ui_missing_cdrom_error;
 static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
 static std::string y2kbox_ui_cd_directory;
@@ -72,6 +75,7 @@ static bool y2kbox_ui_any_dialog_open(void)
            y2kbox_ui_show_cd_browser ||
            y2kbox_ui_show_floppy_browser ||
            y2kbox_ui_show_missing_hdd_dialog ||
+           y2kbox_ui_show_missing_cdrom_dialog ||
            y2kbox_ui_show_restart_warning ||
            y2kbox_ui_show_diagnostic_restart_warning;
 }
@@ -156,6 +160,26 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_hdd_image_missing = !y2kbox_ui_hdd_image.empty() &&
         !g_file_test(y2kbox_ui_hdd_image.c_str(), G_FILE_TEST_IS_REGULAR);
     y2kbox_ui_show_missing_hdd_dialog = y2kbox_ui_hdd_image_missing;
+
+    /*
+     * A saved CD image can disappear when a removable drive is disconnected
+     * or its files are moved. Warn once and clear the stale startup path so
+     * subsequent launches do not keep referring to a missing image.
+     */
+    char *configured_cdrom = y2kbox_preferences_get_cdrom_image();
+    if (configured_cdrom && configured_cdrom[0] &&
+        !g_file_test(configured_cdrom, G_FILE_TEST_IS_REGULAR)) {
+        y2kbox_ui_missing_cdrom_path = configured_cdrom;
+        if (y2kbox_preferences_set_cdrom_image("")) {
+            y2kbox_ui_show_missing_cdrom_dialog = true;
+        } else {
+            y2kbox_ui_missing_cdrom_error =
+                "Y2KBox could not clear the missing image path from preferences.ini.";
+            y2kbox_ui_show_missing_cdrom_dialog = true;
+        }
+    }
+    g_free(configured_cdrom);
+
     char *configured_floppy = y2kbox_preferences_get_floppy_image();
     y2kbox_ui_floppy_image = configured_floppy ? configured_floppy : "";
     g_free(configured_floppy);
@@ -576,6 +600,26 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                    y2kbox_ui_floppy_image,
                                    y2kbox_ui_floppy_image_missing,
                                    y2kbox_ui_floppy_error);
+
+    if (y2kbox_ui_show_missing_cdrom_dialog) {
+        ImGui::OpenPopup("CD-ROM Image Not Found");
+        y2kbox_ui_show_missing_cdrom_dialog = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("CD-ROM Image Not Found", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("The previously configured CD-ROM image could not be found:");
+        ImGui::TextWrapped("%s", y2kbox_ui_missing_cdrom_path.c_str());
+        if (y2kbox_ui_missing_cdrom_error.empty()) {
+            ImGui::TextWrapped("The saved CD-ROM image path has been reset. Select the image again from Machine > Mount/Eject Disc Image if you still want to use it.");
+        } else {
+            ImGui::TextWrapped("%s", y2kbox_ui_missing_cdrom_error.c_str());
+        }
+        if (ImGui::Button("OK")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
 
     if (y2kbox_ui_show_missing_hdd_dialog) {
         ImGui::OpenPopup("HDD Image Not Found");

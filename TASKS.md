@@ -698,3 +698,9 @@ Investigate whether narrowly scoped guest-state inspection could answer a concre
 - Added three persisted orders in `preferences.ini`: **Hard Disk > CD-ROM > Floppy** (default), **CD-ROM > Hard Disk > Floppy**, and **Floppy > CD-ROM > Hard Disk**. These map to QEMU boot orders `cda`, `dca`, and `adc` respectively. The default now keeps an installed XP HDD first even when a CD image is attached; users explicitly select CD-ROM first when installing or recovering XP.
 - Boot order is applied at QEMU startup independently of which HDD, CD-ROM, or floppy images are attached. Existing media persistence and QCOW2 handling remain unchanged. Changing the setting takes effect on the next launch.
 - **Validation:** Source-level review only so far; no local full QEMU build, GitHub Actions result, or Windows XP runtime test has been claimed. Verify all three BIOS orders, especially the normal HDD-first case with an attached CD and the XP installer case with the VirtIO F6 floppy attached.
+
+### Session 161 — Missing saved CD image recovery and boot-priority setup guidance (PR #5)
+- Startup now checks the persisted CDROMImage path. If the file no longer exists, Y2KBox displays a **CD-ROM Image Not Found** dialog showing the stale path and clears CDROMImage from preferences.ini so the warning does not recur on later launches. If preferences cannot be updated, the dialog reports that failure rather than claiming the path was reset.
+- Updated the in-app Setup Guide to instruct users to attach the XP installation CD and VirtIO floppy, select **CD-ROM > Hard Disk > Floppy** before Setup, then switch back to **Hard Disk > CD-ROM > Floppy** after installation. Boot-priority changes apply on the next launch.
+- Updated README installation and launch guidance with the same boot-priority workflow.
+- **Validation:** Source-level review only; Linux/Windows CI and Windows XP runtime checks remain pending.

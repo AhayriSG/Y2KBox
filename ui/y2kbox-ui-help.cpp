@@ -64,9 +64,13 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     }
                     ImGui::TextWrapped("Keep this floppy attached during Windows XP installation. Press F6 during text-mode Setup to load an additional storage driver, then select the XP x86 VirtIO Block (viostor) driver. XP needs this boot-start driver to access and boot from the VirtIO system disk. Install the XP x86 NetKVM driver from the same floppy for networking. Keep the floppy mounted until both drivers are installed; you can eject it afterward.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("4. You also need your own Windows XP installation disc image. Mount it as the CD-ROM, start the machine, and choose the CD-ROM from the boot menu to begin installation, just like on real hardware.");
+                    ImGui::TextWrapped("4. Select your Windows XP installation disc image from Machine > Mount/Eject Disc Image. Then open Settings > System > Boot Priority and choose CD-ROM > Hard Disk > Floppy before starting the installer. Keep the VirtIO floppy attached so you can press F6 during text-mode Setup and load the viostor driver.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("5. Install VMware Tools 10.0.12 to get the VMware SVGA II 12.01.08 display driver:");
+                    ImGui::TextWrapped("5. After Windows XP is installed, return to Settings > System > Boot Priority and select Hard Disk > CD-ROM > Floppy. This keeps the installed system disk first even when an installation or game disc is attached.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("Changing Boot Priority takes effect the next time Y2KBox is launched.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("6. Install VMware Tools 10.0.12 to get the VMware SVGA II 12.01.08 display driver:");
                     if (ImGui::Button("Open VMware Tools 10.0.12 ISO")) {
                         SDL_OpenURL("https://packages.vmware.com/tools/frozen/windows/winPreVista.iso");
                     }
