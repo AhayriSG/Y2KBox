@@ -24,6 +24,9 @@ int y2kbox_preferences_get_boot_priority(void);
 bool y2kbox_preferences_set_boot_priority(int priority);
 int y2kbox_preferences_get_diagnostic_mode(void);
 bool y2kbox_preferences_set_diagnostic_mode(int mode);
+/* Process-local startup overrides; these never write preferences.ini. */
+void y2kbox_preferences_set_diagnostic_mode_override(int mode);
+void y2kbox_preferences_set_start_fullscreen_override(bool enabled);
 bool y2kbox_preferences_get_hide_usage_guide(void);
 bool y2kbox_preferences_set_hide_usage_guide(bool hide);
 bool y2kbox_preferences_get_start_fullscreen(void);
