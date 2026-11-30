@@ -89,9 +89,18 @@ int main(int argc, char **argv)
         int i;
         bool custom_media = false;
         bool custom_floppy = false;
+        bool atapi_trace = false;
 
-        /* Consume frontend media arguments before QEMU parses its own options. */
+        /*
+         * Consume Y2KBox-only arguments before QEMU parses its own options.
+         * -atapi-trace enables the IDE ATAPI trace and writes atapi.log beside
+         * the executable; it does not change the process working directory.
+         */
         for (i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "-atapi-trace")) {
+                atapi_trace = true;
+                continue;
+            }
             if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
                 bool is_cdrom = !strcmp(argv[i], "-cdvd");
                 char **target = is_cdrom ? &cdrom_image : &floppy_image;
@@ -113,8 +122,12 @@ int main(int argc, char **argv)
             }
         }
 
-        /* Without custom media arguments, retain normal QEMU CLI behavior. */
-        if (argc == 1 || custom_media) {
+        /*
+         * Build the normal Y2KBox machine when launched without QEMU options,
+         * with custom media, or with the Y2KBox-only ATAPI trace switch. The
+         * trace switch must not bypass configured HDD/floppy media injection.
+         */
+        if (argc == 1 || custom_media || atapi_trace) {
             int product_argc = 0;
 
             product_argv = g_newa(char *, argc + 32);
@@ -137,6 +150,28 @@ int main(int argc, char **argv)
             product_argv[product_argc++] = (char *)"user,id=net0";
             product_argv[product_argc++] = (char *)"-device";
             product_argv[product_argc++] = (char *)"virtio-net-pci,netdev=net0";
+
+            if (atapi_trace) {
+                char *base_path;
+                char *trace_path;
+
+#ifdef CONFIG_SDL
+                base_path = SDL_GetBasePath();
+#else
+                base_path = g_get_current_dir();
+#endif
+                trace_path = g_build_filename(base_path ? base_path : ".",
+                                              "atapi.log", NULL);
+#ifdef CONFIG_SDL
+                SDL_free(base_path);
+#else
+                g_free(base_path);
+#endif
+                product_argv[product_argc++] = (char *)"-trace";
+                product_argv[product_argc++] = (char *)"ide_atapi_*";
+                product_argv[product_argc++] = (char *)"-D";
+                product_argv[product_argc++] = trace_path;
+            }
 
             {
                 GString *escaped = g_string_new(NULL);
@@ -190,6 +225,8 @@ int main(int argc, char **argv)
             for (i = 1; i < argc; i++) {
                 if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
                     i++;
+                } else if (!strcmp(argv[i], "-atapi-trace")) {
+                    /* Consumed above; do not pass this frontend switch to QEMU. */
                 } else {
                     product_argv[product_argc++] = argv[i];
                 }
