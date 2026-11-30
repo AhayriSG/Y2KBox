@@ -66,6 +66,7 @@ static bool sdl2_ui_suppressed_keys[SDL_NUM_SCANCODES];
 static Uint32 sdl2_ui_suppressed_mouse_buttons;
 
 static SDL_Surface *guest_sprite_surface;
+static SDL_Surface *sdl_window_icon;
 static int gui_grab; /* if true, all keyboard/mouse events are grabbed */
 static bool alt_grab;
 static bool ctrl_grab;
@@ -1315,6 +1316,14 @@ static void toggle_full_screen(struct sdl2_console *scon)
             sdl_grab_end(scon);
         }
         SDL_SetWindowFullscreen(scon->real_window, 0);
+        /*
+         * On Windows, a window created in fullscreen mode may lose its
+         * title-bar icon when SDL restores its windowed style. Reapply the
+         * retained icon after the fullscreen transition.
+         */
+        if (sdl_window_icon) {
+            SDL_SetWindowIcon(scon->real_window, sdl_window_icon);
+        }
         sdl2_window_resize(scon);
     }
     sdl_update_caption(scon);
@@ -2078,7 +2087,6 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     uint8_t data = 0;
     int i;
     SDL_SysWMinfo info;
-    SDL_Surface *icon = NULL;
     char *dir;
 
     assert(o->type == DISPLAY_TYPE_SDL);
@@ -2168,19 +2176,19 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
 
 #ifdef CONFIG_SDL_IMAGE
     dir = get_relocated_path(CONFIG_QEMU_ICONDIR "/hicolor/128x128/apps/qemu.png");
-    icon = IMG_Load(dir);
+    sdl_window_icon = IMG_Load(dir);
 #else
     /* Load a 32x32x4 image. White pixels are transparent. */
     dir = get_relocated_path(CONFIG_QEMU_ICONDIR "/hicolor/32x32/apps/qemu.bmp");
-    icon = SDL_LoadBMP(dir);
-    if (icon) {
-        uint32_t colorkey = SDL_MapRGB(icon->format, 255, 255, 255);
-        SDL_SetColorKey(icon, SDL_TRUE, colorkey);
+    sdl_window_icon = SDL_LoadBMP(dir);
+    if (sdl_window_icon) {
+        uint32_t colorkey = SDL_MapRGB(sdl_window_icon->format, 255, 255, 255);
+        SDL_SetColorKey(sdl_window_icon, SDL_TRUE, colorkey);
     }
 #endif
     g_free(dir);
-    if (icon) {
-        SDL_SetWindowIcon(sdl2_console[0].real_window, icon);
+    if (sdl_window_icon) {
+        SDL_SetWindowIcon(sdl2_console[0].real_window, sdl_window_icon);
     }
 
     mouse_mode_notifier.notify = sdl_mouse_mode_change;
