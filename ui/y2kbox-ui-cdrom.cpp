@@ -77,7 +77,6 @@ void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
     if (ImGui::BeginPopupModal("Mount/Eject Disc Image", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("Select an ISO or CUE disc image to insert into the emulated CD-ROM.");
-        ImGui::TextDisabled("The selected image is saved for the next launch. Restart Y2KBox to boot from it.");
         ImGui::Separator();
         ImGui::TextWrapped("%s", directory.c_str());
         if (ImGui::Button("Up##CD")) {
