@@ -1315,22 +1315,6 @@ static void toggle_full_screen(struct sdl2_console *scon)
             sdl_grab_end(scon);
         }
         SDL_SetWindowFullscreen(scon->real_window, 0);
-#if defined(SDL_VIDEO_DRIVER_WINDOWS)
-        {
-            SDL_SysWMinfo info;
-            LRESULT icon;
-
-            memset(&info, 0, sizeof(info));
-            SDL_VERSION(&info.version);
-            if (SDL_GetWindowWMInfo(scon->real_window, &info)) {
-                icon = SendMessage(info.info.win.window, WM_GETICON,
-                                   ICON_BIG, 0);
-                SendMessage(info.info.win.window, WM_SETICON, ICON_SMALL, 0);
-                SendMessage(info.info.win.window, WM_SETICON, ICON_SMALL,
-                            icon);
-            }
-        }
-#endif
         sdl2_window_resize(scon);
     }
     sdl_update_caption(scon);
