@@ -94,42 +94,10 @@ and choose the latest successful run where the Linux and Windows jobs completed 
 Extract the **entire** archive. Keep `pc-bios/` beside the executable; QEMU finds
 it automatically, so you do not need `-L` when launching from that directory.
 
-Create a 10 GB QCOW2 disk image with a separately obtained `qemu-img` utility:
-
-```console
-qemu-img create -f qcow2 xp.qcow2 10G
-```
-
-Y2KBox does not bundle `qemu-img` or provide a disk-image creation tool in its
-GUI. Obtain `qemu-img` separately (for example, from a standard QEMU distribution),
-create your virtual disk before launching Y2KBox, and then select that existing
-image in Settings → System. Paths inside the Y2KBox folder are stored relative
-to the executable, so moving the complete folder preserves them; external image
-paths remain absolute.
-
-### Installing Windows XP with VirtIO storage and networking
-
-The standard system-disk and networking devices use **VirtIO Block** and
-**VirtIO Net**, respectively. Windows XP Setup does not include these drivers,
-so prepare the VirtIO driver floppy before installing XP:
-
-1. Download the archived [`virtio-win-0.1.141_x86.vfd`](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.141-1/) floppy image and place it in the Y2KBox working directory (or another convenient location).
-2. In Y2KBox, attach `virtio-win-0.1.141_x86.vfd` using **Machine → Mount/Eject Floppy Image** before starting Windows XP Setup. Keep it attached during installation.
-3. When text-mode Windows XP Setup prompts for additional storage drivers, press **F6** and select the XP x86 **VirtIO Block (`viostor`)** driver. Without this boot-start storage driver, XP Setup cannot access the VirtIO system disk and installation will fail.
-4. After Windows XP has been installed and booted, install the XP x86 **VirtIO Net (`NetKVM`)** driver from the same floppy so networking works.
-5. Once both `viostor` and `NetKVM` are installed, you can eject the floppy if desired.
-
-The floppy supplies both the storage and network drivers; keep it attached until
-both have been installed.
-
-**Choose the BIOS boot priority for the installation stage:** after selecting
-the Windows XP installation CD image and the VirtIO driver floppy, open
-**Settings → System → Boot Priority** and select **CD-ROM → Hard Disk → Floppy**
-before starting XP Setup. This lets the installer boot from the CD while keeping
-the VirtIO floppy available for F6 driver loading. Once XP is installed, change
-the priority back to **Hard Disk → CD-ROM → Floppy** so the installed system
-boots from its virtual hard disk even when a CD image is attached. Boot-priority
-changes take effect on the next launch.
+When you launch **Y2KBox**, open the integrated **Usage Guide** and follow its
+step-by-step instructions. It explains how to configure a virtual hard disk and
+installation media, install Windows XP with the required VirtIO drivers, restore
+the normal boot priority, and install the VMware SVGA display driver.
 
 An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
 It supports `.vfd` (Virtual Floppy Disk) and other image formats accepted by
@@ -137,11 +105,19 @@ QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
 every floppy image is raw. Floppy media can be mounted and ejected while the VM
 is running, and the selected path is remembered in `preferences.ini`.
 
-The frontend also remembers the startup display preference in
+The frontend remembers the startup display preference in
 `preferences.ini`: open **Settings → Display** and enable **Start in
-Fullscreen mode**. This takes effect on the next launch. To start fullscreen
-for one launch without changing the saved preference, pass **`-f`** on the
-command line.
+Fullscreen mode**. This takes effect on the next launch.
+
+### Command-line options
+
+These options can be passed when launching Y2KBox:
+
+| Argument | Description |
+| --- | --- |
+| `-f` | Start fullscreen for this launch without changing the saved fullscreen preference. |
+| `-y2kboxdebugmode simple` | Enable compact Simple diagnostic logging. |
+| `-y2kboxdebugmode on` | Enable detailed Full diagnostic logging. |
 
 ### Launching with a frontend (LaunchBox / ES-DE)
 
@@ -170,12 +146,8 @@ For a floppy-based title, use:
 ```
 
 
-To start the VM, launch **Y2KBox** and use the integrated GUI. Select your existing
-system disk under **Settings → System**, attach optional floppy or CD/DVD media
-from the **Machine** menu, and choose the intended **Settings → System → Boot
-Priority** before starting the guest. The default is **Hard Disk → CD-ROM →
-Floppy**; select **CD-ROM → Hard Disk → Floppy** when booting an installer or
-recovery disc. No manual QEMU command line is needed for normal use.
+For normal use, launch **Y2KBox** and follow the integrated Usage Guide. No
+manual QEMU command line is needed to configure or start the guest.
 
 VMware SVGA II 12.01.08 driver that compatible with Windows XP: [VMware Tools 10.0.12](https://packages.vmware.com/tools/frozen/windows/winPreVista.iso) *(Tip: choose **Custom** setup and uncheck everything except the **SVGA Driver** to avoid installing unneeded VMware background services).*
 <br/>- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
