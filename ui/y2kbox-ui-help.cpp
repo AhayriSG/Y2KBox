@@ -11,6 +11,7 @@
 
 void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                                    bool &show_diagnostic_restart_warning,
+                                   bool &show_boot_priority_restart_warning,
                                    bool &show_usage_guide,
                                    bool &hide_usage_guide,
                                    bool &usage_guide_save_error,
@@ -24,6 +25,20 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
     if (ImGui::BeginPopupModal("Restart Required")) {
         ImGui::TextWrapped("The HDD image setting has been saved.");
         ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
+        if (ImGui::Button("OK")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (show_boot_priority_restart_warning) {
+        ImGui::OpenPopup("Boot Priority Restart Required");
+        show_boot_priority_restart_warning = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Boot Priority Restart Required")) {
+        ImGui::TextWrapped("The boot priority preference has been saved.");
+        ImGui::TextWrapped("Restart Y2KBox for the new BIOS boot order to take effect.");
         if (ImGui::Button("OK")) {
             ImGui::CloseCurrentPopup();
         }

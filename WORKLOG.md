@@ -2684,3 +2684,7 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - Updated the in-app Setup Guide to instruct users to attach the XP installation CD and VirtIO floppy, select **CD-ROM > Hard Disk > Floppy** before Setup, then switch back to **Hard Disk > CD-ROM > Floppy** after installation. Boot-priority changes apply on the next launch.
 - Updated README installation and launch guidance with the same boot-priority workflow.
 - **Validation:** Source-level review only; Linux/Windows CI and Windows XP runtime checks remain pending.
+
+### Session 162 — Boot Priority restart notification consistency
+- Updated the Boot Priority combo to show a dedicated **Boot Priority Restart Required** modal after a successfully saved selection change, matching the existing HDD-image and diagnostic-logging restart notification pattern. Failed preference writes do not show a success/restart alert.
+- **Validation:** Source-level review only; CI and runtime checks pending.

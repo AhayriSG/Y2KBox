@@ -42,6 +42,7 @@ static bool y2kbox_ui_hdd_restart_required;
 static bool y2kbox_ui_floppy_image_missing;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
+static bool y2kbox_ui_show_boot_priority_restart_warning;
 static bool y2kbox_ui_mouse_in_menu_bar;
 static bool y2kbox_ui_pending_keyboard_capture;
 static bool y2kbox_ui_pending_mouse_capture;
@@ -77,7 +78,8 @@ static bool y2kbox_ui_any_dialog_open(void)
            y2kbox_ui_show_missing_hdd_dialog ||
            y2kbox_ui_show_missing_cdrom_dialog ||
            y2kbox_ui_show_restart_warning ||
-           y2kbox_ui_show_diagnostic_restart_warning;
+           y2kbox_ui_show_diagnostic_restart_warning ||
+           y2kbox_ui_show_boot_priority_restart_warning;
 }
 
 static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
@@ -505,6 +507,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                     if (y2kbox_preferences_set_boot_priority(selected_priority)) {
                         y2kbox_ui_boot_priority = selected_priority;
                         y2kbox_ui_boot_priority_error.clear();
+                        y2kbox_ui_show_boot_priority_restart_warning = true;
                     } else {
                         y2kbox_ui_boot_priority_error =
                             "Could not save boot priority preference.";
@@ -713,6 +716,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
 
     y2kbox_ui_render_help_dialogs(y2kbox_ui_show_restart_warning,
                                    y2kbox_ui_show_diagnostic_restart_warning,
+                                   y2kbox_ui_show_boot_priority_restart_warning,
                                    y2kbox_ui_show_usage_guide,
                                    y2kbox_ui_hide_usage_guide,
                                    y2kbox_ui_usage_guide_save_error,
