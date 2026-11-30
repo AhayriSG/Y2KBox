@@ -2664,3 +2664,10 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Compiled `hw/ide/cdrom-cue.c` against a standalone C test harness with `gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined` verifying Track 1 pregap reads at LBA `-150`/`-73`/`-1`, cross-validation of synthesized Mode 1 pregap sectors through the EDC/RS-PC ECC validator, `INDEX 00` Q-subchannel, `READ SUB-CHANNEL` (MSF & LBA), `READ TRACK INFORMATION`, spanning reads (`-2..1`), out-of-range `-151`/`INT32_MIN` rejection, Mode Page `0x01` `DCR` bypass on corrupted sectors (`CDROM_CUE_ERR_LEC`/`CDROM_CUE_ERR_CIRC`), and Audio Track 1 pregap — all 12 test groups passed with zero ASan/UBSan findings.
   - `git diff --check` clean.
   - **Pending:** GitHub Actions Linux/Windows CI on new PR #5 head and owner Windows XP re-test of FIFA 2003 CD2.
+
+
+### Session 159 — Persistent CD startup media and installer boot priority (PR #5)
+- Review of `feat/bincue-cdrom-support` confirmed floppy persistence already existed: the floppy GUI saves `FloppyImage`, and `system/main.c` restores it at startup. The missing startup preference was the CD-ROM image.
+- Added `CDROMImage` path persistence through the existing path helper, saved selected `.iso`/`.cue` images from the CD-ROM dialog, restored valid saved images before QEMU initialization, and retained live QMP mount/eject behavior. The CD dialog now notes that Y2KBox must be restarted to boot from the selected disc.
+- When a CD image is configured, startup adds `-boot order=dca`: first CD-ROM, then the first hard disk, then floppy. The VirtIO `.vfd` remains attached for F6 driver loading but no longer blocks the installer boot. The existing HDD preference and QCOW2 handling are unchanged.
+- **Validation:** Source-level review and preference/startup-path checks completed; GitHub Actions workflow runs and combined status checks were not yet reported for the new PR head. Owner Windows XP testing is still required, including first install boot, F6 driver loading, and restarting Setup without deleting the QCOW2 image.
