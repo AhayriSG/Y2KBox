@@ -88,6 +88,15 @@ void y2kbox_ui_render_cdrom_dialog(bool &show, std::string &directory,
             }
         }
         ImGui::SameLine();
+        if (ImGui::Button("Set as Favorite##CD")) {
+            if (y2kbox_preferences_set_cdrom_favorite_directory(
+                    directory.c_str())) {
+                error = "Favorite CD/DVD folder saved.";
+            } else {
+                error = "Could not save the favorite folder to preferences.ini.";
+            }
+        }
+        ImGui::SameLine();
         if (ImGui::Button("Eject Disc##CD")) {
             y2kbox_ui_eject_cd_image(error);
         }
