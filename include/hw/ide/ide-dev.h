@@ -112,6 +112,11 @@ struct IDEState {
     uint32_t cd_cur_lba;
     uint8_t cd_read_flags;
     uint8_t cd_read_subch;
+    uint8_t cd_rw_error_page[6];
+    uint8_t cd_cdrom_page[6];
+    uint8_t cd_audio_page[14];
+    uint8_t cd_mode_select_opcode;
+    uint32_t cd_mode_select_len;
     BlockAcctCookie acct;
     BlockAIOCB *pio_aiocb;
     QEMUIOVector qiov;

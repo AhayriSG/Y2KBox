@@ -278,7 +278,10 @@
  * older drives only.
  */
 #define GPCMD_GET_MEDIA_STATUS              0xda
+#define GPCMD_READ_6                        0x08
+#define GPCMD_MODE_SELECT_6                 0x15
 #define GPCMD_MODE_SENSE_6                  0x1a
+#define GPCMD_READ_BUFFER_CAPACITY          0x5c
 
 #define ATAPI_INT_REASON_CD             0x01 /* 0 = data transfer */
 #define ATAPI_INT_REASON_IO             0x02 /* 1 = transfer to the host */
@@ -291,6 +294,7 @@
 #define ASC_ILLEGAL_OPCODE                   0x20
 #define ASC_LOGICAL_BLOCK_OOR                0x21
 #define ASC_INV_FIELD_IN_CMD_PACKET          0x24
+#define ASC_INV_FIELD_IN_PARAMETER_LIST      0x26
 #define ASC_MEDIUM_MAY_HAVE_CHANGED          0x28
 #define ASC_INCOMPATIBLE_FORMAT              0x30
 #define ASC_MEDIUM_NOT_PRESENT               0x3a
@@ -454,6 +458,7 @@ void ide_cancel_dma_sync(IDEState *s);
 /* hw/ide/atapi.c */
 void ide_atapi_cmd(IDEState *s);
 void ide_atapi_cmd_reply_end(IDEState *s);
+void ide_atapi_mode_select_end(IDEState *s);
 
 int ide_handle_rw_error(IDEState *s, int error, int op);
 

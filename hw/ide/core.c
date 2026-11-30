@@ -1228,6 +1228,28 @@ static const char *ide_cd_get_filename(IDEState *s)
     return bs->filename[0] ? bs->filename : NULL;
 }
 
+static void ide_cd_reset_mode_pages(IDEState *s)
+{
+    s->cd_rw_error_page[0] = 0x00;
+    s->cd_rw_error_page[1] = 0x05;
+    memset(s->cd_rw_error_page + 2, 0, sizeof(s->cd_rw_error_page) - 2);
+    s->cd_cdrom_page[0] = 0x00;
+    s->cd_cdrom_page[1] = 0x01;
+    s->cd_cdrom_page[2] = 0x00;
+    s->cd_cdrom_page[3] = 0x3c;
+    s->cd_cdrom_page[4] = 0x00;
+    s->cd_cdrom_page[5] = 0x4b;
+    memset(s->cd_audio_page, 0, sizeof(s->cd_audio_page));
+    s->cd_audio_page[0] = 0x04;
+    s->cd_audio_page[5] = 0x4b;
+    s->cd_audio_page[6] = 0x01;
+    s->cd_audio_page[7] = 0xff;
+    s->cd_audio_page[8] = 0x02;
+    s->cd_audio_page[9] = 0xff;
+    s->cd_mode_select_opcode = 0;
+    s->cd_mode_select_len = 0;
+}
+
 static bool ide_cd_refresh_cue(IDEState *s, Error **errp)
 {
     const char *fname;
@@ -1237,6 +1259,7 @@ static bool ide_cd_refresh_cue(IDEState *s, Error **errp)
     s->cd_cur_lba = 0;
     s->cd_read_flags = 0;
     s->cd_read_subch = 0;
+    ide_cd_reset_mode_pages(s);
 
     if (!blk_is_inserted(s->blk)) {
         return true;
@@ -1486,6 +1509,7 @@ static void ide_reset(IDEState *s, IDEResetKind kind)
     s->cd_cur_lba = 0;
     s->cd_read_flags = 0;
     s->cd_read_subch = 0;
+    ide_cd_reset_mode_pages(s);
     s->atapi_dma = 0;
     s->tray_locked = 0;
     s->tray_open = 0;
@@ -2485,7 +2509,8 @@ void ide_ctrl_write(void *opaque, uint32_t addr, uint32_t val)
 static bool ide_is_pio_out(IDEState *s)
 {
     if (s->end_transfer_func == ide_sector_write ||
-        s->end_transfer_func == ide_atapi_cmd) {
+        s->end_transfer_func == ide_atapi_cmd ||
+        s->end_transfer_func == ide_atapi_mode_select_end) {
         return false;
     } else if (s->end_transfer_func == ide_sector_read ||
                s->end_transfer_func == ide_transfer_stop ||
@@ -2943,6 +2968,7 @@ static EndTransferFunc* transfer_end_table[] = {
         ide_atapi_cmd_reply_end,
         ide_atapi_cmd,
         ide_dummy_transfer_stop,
+        ide_atapi_mode_select_end,
 };
 
 static int transfer_end_table_idx(EndTransferFunc *fn)
