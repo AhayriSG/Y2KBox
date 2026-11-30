@@ -131,7 +131,7 @@ int y2kbox_preferences_get_diagnostic_mode(void)
     g_key_file_unref(key_file);
     g_free(filename);
     /* Legacy Off (0) and invalid values migrate to the Simple default. */
-    if (mode < 1 || mode > 2) {
+    if (mode < 1 || mode > 3) {
         mode = 1;
     }
     return mode;
@@ -144,7 +144,7 @@ bool y2kbox_preferences_set_diagnostic_mode(int mode)
     char *data;
     gsize length;
     bool success;
-    if (mode < 1 || mode > 2) {
+    if (mode < 1 || mode > 3) {
         return false;
     }
     filename = y2kbox_preferences_filename();
