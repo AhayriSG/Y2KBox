@@ -7,6 +7,7 @@
 /* Values persisted in preferences.ini and shown in Settings -> System. */
 #define Y2KBOX_DIAGNOSTIC_SIMPLE 1
 #define Y2KBOX_DIAGNOSTIC_FULL 2
+#define Y2KBOX_DIAGNOSTIC_CDVD_ATAPI 3
 
 #ifdef __cplusplus
 extern "C" {
