@@ -136,7 +136,7 @@ The Phase-A list is a diagnostic sample, not a universal SafeDisc signature. Adj
 
 ## 2. Guest SPTI / raw SCSI CDB differential probe (`cdcmp.exe`)
 
-The diagnostic program is a 32-bit Windows XP console tool built from `tools/cdcmp/cdcmp.c`. Use the supplied `cdcmp.exe` when available. It sends `IOCTL_SCSI_PASS_THROUGH_DIRECT` requests and prints command success/error, SCSI status, sense key/ASC/ASCQ, information bytes, transfer length, non-zero byte count, CRC-32, and selected response bytes.
+The diagnostic source is committed at `tools/cdcmp/cdcmp.c`. The precompiled `cdcmp.exe` attached during preparation has not yet been added to the repository; until a binary upload is made, build it with a 32-bit MinGW-w64 toolchain (for example, `i686-w64-mingw32-gcc -O2 -s -Wl,--subsystem,console:4.0 -o cdcmp.exe tools/cdcmp/cdcmp.c`). The attached executable is a PE32/i386 Windows console binary (SHA-256 `f4d4826270e00aac20770caa922d3af202a26d65f2e0298cc05002091a8e11d0`). It sends `IOCTL_SCSI_PASS_THROUGH_DIRECT` requests and prints command success/error, SCSI status, sense key/ASC/ASCQ, information bytes, transfer length, non-zero byte count, CRC-32, and selected response bytes.
 
 ### 2.1 Run in Windows XP
 
