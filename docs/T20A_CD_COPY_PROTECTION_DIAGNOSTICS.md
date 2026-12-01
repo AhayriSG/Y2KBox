@@ -185,30 +185,17 @@ Ask the agent to compare the first meaningful divergence between Y2KBox and the 
 
 ### 5.1 Include the project references in the LLM handoff
 
-Do not send the evidence list alone. **Give the coding agent/LLM the actual Y2KBox project reference source:** [`HANDOFF.md`](../HANDOFF.md), **section 9, “References and resources for development.”** The relevant references are grouped there under the exact headings below. Link this section directly in the prompt, and paste the relevant entries if the agent cannot access the repository.
+Do not send the evidence list alone. **Give the coding agent/LLM the relevant project reference material** from [`HANDOFF.md`](../HANDOFF.md), section 9, “References and resources for development.” Include the references listed under both of these exact headings:
 
-**CD-ROM, BIN/CUE parsing, and disc-drive behavior** — include the references listed under this heading in `HANDOFF.md` section 9:
-- [libcdio](https://github.com/libcdio/libcdio-C) — optical-disc and CUE/BIN handling.
-- [qemu-cue-bin](https://github.com/zirize/qemu-cue-bin) — QEMU-based BIN/CUE implementation reference.
-- [86Box CD-ROM implementation](https://github.com/86Box/86Box/tree/master/src/cdrom) — CD-ROM device and media behavior.
-- [libaaruformat](https://github.com/aaru-dps/libaaruformat), [86Box AaruFormat support](https://github.com/86Box/86Box/pull/7424), [86Box CloneCD/TOC handling](https://github.com/86Box/86Box/pull/7800), and [86Box SBI sidecar support](https://github.com/86Box/86Box/pull/7462) — archival image formats, TOC, and subchannel handling.
-- [DuckStation CUE parser](https://github.com/stenzek/duckstation/blob/master/src/util/cd_image_cue.cpp), [Cue sheet format overview](https://emulation.gametechwiki.com/index.php/Cue_sheet_(.cue)), and [GNU ccd2cue CUE-sheet documentation](https://www.gnu.org/software/ccd2cue/manual/html_node/CUE-sheet-format.html#CUE-sheet-format) — parser and format references.
-- [Copy protection overview](https://emulation.gametechwiki.com/index.php/Copy_protection) and [Disc-drive emulation overview](https://emulation.gametechwiki.com/index.php/Disc_Drive_emulation) — broader protection and drive-emulation context.
-
-**Copy-protection compatibility references** — include the entries under this heading in `HANDOFF.md` section 9:
-- [DiscCheckEmu](https://github.com/Luca1991/DiscCheckEmu) — standard/passive disc checks through API interception; HANDOFF.md explicitly notes that it does not directly handle active SafeDisc or SecuROM protections.
-- [SafeDiscLoader2](https://github.com/nckstwrt/SafeDiscLoader2) — SafeDisc compatibility and additional disc-check handling in legacy Windows games.
+- **CD-ROM, BIN/CUE parsing, and disc-drive behavior** — include the references listed under this heading in `HANDOFF.md` section 9.
+- **Copy-protection compatibility references** — include the entries under this heading in `HANDOFF.md` section 9.
 
 These references are important context, not optional background. They help the agent distinguish a missing emulation behavior from an image-layout issue, an unsupported protection, or an already-known limitation; they also prevent it from proposing changes that contradict the project's CD-ROM design or claiming compatibility without a reproducible test. The agent must treat external projects as research references, not automatically reusable code or proof of compatibility. Ask it to cite which reference points informed its diagnosis, note any license or implementation constraints before proposing code reuse, and explicitly call out conflicts between reference material and captured evidence.
 
 Use this wording in the coding-agent prompt:
 
-> Investigate this T20a CD copy-protection issue using the attached same-session evidence. First read the Y2KBox project references in [`HANDOFF.md`, section 9 — References and resources for development](../HANDOFF.md#9-references-and-resources-for-development). In particular, use both reference groups: **“CD-ROM, BIN/CUE parsing, and disc-drive behavior”** and **“Copy-protection compatibility references.”** The relevant source projects include libcdio, qemu-cue-bin, 86Box's CD-ROM implementation, libaaruformat and its 86Box integrations, DuckStation's CUE parser, the CUE format documentation, DiscCheckEmu, and SafeDiscLoader2. I am also providing the same-session diagnostic evidence below; do not assume repository access, and use the links/excerpts supplied if you cannot open HANDOFF.md. Treat references as project context and known observations, not proof that the current build behaves identically. Compare the first meaningful Y2KBox/reference-drive divergence, identify the specific ATAPI/MMC behavior supported by the evidence, and propose the smallest justified emulation fix with a regression test. Cite the HANDOFF.md reference entries and external reference details used, distinguish facts from hypotheses, check licensing before suggesting code reuse, and do not claim compatibility without a successful test.
+> Investigate this T20a CD copy-protection issue using the attached same-session evidence. Also read and use the Y2KBox project references in [`HANDOFF.md`](../HANDOFF.md), section 9, under both **“CD-ROM, BIN/CUE parsing, and disc-drive behavior”** and **“Copy-protection compatibility references.”** Include those reference entries in your investigation; do not treat them as optional background. I am providing the same-session diagnostic evidence below; do not assume repository access, and include the relevant reference links or excerpts if you cannot open HANDOFF.md. Treat external projects as research references, not proof that the current build behaves identically or automatically reusable code. Compare the first meaningful Y2KBox/reference-drive divergence, identify the specific ATAPI/MMC behavior supported by the evidence, and propose the smallest justified emulation fix with a regression test. Cite the reference points used, distinguish facts from hypotheses, check licensing before suggesting code reuse, and do not claim compatibility without a successful test.
 
-**Project reference links/excerpts to include with this prompt:**
-- Y2KBox reference index: [HANDOFF.md — section 9](../HANDOFF.md#9-references-and-resources-for-development)
-- CD-ROM, BIN/CUE parsing, and disc-drive behavior: include the complete reference group listed under this heading in HANDOFF.md section 9.
-- Copy-protection compatibility references: include the complete reference group listed under this heading in HANDOFF.md section 9.
 
 ## 6. Diagnostic submission checklist
 
