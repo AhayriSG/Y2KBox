@@ -2694,7 +2694,7 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - Added future T20a for exposing a selected host directory to XP as read-only optical media. No implementation was claimed.
 
 ### Session 164 — T20a writable-folder alternative (PR #5)
-- Expanded T20a into two alternative approaches for owner review: (A) expose a host directory as read-only virtual CD/DVD media, or (B) expose it as a writable virtual FAT disk, investigating QEMU's existing `vvfat` block driver and `rw` mode for two-way guest/host file transfer.
+- Expanded T20b into two alternative approaches for owner review: (A) expose a host directory as read-only virtual CD/DVD media, or (B) expose it as a writable virtual FAT disk, investigating QEMU's existing `vvfat` block driver and `rw` mode for two-way guest/host file transfer.
 - Clarified that the two options have different guest semantics and drive types: Option A is a CD/DVD drive and is read-only; Option B is a normal disk drive and may permit XP to copy files back to the host directory.
 - Added research requirements for `vvfat` maturity, filesystem/data-integrity limitations, host-file changes, XP compatibility, and cross-platform behavior. Both options remain research-only until one is recommended and explicitly approved; existing ISO/BIN/CUE support is unchanged.
 
@@ -2714,3 +2714,12 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   ReShade-specific code change was needed. Arbitrary shader geometry transforms
   remain a documented cursor-alignment limitation; this is not an injection
   failure. T21 is complete with this limitation recorded.
+
+
+### Session 166 — T20a CD copy-protection diagnostic task (PR #5)
+- Split CD copy-protection reverse-engineering into an independent T20a task rather than a subtask of BIN/CUE parsing (T20).
+- Scoped the initial target to SafeDisc through 2.8; SafeDisc 2.9+ is deferred as more complex. Daemon Tools 3.47 remains an optional XP guest workaround.
+- Added a diagnostic runbook covering CUE/BIN layout and integrity, raw sector/EDC anomaly inspection, reference-vs-Y2KBox SPTI differential probing with `cdcmp`, Dr. Watson crash evidence, and host CDVD-ATAPI trace correlation.
+- Preserved the prior host-folder transfer research as standalone T20b; updated Sessions 163–164 references accordingly.
+- Added the uploaded `cdcmp.c` source to `tools/cdcmp/`. The uploaded `cdcmp.exe` is a binary attachment; it still needs a binary-capable repository upload path before it can be committed as an executable.
+- **Validation:** documentation/source review and `git diff --check` equivalent only; no emulator build, CI, guest test, or protection emulation was performed.
