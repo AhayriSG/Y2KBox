@@ -2691,9 +2691,9 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 
 
 ### Session 163 — Host-folder-to-virtual-CD/DVD follow-up (PR #5)
-- Added future T20a for exposing a selected host directory to XP as read-only optical media. No implementation was claimed.
+- Added future T20b for exposing a selected host directory to XP as read-only optical media. No implementation was claimed.
 
-### Session 164 — T20a writable-folder alternative (PR #5)
+### Session 164 — T20b writable-folder alternative (PR #5)
 - Expanded T20b into two alternative approaches for owner review: (A) expose a host directory as read-only virtual CD/DVD media, or (B) expose it as a writable virtual FAT disk, investigating QEMU's existing `vvfat` block driver and `rw` mode for two-way guest/host file transfer.
 - Clarified that the two options have different guest semantics and drive types: Option A is a CD/DVD drive and is read-only; Option B is a normal disk drive and may permit XP to copy files back to the host directory.
 - Added research requirements for `vvfat` maturity, filesystem/data-integrity limitations, host-file changes, XP compatibility, and cross-platform behavior. Both options remain research-only until one is recommended and explicitly approved; existing ISO/BIN/CUE support is unchanged.
