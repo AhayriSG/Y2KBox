@@ -183,6 +183,23 @@ When asking a coding agent to investigate, provide:
 
 Ask the agent to compare the first meaningful divergence between Y2KBox and the reference, identify the specific ATAPI/MMC behavior implicated by evidence, and propose a minimal emulation fix plus a regression test. Do not ask it to guess from the game name alone.
 
+### 5.1 Include the project references in the LLM handoff
+
+Do not send the evidence list alone. **Share the relevant project reference material with the coding agent/LLM**—include the direct links and, when the agent cannot access the repository, paste the relevant excerpts. In particular, include the project sections covering:
+
+- **CD-ROM, BIN/CUE parsing, and disc-drive behavior** — the intended image formats, track/sector handling, ATAPI/MMC command behavior, live media changes, and existing implementation constraints.
+- **Copy-protection compatibility references** — known protection compatibility notes, observed behavior, scope limits, and any prior investigation results.
+
+These references are important context, not optional background. They help the agent distinguish a missing emulation behavior from an image-layout issue, an unsupported protection, or an already-known limitation; they also prevent it from proposing changes that contradict the project's CD-ROM design or claiming compatibility without a reproducible test. Ask the agent to cite which reference points informed its diagnosis, and to explicitly call out any conflict between a reference and the captured evidence.
+
+Use this wording in the coding-agent prompt:
+
+> Investigate this T20a CD copy-protection issue using the attached same-session evidence. Also read and use the Y2KBox project references for **CD-ROM, BIN/CUE parsing, and disc-drive behavior**, and the **Copy-protection compatibility references**. I am providing their links or relevant excerpts below; do not assume repository access. Treat these as project context and known observations, not proof that the current build behaves identically. Compare the first meaningful Y2KBox/reference-drive divergence, identify the specific ATAPI/MMC behavior supported by the evidence, and propose the smallest justified emulation fix with a regression test. Cite the reference details used, distinguish facts from hypotheses, and do not claim compatibility without a successful test.
+
+**Project reference links/excerpts to include with this prompt:**
+- CD-ROM, BIN/CUE parsing, and disc-drive behavior: [paste the exact project reference link/section or excerpt]
+- Copy-protection compatibility references: [paste the exact project reference link/section or excerpt]
+
 ## 6. Diagnostic submission checklist
 
 For a T20a issue or follow-up, attach these five evidence groups from the same test run:
