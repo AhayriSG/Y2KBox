@@ -183,6 +183,20 @@ static void xmm_cache_flush(DisasContext *s);
  */
 #define DISAS_EOB_RECHECK_TF   DISAS_TARGET_4
 
+/*
+ * XP fork: point EIP to next instruction, then use guarded
+ * lookup_and_goto_ptr_state (exiting to main loop only when
+ * cpu->interrupt_request != 0 or TF/CF_NO_GOTO_PTR).
+ */
+#define DISAS_EOB_NEXT_FAST    DISAS_TARGET_5
+
+/*
+ * XP fork: EIP already updated; use guarded lookup_and_goto_ptr_state
+ * (exiting to main loop only when cpu->interrupt_request != 0 or
+ * TF/CF_NO_GOTO_PTR).
+ */
+#define DISAS_EOB_ONLY_FAST    DISAS_TARGET_6
+
 /* The environment in which user-only runs is constrained. */
 #ifdef CONFIG_USER_ONLY
 #define PE(S)     true
@@ -2998,7 +3012,7 @@ static void gen_movl_seg(DisasContext *s, X86Seg seg_reg, TCGv src, bool inhibit
          * to SS, DS and ES may change the ADDSEG flags.
          */
         if (seg_reg == R_SS || (CODE32(s) && seg_reg < R_FS)) {
-            s->base.is_jmp = DISAS_EOB_NEXT;
+            s->base.is_jmp = DISAS_EOB_NEXT_FAST;
         }
     } else {
         gen_op_movl_seg_real(s, seg_reg, src);
@@ -3234,42 +3248,63 @@ gen_eob(DisasContext *s, int mode)
         tcg_gen_exit_tb(NULL, 0);
     } else if (s->flags & HF_TF_MASK) {
         gen_helper_single_step(tcg_env);
-    } else if (mode == DISAS_JUMP &&
-               /* give irqs a chance to happen */
-               !inhibit_reset) {
+    } else if ((mode == DISAS_JUMP ||
+                mode == DISAS_EOB_INHIBIT_IRQ ||
+                mode == DISAS_EOB_NEXT_FAST ||
+                mode == DISAS_EOB_ONLY_FAST) &&
+               !(tb_cflags(s->base.tb) & CF_NO_GOTO_PTR)) {
 #ifndef TARGET_X86_64
-        if (tb_cflags(s->base.tb) & CF_NO_GOTO_PTR) {
+        bool check_irq = (inhibit_reset ||
+                          mode == DISAS_EOB_NEXT_FAST ||
+                          mode == DISAS_EOB_ONLY_FAST);
+        TCGLabel *l_exit = NULL;
+        TCGv_i32 cs_base32, pc32, hflags, eflags;
+        TCGv_i64 pc64, cs_base64;
+
+        QEMU_BUILD_BUG_ON(sizeof(target_ulong) != 4);
+        if (check_irq) {
+            TCGv_i32 irq = tcg_temp_new_i32();
+            l_exit = gen_new_label();
+            tcg_gen_ld_i32(irq, tcg_env,
+                           (intptr_t)offsetof(X86CPU,
+                                              parent_obj.interrupt_request) -
+                           (intptr_t)offsetof(X86CPU, env));
+            tcg_gen_brcondi_i32(TCG_COND_NE, irq, 0, l_exit);
+        }
+
+        cs_base32 = tcg_temp_new_i32();
+        pc32 = tcg_temp_new_i32();
+        hflags = tcg_temp_new_i32();
+        eflags = tcg_temp_new_i32();
+        pc64 = tcg_temp_new_i64();
+        cs_base64 = tcg_temp_new_i64();
+
+        tcg_gen_ld_i32(cs_base32, tcg_env,
+                       offsetof(CPUX86State, segs[R_CS].base));
+        tcg_gen_add_i32(pc32, cs_base32, cpu_eip);
+        tcg_gen_extu_i32_i64(pc64, pc32);
+        tcg_gen_extu_i32_i64(cs_base64, cs_base32);
+        tcg_gen_ld_i32(hflags, tcg_env, offsetof(CPUX86State, hflags));
+        tcg_gen_ld_i32(eflags, tcg_env, offsetof(CPUX86State, eflags));
+        tcg_gen_andi_i32(eflags, eflags,
+                         IOPL_MASK | TF_MASK | RF_MASK | VM_MASK | AC_MASK);
+        tcg_gen_or_i32(hflags, hflags, eflags);
+        tcg_gen_lookup_and_goto_ptr_state(pc64, cs_base64, hflags);
+
+        if (check_irq) {
+            gen_set_label(l_exit);
             tcg_gen_exit_tb(NULL, 0);
-        } else {
-            TCGv_i32 cs_base32 = tcg_temp_new_i32();
-            TCGv_i32 pc32 = tcg_temp_new_i32();
-            TCGv_i32 hflags = tcg_temp_new_i32();
-            TCGv_i32 eflags = tcg_temp_new_i32();
-            TCGv_i64 pc64 = tcg_temp_new_i64();
-            TCGv_i64 cs_base64 = tcg_temp_new_i64();
-
-            QEMU_BUILD_BUG_ON(sizeof(target_ulong) != 4);
-            tcg_gen_ld_i32(cs_base32, tcg_env,
-                           offsetof(CPUX86State, segs[R_CS].base));
-            tcg_gen_add_i32(pc32, cs_base32, cpu_eip);
-            tcg_gen_extu_i32_i64(pc64, pc32);
-            tcg_gen_extu_i32_i64(cs_base64, cs_base32);
-
-            tcg_gen_ld_i32(hflags, tcg_env, offsetof(CPUX86State, hflags));
-            tcg_gen_ld_i32(eflags, tcg_env, offsetof(CPUX86State, eflags));
-            tcg_gen_andi_i32(eflags, eflags,
-                             IOPL_MASK | TF_MASK | RF_MASK | VM_MASK | AC_MASK);
-            tcg_gen_or_i32(hflags, hflags, eflags);
-
-            tcg_gen_lookup_and_goto_ptr_state(pc64, cs_base64, hflags);
         }
 #else
-        tcg_gen_lookup_and_goto_ptr();
+        if (mode == DISAS_JUMP && !inhibit_reset) {
+            tcg_gen_lookup_and_goto_ptr();
+        } else {
+            tcg_gen_exit_tb(NULL, 0);
+        }
 #endif
     } else {
         tcg_gen_exit_tb(NULL, 0);
     }
-
     s->base.is_jmp = DISAS_NORETURN;
 }
 
@@ -4830,10 +4865,10 @@ static void i386_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
              * If single step mode, we generate only one instruction and
              * generate an exception.
              * If irq were inhibited with HF_INHIBIT_IRQ_MASK, we clear
-             * the flag and abort the translation to give the irqs a
-             * chance to happen.
+             * the flag and check for pending interrupts in gen_eob().
              */
-            dc->base.is_jmp = DISAS_EOB_NEXT;
+            dc->base.is_jmp = (dc->flags & HF_TF_MASK) ?
+                DISAS_EOB_NEXT : DISAS_EOB_NEXT_FAST;
         } else if (!translator_is_same_page(&dc->base, dc->base.pc_next)) {
             dc->base.is_jmp = DISAS_TOO_MANY;
         }
@@ -4864,11 +4899,13 @@ static void i386_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
         gen_jmp_rel_csize(dc, 0, 0);
         break;
     case DISAS_EOB_NEXT:
+    case DISAS_EOB_NEXT_FAST:
     case DISAS_EOB_INHIBIT_IRQ:
         assert(dc->base.pc_next == dc->pc);
         gen_update_eip_cur(dc);
         /* fall through */
     case DISAS_EOB_ONLY:
+    case DISAS_EOB_ONLY_FAST:
     case DISAS_EOB_RECHECK_TF:
     case DISAS_JUMP:
         gen_eob(dc, dc->base.is_jmp);
