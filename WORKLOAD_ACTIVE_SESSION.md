@@ -174,3 +174,8 @@
 ### Session 162 — Boot Priority restart notification consistency
 - Updated the Boot Priority combo to show a dedicated **Boot Priority Restart Required** modal after a successfully saved selection change, matching the existing HDD-image and diagnostic-logging restart notification pattern. Failed preference writes do not show a success/restart alert.
 - **Validation:** Source-level review only; CI and runtime checks pending.
+
+### Session 167 — T20a SafeDisc 2.8 differential analysis (`cdcmp`/`cdcmp2`) and ATAPI emulation alignment (PR #5)
+- Completed side-by-side `cdcmp`/`cdcmp2` + `drwtsn32.log` + `atapi.log` analysis of FIFA Football 2003 Disc 2 (Redump `MODE1/2352`, SafeDisc `2.80.010`) comparing Y2KBox `D:` against working Daemon Tools 3.47 `E:` (all protection options OFF). All tested data/raw sector payloads matched bit-for-bit; remaining divergences were negative LBA `-73` (`E:` returns `05/21/00` vs `12ee968` returning zeros), non-sequential seek timing (`D:` `1.38 ms` vs `E:` `32.31 ms` for 20 seek pairs), and Mode Page `0x2A` (MMC-1 20B 4x vs MMC-2 24B 32x).
+- Committed `bf09647` (`include/hw/ide/ide-dev.h`, `hw/ide/{ide-internal.h,core.c,atapi.c,cdrom-cue.c}`): reverted synthetic `-150..-1` Track 1 pregap, tightened `MODE1/2352` raw Mode-byte check, upgraded Mode Page `0x2A` to MMC-2/3 24B 32x, and added non-blocking `QEMUTimer` seek latency (`1.5..16 ms`) on non-sequential CUE/BIN DMA reads (`dist > 16`) while leaving sequential reads and plain `.iso` images untouched.
+- **Validation:** `git diff --check` and standalone ASan/UBSan `-Wall -Wextra -Werror` unit tests for `hw/ide/cdrom-cue.c` passed; GitHub Actions Linux/Windows CI and owner XP runtime re-test of FIFA 2003 CD2 remain pending. T20a is now IN PROGRESS.
