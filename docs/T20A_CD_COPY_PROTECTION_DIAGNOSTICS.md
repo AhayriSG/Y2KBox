@@ -154,7 +154,7 @@ The probe includes INQUIRY, READ CAPACITY, TOC formats 0 and 2, MODE SENSE page 
 
 ## 2.2 Extended guest API / IOCTL differential probe (`cdcmp2.exe`)
 
-`cdcmp2` is a second comparison utility, alongside `cdcmp`, for investigating cases where the basic direct SPTI probe does not explain why the same disc works in a reference drive but fails in Y2KBox. The owner will add the prebuilt `cdcmp2.exe` to `tools/cdcmp2/`; until that binary is committed, obtain it from the owner rather than assuming it is present in the repository.
+`cdcmp2` is a second comparison utility, alongside `cdcmp`, for investigating cases where the basic direct SPTI probe does not explain why the same disc works in a reference drive but fails in Y2KBox. Download the prebuilt [32-bit Windows XP-compatible `cdcmp2.exe`](https://github.com/AhayriSG/Y2KBox/raw/2045ef08d8e25741dc8a70a2b0fff93715e96601/tools/cdcmp2/cdcmp2.exe) or inspect the [C source](https://github.com/AhayriSG/Y2KBox/blob/2045ef08d8e25741dc8a70a2b0fff93715e96601/tools/cdcmp2/cdcmp2.c). Both files are committed in the repository; the links above point directly to that upload commit.
 
 ### Run for the FIFA 2003 Disc 2 discrepancy
 
