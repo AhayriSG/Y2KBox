@@ -27,6 +27,7 @@
 typedef struct IDEDevice IDEDevice;
 typedef struct IDEState IDEState;
 typedef struct IDEBus IDEBus;
+typedef struct CdromCueImage CdromCueImage;
 
 typedef void EndTransferFunc(IDEState *);
 
@@ -95,6 +96,9 @@ struct IDEState {
     struct unreported_events events;
     uint8_t sense_key;
     uint8_t asc;
+    uint8_t ascq;
+    uint32_t sense_info;
+    bool sense_info_valid;
     bool tray_open;
     bool tray_locked;
     uint8_t cdrom_changed;
@@ -104,6 +108,15 @@ struct IDEState {
     int lba;
     int cd_sector_size;
     int atapi_dma; /* true if dma is requested for the packet cmd */
+    CdromCueImage *cue;
+    int32_t cd_cur_lba;
+    uint8_t cd_read_flags;
+    uint8_t cd_read_subch;
+    uint8_t cd_rw_error_page[6];
+    uint8_t cd_cdrom_page[6];
+    uint8_t cd_audio_page[14];
+    uint8_t cd_mode_select_opcode;
+    uint32_t cd_mode_select_len;
     BlockAcctCookie acct;
     BlockAIOCB *pio_aiocb;
     QEMUIOVector qiov;

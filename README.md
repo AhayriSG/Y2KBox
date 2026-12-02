@@ -91,48 +91,24 @@ and choose the latest successful run where the Linux and Windows jobs completed 
 - Windows: `y2kbox.exe`, `pc-bios/`, and the required runtime DLLs, including
   SDL2-compat runtime DLLs (`SDL2.dll` and its dynamically loaded `SDL3.dll` dependency; Y2KBox still uses the SDL2 API), plus the inbox Windows `d3d9.dll`/`d3d11.dll` by default or optional DXVK Windows DLLs placed beside `y2kbox.exe`.
 
-Extract the **entire** archive. Keep `pc-bios/` beside the executable; QEMU finds
-it automatically, so you do not need `-L` when launching from that directory.
+When you launch **Y2KBox**, open the integrated **Usage Guide** and follow its
+step-by-step instructions. It explains how to configure a virtual hard disk and
+installation media, install Windows XP with the required VirtIO drivers, restore
+the normal boot priority, and install the VMware SVGA display driver.
 
-Create a 10 GB QCOW2 disk image with a separately obtained `qemu-img` utility:
+Y2KBox saves your options in `preferences.ini` alongside the application,
+so your configuration is remembered and remains portable.
 
-```console
-qemu-img create -f qcow2 xp.qcow2 10G
-```
+### Command-line options
 
-Y2KBox does not bundle `qemu-img` or provide a disk-image creation tool in its
-GUI. Obtain `qemu-img` separately (for example, from a standard QEMU distribution),
-create your virtual disk before launching Y2KBox, and then select that existing
-image in Settings → System. Paths inside the Y2KBox folder are stored relative
-to the executable, so moving the complete folder preserves them; external image
-paths remain absolute.
+These options can be passed when launching Y2KBox:
 
-### Installing Windows XP with VirtIO storage and networking
-
-The standard system-disk and networking devices use **VirtIO Block** and
-**VirtIO Net**, respectively. Windows XP Setup does not include these drivers,
-so prepare the VirtIO driver floppy before installing XP:
-
-1. Download the archived [`virtio-win-0.1.141_x86.vfd`](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.141-1/) floppy image and place it in the Y2KBox working directory (or another convenient location).
-2. In Y2KBox, attach `virtio-win-0.1.141_x86.vfd` using **Machine → Mount/Eject Floppy Image** before starting Windows XP Setup. Keep it attached during installation.
-3. When text-mode Windows XP Setup prompts for additional storage drivers, press **F6** and select the XP x86 **VirtIO Block (`viostor`)** driver. Without this boot-start storage driver, XP Setup cannot access the VirtIO system disk and installation will fail.
-4. After Windows XP has been installed and booted, install the XP x86 **VirtIO Net (`NetKVM`)** driver from the same floppy so networking works.
-5. Once both `viostor` and `NetKVM` are installed, you can eject the floppy if desired.
-
-The floppy supplies both the storage and network drivers; keep it attached until
-both have been installed.
-
-An optional floppy drive is available from Machine → Mount/Eject Floppy Image.
-It supports `.vfd` (Virtual Floppy Disk) and other image formats accepted by
-QEMU's block layer; the frontend lets QEMU probe the format instead of assuming
-every floppy image is raw. Floppy media can be mounted and ejected while the VM
-is running, and the selected path is remembered in `preferences.ini`.
-
-The frontend also remembers the startup display preference in
-`preferences.ini`: open **Settings → Display** and enable **Start in
-Fullscreen mode**. This takes effect on the next launch. To start fullscreen
-for one launch without changing the saved preference, pass **`-f`** on the
-command line.
+| Argument | Description |
+| --- | --- |
+| `-f` | Start fullscreen for this launch without changing the saved fullscreen preference. |
+| `-y2kboxdebugmode simple` | Enable compact Simple diagnostic logging. |
+| `-y2kboxdebugmode on` | Enable detailed Full diagnostic logging. |
+| `-y2kboxdebugmode cdvd-atapi` | Enable CD-ROM ATAPI tracing from startup and write `atapi.log` beside Y2KBox. |
 
 ### Launching with a frontend (LaunchBox / ES-DE)
 
@@ -161,13 +137,7 @@ For a floppy-based title, use:
 ```
 
 
-To start the VM, launch **Y2KBox** and use the integrated GUI. Select your existing
-system disk under **Settings → System**, attach optional floppy or CD/DVD media
-from the **Machine** menu, then use the VM controls to start the guest. No manual
-QEMU command line is needed for normal use.
-
-VMware SVGA II 12.01.08 driver that compatible with Windows XP: [VMware Tools 10.0.12](https://packages.vmware.com/tools/frozen/windows/winPreVista.iso) *(Tip: choose **Custom** setup and uncheck everything except the **SVGA Driver** to avoid installing unneeded VMware background services).*
-<br/>- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
+- `vmvga` (VMware SVGA II + SVGA3D, with `vgabios-vmware.bin`) is the default display device with **128 MiB framebuffer VRAM** plus a separate **512 MiB 3D surface-memory budget**, with full Windows XP hardware acceleration. The framebuffer size is the local VRAM exposed through BAR1; the surface-memory budget is separate and is not additional `dxdiag` dedicated/display memory. The 32-bit Windows XP VMware XPDM driver (`vmx_svga.sys` 12.01.08) reports at most **128 MiB** of adapter VRAM (`SVGA_VRAM_MAX_SIZE`).
 <br/>- Interactive display output uses **SDL2** (`-display sdl`; VNC support is disabled, while `-display none` remains for headless checks). The integrated Dear ImGui frontend is the normal user interface.
 <br/>- On Linux, launch with KVM (`-accel kvm`) and make sure `kvm.enable_vmware_backdoor=1` is enabled on the host kernel module (`y2kbox` warns at startup if `/sys/module/kvm/parameters/enable_vmware_backdoor` is disabled). Linux binaries require the
 usual shared libraries from your distribution, including glib2, pixman,
@@ -175,13 +145,6 @@ libslirp, libfdt, SDL2, and Vulkan (`libvulkan1`, plus `mesa-vulkan-drivers`
 for lavapipe software fallback).
 
 
-
-### Windows XP guest recommendations
-
-- **Display refresh rate:** Set the guest display to **maximum** for the selected resolution and VMware SVGA display mode. In XP, open Display Properties > Settings > Advanced > Monitor.
-- **Mouse:** Y2KBox's supported and default pointing device is the **PS/2 IntelliMouse**. QEMU-emulated USB mouse or tablet devices are not recommended because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In XP, open Control Panel > Mouse > Pointer Options and clear **Enhance pointer precision** to disable mouse acceleration.
-- **Networking and retro web browsing:** The standard launch profile uses `-netdev user,id=net0 -device virtio-net-pci,netdev=net0`. Windows XP needs the XP x86 **NetKVM** driver from `virtio-win-0.1.141_x86.vfd`; install it in the guest before relying on VirtIO networking. RTL8139 remains available as an independent fallback with `-nic user,model=rtl8139` and uses XP's in-box driver. To browse [Protoweb](https://protoweb.org/wiki/servers/) from Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter **wayback.protoweb.org** with port **7851** for the current primary HTTP proxy. Protoweb periodically changes its server list, so check its [current server and proxy settings](https://protoweb.org/wiki/servers/) if the address or port stops working; alternate servers and optional automatic proxy configuration are listed there.
-- **CD-ROM and CD images (BIN/CUE):** The emulated CD-ROM stays on the PIIX IDE controller by default (`-drive id=cdrom,if=ide,media=cdrom,readonly=on`), independently of the system-disk controller. Its slower optical-drive behavior and direct control of the emulated CD device are intentional; VirtIO Block does not replace this CD-ROM path. The integrated GUI can mount and eject **ISO** images through the existing IDE CD-ROM while the VM is running. A VirtIO SCSI CD-ROM alternative is not enabled; it would require restoring and validating the VirtIO SCSI device and XP driver path first. Full BIN/CUE support—including the complete set of CUE flags (such as `DCP`)—is not implemented. For BIN/CUE multi-disc games, use **Daemon Tools 3.47** inside Windows XP: transfer the BIN/CUE files into the guest, then mount them with Daemon Tools.
 
 ## FAQ
 
@@ -194,11 +157,13 @@ for lavapipe software fallback).
 ### How do I capture diagnostic logs and performance information?
 
 Y2KBox provides two diagnostic capture modes: **Simple** and **Full**. The
-integrated frontend defaults to **Simple**; there is no Off profile. Diagnostic
-output is interval-based: selecting a mode does not continuously write logs
-while you play.
+integrated frontend defaults to **Simple**; there is no Off profile. These
+capture modes are interval-based: selecting one does not continuously write
+logs while you play. CDVD-ATAPI is a separate, continuous tracing option
+explained below.
 
-The command-line equivalent is `-y2kboxdebugmode simple|on`:
+The command-line equivalents are `-y2kboxdebugmode simple` and
+`-y2kboxdebugmode on`:
 
 - **Simple** (`simple`): compact capture with bounded samples of repetitive
   VMVGA events and interval summaries. It preserves explicit warnings for
@@ -229,6 +194,12 @@ does not restart the VM or guest state.
 - **Full capture** automatically stops after two seconds. Once started, it
   cannot be manually stopped with Ctrl+Alt+L; the hotkey is not a cancel
   command during Full capture. The SDL title indicates the active capture.
+
+**CDVD-ATAPI tracing** is independent of Simple and Full capture. Select
+**CDVD-ATAPI** in Settings → System, or launch with
+`-y2kboxdebugmode cdvd-atapi`. Tracing starts with the VM's first boot and
+continues until Y2KBox exits. It writes `atapi.log` beside the Y2KBox
+executable. It does not use Ctrl+Alt+L and does not create a timed capture.
 
 When Full capture stops, Y2KBox attempts to save one PNG screenshot of the
 guest display surface, using the same filename as the log with a `.png`

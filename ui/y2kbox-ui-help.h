@@ -7,6 +7,7 @@
 
 void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                                    bool &show_diagnostic_restart_warning,
+                                   bool &show_boot_priority_restart_warning,
                                    bool &show_usage_guide,
                                    bool &hide_usage_guide,
                                    bool &usage_guide_save_error,

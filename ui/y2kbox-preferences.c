@@ -9,6 +9,23 @@
 #include <SDL.h>
 #include <gio/gio.h>
 
+static int y2kbox_diagnostic_mode_override = -1;
+static bool y2kbox_start_fullscreen_override_set;
+static bool y2kbox_start_fullscreen_override;
+
+void y2kbox_preferences_set_diagnostic_mode_override(int mode)
+{
+    if (mode >= 1 && mode <= 3) {
+        y2kbox_diagnostic_mode_override = mode;
+    }
+}
+
+void y2kbox_preferences_set_start_fullscreen_override(bool enabled)
+{
+    y2kbox_start_fullscreen_override_set = true;
+    y2kbox_start_fullscreen_override = enabled;
+}
+
 static char *y2kbox_preferences_filename(void)
 {
     char *base_path = SDL_GetBasePath();
@@ -115,12 +132,94 @@ bool y2kbox_preferences_set_floppy_image(const char *path)
 {
     return y2kbox_preferences_set_path("FloppyImage", path);
 }
+char *y2kbox_preferences_get_cdrom_image(void)
+{
+    return y2kbox_preferences_resolve_path("CDROMImage");
+}
+bool y2kbox_preferences_set_cdrom_image(const char *path)
+{
+    return y2kbox_preferences_set_path("CDROMImage", path);
+}
 
-int y2kbox_preferences_get_diagnostic_mode(void)
+char *y2kbox_preferences_get_cdrom_favorite_directory(void)
+{
+    return y2kbox_preferences_resolve_path("CDROMFavoriteDirectory");
+}
+bool y2kbox_preferences_set_cdrom_favorite_directory(const char *path)
+{
+    return y2kbox_preferences_set_path("CDROMFavoriteDirectory", path);
+}
+char *y2kbox_preferences_get_floppy_favorite_directory(void)
+{
+    return y2kbox_preferences_resolve_path("FloppyFavoriteDirectory");
+}
+bool y2kbox_preferences_set_floppy_favorite_directory(const char *path)
+{
+    return y2kbox_preferences_set_path("FloppyFavoriteDirectory", path);
+}
+
+int y2kbox_preferences_get_boot_priority(void)
 {
     char *filename = y2kbox_preferences_filename();
     GKeyFile *key_file;
+    int priority = Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY;
+
+    if (!filename) {
+        return priority;
+    }
+    key_file = g_key_file_new();
+    if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
+        priority = g_key_file_get_integer(key_file, "System",
+                                          "BootPriority", NULL);
+    }
+    g_key_file_unref(key_file);
+    g_free(filename);
+
+    if (priority < Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY ||
+        priority > Y2KBOX_BOOT_PRIORITY_FLOPPY_CDROM_HDD) {
+        priority = Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY;
+    }
+    return priority;
+}
+
+bool y2kbox_preferences_set_boot_priority(int priority)
+{
+    char *filename;
+    GKeyFile *key_file;
+    char *data;
+    gsize length;
+    bool success;
+
+    if (priority < Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY ||
+        priority > Y2KBOX_BOOT_PRIORITY_FLOPPY_CDROM_HDD) {
+        return false;
+    }
+    filename = y2kbox_preferences_filename();
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_integer(key_file, "System", "BootPriority", priority);
+    data = g_key_file_to_data(key_file, &length, NULL);
+    success = data && g_file_set_contents(filename, data, length, NULL);
+    g_free(data);
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return success;
+}
+
+int y2kbox_preferences_get_diagnostic_mode(void)
+{
+    char *filename;
+    GKeyFile *key_file;
     int mode = 1;
+
+    if (y2kbox_diagnostic_mode_override >= 1 &&
+        y2kbox_diagnostic_mode_override <= 3) {
+        return y2kbox_diagnostic_mode_override;
+    }
+    filename = y2kbox_preferences_filename();
     if (!filename) {
         return mode;
     }
@@ -131,7 +230,7 @@ int y2kbox_preferences_get_diagnostic_mode(void)
     g_key_file_unref(key_file);
     g_free(filename);
     /* Legacy Off (0) and invalid values migrate to the Simple default. */
-    if (mode < 1 || mode > 2) {
+    if (mode < 1 || mode > 3) {
         mode = 1;
     }
     return mode;
@@ -144,7 +243,7 @@ bool y2kbox_preferences_set_diagnostic_mode(int mode)
     char *data;
     gsize length;
     bool success;
-    if (mode < 1 || mode > 2) {
+    if (mode < 1 || mode > 3) {
         return false;
     }
     filename = y2kbox_preferences_filename();
@@ -203,9 +302,14 @@ bool y2kbox_preferences_set_hide_usage_guide(bool hide)
 
 bool y2kbox_preferences_get_start_fullscreen(void)
 {
-    char *filename = y2kbox_preferences_filename();
+    char *filename;
     GKeyFile *key_file;
     bool enabled = false;
+
+    if (y2kbox_start_fullscreen_override_set) {
+        return y2kbox_start_fullscreen_override;
+    }
+    filename = y2kbox_preferences_filename();
     if (!filename) {
         return enabled;
     }

@@ -11,6 +11,7 @@
 
 void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                                    bool &show_diagnostic_restart_warning,
+                                   bool &show_boot_priority_restart_warning,
                                    bool &show_usage_guide,
                                    bool &hide_usage_guide,
                                    bool &usage_guide_save_error,
@@ -24,6 +25,20 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
     if (ImGui::BeginPopupModal("Restart Required")) {
         ImGui::TextWrapped("The HDD image setting has been saved.");
         ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
+        if (ImGui::Button("OK")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (show_boot_priority_restart_warning) {
+        ImGui::OpenPopup("Boot Priority Restart Required");
+        show_boot_priority_restart_warning = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Boot Priority Restart Required")) {
+        ImGui::TextWrapped("The boot priority preference has been saved.");
+        ImGui::TextWrapped("Restart Y2KBox for the new BIOS boot order to take effect.");
         if (ImGui::Button("OK")) {
             ImGui::CloseCurrentPopup();
         }
@@ -56,15 +71,24 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextWrapped("1. Create a virtual hard disk using qemu-img (which is not included with Y2KBox). Choose the size you want, for example 10 GB:");
                     ImGui::TextWrapped("qemu-img create -f qcow2 xp.qcow2 10G");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("2. In Y2KBox, open Settings > System > HDD Image and select the created .qcow2 file. Restart Y2KBox after changing the boot disk.");
-                    ImGui::Spacing();
-                    ImGui::TextWrapped("3. Obtain the VirtIO driver floppy image virtio-win-0.1.141_x86.vfd:");
+                    ImGui::TextWrapped("2. Before restarting Y2KBox, configure the system disk, attach both installation images, and set the boot priority:");
+                    ImGui::BulletText("Open Settings > System > HDD Image and select the created .qcow2 file.");
+                    ImGui::BulletText("Obtain virtio-win-0.1.141_x86.vfd and attach it through Machine > Mount/Eject Floppy Image. Keep it attached during installation.");
                     if (ImGui::Button("Open VirtIO 0.1.141 archive")) {
-                        SDL_OpenURL("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive/virtio-win-0.1.141-1/");
+                        SDL_OpenURL("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.141-1/");
                     }
-                    ImGui::TextWrapped("Keep this floppy attached during Windows XP installation. Press F6 during text-mode Setup to load an additional storage driver, then select the XP x86 VirtIO Block (viostor) driver. XP needs this boot-start driver to access and boot from the VirtIO system disk. Install the XP x86 NetKVM driver from the same floppy for networking. Keep the floppy mounted until both drivers are installed; you can eject it afterward.");
+                    ImGui::BulletText("Select your Windows XP installation disc image through Machine > Mount/Eject Disc Image.");
+                    ImGui::BulletText("Open Settings > System > Boot Priority and choose CD-ROM > Hard Disk > Floppy so the VM starts from the XP installation disc.");
+                    ImGui::TextWrapped("Restart Y2KBox after completing these settings. The system disk and boot priority changes take effect on the next launch.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("4. You also need your own Windows XP installation disc image. Mount it as the CD-ROM, start the machine, and choose the CD-ROM from the boot menu to begin installation, just like on real hardware.");
+                    ImGui::TextWrapped("Installing Windows XP");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("3. Start the VM and begin Windows XP Setup. During text-mode Setup, press F6 to load an additional storage driver, then select the XP x86 VirtIO Block (viostor) driver from the attached floppy. XP Setup needs this boot-start driver to access the VirtIO system disk. Continue with the installation.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("After Windows XP Setup has completed, open Settings > System > Boot Priority and select Hard Disk > CD-ROM > Floppy. This keeps the installed system disk first instead of starting the installer again.");
+                    ImGui::TextWrapped("Restart Y2KBox to apply the new boot priority and boot into the installed Windows XP system.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("4. After Windows XP has booted from the system disk, install the XP x86 VirtIO Net (NetKVM) driver from the same floppy. Once both viostor and NetKVM are installed, eject the floppy through Machine > Mount/Eject Floppy Image.");
                     ImGui::Spacing();
                     ImGui::TextWrapped("5. Install VMware Tools 10.0.12 to get the VMware SVGA II 12.01.08 display driver:");
                     if (ImGui::Button("Open VMware Tools 10.0.12 ISO")) {
@@ -77,10 +101,20 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                 if (ImGui::BeginTabItem("Additional Info")) {
                     ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 270.0f), false);
                     ImGui::TextWrapped("Display refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
+                    ImGui::TextWrapped("ReShade shaders: ReShade can be used with Y2KBox by placing ReShade in the Y2KBox application directory and renaming ReShade.dll to d3d9.dll. CRT and Signal shader presets can be used with Y2KBox.");
+                    ImGui::TextWrapped("Overlay/bezel presets are not recommended: presets that resize, reposition, or otherwise geometrically transform the displayed image can cause the guest mouse cursor to become misaligned, because Y2KBox mouse-coordinate mapping does not account for ReShade post-processing transformations.");
                     ImGui::Spacing();
                     ImGui::TextWrapped("Mouse: Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
                     ImGui::Spacing();
                     ImGui::TextWrapped("Networking and retro web browsing: Install the XP x86 NetKVM driver from virtio-win-0.1.141_x86.vfd before using VirtIO networking.");
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("File transfer (guest to host): Until T20a is implemented, there is no direct shared-folder or copy/paste transfer. As a workaround, shut down Y2KBox completely, then use qemu-img.exe to convert the QCOW2 system disk to a dynamic VHDX file:");
+                    ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \"source.qcow2\" -O vhdx -o subformat=dynamic \"guest-export.vhdx\"");
+                    ImGui::TextWrapped("In Windows, right-click guest-export.vhdx and choose Mount. It appears as a drive in the host, so you can copy files out of the XP filesystem. Dismount the VHDX in Windows when finished. This is an offline export/copy, not a live shared folder; convert the QCOW2 again after later guest changes to export an updated copy.");
+                    ImGui::TextWrapped("The integrated GUI supports mounting and ejecting ISO and BIN/CUE images through the existing IDE Disc Drive, including while the VM is running.");
+                    ImGui::TextWrapped("The BIN/CUE implementation parses CUE sheets with the supported track modes, backing-file types, and flags (including DCP), and supports multi-file and multi-disc image sets.");
+                    ImGui::TextWrapped("For host-to-guest file transfer, create an ISO containing the files on the host, then mount it through Machine > Mount/Eject Disc Image. Windows XP can access the files from the emulated Disc Drive.");
+                    ImGui::TextWrapped("Daemon Tools 3.47 is still recommended as an optional in-guest workaround for games that use copy-protection methods the emulated CD-ROM may not reproduce correctly.");
                     ImGui::TextWrapped("For Protoweb in Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter wayback.protoweb.org with port 7851 as the HTTP proxy.");
                     ImGui::TextWrapped("Protoweb periodically changes its server list. If the proxy stops working, check the current server and proxy configuration; alternate servers and optional automatic proxy configuration may be listed there:");
                     if (ImGui::Button("Open Protoweb server and proxy settings")) {

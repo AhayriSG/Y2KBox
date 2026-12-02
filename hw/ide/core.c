@@ -41,7 +41,9 @@
 #include "qemu/cutils.h"
 #include "system/replay.h"
 #include "system/runstate.h"
+#include "block/block_int.h"
 #include "ide-internal.h"
+#include "hw/ide/cdrom-cue.h"
 #include "trace.h"
 
 /* These values were based on a Seagate ST3500418AS but have been modified
@@ -1204,15 +1206,105 @@ static void ide_cfata_metadata_write(IDEState *s)
                                     s->nsector << 9), 0x200 - 2));
 }
 
+static const char *ide_cd_get_filename(IDEState *s)
+{
+    BlockDriverState *bs = blk_bs(s->blk);
+
+    if (!bs) {
+        return NULL;
+    }
+    if (bs->exact_filename[0]) {
+        return bs->exact_filename;
+    }
+    GRAPH_RDLOCK_GUARD_MAINLOOP();
+    if (bs->file && bs->file->bs) {
+        if (bs->file->bs->exact_filename[0]) {
+            return bs->file->bs->exact_filename;
+        }
+        if (bs->file->bs->filename[0]) {
+            return bs->file->bs->filename;
+        }
+    }
+    return bs->filename[0] ? bs->filename : NULL;
+}
+
+static void ide_cd_reset_mode_pages(IDEState *s)
+{
+    s->cd_rw_error_page[0] = 0x00;
+    s->cd_rw_error_page[1] = 0x05;
+    memset(s->cd_rw_error_page + 2, 0, sizeof(s->cd_rw_error_page) - 2);
+    s->cd_cdrom_page[0] = 0x00;
+    s->cd_cdrom_page[1] = 0x01;
+    s->cd_cdrom_page[2] = 0x00;
+    s->cd_cdrom_page[3] = 0x3c;
+    s->cd_cdrom_page[4] = 0x00;
+    s->cd_cdrom_page[5] = 0x4b;
+    memset(s->cd_audio_page, 0, sizeof(s->cd_audio_page));
+    s->cd_audio_page[0] = 0x04;
+    s->cd_audio_page[5] = 0x4b;
+    s->cd_audio_page[6] = 0x01;
+    s->cd_audio_page[7] = 0xff;
+    s->cd_audio_page[8] = 0x02;
+    s->cd_audio_page[9] = 0xff;
+    s->cd_mode_select_opcode = 0;
+    s->cd_mode_select_len = 0;
+}
+
+static bool ide_cd_refresh_cue(IDEState *s, Error **errp)
+{
+    const char *fname;
+
+    cdrom_cue_close(s->cue);
+    s->cue = NULL;
+    s->cd_cur_lba = 0;
+    s->cd_read_flags = 0;
+    s->cd_read_subch = 0;
+    ide_cd_reset_mode_pages(s);
+
+    if (!blk_is_inserted(s->blk)) {
+        return true;
+    }
+
+    fname = ide_cd_get_filename(s);
+    if (cdrom_cue_filename_is_cue(fname)) {
+        s->cue = cdrom_cue_open(fname, errp);
+        if (!s->cue) {
+            return false;
+        }
+        s->nb_sectors = (int64_t)s->cue->total_sectors * 4;
+    }
+    return true;
+}
+
 /* called when the inserted state of the media has changed */
 static void ide_cd_change_cb(void *opaque, bool load, Error **errp)
 {
     IDEState *s = opaque;
     uint64_t nb_sectors;
 
-    s->tray_open = !load;
-    blk_get_geometry(s->blk, &nb_sectors);
-    s->nb_sectors = nb_sectors;
+    if (load) {
+        Error *local_err = NULL;
+
+        blk_get_geometry(s->blk, &nb_sectors);
+        s->nb_sectors = nb_sectors;
+        if (!ide_cd_refresh_cue(s, &local_err)) {
+            s->tray_open = true;
+            s->nb_sectors = 0;
+            if (errp) {
+                error_propagate(errp, local_err);
+            } else {
+                warn_report_err(local_err);
+            }
+            return;
+        }
+        s->tray_open = false;
+    } else {
+        s->tray_open = true;
+        cdrom_cue_close(s->cue);
+        s->cue = NULL;
+        blk_get_geometry(s->blk, &nb_sectors);
+        s->nb_sectors = nb_sectors;
+    }
 
     /*
      * First indicate to the guest that a CD has been removed.  That's
@@ -1406,11 +1498,18 @@ static void ide_reset(IDEState *s, IDEResetKind kind)
     /* ATAPI specific */
     s->sense_key = 0;
     s->asc = 0;
+    s->ascq = 0;
+    s->sense_info = 0;
+    s->sense_info_valid = false;
     s->cdrom_changed = 0;
     s->packet_transfer_size = 0;
     s->elementary_transfer_size = 0;
     s->io_buffer_index = 0;
     s->cd_sector_size = 0;
+    s->cd_cur_lba = 0;
+    s->cd_read_flags = 0;
+    s->cd_read_subch = 0;
+    ide_cd_reset_mode_pages(s);
     s->atapi_dma = 0;
     s->tray_locked = 0;
     s->tray_open = 0;
@@ -2410,7 +2509,8 @@ void ide_ctrl_write(void *opaque, uint32_t addr, uint32_t val)
 static bool ide_is_pio_out(IDEState *s)
 {
     if (s->end_transfer_func == ide_sector_write ||
-        s->end_transfer_func == ide_atapi_cmd) {
+        s->end_transfer_func == ide_atapi_cmd ||
+        s->end_transfer_func == ide_atapi_mode_select_end) {
         return false;
     } else if (s->end_transfer_func == ide_sector_read ||
                s->end_transfer_func == ide_transfer_stop ||
@@ -2653,6 +2753,9 @@ int ide_init_drive(IDEState *s, IDEDevice *dev, IDEDriveKind kind, Error **errp)
     s->smart_selftest_count = 0;
     if (kind == IDE_CD) {
         blk_set_dev_ops(s->blk, &ide_cd_block_ops, s);
+        if (!ide_cd_refresh_cue(s, errp)) {
+            return -1;
+        }
     } else {
         if (!blk_is_inserted(s->blk)) {
             error_setg(errp, "Device needs media, but drive is empty");
@@ -2844,6 +2947,8 @@ void ide_bus_set_irq(IDEBus *bus)
 
 void ide_exit(IDEState *s)
 {
+    cdrom_cue_close(s->cue);
+    s->cue = NULL;
     timer_free(s->sector_write_timer);
     qemu_vfree(s->smart_selftest_data);
     qemu_vfree(s->io_buffer);
@@ -2863,6 +2968,7 @@ static EndTransferFunc* transfer_end_table[] = {
         ide_atapi_cmd_reply_end,
         ide_atapi_cmd,
         ide_dummy_transfer_stop,
+        ide_atapi_mode_select_end,
 };
 
 static int transfer_end_table_idx(EndTransferFunc *fn)

@@ -29,6 +29,8 @@
 #include "system/system.h"
 #ifdef CONFIG_Y2KBOX_PRODUCT
 #include "ui/y2kbox-preferences.h"
+#include "ui/y2kbox-diagnostics.h"
+#include "hw/ide/cdrom-cue.h"
 #endif
 #ifdef CONFIG_SDL
 #include <SDL.h>
@@ -81,16 +83,62 @@ int main(int argc, char **argv)
         char **product_argv;
         char *hdd_image = y2kbox_preferences_get_hdd_image();
         char *floppy_image = y2kbox_preferences_get_floppy_image();
-        char *cdrom_image = NULL;
+        char *cdrom_image = y2kbox_preferences_get_cdrom_image();
         char *hdd_drive_arg = NULL;
         char *cdrom_drive_arg;
         char *floppy_drive_arg;
         int i;
         bool custom_media = false;
         bool custom_floppy = false;
+        bool custom_cdrom = false;
+        bool y2kbox_cli_option = false;
+        bool atapi_trace = false;
+        bool atapi_trace_cli = false;
+        int diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
+        bool diagnostic_mode_cli = false;
 
-        /* Consume frontend media arguments before QEMU parses its own options. */
+        /*
+         * Consume Y2KBox-only arguments before QEMU parses its own options.
+         * Launch overrides are process-local and never modify preferences.ini.
+         */
         for (i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "-atapi-trace")) {
+                atapi_trace_cli = true;
+                y2kbox_cli_option = true;
+                continue;
+            }
+            if (!strcmp(argv[i], "-f")) {
+                y2kbox_preferences_set_start_fullscreen_override(true);
+                y2kbox_cli_option = true;
+                continue;
+            }
+            if (!strcmp(argv[i], "-y2kboxdebugmode")) {
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "Y2KBox: -y2kboxdebugmode requires simple, on, or cdvd-atapi.\n");
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    g_free(cdrom_image);
+                    return 1;
+                }
+                if (!strcmp(argv[i + 1], "simple")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_SIMPLE;
+                } else if (!strcmp(argv[i + 1], "on")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_FULL;
+                } else if (!strcmp(argv[i + 1], "cdvd-atapi")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+                } else {
+                    fprintf(stderr, "Y2KBox: invalid -y2kboxdebugmode value '%s'; expected simple, on, or cdvd-atapi.\n",
+                            argv[i + 1]);
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    g_free(cdrom_image);
+                    return 1;
+                }
+                diagnostic_mode_cli = true;
+                y2kbox_cli_option = true;
+                i++;
+                continue;
+            }
             if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
                 bool is_cdrom = !strcmp(argv[i], "-cdvd");
                 char **target = is_cdrom ? &cdrom_image : &floppy_image;
@@ -101,19 +149,35 @@ int main(int argc, char **argv)
                             argv[i]);
                     g_free(hdd_image);
                     g_free(floppy_image);
+                    g_free(cdrom_image);
                     return 1;
                 }
                 g_free(*target);
                 *target = g_strdup(argv[++i]);
                 custom_media = true;
-                if (!is_cdrom) {
+                if (is_cdrom) {
+                    custom_cdrom = true;
+                } else {
                     custom_floppy = true;
                 }
             }
         }
 
-        /* Without custom media arguments, retain normal QEMU CLI behavior. */
-        if (argc == 1 || custom_media) {
+        atapi_trace = atapi_trace_cli ||
+            diagnostic_mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+        if (atapi_trace_cli) {
+            diagnostic_mode = Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+        }
+        if (diagnostic_mode_cli || atapi_trace_cli) {
+            y2kbox_preferences_set_diagnostic_mode_override(diagnostic_mode);
+        }
+
+        /*
+         * Build the normal Y2KBox machine when launched without QEMU options,
+         * with custom media, or with any Y2KBox-only startup option. These
+         * switches must not bypass configured HDD/floppy/CD-ROM media injection.
+         */
+        if (argc == 1 || custom_media || atapi_trace || y2kbox_cli_option) {
             int product_argc = 0;
 
             product_argv = g_newa(char *, argc + 32);
@@ -126,6 +190,11 @@ int main(int argc, char **argv)
                 g_free(floppy_image);
                 floppy_image = NULL;
             }
+            if (!custom_cdrom && cdrom_image &&
+                !g_file_test(cdrom_image, G_FILE_TEST_IS_REGULAR)) {
+                g_free(cdrom_image);
+                cdrom_image = NULL;
+            }
 
             product_argv[product_argc++] = argv[0];
             product_argv[product_argc++] = (char *)"-audiodev";
@@ -137,18 +206,64 @@ int main(int argc, char **argv)
             product_argv[product_argc++] = (char *)"-device";
             product_argv[product_argc++] = (char *)"virtio-net-pci,netdev=net0";
 
+            if (atapi_trace) {
+                char *base_path;
+                char *trace_path;
+
+#ifdef CONFIG_SDL
+                base_path = SDL_GetBasePath();
+#else
+                base_path = g_get_current_dir();
+#endif
+                trace_path = g_build_filename(base_path ? base_path : ".",
+                                              "atapi.log", NULL);
+#ifdef CONFIG_SDL
+                SDL_free(base_path);
+#else
+                g_free(base_path);
+#endif
+                product_argv[product_argc++] = (char *)"-trace";
+                product_argv[product_argc++] = (char *)"ide_atapi_*";
+                product_argv[product_argc++] = (char *)"-D";
+                product_argv[product_argc++] = trace_path;
+            }
+
             {
                 GString *escaped = g_string_new(NULL);
+                const char *format_opt = "";
                 if (cdrom_image) {
                     char *escaped_path = y2kbox_escape_drive_path(cdrom_image);
                     g_string_append(escaped, escaped_path);
                     g_free(escaped_path);
+                    if (cdrom_cue_filename_is_cue(cdrom_image)) {
+                        format_opt = ",format=raw";
+                    }
                 }
                 cdrom_drive_arg = g_strdup_printf(
-                    "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s",
-                    cdrom_image ? ",file=" : "", escaped->str);
+                    "id=cdrom,if=ide,index=2,media=cdrom,readonly=on%s%s%s",
+                    cdrom_image ? ",file=" : "", escaped->str, format_opt);
                 g_string_free(escaped, TRUE);
             }
+            /*
+             * Boot priority is an explicit user preference. Attaching a CD-ROM
+             * image must not silently change which device the BIOS tries first.
+             * c = first hard disk, d = CD-ROM, a = floppy.
+             */
+            {
+                static const char *boot_orders[] = {
+                    "order=cda", /* Hard Disk, CD-ROM, Floppy */
+                    "order=dca", /* CD-ROM, Hard Disk, Floppy */
+                    "order=adc", /* Floppy, CD-ROM, Hard Disk */
+                };
+                int boot_priority = y2kbox_preferences_get_boot_priority();
+                if (boot_priority < Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY ||
+                    boot_priority > Y2KBOX_BOOT_PRIORITY_FLOPPY_CDROM_HDD) {
+                    boot_priority = Y2KBOX_BOOT_PRIORITY_HDD_CDROM_FLOPPY;
+                }
+                product_argv[product_argc++] = (char *)"-boot";
+                product_argv[product_argc++] = (char *)boot_orders[boot_priority];
+            }
+
             product_argv[product_argc++] = (char *)"-drive";
             product_argv[product_argc++] = cdrom_drive_arg;
 
@@ -184,6 +299,12 @@ int main(int argc, char **argv)
             /* Preserve additional QEMU options while removing Y2KBox media flags. */
             for (i = 1; i < argc; i++) {
                 if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
+                    i++;
+                } else if (!strcmp(argv[i], "-atapi-trace") ||
+                           !strcmp(argv[i], "-f")) {
+                    /* Consumed above; do not pass frontend switches to QEMU. */
+                } else if (!strcmp(argv[i], "-y2kboxdebugmode")) {
+                    /* Diagnostic mode is configured above; consume its value. */
                     i++;
                 } else {
                     product_argv[product_argc++] = argv[i];

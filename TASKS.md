@@ -489,8 +489,8 @@ interval across Y2KBox, without continuously generating diagnostic output.
   - Both full-buffer DISCARD uploads and range-based uploads are included. Renderer teardown/recreation reattaches surfaces to the profiling registry without losing the active capture interval. Counters update only after successful unlock, except explicit allocation/lock failure counts. No per-upload output, allocation, or lock was added; capture-off upload path only checks the profiling-active flag. Allocator decisions and Session 115 behavior are unchanged.
   - T19 remains IMPLEMENTED pending Linux/Windows CI and owner verification of simple and full capture contents, including repeated intervals in an XP guest. ScreenTarget/GART profiling remains deferred.
 
-## T20 (P2) Full BIN/CUE CD-image parsing — 🔴 TODO
-**Status:** TODO
+## T20 (P2) Full BIN/CUE CD-image parsing — 🟡 IMPLEMENTED
+**Status:** IMPLEMENTED (Session 158, PR branch `feat/bincue-cdrom-support`, commit `1bcf08a5`; pending Linux/Windows CI and owner Windows XP runtime verification)
 Implement full BIN/CUE parsing for Y2KBox's emulated CD-ROM, not merely a limited
 or strict-subset parser. Support the complete CUE-sheet syntax and all defined
 CUE flags (including flags such as `DCP`), with correct track/index and sector
@@ -520,13 +520,69 @@ Keep this distinct from frontend live disc swapping. T12's GUI mount/eject
 workflow for changing the emulated CD-ROM image at runtime is already
 implemented; T20 is specifically the remaining BIN/CUE image parsing work.
 
-## T21 (P2) Verify ReShade injection compatibility — 🔴 TODO
-**Status:** TODO
+**Implemented in Session 158 (`1bcf08a5`):**
+- Full CUE-sheet parser & sector backend (`include/hw/ide/cdrom-cue.h`, `hw/ide/cdrom-cue.c`) supporting all 13 CUE commands (`REM`, `CATALOG`, `CDTEXTFILE`, `TITLE`, `PERFORMER`, `SONGWRITER`, `FILE`, `TRACK`, `FLAGS`, `ISRC`, `PREGAP`, `INDEX 00..99`, `POSTGAP`), all 10 track modes (`AUDIO`, `CDG`, `MODE1/2048`, `MODE1/2352`, `MODE2/2048`, `MODE2/2324`, `MODE2/2336`, `MODE2/2352`, `CDI/2336`, `CDI/2352`), all 4 flags (`PRE`, `DCP`, `4CH`, `SCMS`), and `BINARY` / `MOTOROLA` / `WAVE` / `AIFF` (`AIFC` `NONE`/`sowt`) backing files (with explicit `MP3` rejection).
+- Handles single-BIN, Redump/EAC split-BIN cross-file pregaps, mixed sector sizes within one file, Windows backslash/case-insensitive backing path lookup, and cross-platform positioned I/O (`CreateFileW` + `ReadFile` `OVERLAPPED` on Win32; `open` + `pread` on POSIX).
+- Integrated into `hw/ide/core.c` and `hw/ide/atapi.c` (PIO/DMA 2048B & 2352B reads, `READ CD` / `READ CD MSF` with CD-DA DAE, `READ TOC` Format 0/1/2, `READ SUB-CHANNEL` Format 1/2/3, `READ HEADER`, `READ DISC INFORMATION`, `MODE SENSE 0x2A` CD-DA capability bits, audio-range rejection on `READ(10)/(12)`, and CD profile preservation for >74-minute BIN/CUE discs) while leaving plain ISO (`s->cue == NULL`) untouched.
+- Wired live disc swapping and CLI startup (`ui/y2kbox-cdrom.h`, `ui/y2kbox-cdrom.c`, `ui/y2kbox-ui-cdrom.cpp`, `system/main.c`) with `.cue` pre-validation before QMP eject, `format=raw` for `.cue` in QMP and `-cdvd`, error propagation in `ide_cd_change_cb`/`ide_init_drive`, and `.iso`/`.cue` selection in the Dear ImGui CD-ROM dialog.
+- **Deferred scope:** Analog CD-DA playback (`PLAY AUDIO` / `AudioBackend` routing) remains intentionally out of scope for T20; Windows XP `redbook.sys` digital audio extraction (DAE) via `READ CD` / `READ CD MSF` is supported.
+- **Session 158 follow-up (`407833ca`, SafeDisc / disc-check compatibility):** Added raw 2352-byte data-sector integrity verification (Sync/Mode, ECMA-130 EDC CRC-32, RS-PC P/Q ECC parity) returning `MEDIUM_ERROR` (`03/11/05` L-EC or `03/11/06` CIRC) with failing LBA in `REQUEST SENSE` Information bytes, full MMC-3 `READ CD` (`0xBE`) / `READ CD MSF` (`0xB9`) field-flag combinations + C2 pointers (`294`/`296`B) + P-W/Q/R-W subchannels, `READ TRACK INFORMATION` (`0x52`), `cd_cur_lba` tracking for `READ SUB-CHANNEL`, BCD header MSF + synthesized EDC/ECC for cooked/pregap tracks, and `MODE SENSE` `action == 2` defaults + Page `0x2A` C2/R-W bits.
+- **Session 158 follow-up 2 (`8ea6f43`, SafeDisc 2.8 MMC-3 / ATAPI compliance):** Fixed `MODE SENSE (6)/(10)` medium type (replacing hardcoded `0x70` no-disc with accurate `0x71`/`0x70`/`0x41`/`0x01`/`0x02`/`0x03`, adding pages `0x00`/`0x0D`/`0x3F` and `action == 1` changeable values), implemented `MODE SELECT (6)/(10)` (`0x15`/`0x55`) over PIO and DMA with persistent mode-page state, expanded `GET CONFIGURATION` (`0x46`) to support `RT = 0/1/2`, arbitrary `Starting Feature` (returning valid 8-byte header instead of `ILLEGAL_REQUEST` on unsupported features), and MMC-3 features `0x0000`–`0x0100` (including `0x001E` C2 flag), fixed `REQUEST SENSE` Valid bit (`0x80`) + sense clearing across `REQUEST SENSE`/`ide_atapi_cmd_ok`/DMA completion (preserving `UNIT_ATTENTION`), fixed `ide_atapi_cmd_read_dma_cb()` `ide_set_inactive()` ordering before `ide_atapi_io_error()` / `ide_bus_set_irq()`, fixed `READ DISC INFORMATION` (`0x51`) Lead-out MSF offset (`buf[20..23]`) and Disc Type (`buf[8]`), added `READ (6)` (`0x08`), `READ FORMAT CAPACITIES` (`0x23`), `SYNCHRONIZE CACHE` (`0x35`), `STOP PLAY/SCAN` (`0x4E`), and `READ BUFFER CAPACITY` (`0x5C`), and enriched `ide_atapi_cmd_error` / added `ide_atapi_cmd_unsupported` trace events.
+- **Session 158 follow-up 3 (`12ee968`, SafeDisc 2.8 Track 1 pregap & DCR):** Analyzed owner's Windows XP ATAPI trace (`atapi.log`) from FIFA 2003 Disc 2 (SafeDisc `2.80.010`), which isolated the only two failing commands as Track 1 pregap probes at MSF `00:01:02` (signed LBA `-73`) via `READ CD MSF` (`0xB9`) and `READ (10)` (`0x28`), both rejected with `05/21/00` (`ASC_LOGICAL_BLOCK_OOR`). Added signed Track 1 pregap LBA `[-150, -1]` support across BIN/CUE reads (`READ(10)/(12)`, `READ CD`, `READ CD MSF`, `SEEK`, `READ HEADER`, `READ TRACK INFORMATION`, `READ SUB-CHANNEL`) synthesizing valid zeroed pregap sectors (Sync + BCD MSF + Mode + EDC/ECC + `INDEX 00` Q-subchannel), replaced the `s->lba == -1` non-read sentinel with `IDE_ATAPI_NO_LBA` (`INT32_MIN`) to avoid colliding with LBA `-1`, and honored Mode Page `0x01` `DCR` (bit 0) to bypass raw EDC/ECC validation when set.
+- **Session 159 (PR #5 startup-media workflow):** Confirmed `FloppyImage` was already persisted by the existing floppy dialog and attached by `system/main.c`; the missing persistence was the CD-ROM path. Added `CDROMImage` preference storage and startup attachment for ISO/CUE media. Existing HDD preference/image handling is unchanged. The initial automatic CD-first boot behavior was superseded by Session 160's explicit Boot Priority setting.
+
+## T20a (P2) Reverse-engineer CD copy-protection behavior (SafeDisc through 2.8) — 🟡 PAUSED
+**Status:** PAUSED (owner decision after Session 167/168 XP differential testing; complex SafeDisc 2.8 `secdrv`/`~df394b.tmp` check remains unresolved at ATAPI layer while normal BIN/CUE games work under T20; Daemon Tools 3.47 remains the working in-guest workaround)
+
+**Current disposition (2026-12-02): PAUSED.** No further speculative ATAPI tweaks are authorized while paused. All tested data/raw sector payloads, `B9/28 -73` (`05/21/00`), and Mode Page `0x2A` (34-byte MMC-2 32x) match the working reference drive (`E:` Daemon Tools 3.47 with protection options OFF), and the `~df394b.tmp` `0xc0000005` crash is resolved, yet FIFA Football 2003 Disc 2 still prompts *"Please Insert CD2"* on `D:` alone with no failing ATAPI command in `atapi.log`. Resuming T20a later should begin with in-guest inspection of `~df394b.tmp` / `secdrv.sys` / `drvmgt.dll` to identify the exact rejecting check rather than guessing ATAPI/timing parameters (see Session 168 in `WORKLOG.md`).
+
+Investigate CD copy-protection compatibility at Y2KBox's emulated CDVD/ATAPI layer, initially targeting **SafeDisc up to and including 2.8**. SafeDisc 2.9 and newer protections are explicitly outside this initial scope because their behavior is more complex; do not imply this task covers them.
+
+Users who prefer not to install Daemon Tools 3.47 inside Windows XP should be able to help improve Y2KBox's own optical-drive emulation by collecting reproducible evidence and passing it to a coding agent. The diagnostic workflow is documented in [docs/T20A_CD_COPY_PROTECTION_DIAGNOSTICS.md](docs/T20A_CD_COPY_PROTECTION_DIAGNOSTICS.md).
+
+* Correlate the exact CUE/BIN layout and raw-sector structure with guest-visible SPTI/SCSI CDB results from Y2KBox and a known reference virtual drive (for example, Daemon Tools 3.47).
+* Use the supplied `cdcmp.c` source and 32-bit `cdcmp.exe` diagnostic tool to compare command status, sense data, transfer lengths, response bytes, and raw-read checksums. Keep the same image mounted on both drives and record which drive letter is which.
+* Correlate XP application faults (`drwtsn32.log`) and Y2KBox host-side CDVD-ATAPI command/sense traces with the exact failed launch and image.
+* Treat anomalous raw sectors, EDC/ECC mismatches, and differences from the reference drive as evidence to investigate—not automatic proof of intentional weak sectors or a protection mechanism.
+* Identify the smallest missing or incorrect ATAPI/MMC behavior supported by the captures, then propose a narrowly scoped emulation fix and regression test. Do not add game-specific executable patches, guest-memory scanning, or a generic protection bypass.
+* **Scope:** SafeDisc 1.x/2.x through 2.8 is the initial investigation target. SecuROM or other protection families may be recorded as separate observations, but are not part of the initial implementation commitment. SafeDisc 2.9+ is deferred.
+* **DoD:** a reproducible case has the image identity/layout, reference-vs-Y2KBox CDB differential, XP crash/failure evidence when applicable, and host ATAPI trace; the root cause is tied to a specific emulation behavior; a focused fix and regression test are reviewed; Windows/Linux build and CI pass; and owner XP runtime verification confirms the protected title's behavior. Daemon Tools 3.47 remains an optional in-guest workaround, not a prerequisite for contributing diagnostics.
+
+## T20b (P3) Research host-folder guest/host file transfer — 🔴 TODO
+**Status:** TODO (research only; no implementation approved)
+
+Research and choose between two distinct user-facing approaches for exposing a selected host directory inside Windows XP. These are alternatives to evaluate, not a requirement to implement both:
+
+* **Option A — Folder as virtual CD/DVD (read-only):** expose the selected directory as normal read-only optical media in XP, with a guest-assigned CD/DVD drive letter. This is a convenient alternative to manually creating an ISO.
+* **Option B — Folder as a writable virtual disk (read/write):** investigate QEMU's existing `vvfat` block driver, including `rw` mode, as a possible FAT-formatted virtual disk. XP could copy files from the host directory and write files back. This is a disk-volume workflow, not an optical drive.
+* Compare XP compatibility, filenames/metadata, large files and directories, performance, resource lifetime, error handling, cleanup, and Windows/Linux portability. For Option A, investigate temporary ISO/UDF generation versus a directory-backed virtual optical-media backend. For Option B, assess `vvfat` maturity, correctness, performance, filesystem limitations, host-file locking/change behavior, and safety.
+* Keep existing ISO and BIN/CUE mounting unchanged. Do not present a writable `vvfat` volume as optical media or turn either option into a general-purpose network/shared-folder feature. Document host-side visibility and restrictions.
+* **DoD:** research both options, recommend one based on tested XP and host behavior, and obtain owner approval before implementation. If A is selected, XP sees read-only contents through a CD/DVD drive letter. If B is selected, XP can read/write through a normal disk drive letter and guest-to-host transfer is verified. Validate mount/eject, error handling, data integrity, cleanup, and Windows/Linux behavior. No implementation is authorized until the approach is chosen and approved.
+
+## T21 (P2) Verify ReShade injection compatibility — 🟢 DONE
+**Status:** DONE 2026-11-30 (owner-tested)
+
 Investigate and verify that ReShade injection is compatible with Y2KBox's
 Windows/SDL2 display path and the planned SDL2 + Dear ImGui frontend. Identify any
 limitations or conflicts in the current host-window/display lifecycle and
 implement only the compatibility work actually needed. This compatibility
 investigation takes priority over integrating librashader.
+
+* **Owner verification (2026-11-30, Windows):** ReShade injected successfully
+  after renaming `ReShade.dll` to `d3d9.dll`, and a shader preset was applied
+  successfully in Y2KBox. This verifies basic injection and preset operation
+  with the current Windows SDL2 frontend.
+* **Known limitation:** presets that geometrically manipulate the displayed
+  image (for example, overlay/bezel or scaling/position transforms) can cause
+  guest mouse-cursor misalignment. SDL2 receives host-window mouse coordinates
+  and Y2KBox maps them to the guest display surface before sending QEMU input
+  events to the emulated VMware VMMouse device. ReShade's post-processing
+  transformation is not reflected in that input-coordinate mapping. The
+  emulated VMMouse itself remains guest-side hardware; it is not implemented
+  by SDL2.
+* No ReShade-specific compatibility code was required for basic injection.
+  Arbitrary shader geometry transforms remain a known limitation; do not claim
+  cursor alignment for such presets. This does not block basic ReShade use.
 
 ## T22 (P3) Consider librashader integration — 🔴 TODO
 **Status:** TODO (after T12)

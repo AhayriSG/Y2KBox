@@ -2603,3 +2603,148 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Part B standalone C11 differential harness (`gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined`): verified bit-exact equality and zero exceptions against real hardware x87 across all 12 PC × RC combinations (`42,696` `flds`, `1,032` `fldl`, `264` exact + `2,328` rejected `fsts`/`fstl` boundary/unnormal/inexact/Inf/NaN cases + `200,000` random round-trips).
   - Part C standalone C11 differential harness (`gcc -std=gnu11 -Wall -Wextra -Werror -Wstrict-aliasing=2 -O2 -frounding-math -fsanitize=address,undefined`): verified `15,776` safe-range boundary/sign-of-zero cases across `SHIFT=1`/`SHIFT=2` (`add`/`sub`/`mul`, `ss`/`ps`/`sd`/`pd`) raise zero `FE_INVALID|FE_DIVBYZERO|FE_OVERFLOW|FE_UNDERFLOW` and match scalar IEEE-754 bit-for-bit, verified `d == v` NaN-lane fallback safety and `PE == 0` / RC / unmasked / `hx87_off` fallbacks, and verified Win64 `-O2 -S -mabi=ms` emits zero-spill leaf functions (`movups`/`addps`/`movups`/`ret` and `movd`/`addss`/`movss`/`ret`) with cold tail-call fallback.
   - **Next:** GitHub Actions Linux/Windows CI builds and owner Windows XP runtime verification (NFSU2 Simple Mode re-capture at 640×480 Maximum, windowed/fullscreen UI menu bar & dialogs, plus Hugo Bukkazoom / Hitman 2 / FIFA 2003 compatibility checks).
+
+## Session 158 — 2026-11-29 — Full BIN/CUE CD-ROM image parsing and live disc swapping (T20)
+- **Context & Design:** Reviewed `TASKS.md` (T20), `HANDOFF.md` section 9 CD-ROM references (`zirize/qemu-cue-bin`, DuckStation `cd_image_cue.cpp`, GNU `ccd2cue` CUE spec, `libcdio` `bincue.c`), and Y2KBox's QEMU 11.1.90 IDE/ATAPI + Dear ImGui CD-ROM frontend (`hw/ide/{core.c,atapi.c}`, `ui/y2kbox-cdrom.c`, `ui/y2kbox-ui-cdrom.cpp`, `system/main.c`). Identified and avoided several portability/spec gaps in the reference `qemu-cue-bin` fork: Windows portability (`CreateFileW` + `ReadFile` `OVERLAPPED` instead of POSIX-only `pread`/`O_CLOEXEC`), Redump/EAC split-BIN cross-file `INDEX 00`/`01` pregaps, error propagation on malformed `.cue` (preventing ASCII `.cue` fallback as ISO), full multi-sector audio-range validation on `READ(10)/(12)`, 80/90/99-minute BIN/CUE CD detection (`> CD_MAX_SECTORS`), and QEMU 11.1.90 `GRAPH_RDLOCK_GUARD_MAINLOOP()` block-graph locking.
+- **Implementation (`1bcf08a5` on PR branch `feat/bincue-cdrom-support`):**
+  - Added `include/hw/ide/cdrom-cue.h` and `hw/ide/cdrom-cue.c` (registered in `hw/ide/meson.build` under `CONFIG_IDE_CORE`): complete CUE parser (`REM`, `CATALOG`, `CDTEXTFILE`, `TITLE`, `PERFORMER`, `SONGWRITER`, `FILE`, `TRACK`, `FLAGS` `PRE`/`DCP`/`4CH`/`SCMS`, `ISRC`, `PREGAP`, `INDEX 00..99`, `POSTGAP`), all 10 track modes (`AUDIO`, `CDG`, `MODE1/{2048,2352}`, `MODE2/{2048,2324,2336,2352}`, `CDI/{2336,2352}`), `BINARY`/`MOTOROLA`/`WAVE`/`AIFF`(`AIFC` `NONE`/`sowt`) readers with explicit `MP3` rejection, UTF-8 BOM / CRLF / Windows backslash / case-insensitive backing file resolution, O(log N) extent lookup, 2048B cooked & 2352B raw sector reading/synthesis, TOC Format 0/1/2, and Subchannel Format 1/2/3.
+  - Integrated into `include/hw/ide/ide-dev.h`, `hw/ide/ide-internal.h`, `hw/ide/core.c`, and `hw/ide/atapi.c`: `s->cue` lifecycle across `ide_init_drive()`, `ide_cd_change_cb()`, eject, and `ide_exit()`; PIO (`cd_read_sector`) and DMA (`ide_atapi_cmd_read_dma_cb`) reads; `READ CD` (`0xBE`) & `READ CD MSF` (`0xB9`) including CD-DA DAE; `READ TOC` Format 0/1/2; `READ SUB-CHANNEL` (`0x42`); `READ HEADER` (`0x44`); `READ DISC INFORMATION` (`0x51`); and `MODE SENSE 0x2A` CD-DA capability bits. Plain ISO (`s->cue == NULL`) path remains untouched.
+  - Updated `ui/y2kbox-cdrom.h`, `ui/y2kbox-cdrom.c`, `ui/y2kbox-ui-cdrom.cpp`, and `system/main.c` for live BIN/CUE swapping and `-cdvd *.cue` startup: pre-validates `.cue` via `cdrom_cue_open()` before QMP eject so invalid `.cue` never disturbs a mounted disc, passes `format=raw` for `.cue` in QMP and `-cdvd`, and accepts both `.iso` and `.cue` in the Dear ImGui CD-ROM dialog.
+  - **Deferred scope:** Analog CD-DA playback (`PLAY AUDIO` / `AudioBackend` routing) intentionally deferred per T20 scope; DAE via `READ CD`/`READ CD MSF` enables Windows XP `redbook.sys` audio playback.
+- **Validation:**
+  - Local standalone `gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined` harnesses (`test_cue.c` + `test_extra.c`) passed with zero ASan/UBSan findings: full CUE syntax, single-BIN and Redump split-BIN cross-file pregaps, all 10 track modes, mixed sector sizes, `MOTOROLA`/`WAVE`/`AIFF`/`AIFC sowt`/`MP3` rejection, live disc swap lifecycle, 85-minute `> CD_MAX_SECTORS` disc, virtual `PREGAP` raw-sector synthesis, TOC Format 0/1/2, Subchannel Format 1/2/3, and malformed CUE rejection suite.
+  - Local Win32 `#ifdef _WIN32` compile check (`gcc -D_WIN32 -std=gnu11 -Wall -Wextra -Werror -O2 -c hw/ide/cdrom-cue.c` against mock `windows.h`) passed cleanly.
+  - `git diff --check` clean.
+  - **Not yet verified locally (pending CI & owner testing):** Full Linux/Windows QEMU builds via GitHub Actions CI, and owner-side Windows XP runtime testing (booting `-cdvd *.cue`, live swapping ISO <-> single-BIN CUE <-> Redump split-BIN CUE <-> eject, mixed-mode game discs, and Windows XP `redbook.sys` CD audio).
+
+### Session 158 (follow-up) — 2026-11-29 — SafeDisc / raw-sector EDC/ECC bad-sector reporting & full MMC-3 READ CD (T20)
+- **Trigger:** Owner tested PR #5 Windows CI artifact (`56101dbd`, workflow run `46297592911`) in Windows XP: `.cue` mounted cleanly, but launching FIFA 2003 via CD2 reported *"Please insert CD2"* whereas the exact same `.bin/.cue` launched in Daemon Tools inside the guest.
+- **Root-Cause Investigation:** Confirmed `FLAGS DCP` was already implemented (`control |= 0x02`, emitted in TOC Format 0/1/2 and subchannel). Inspected `SafeDiscLoader2`, `DiscCheckEmu`, and 86Box (`cdrom.c`, `cdrom_image.c`, `scsi_cdrom.c`). Identified the true root causes for SafeDisc v2.80 on `.bin/.cue`:
+  1. Raw 2352-byte data sectors were returned with status `0` (OK) without validating Sync/Mode or ECMA-130 EDC/ECC. SafeDisc v2.80 deliberately reads intentional bad sectors (all-zero unreadable fills or corrupted EDC/ECC) and requires `MEDIUM_ERROR` (`0x03`) / `ASC_UNRECOVERED_READ_ERROR` (`0x11`) / `ASCQ` `0x05` (L-EC) or `0x06` (CIRC) plus the failing LBA in `REQUEST SENSE` `Information` (`buf[3..6]`).
+  2. `READ CD` (`0xBE`) / `READ CD MSF` (`0xB9`) previously rejected subchannel requests (`subchannel != 0`), ignored C2 error flags, and restricted main-channel field flag combinations.
+  3. `READ TRACK INFORMATION` (`0x52`), `cd_cur_lba` tracking for `READ SUB-CHANNEL`, `MODE SENSE` `action == 2` (default values), Page `0x2A` C2/R-W bits, and BCD header MSF + EDC/ECC synthesis for cooked/pregap raw sectors were missing.
+- **Implementation (`407833ca` on PR branch `feat/bincue-cdrom-support`):**
+  - `include/hw/ide/cdrom-cue.h`, `hw/ide/cdrom-cue.c`: Added ECMA-130 EDC CRC-32 (`0xD8018001`), RS-PC GF(2^8) P/Q parity LUTs, and Q-subchannel CRC-16-CCITT (`0x1021`). Added `cue_validate_raw_data_sector()` returning platform-independent `CDROM_CUE_ERR_CIRC` (`-1002`, Sync/Mode failure including all-zero bad sectors) or `CDROM_CUE_ERR_LEC` (`-1001`, Mode 1 / Mode 2 XA Form 1 / Form 2 EDC/ECC mismatch) without affecting audio, cooked tracks, or virtual pregaps. Fixed `cue_write_sync_header()` to BCD MSF and synthesized valid EDC/ECC for cooked/pregap tracks. Added `cdrom_cue_calc_read_cd_len()`, `cdrom_cue_read_cd_sector()` (all MMC-3 field flags, 294/296B C2, 96B P-W / 16B Q / 96B R-W subchannels), and `cdrom_cue_read_track_info()`.
+  - `include/hw/ide/ide-dev.h`, `hw/ide/ide-internal.h`, `hw/ide/core.c`, `hw/ide/atapi.c`: Added `ascq`, `sense_info`, `sense_info_valid`, `cd_cur_lba`, `cd_read_flags`, `cd_read_subch` (reset on `ide_reset()` and `ide_cd_refresh_cue()`). Added `ide_atapi_cmd_error_ext()`, mapped `CDROM_CUE_ERR_LEC`/`CDROM_CUE_ERR_CIRC` in `ide_atapi_io_error()` to `MEDIUM_ERROR` (`03/11/05` or `03/11/06`) with failing LBA (`s->lba += i` on mid-burst PIO/DMA errors), wired `REQUEST SENSE` `buf[3..6]` and `buf[13]`, dispatched `cdrom_cue_read_cd_sector()` in PIO/DMA up to `CDROM_CUE_MAX_SECTOR_SIZE` (`2744`B), added `cmd_read_track_information()` (`0x52`), updated `cmd_read_subchannel()` to use `s->cd_cur_lba`, and added `MODE SENSE` `action == 2` + Page `0x2A` C2/R-W capability bits. Plain ISO (`s->cue == NULL`) path remains untouched.
+- **Validation:**
+  - Local standalone `gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined` test (`test_safedisc_ecc.c`) passed: valid Mode 1 & Mode 2 XA Form 1/2 sectors, all-zero bad sector (`CDROM_CUE_ERR_CIRC`), corrupted EDC/P-ECC/Q-ECC (`CDROM_CUE_ERR_LEC`), cooked/pregap BCD header + synthesized EDC/ECC, `READ CD` field-flag combinations + C2 + P-W/Q/R-W subchannels (including `DCP` flag & valid Q CRC-16), and `READ TRACK INFORMATION`.
+  - Local Win32 `#ifdef _WIN32` `-std=gnu11 -Wall -Wextra -Werror -O2 -fsyntax-only` check on `hw/ide/cdrom-cue.c` passed cleanly.
+  - `git diff --check` clean.
+  - **Pending:** GitHub Actions Linux/Windows CI on new PR #5 head and owner Windows XP re-test of FIFA 2003 CD2.
+
+### Session 158 (follow-up 2) — MMC-3 mode/config/sense/DMA compliance fixes for SafeDisc 2.8 (T20)
+- **Trigger:** Owner re-tested PR #5 Windows CI artifact (`dec6f53`) on Windows XP with Redump FIFA Football 2003 Disc 2 (SafeDisc `2.80.010`, single-track `MODE1/2352` `.bin/.cue`). Disc contents mount cleanly, but launching FIFA 2003 still reported *"Please Insert CD2"* while Daemon Tools in the same guest launched the same `.cue`.
+- **Root-cause audit (vs. 86Box `scsi_cdrom.c` / MMC-3 spec):**
+  1. `MODE SENSE (10)` (`0x5A`) hardcoded `buf[2] = 0x70` (*"Door closed, no disc present"*) even with a mounted disc, omitted `MODE SENSE (6)` (`0x1A`), `MODE SELECT (6)/(10)` (`0x15`/`0x55`), pages `0x00`/`0x0D`/`0x3F`, and `action == 1` (changeable mask).
+  2. `GET CONFIGURATION` (`0x46`) rejected any `Starting Feature != 0x0000` with `ILLEGAL_REQUEST` (`05/24/00`) instead of returning a valid 8-byte header with `Data Length = 4` for unsupported write features, and omitted mandatory MMC-3 features (`0x0001`–`0x0100`).
+  3. `REQUEST SENSE` (`0x03`) always set the Valid bit (`0x80`) even without valid Information bytes, and non-`UNIT_ATTENTION` sense (such as `MEDIUM_ERROR`) persisted across subsequent `REQUEST SENSE` / `ide_atapi_cmd_ok()` / DMA read completions.
+  4. `READ DISC INFORMATION` (`0x51`) wrote Lead-out MSF into `buf[16..19]` (Last Session Lead-in Start Time) instead of `buf[20..23]` (Last Possible Start Time for Start of Lead-out) and hardcoded `buf[8] = 0x00`.
+  5. `ide_atapi_cmd_read_dma_cb()` invoked `ide_atapi_io_error()` / `ide_bus_set_irq()` before `ide_set_inactive(s, false)` cleared `BM_STATUS_DMAING`.
+  6. Several standard MMC-3 opcodes (`0x08` `READ (6)`, `0x15`/`0x55` `MODE SELECT`, `0x1A` `MODE SENSE (6)`, `0x23` `READ FORMAT CAPACITIES`, `0x35` `SYNCHRONIZE CACHE`, `0x4E` `STOP PLAY/SCAN`, `0x5C` `READ BUFFER CAPACITY`) returned `ILLEGAL_OPCODE`.
+- **Implementation (`8ea6f43` on PR branch `feat/bincue-cdrom-support`, PR #5):**
+  - `include/hw/ide/ide-dev.h`, `hw/ide/ide-internal.h`, `hw/ide/core.c`: Added persistent mode-page buffers (`cd_rw_error_page`, `cd_cdrom_page`, `cd_audio_page`) and `cd_mode_select_{opcode,len}` initialized via `ide_cd_reset_mode_pages()` from both `ide_cd_refresh_cue()` and `ide_reset()`; registered `ide_atapi_mode_select_end` in `ide_is_pio_out()` and `transfer_end_table[]`; added missing opcode/ASC constants.
+  - `hw/ide/atapi.c`, `hw/ide/trace-events`: Fixed `cmd_get_configuration()`, `cmd_mode_sense()`, `cmd_request_sense()`, `ide_atapi_cmd_ok()`, `ide_atapi_cmd_read_dma_cb()`, `cmd_read()` (`READ (6)`), and `cmd_read_disc_information()`; implemented `cmd_mode_select()` (PIO multi-burst + odd-length safe + DMA host-to-device via `rw_buf(dma, 0)`), `cmd_read_format_capacities()`, `cmd_read_buffer_capacity()`, `cmd_synchronize_cache()`, and `cmd_stop_play_scan()`; enriched `ide_atapi_cmd_error` with `ascq`/`info` and added `ide_atapi_cmd_unsupported` tracepoint for runtime diagnosis (`-trace "ide_atapi_*" -D atapi.log`).
+- **Validation:**
+  - Compiled `hw/ide/atapi.c` and `hw/ide/cdrom-cue.c` against a standalone C test harness with `gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined` exercising `GET CONFIGURATION` (`RT=0/1/2/3`, supported + unsupported features), `MODE SENSE (6)/(10)` (medium types `0x01`/`0x70`/`0x71`, `action=0/1/2`, pages `0x00`/`0x01`/`0x0D`/`0x0E`/`0x2A`/`0x3F`), `MODE SELECT (6)/(10)` (PIO multi-burst, odd-length, DMA, round-trip readback, `05/26/00` invalid page), `READ DISC INFORMATION` offsets, `READ (6)` DMA bad-EDC `MEDIUM_ERROR` (`03/11/05` + LBA + `ide_set_inactive` before IRQ), `REQUEST SENSE` Valid-bit & clearing, `UNIT_ATTENTION` preservation, and `0x23`/`0x35`/`0x4E`/`0x5C` — all assertions passed with zero ASan/UBSan findings.
+  - `git diff --check` clean.
+  - **Pending:** GitHub Actions Linux/Windows CI on new PR #5 head and owner Windows XP re-test of FIFA 2003 CD2.
+
+### Session 158 (follow-up 3) — Track 1 pregap reads and Mode Page 0x01 DCR for SafeDisc 2.8 (T20)
+- **Trigger:** Owner captured a full Windows XP ATAPI trace (`atapi.log`, 2,223 lines) on PR #5 (`80ca520`) while mounting Redump FIFA Football 2003 Disc 2 (SafeDisc `2.80.010`, single-track `MODE1/2352` `.bin/.cue`) and launching the game (*"Please Insert CD2"*).
+- **Root-cause analysis from `atapi.log` (cross-checked against 86Box `cdrom_image.c`/`scsi_cdrom.c` and CDemu `device-commands.c`):**
+  - All Phase A/B reads, `READ TOC` (Formats 0/1/2), `MODE SENSE`, `GET CONFIGURATION`, and `READ SUB-CHANNEL` commands succeeded cleanly.
+  - The only two failing commands in the entire trace were at lines 2144–2156:
+    1. `0xB9` (`READ CD MSF`): `b9 00 00 00 01 02 00 01 03 10 00 00` (MSF `00:01:02`..`00:01:03` = signed LBA `-73`, 1 sector, 2048B user data) -> failed with `05/21/00` (`ASC_LOGICAL_BLOCK_OOR`) because `cmd_read_cd_msf()` rejected `start_lba < 0`.
+    2. `0x28` (`READ (10)`): `28 00 ff ff ff b7 00 00 01 00 00 00` (signed LBA `-73`, 1 sector) -> failed with `05/21/00` because `cmd_read()` treated LBA as unsigned.
+  - Per MMC / Red Book / Yellow Book (and matching 86Box and CDemu), Track 1 always has a 2-second (`150`-sector) pregap (`INDEX 00`, MSF `00:00:00`..`00:01:74`, signed LBA `-150..-1`). Reading into this pregap synthesizes a valid zero-filled sector in Track 1's mode (Sync, BCD MSF header, Mode byte, zero user data, valid EDC/ECC) rather than failing OOR.
+- **Implementation (`12ee968` on PR branch `feat/bincue-cdrom-support`, PR #5):**
+  - `include/hw/ide/cdrom-cue.h`, `include/hw/ide/ide-dev.h`, `hw/ide/cdrom-cue.c`: Added `CDROM_PREGAP_SECTORS` (`150`), changed `cdrom_cue_*` LBA parameters and `IDEState::cd_cur_lba` to signed `int32_t`, added `cue_is_track1_pregap()` and shared `cue_synthesize_zero_sector()` (Mode 1, Mode 2 Form 1/2, Audio), updated `cdrom_cue_find_track`, range helpers, `cdrom_cue_calc_read_cd_len`, `cue_build_q_subchannel` (`INDEX 00`, `p_bit = true`, countdown `rel_f`), `cdrom_cue_read_data_sector`, `cdrom_cue_read_raw_sector`, `cdrom_cue_read_cd_sector`, `cdrom_cue_read_track_info`, and `cdrom_cue_read_subchannel` for signed LBA `[-150, -1]`, and added `bool validate_ecc` to raw/data/CD read entry points.
+  - `hw/ide/atapi.c`: Replaced the `s->lba == -1` non-read reply sentinel with `IDE_ATAPI_NO_LBA` (`INT32_MIN`) so reading LBA `-1` (`00:01:74`) cannot collide with the sentinel; converted `msf_to_lba()` to `bool` + `int32_t *lba_out`; enabled signed LBA `[-150, total_sectors)` for BIN/CUE (`s->cue != NULL`, keeping `min_lba = 0` for plain `.iso`) in `cmd_read`, `cmd_read_cd_common`, `cmd_read_cd`, `cmd_read_cd_msf`, `cmd_seek`, `cmd_read_header`, `ide_atapi_cmd_read_pio`, and `ide_atapi_cmd_read_dma`; added `ide_atapi_validate_ecc()` honoring Mode Page `0x01` byte 2 bit 0 (`DCR`).
+- **Validation:**
+  - Compiled `hw/ide/cdrom-cue.c` against a standalone C test harness with `gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined` verifying Track 1 pregap reads at LBA `-150`/`-73`/`-1`, cross-validation of synthesized Mode 1 pregap sectors through the EDC/RS-PC ECC validator, `INDEX 00` Q-subchannel, `READ SUB-CHANNEL` (MSF & LBA), `READ TRACK INFORMATION`, spanning reads (`-2..1`), out-of-range `-151`/`INT32_MIN` rejection, Mode Page `0x01` `DCR` bypass on corrupted sectors (`CDROM_CUE_ERR_LEC`/`CDROM_CUE_ERR_CIRC`), and Audio Track 1 pregap — all 12 test groups passed with zero ASan/UBSan findings.
+  - `git diff --check` clean.
+  - **Pending:** GitHub Actions Linux/Windows CI on new PR #5 head and owner Windows XP re-test of FIFA 2003 CD2.
+
+
+### Session 159 — Persistent CD startup media and installer boot priority (PR #5)
+- Review of `feat/bincue-cdrom-support` confirmed floppy persistence already existed: the floppy GUI saves `FloppyImage`, and `system/main.c` restores it at startup. The missing startup preference was the CD-ROM image.
+- Added `CDROMImage` path persistence through the existing path helper, saved selected `.iso`/`.cue` images from the CD-ROM dialog, restored valid saved images before QEMU initialization, and retained live QMP mount/eject behavior. The CD dialog now notes that Y2KBox must be restarted to boot from the selected disc.
+- When a CD image is configured, startup adds `-boot order=dca`: first CD-ROM, then the first hard disk, then floppy. The VirtIO `.vfd` remains attached for F6 driver loading but no longer blocks the installer boot. The existing HDD preference and QCOW2 handling are unchanged.
+- **Validation:** Source-level review and preference/startup-path checks completed; GitHub Actions workflow runs and combined status checks were not yet reported for the new PR head. Owner Windows XP testing is still required, including first install boot, F6 driver loading, and restarting Setup without deleting the QCOW2 image.
+
+
+### Session 160 — Explicit persistent BIOS boot priority (PR #5)
+- Replaced the implicit “CD image present means CD boots first” behavior with a user-controlled **Settings > System > Boot Priority** preference.
+- Added three persisted orders in `preferences.ini`: **Hard Disk > CD-ROM > Floppy** (default), **CD-ROM > Hard Disk > Floppy**, and **Floppy > CD-ROM > Hard Disk**. These map to QEMU boot orders `cda`, `dca`, and `adc` respectively. The default now keeps an installed XP HDD first even when a CD image is attached; users explicitly select CD-ROM first when installing or recovering XP.
+- Boot order is applied at QEMU startup independently of which HDD, CD-ROM, or floppy images are attached. Existing media persistence and QCOW2 handling remain unchanged. Changing the setting takes effect on the next launch.
+- **Validation:** Source-level review only so far; no local full QEMU build, GitHub Actions result, or Windows XP runtime test has been claimed. Verify all three BIOS orders, especially the normal HDD-first case with an attached CD and the XP installer case with the VirtIO F6 floppy attached.
+
+### Session 161 — Missing saved CD image recovery and boot-priority setup guidance (PR #5)
+- Startup now checks the persisted CDROMImage path. If the file no longer exists, Y2KBox displays a **CD-ROM Image Not Found** dialog showing the stale path and clears CDROMImage from preferences.ini so the warning does not recur on later launches. If preferences cannot be updated, the dialog reports that failure rather than claiming the path was reset.
+- Updated the in-app Setup Guide to instruct users to attach the XP installation CD and VirtIO floppy, select **CD-ROM > Hard Disk > Floppy** before Setup, then switch back to **Hard Disk > CD-ROM > Floppy** after installation. Boot-priority changes apply on the next launch.
+- Updated README installation and launch guidance with the same boot-priority workflow.
+- **Validation:** Source-level review only; Linux/Windows CI and Windows XP runtime checks remain pending.
+
+### Session 162 — Boot Priority restart notification consistency
+- Updated the Boot Priority combo to show a dedicated **Boot Priority Restart Required** modal after a successfully saved selection change, matching the existing HDD-image and diagnostic-logging restart notification pattern. Failed preference writes do not show a success/restart alert.
+- **Validation:** Source-level review only; CI and runtime checks pending.
+
+
+### Session 163 — Host-folder-to-virtual-CD/DVD follow-up (PR #5)
+- Added future T20b for exposing a selected host directory to XP as read-only optical media. No implementation was claimed.
+
+### Session 164 — T20b writable-folder alternative (PR #5)
+- Expanded T20b into two alternative approaches for owner review: (A) expose a host directory as read-only virtual CD/DVD media, or (B) expose it as a writable virtual FAT disk, investigating QEMU's existing `vvfat` block driver and `rw` mode for two-way guest/host file transfer.
+- Clarified that the two options have different guest semantics and drive types: Option A is a CD/DVD drive and is read-only; Option B is a normal disk drive and may permit XP to copy files back to the host directory.
+- Added research requirements for `vvfat` maturity, filesystem/data-integrity limitations, host-file changes, XP compatibility, and cross-platform behavior. Both options remain research-only until one is recommended and explicitly approved; existing ISO/BIN/CUE support is unchanged.
+
+
+### Session 165 — ReShade injection verification (PR #5)
+- Owner-tested ReShade on Windows with the current SDL2 frontend: renaming
+  `ReShade.dll` to `d3d9.dll` allowed successful injection, and a shader
+  preset applied successfully.
+- Identified a display/input limitation: shader presets that geometrically
+  manipulate the output image (such as overlay/bezel or scaling/position
+  transforms) can misalign the guest cursor. SDL2 receives host mouse events;
+  Y2KBox maps them into guest-surface coordinates and queues QEMU input events
+  for the emulated VMware VMMouse device. The VMMouse is guest-side emulated
+  hardware, not an SDL mouse device. ReShade's post-processing geometry is not
+  incorporated into Y2KBox's mouse-coordinate mapping.
+- **Result:** basic ReShade injection and preset operation are verified. No
+  ReShade-specific code change was needed. Arbitrary shader geometry transforms
+  remain a documented cursor-alignment limitation; this is not an injection
+  failure. T21 is complete with this limitation recorded.
+
+
+### Session 166 — T20a CD copy-protection diagnostic task (PR #5)
+- Split CD copy-protection reverse-engineering into an independent T20a task rather than a subtask of BIN/CUE parsing (T20).
+- Scoped the initial target to SafeDisc through 2.8; SafeDisc 2.9+ is deferred as more complex. Daemon Tools 3.47 remains an optional XP guest workaround.
+- Added a diagnostic runbook covering CUE/BIN layout and integrity, raw sector/EDC anomaly inspection, reference-vs-Y2KBox SPTI differential probing with `cdcmp`, Dr. Watson crash evidence, and host CDVD-ATAPI trace correlation.
+- Preserved the prior host-folder transfer research as standalone T20b; updated Sessions 163–164 references accordingly.
+- Added the uploaded `cdcmp.c` source to `tools/cdcmp/`. The uploaded `cdcmp.exe` is a binary attachment; it still needs a binary-capable repository upload path before it can be committed as an executable.
+- **Validation:** documentation/source review and `git diff --check` equivalent only; no emulator build, CI, guest test, or protection emulation was performed.
+
+### Session 167 — T20a SafeDisc 2.8 differential analysis (`cdcmp`/`cdcmp2`) and ATAPI emulation alignment (PR #5)
+- **Case & Evidence:** Unmodified Redump FIFA Football 2003 Disc 2 image (`SHA-1: b02cd2cae996c367f1b908e866256c19827eacb6`, 1 track `MODE1/2352`, 316,787 sectors, 591 raw bad sectors in `LBA 826..10372`, SafeDisc `2.80.010`). Control drive `E:` (Daemon Tools 3.47 with all copy-protection options OFF) launches the game cleanly in the same Windows XP SP3 VM, whereas Y2KBox `D:` previously failed with *"Please Insert CD2"* on `8ea6f43` and crashed with `0xc0000005` in `~df394b.tmp` (`0x1002aa4e`) after `12ee968`.
+- **Proven Facts (`cdcmp`, `cdcmp2`, `drwtsn32.log`, `atapi.log`):**
+  - All tested data/raw sector payloads (`VOL`, `CAP`, `READ(10)` 388/801/500, `READ CD` 16, `398..791`, 6181, 945, and `READ TOC` Format 0/2 payload bytes) were bit-for-bit identical between `D:` and `E:`.
+  - On negative Track 1 pregap probes (`READ CD MSF` `00:01:02` / LBA `-73` and `READ(10)` `-73`), working `E:` returns `ILLEGAL_REQUEST` (`05/21/00`), whereas `12ee968` on `D:` returned synthesized zeroed sectors (`-73..-3`), correlating with the `~df394b.tmp` `0xc0000005` regression.
+  - On repeated non-sequential seek timing (`20x` pairs of `READ(10) 801` + `READ CD 6181`/`945`), `D:` completed in `1.38 ms` (`~0.07 ms`/pair) versus `E:` at `32.31 ms` (`~1.62 ms`/pair).
+  - On `MODE SENSE(10)` Page `0x2A`, `D:` returned a 20-byte MMC-1 4x (`704 KB/s`) descriptor (`30` bytes total) versus `E:` returning a 24-byte MMC-2 32x descriptor (`34` bytes total).
+- **Hypotheses & Implementation (`bf09647` on `feat/bincue-cdrom-support`; `include/hw/ide/ide-dev.h`, `hw/ide/{ide-internal.h,core.c,atapi.c,cdrom-cue.c}`):**
+  - Reverted synthetic Track 1 pregap (`LBA -150..-1`) so negative LBAs return `05/21/00` (`ASC_LOGICAL_BLOCK_OOR`), matching `E:`; kept Mode Page `0x01` `DCR` handling and fixed `cue_validate_raw_data_sector()` so a Mode 2 header byte on a `MODE1/2352` track fails with `CDROM_CUE_ERR_LEC` instead of succeeding.
+  - Upgraded Mode Page `0x2A` to MMC-2/3 24-byte 32x (`5632 KB/s`, 256 volume levels, Copy Management Revision 1).
+  - Added non-blocking `QEMUTimer` (`QEMU_CLOCK_VIRTUAL`) seek delay (`1.5 ms .. 16.0 ms`) for non-sequential CUE/BIN DMA reads (`dist > 16` sectors) with cleanup on DMA cancel, `ide_set_inactive`, media change, reset, and device exit; sequential reads and plain `.iso` images (`s->cue == NULL`) remain unthrottled and untouched.
+- **Validation:** `git diff --check` passed and standalone `gcc -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=address,undefined` tests on `hw/ide/cdrom-cue.c` passed (negative LBAs, Mode 1 EDC/ECC with `DCR=0`/`DCR=1`, Mode 2 byte on `MODE1/2352`, bad sync, `TOC0`/`TOC2`, explicit `PREGAP`, `MODE2/2352` XA Form 1/Formless). No full local QEMU build was run; GitHub Actions Linux/Windows CI and owner Windows XP runtime re-test of FIFA Football 2003 Disc 2 remain pending.
+
+### Session 168 — T20a XP runtime verification of `bf09647`, seek-timer revert, and task pause (PR #5)
+- **Owner XP Test Results (`bf09647`, FIFA Football 2003 Disc 2 / SafeDisc `2.80.010`, `atapi.log` + `cdcmp` + `cdcmp2`):**
+  - **Proven:** Reverting synthetic `-150..-1` Track 1 pregap reads eliminated the `~df394b.tmp` (`0x1002aa4e`) `0xc0000005` crash. `B9-73` and `R10-73` now return `05/21/00` on both `D:` and `E:`, and `MODE SENSE(10)` Page `0x2A` now returns 34 bytes (MMC-2/3 32x) on both drives.
+  - **Proven:** Every command during FIFA 2003 launch in `atapi.log` completed as expected (INQUIRY, TOC0/TOC2, Phase A 22× `28 801` + `BE <LBA>`, Phase B 394× `BE 398..791`, Phase C `B9/28 -73` -> `05/21/00`, Phase D `28 500` + `5A 08 2A` -> 34 bytes), with zero unexpected ATAPI errors.
+  - **Proven:** Mounting the `.cue` on both `D:` (Y2KBox) and `E:` (Daemon Tools 3.47, all protection options OFF) launches the game cleanly; ejecting `E:` causes FIFA 2003 to prompt *"Please Insert CD2"* on `D:` alone.
+  - **Proven:** With the Session 167 `QEMUTimer` seek delay, `TIMING_20x` measured `203.29 ms` on `D:` versus `34.29 ms` on `E:`, without resolving the SafeDisc 2.8 rejection.
+- **Implementation Cleanup (`fe7908c` on `feat/bincue-cdrom-support`; `include/hw/ide/ide-dev.h`, `hw/ide/{ide-internal.h,core.c,atapi.c}`):**
+  - Reverted only the unproven `cd_seek_timer` seek-delay experiment (`92` lines deleted) so ordinary BIN/CUE games retain full random-read performance while T20a is paused. Retained the verified spec-compliant fixes from `bf09647` (negative LBA `05/21/00` rejection, Mode Page `0x2A` MMC-2/3 32x upgrade, and `MODE1/2352` raw Mode-byte check).
+- **Disposition:** Marked **T20a PAUSED** per owner direction. Other non-SafeDisc CD titles work with Y2KBox's T20 BIN/CUE emulation, and Daemon Tools 3.47 remains the working in-guest workaround for SafeDisc-protected titles.
+- **Remaining uninvestigated leads (for any future T20a resumption):** In-guest analysis of `~df394b.tmp`, disc-bundled `secdrv`, and `drvmgt.dll` to identify the exact rejection condition rather than further blind ATAPI probing. Remaining observable `D:` vs `E:` differences in `out.txt`/`out2.txt` are `INQ`/`PROP(0)`/`PROP(1)` (ATAPI IDE vs SCSI miniport), `atapi.sys` BMDMA `TOC0`/`TOC2` `br`/`xf` (`804`/`1093` vs `20`/`48`), `BE826` ASCQ (`03/11/05` vs `03/11/00`), `DINF` Lead-Out (`00 46 19 3E` vs `FF FF FF FF`), and exact SafeDisc 2.8 timing expectations.
+- **Validation:** `git diff --check` passed on `fe7908c` (pure deletion of the Session 167 seek-timer code); no local full QEMU build was run. GitHub Actions Linux/Windows CI on `fe7908c` remains pending.
