@@ -25,7 +25,6 @@
 
 #include "qemu/osdep.h"
 #include "qemu/cutils.h"
-#include "qemu/timer.h"
 #include "hw/scsi/scsi.h"
 #include "system/block-backend.h"
 #include "scsi/constants.h"
@@ -72,61 +71,6 @@ static inline bool ide_atapi_validate_ecc(const IDEState *s)
 {
     /* Mode Page 0x01 byte 2 bit 0 (DCR): Disable Correction */
     return (s->cd_rw_error_page[0] & 0x01) == 0;
-}
-
-/*
- * Model realistic 32x optical head seek latency (1.5 ms .. 16 ms) on
- * non-sequential CUE/BIN reads so timing-sensitive probes distinguish
- * track seeks from sequential/cached reads without slowing down streaming.
- */
-static int64_t ide_atapi_cue_seek_delay_ns(IDEState *s, int lba,
-                                           int nb_sectors)
-{
-    int64_t dist;
-    int64_t delay_us;
-
-    if (!s->cue) {
-        return 0;
-    }
-    dist = (s->cd_last_end_lba >= 0) ?
-           llabs((int64_t)lba - s->cd_last_end_lba) : 0;
-    s->cd_last_end_lba = (int64_t)lba + (int64_t)nb_sectors;
-
-    if (dist <= 16) {
-        return 0;
-    }
-    delay_us = 1500 + MIN(dist / 2, (int64_t)14500);
-    return delay_us * 1000;
-}
-
-void ide_atapi_cancel_seek_timer(IDEState *s, bool abort_dma)
-{
-    bool was_pending = s->cd_seek_pending;
-
-    if (s->cd_seek_timer) {
-        timer_del(s->cd_seek_timer);
-    }
-    s->cd_seek_pending = false;
-    s->cd_seek_delay_ns = 0;
-    if (abort_dma && was_pending) {
-        block_acct_failed(blk_get_stats(s->blk), &s->acct);
-        ide_set_inactive(s, false);
-    }
-}
-
-void ide_atapi_cd_seek_timer_cb(void *opaque)
-{
-    IDEState *s = opaque;
-
-    if (!s->cd_seek_pending) {
-        return;
-    }
-    s->cd_seek_pending = false;
-    if (!s->cue || s->lba == IDE_ATAPI_NO_LBA) {
-        ide_set_inactive(s, false);
-        return;
-    }
-    ide_atapi_cmd_read_dma_cb(s, 0);
 }
 
 static inline int media_present(IDEState *s)
@@ -472,9 +416,6 @@ static void ide_atapi_cmd_read_pio(IDEState *s, int lba, int nb_sectors,
                                    int sector_size)
 {
     assert(0 <= lba && lba < (int64_t)(s->nb_sectors >> 2));
-    if (s->cue) {
-        s->cd_last_end_lba = (int64_t)lba + (int64_t)nb_sectors;
-    }
 
     s->lba = lba;
     s->packet_transfer_size = nb_sectors * sector_size;
@@ -511,14 +452,6 @@ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
     }
 
     if (s->cue && s->lba != IDE_ATAPI_NO_LBA) {
-        if (s->cd_seek_delay_ns > 0 && s->cd_seek_timer) {
-            int64_t delay_ns = s->cd_seek_delay_ns;
-            s->cd_seek_delay_ns = 0;
-            s->cd_seek_pending = true;
-            timer_mod(s->cd_seek_timer,
-                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + delay_ns);
-            return;
-        }
         int max_sec = (IDE_DMA_BUF_SECTORS * 512) / s->cd_sector_size;
         bool validate_ecc = ide_atapi_validate_ecc(s);
         while (s->packet_transfer_size > 0) {
@@ -642,8 +575,6 @@ static void ide_atapi_cmd_read_dma(IDEState *s, int lba, int nb_sectors,
 {
     assert(0 <= lba && lba < (int64_t)(s->nb_sectors >> 2));
 
-    ide_atapi_cancel_seek_timer(s, false);
-    s->cd_seek_delay_ns = ide_atapi_cue_seek_delay_ns(s, lba, nb_sectors);
     s->lba = lba;
     s->packet_transfer_size = nb_sectors * sector_size;
     s->io_buffer_size = 0;
@@ -1725,7 +1656,6 @@ static void cmd_seek(IDEState *s, uint8_t* buf)
     }
 
     s->cd_cur_lba = lba;
-    s->cd_last_end_lba = (int64_t)lba;
     ide_atapi_cmd_ok(s);
 }
 

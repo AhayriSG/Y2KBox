@@ -733,8 +733,6 @@ void ide_cancel_dma_sync(IDEState *s)
 {
     IDEBufferedRequest *req;
 
-    ide_atapi_cancel_seek_timer(s, true);
-
     /* First invoke the callbacks of all buffered requests
      * and flag those requests as orphaned. Ideally there
      * are no unbuffered (Scatter Gather DMA Requests or
@@ -853,7 +851,6 @@ void ide_dma_buf_commit(IDEState *s, uint32_t tx_bytes)
 
 void ide_set_inactive(IDEState *s, bool more)
 {
-    ide_atapi_cancel_seek_timer(s, false);
     s->bus->dma->aiocb = NULL;
     ide_clear_retry(s);
     if (s->bus->dma->ops->set_inactive) {
@@ -1257,11 +1254,9 @@ static bool ide_cd_refresh_cue(IDEState *s, Error **errp)
 {
     const char *fname;
 
-    ide_atapi_cancel_seek_timer(s, false);
     cdrom_cue_close(s->cue);
     s->cue = NULL;
     s->cd_cur_lba = 0;
-    s->cd_last_end_lba = -1;
     s->cd_read_flags = 0;
     s->cd_read_subch = 0;
     ide_cd_reset_mode_pages(s);
@@ -1510,10 +1505,8 @@ static void ide_reset(IDEState *s, IDEResetKind kind)
     s->packet_transfer_size = 0;
     s->elementary_transfer_size = 0;
     s->io_buffer_index = 0;
-    ide_atapi_cancel_seek_timer(s, false);
     s->cd_sector_size = 0;
     s->cd_cur_lba = 0;
-    s->cd_last_end_lba = -1;
     s->cd_read_flags = 0;
     s->cd_read_subch = 0;
     ide_cd_reset_mode_pages(s);
@@ -2825,11 +2818,6 @@ static void ide_init1(IDEBus *bus, int unit)
 
     s->sector_write_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                            ide_sector_write_timer_cb, s);
-    s->cd_seek_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-                                    ide_atapi_cd_seek_timer_cb, s);
-    s->cd_last_end_lba = -1;
-    s->cd_seek_delay_ns = 0;
-    s->cd_seek_pending = false;
 }
 
 static int ide_nop_int(const IDEDMA *dma, bool is_write)
@@ -2959,10 +2947,6 @@ void ide_bus_set_irq(IDEBus *bus)
 
 void ide_exit(IDEState *s)
 {
-    timer_free(s->cd_seek_timer);
-    s->cd_seek_timer = NULL;
-    s->cd_seek_pending = false;
-    s->cd_seek_delay_ns = 0;
     cdrom_cue_close(s->cue);
     s->cue = NULL;
     timer_free(s->sector_write_timer);

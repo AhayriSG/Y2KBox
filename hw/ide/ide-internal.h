@@ -459,8 +459,6 @@ void ide_cancel_dma_sync(IDEState *s);
 void ide_atapi_cmd(IDEState *s);
 void ide_atapi_cmd_reply_end(IDEState *s);
 void ide_atapi_mode_select_end(IDEState *s);
-void ide_atapi_cd_seek_timer_cb(void *opaque);
-void ide_atapi_cancel_seek_timer(IDEState *s, bool abort_dma);
 
 int ide_handle_rw_error(IDEState *s, int error, int op);
 
