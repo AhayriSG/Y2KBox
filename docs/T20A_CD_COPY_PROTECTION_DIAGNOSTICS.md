@@ -173,8 +173,6 @@ Attach the complete `out2.txt` to the coding-agent/LLM handoff, and label D: as 
 
 ### Investigation guidance
 
-In the observed case, both D: and E: return `05/21/00` for `B9 -73` (READ CD MSF), even though the game fails on D: and launches on E:. That result means this command's response does not explain the difference by itself. Do **not** immediately revert `12ee9684` or choose a speculative TOC DMA, MS2A, or INQUIRY explanation.
-
 Use `cdcmp2` to examine the remaining untested behavior and correlate its output with the original `cdcmp` report and host ATAPI trace, including:
 
 - the Phase-A sector set;
