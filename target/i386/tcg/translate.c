@@ -976,16 +976,98 @@ static CCPrepare gen_prepare_eflags_c(DisasContext *s, TCGv reg)
                              .reg = cpu_cc_src, .imm = CC_C };
 
     default:
-       /* The need to compute only C from CC_OP_DYNAMIC is important
-          in efficiently implementing e.g. INC at the start of a TB.  */
-       gen_update_cc_op(s);
-       if (!reg) {
-           reg = tcg_temp_new();
-       }
-       gen_helper_cc_compute_c(reg, cpu_cc_dst, cpu_cc_src,
-                               cpu_cc_src2, cpu_cc_op);
-       return (CCPrepare) { .cond = TCG_COND_NE, .reg = reg,
-                            .rhs_type = CC_PREPARE_DIRECT };
+        {
+            /*
+             * The need to compute only C from CC_OP_DYNAMIC is important
+             * in efficiently implementing e.g. INC/DEC at the start of a TB
+             * or carry-dependent ops after cross-TB jumps.  Inline the hot
+             * 32-bit CC_OP cases before falling back to helper_cc_compute_c.
+             */
+            TCGLabel *l_not_incdec = gen_new_label();
+            TCGLabel *l_not_logic = gen_new_label();
+            TCGLabel *l_not_subl = gen_new_label();
+            TCGLabel *l_not_addl = gen_new_label();
+            TCGLabel *l_not_eflags = gen_new_label();
+            TCGLabel *l_not_shll = gen_new_label();
+            TCGLabel *l_slow = gen_new_label();
+            TCGLabel *l_done = gen_new_label();
+            TCGv_i32 tmp_op = tcg_temp_new_i32();
+            TCGv tmp_a = tcg_temp_new();
+            TCGv tmp_b = tcg_temp_new();
+
+            QEMU_BUILD_BUG_ON(CC_OP_LOGICQ - CC_OP_LOGICB != 3);
+            QEMU_BUILD_BUG_ON(CC_OP_DECQ - CC_OP_INCB != 7);
+            QEMU_BUILD_BUG_ON(CC_OP_SARQ - CC_OP_SARB != 3);
+
+            gen_update_cc_op(s);
+            if (!reg) {
+                reg = tcg_temp_new();
+            }
+
+            /* CC_OP_INCB .. CC_OP_DECQ: carry is already 0/1 in cpu_cc_src */
+            tcg_gen_subi_i32(tmp_op, cpu_cc_op, CC_OP_INCB);
+            tcg_gen_brcondi_i32(TCG_COND_GTU, tmp_op,
+                                CC_OP_DECQ - CC_OP_INCB, l_not_incdec);
+            tcg_gen_mov_tl(reg, cpu_cc_src);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_LOGICB .. CC_OP_LOGICQ: carry is always 0 */
+            gen_set_label(l_not_incdec);
+            tcg_gen_subi_i32(tmp_op, cpu_cc_op, CC_OP_LOGICB);
+            tcg_gen_brcondi_i32(TCG_COND_GTU, tmp_op,
+                                CC_OP_LOGICQ - CC_OP_LOGICB, l_not_logic);
+            tcg_gen_movi_tl(reg, 0);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_SUBL: (uint32_t)(dst + src) < (uint32_t)src */
+            gen_set_label(l_not_logic);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_SUBL,
+                                l_not_subl);
+            tcg_gen_add_tl(tmp_a, cpu_cc_dst, cpu_cc_src);
+            tcg_gen_ext32u_tl(tmp_a, tmp_a);
+            tcg_gen_ext32u_tl(tmp_b, cpu_cc_src);
+            tcg_gen_setcond_tl(TCG_COND_LTU, reg, tmp_a, tmp_b);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_ADDL: (uint32_t)dst < (uint32_t)src */
+            gen_set_label(l_not_subl);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_ADDL,
+                                l_not_addl);
+            tcg_gen_ext32u_tl(tmp_a, cpu_cc_dst);
+            tcg_gen_ext32u_tl(tmp_b, cpu_cc_src);
+            tcg_gen_setcond_tl(TCG_COND_LTU, reg, tmp_a, tmp_b);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_EFLAGS: cpu_cc_src & 1 */
+            gen_set_label(l_not_addl);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_EFLAGS,
+                                l_not_eflags);
+            tcg_gen_andi_tl(reg, cpu_cc_src, CC_C);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_SHLL: (cpu_cc_src >> 31) & 1 */
+            gen_set_label(l_not_eflags);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_SHLL,
+                                l_not_shll);
+            tcg_gen_extract_tl(reg, cpu_cc_src, 31, 1);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_SARB .. CC_OP_SARQ: cpu_cc_src & 1 */
+            gen_set_label(l_not_shll);
+            tcg_gen_subi_i32(tmp_op, cpu_cc_op, CC_OP_SARB);
+            tcg_gen_brcondi_i32(TCG_COND_GTU, tmp_op,
+                                CC_OP_SARQ - CC_OP_SARB, l_slow);
+            tcg_gen_andi_tl(reg, cpu_cc_src, CC_C);
+            tcg_gen_br(l_done);
+
+            gen_set_label(l_slow);
+            gen_helper_cc_compute_c(reg, cpu_cc_dst, cpu_cc_src,
+                                    cpu_cc_src2, cpu_cc_op);
+
+            gen_set_label(l_done);
+            return (CCPrepare) { .cond = TCG_COND_NE, .reg = reg,
+                                 .rhs_type = CC_PREPARE_DIRECT };
+        }
     }
 }
 
