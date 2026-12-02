@@ -260,6 +260,11 @@ static void __attribute__((constructor)) hx87_init(void)
     hx87_off = getenv("XPQEMU_NO_HX87") != NULL;
 }
 
+bool x86_hx87_enabled(void)
+{
+    return !hx87_off;
+}
+
 void x86_hx87_flags_changed(void)
 {
     hx87.sw_dirty = false;
@@ -268,6 +273,7 @@ void x86_hx87_flags_changed(void)
 
 void x86_hx87_sync_sw(CPUX86State *env)
 {
+    env->hx87_sw_dirty = 0;
     if (likely(!hx87.sw_dirty) || hx87.owner != env) {
         return;
     }
@@ -281,20 +287,13 @@ void x86_hx87_sync_sw(CPUX86State *env)
 
 static inline void x86_hx87_peek_sw(CPUX86State *env)
 {
+    env->hx87_sw_dirty = 0;
     if (hx87.sw_dirty && hx87.owner == env) {
+        hx87.sw_dirty = false;
         if (likely(hx87.epoch == qatomic_read(&hx87_epoch))) {
             uint16_t sw;
             asm volatile("fnstsw %0" : "=a"(sw));
             fpu_set_exception(env, sw & 0x3f);
-            /*
-             * Keep hx87.sw_dirty = true: host SW exception bits are sticky and
-             * idempotent under OR into env->fpus, so leaving sw_dirty set
-             * avoids a cold hx87_prepare_slow() call on the very next FP op in
-             * tight fmul/fcom/fnstsw/sahf loops. Guest flag clears/loads still
-             * clear sw_dirty via x86_hx87_flags_changed().
-             */
-        } else {
-            hx87.sw_dirty = false;
         }
     }
 }
@@ -303,10 +302,13 @@ static __attribute__((noinline, cold)) void
 hx87_prepare_slow(CPUX86State *env, uint16_t want, unsigned ep)
 {
     if (hx87.owner != env || hx87.epoch != ep) {
-        if (hx87.sw_dirty && hx87.owner != NULL && hx87.epoch == ep) {
-            uint16_t sw;
-            asm volatile("fnstsw %0" : "=a"(sw));
-            fpu_set_exception(hx87.owner, sw & 0x3f);
+        if (hx87.owner != NULL) {
+            hx87.owner->hx87_sw_dirty = 0;
+            if (hx87.sw_dirty && hx87.epoch == ep) {
+                uint16_t sw;
+                asm volatile("fnstsw %0" : "=a"(sw));
+                fpu_set_exception(hx87.owner, sw & 0x3f);
+            }
         }
         asm volatile("fnclex");
         hx87.owner = env;
@@ -317,6 +319,7 @@ hx87_prepare_slow(CPUX86State *env, uint16_t want, unsigned ep)
         hx87.cw = want;
     }
     hx87.sw_dirty = true;
+    env->hx87_sw_dirty = 1;
 }
 
 static inline bool hx87_prepare(CPUX86State *env)
@@ -331,8 +334,16 @@ static inline bool hx87_prepare(CPUX86State *env)
     want = (fpuc & 0xf00) | 0x3f;
     ep = qatomic_read(&hx87_epoch);
     if (unlikely(hx87.owner != env || hx87.epoch != ep ||
-                 hx87.cw != want || !hx87.sw_dirty)) {
+                 hx87.cw != want)) {
         hx87_prepare_slow(env, want, ep);
+    } else if (unlikely(!hx87.sw_dirty)) {
+        /*
+         * Owner, epoch, and control word already match; host SW sticky bits
+         * are idempotent under OR into env->fpus, so re-arming sw_dirty
+         * inline avoids hx87_prepare_slow() after an x86_hx87_peek_sw().
+         */
+        hx87.sw_dirty = true;
+        env->hx87_sw_dirty = 1;
     }
     return true;
 }
@@ -513,6 +524,9 @@ static inline void fx_arith_do(CPUX86State *env, int op, floatx80 *res,
                          : [r] "=m"(*res) : [a] "m"(*a), [b] "m"(*b) : "st", "st(1)");
             break;
         }
+        if (unlikely(!(env->fpus & FPUS_PE))) {
+            x86_hx87_peek_sw(env);
+        }
         return;
     }
     fx_arith_slow(env, op, res, a, b);
@@ -594,6 +608,9 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
                          : [a] "+m"(*a) : [b] "m"(val) : "st");
             break;
         }
+        if (unlikely(!(env->fpus & FPUS_PE))) {
+            x86_hx87_peek_sw(env);
+        }
         return;
     }
     fx_arith_m64_slow(env, op, val);
@@ -674,6 +691,9 @@ static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
             asm volatile("fldt %[a]\n\tfdivrs %[b]\n\tfstpt %[a]"
                          : [a] "+m"(*a) : [b] "m"(val) : "st");
             break;
+        }
+        if (unlikely(!(env->fpus & FPUS_PE))) {
+            x86_hx87_peek_sw(env);
         }
         return;
     }

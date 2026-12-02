@@ -2055,6 +2055,7 @@ typedef struct CPUArchState {
 
     /* emulator internal variables */
     float_status fp_status;
+    uint8_t hx87_sw_dirty; /* mirrors host x87 TLS sw_dirty for inline fnstsw */
     floatx80 ft0;
 
     float_status mmx_status; /* for 3DNow! float ops */

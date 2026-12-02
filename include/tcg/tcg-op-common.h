@@ -373,6 +373,22 @@ QEMU_ARG_NONNULL
 void tcg_gen_x86_packus_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_shufps_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, int64_t imm);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_fadd_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_fsub_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_fmul_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_cvtss2sd_vec(TCGv_vec r, TCGv_vec a);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_movd_i32_to_vec(TCGv_vec r, TCGv_i32 a);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_movd_i32_from_vec(TCGv_i32 r, TCGv_vec a);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_movq_i64_to_vec(TCGv_vec r, TCGv_i64 a);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_movq_i64_from_vec(TCGv_i64 r, TCGv_vec a);
 
 /* Host pointer ops */
 
