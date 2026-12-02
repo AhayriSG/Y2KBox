@@ -151,6 +151,40 @@ The diagnostic source is committed at `tools/cdcmp/cdcmp.c`. Download the precom
 
 The probe includes INQUIRY, READ CAPACITY, TOC formats 0 and 2, MODE SENSE page 0x2A, DISC INFORMATION, READ CD raw reads at LBAs 16/398/826, READ CD MSF, READ(10) including LBA -73 and 500, and a contiguous raw read of LBA 398–791. It reports response CRCs and failures/sense data. Some drives may legitimately differ in unsupported command fields or response formatting; compare command semantics and the specific failure, not just whole-response CRCs.
 
+
+## 2.2 Extended guest API / IOCTL differential probe (`cdcmp2.exe`)
+
+`cdcmp2` is a second comparison utility, alongside `cdcmp`, for investigating cases where the basic direct SPTI probe does not explain why the same disc works in a reference drive but fails in Y2KBox. The owner will add the prebuilt `cdcmp2.exe` to `tools/cdcmp2/`; until that binary is committed, obtain it from the owner rather than assuming it is present in the repository.
+
+### Run for the FIFA 2003 Disc 2 discrepancy
+
+Use the **same FIFA 2003 Disc 2 CUE/BIN image** in both drives during the same Windows XP session:
+
+- **D:** Y2KBox's emulated CD/DVD drive, using the frontend CD/DVD mount.
+- **E:** Daemon Tools 3.47 virtual drive inside the XP guest.
+
+Reproduce the current result: launching from D: fails with **“Please Insert CD2”**, while launching from E: succeeds. Run:
+
+```bat
+cdcmp2.exe D: E: > out2.txt
+```
+
+Attach the complete `out2.txt` to the coding-agent/LLM handoff, and label D: as Y2KBox and E: as Daemon Tools 3.47. Keep the disc image, guest session, and drive assignments consistent; do not compare different disc revisions.
+
+### Investigation guidance
+
+In the observed case, both D: and E: return `05/21/00` for `B9 -73` (READ CD MSF), even though the game fails on D: and launches on E:. That result means this command's response does not explain the difference by itself. Do **not** immediately revert `12ee9684` or choose a speculative TOC DMA, MS2A, or INQUIRY explanation.
+
+Use `cdcmp2` to examine the remaining untested behavior and correlate its output with the original `cdcmp` report and host ATAPI trace, including:
+
+- the Phase-A sector set;
+- `READ(10)` at LBA 801;
+- non-direct `IOCTL_SCSI_PASS_THROUGH` behavior (in addition to the direct pass-through path);
+- relevant `IOCTL_CDROM_*` and `IOCTL_STORAGE_*` requests;
+- Phase-A request timing and ordering.
+
+Compare the first meaningful D:/E: difference in request type, CDB/IOCTL fields, returned status/data, sense information, transfer length, and timing. A matching value for one command does not establish that the complete drive behavior matches. Separate confirmed observations from hypotheses, and only propose a minimal emulation change after identifying a reproducible discrepancy.
+
 ## 3. Windows XP Dr. Watson crash capture
 
 If the protected title crashes when launched with the image mounted in Y2KBox:
@@ -177,6 +211,7 @@ When asking a coding agent to investigate, provide:
 - Game title, disc number/revision, protection/version if known, XP executable and launch method.
 - Full CUE text; BIN file sizes, 2352-byte alignment result, SHA-1 values, and sector anomaly output.
 - `out.txt` from `cdcmp.exe`, with drive letters identified.
+- `out2.txt` from `cdcmp2.exe D: E: > out2.txt` for the same-disc D:/E: comparison, when the tool is available.
 - `drwtsn32.log` or a clear note that no crash log was produced.
 - Y2KBox CDVD-ATAPI trace from the same reproduction.
 - What happens on the reference virtual drive, and whether the game works there.
@@ -194,7 +229,7 @@ These references are important context, not optional background. They help the a
 
 Use this wording in the coding-agent prompt:
 
-> Investigate this T20a CD copy-protection issue using the attached same-session evidence. Also read and use the Y2KBox project references in [`HANDOFF.md`](../HANDOFF.md), section 9, under both **“CD-ROM, BIN/CUE parsing, and disc-drive behavior”** and **“Copy-protection compatibility references.”** Include those reference entries in your investigation; do not treat them as optional background. I am providing the same-session diagnostic evidence below; do not assume repository access, and include the relevant reference links or excerpts if you cannot open HANDOFF.md. Treat external projects as research references, not proof that the current build behaves identically or automatically reusable code. Compare the first meaningful Y2KBox/reference-drive divergence, identify the specific ATAPI/MMC behavior supported by the evidence, and propose the smallest justified emulation fix with a regression test. Cite the reference points used, distinguish facts from hypotheses, check licensing before suggesting code reuse, and do not claim compatibility without a successful test.
+> Investigate this T20a CD copy-protection issue using the attached same-session evidence. Also read and use the Y2KBox project references in [`HANDOFF.md`](../HANDOFF.md), section 9, under both **“CD-ROM, BIN/CUE parsing, and disc-drive behavior”** and **“Copy-protection compatibility references.”** Include those reference entries in your investigation; do not treat them as optional background. I am providing the same-session diagnostic evidence below; do not assume repository access, and include the relevant reference links or excerpts if you cannot open HANDOFF.md. Treat external projects as research references, not proof that the current build behaves identically or automatically reusable code. Compare the first meaningful Y2KBox/reference-drive divergence across both `cdcmp` and `cdcmp2` outputs. For the FIFA 2003 Disc 2 case, note that both drives return `05/21/00` for `B9 -73` despite different launch outcomes; investigate Phase-A sectors, READ(10) LBA 801, non-direct SCSI pass-through, CDROM/STORAGE IOCTLs, and Phase-A timing before suggesting a revert or guessing at TOC DMA, MS2A, or INQUIRY. Identify the specific ATAPI/MMC behavior supported by evidence and propose the smallest justified emulation fix with a regression test. Cite the reference points used, distinguish facts from hypotheses, check licensing before suggesting code reuse, and do not claim compatibility without a successful test.
 
 
 ## 6. Diagnostic submission checklist
@@ -204,6 +239,7 @@ For a T20a issue or follow-up, attach these five evidence groups from the same t
 - [ ] Complete `.cue` text and image/disc identification.
 - [ ] PowerShell output: file sizes, sector alignment, SHA-1, raw header/Mode 2 scan, and suspect Mode 1 EDC sectors.
 - [ ] `out.txt` from `cdcmp.exe D: E: > out.txt`.
+- [ ] `out2.txt` from `cdcmp2.exe D: E: > out2.txt` (when available), including Phase-A, LBA 801, IOCTL path and timing comparison.
 - [ ] `drwtsn32.log` (or FAULT/register/stack excerpt; state if absent).
 - [ ] Y2KBox host CDVD-ATAPI trace.
 
