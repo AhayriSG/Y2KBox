@@ -25,6 +25,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/cutils.h"
+#include "qemu/timer.h"
 #include "hw/scsi/scsi.h"
 #include "system/block-backend.h"
 #include "scsi/constants.h"
@@ -71,6 +72,61 @@ static inline bool ide_atapi_validate_ecc(const IDEState *s)
 {
     /* Mode Page 0x01 byte 2 bit 0 (DCR): Disable Correction */
     return (s->cd_rw_error_page[0] & 0x01) == 0;
+}
+
+/*
+ * Model realistic 32x optical head seek latency (1.5 ms .. 16 ms) on
+ * non-sequential CUE/BIN reads so timing-sensitive probes distinguish
+ * track seeks from sequential/cached reads without slowing down streaming.
+ */
+static int64_t ide_atapi_cue_seek_delay_ns(IDEState *s, int lba,
+                                           int nb_sectors)
+{
+    int64_t dist;
+    int64_t delay_us;
+
+    if (!s->cue) {
+        return 0;
+    }
+    dist = (s->cd_last_end_lba >= 0) ?
+           llabs((int64_t)lba - s->cd_last_end_lba) : 0;
+    s->cd_last_end_lba = (int64_t)lba + (int64_t)nb_sectors;
+
+    if (dist <= 16) {
+        return 0;
+    }
+    delay_us = 1500 + MIN(dist / 2, (int64_t)14500);
+    return delay_us * 1000;
+}
+
+void ide_atapi_cancel_seek_timer(IDEState *s, bool abort_dma)
+{
+    bool was_pending = s->cd_seek_pending;
+
+    if (s->cd_seek_timer) {
+        timer_del(s->cd_seek_timer);
+    }
+    s->cd_seek_pending = false;
+    s->cd_seek_delay_ns = 0;
+    if (abort_dma && was_pending) {
+        block_acct_failed(blk_get_stats(s->blk), &s->acct);
+        ide_set_inactive(s, false);
+    }
+}
+
+void ide_atapi_cd_seek_timer_cb(void *opaque)
+{
+    IDEState *s = opaque;
+
+    if (!s->cd_seek_pending) {
+        return;
+    }
+    s->cd_seek_pending = false;
+    if (!s->cue || s->lba == IDE_ATAPI_NO_LBA) {
+        ide_set_inactive(s, false);
+        return;
+    }
+    ide_atapi_cmd_read_dma_cb(s, 0);
 }
 
 static inline int media_present(IDEState *s)
@@ -415,9 +471,10 @@ static void ide_atapi_cmd_reply(IDEState *s, int size, int max_size)
 static void ide_atapi_cmd_read_pio(IDEState *s, int lba, int nb_sectors,
                                    int sector_size)
 {
-    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
-
-    assert(min_lba <= lba && lba < (int64_t)(s->nb_sectors >> 2));
+    assert(0 <= lba && lba < (int64_t)(s->nb_sectors >> 2));
+    if (s->cue) {
+        s->cd_last_end_lba = (int64_t)lba + (int64_t)nb_sectors;
+    }
 
     s->lba = lba;
     s->packet_transfer_size = nb_sectors * sector_size;
@@ -454,6 +511,14 @@ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
     }
 
     if (s->cue && s->lba != IDE_ATAPI_NO_LBA) {
+        if (s->cd_seek_delay_ns > 0 && s->cd_seek_timer) {
+            int64_t delay_ns = s->cd_seek_delay_ns;
+            s->cd_seek_delay_ns = 0;
+            s->cd_seek_pending = true;
+            timer_mod(s->cd_seek_timer,
+                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + delay_ns);
+            return;
+        }
         int max_sec = (IDE_DMA_BUF_SECTORS * 512) / s->cd_sector_size;
         bool validate_ecc = ide_atapi_validate_ecc(s);
         while (s->packet_transfer_size > 0) {
@@ -575,10 +640,10 @@ eot:
 static void ide_atapi_cmd_read_dma(IDEState *s, int lba, int nb_sectors,
                                    int sector_size)
 {
-    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
+    assert(0 <= lba && lba < (int64_t)(s->nb_sectors >> 2));
 
-    assert(min_lba <= lba && lba < (int64_t)(s->nb_sectors >> 2));
-
+    ide_atapi_cancel_seek_timer(s, false);
+    s->cd_seek_delay_ns = ide_atapi_cue_seek_delay_ns(s, lba, nb_sectors);
     s->lba = lba;
     s->packet_transfer_size = nb_sectors * sector_size;
     s->io_buffer_size = 0;
@@ -1181,27 +1246,27 @@ static int ide_atapi_append_mode_page(IDEState *s, uint8_t *dst,
 
     case MODE_PAGE_CAPABILITIES:
         dst[0] = MODE_PAGE_CAPABILITIES;
-        dst[1] = 20;
-        memset(dst + 2, 0, 20);
+        dst[1] = 24; /* MMC-2/3 capabilities page (26 bytes total) */
+        memset(dst + 2, 0, 24);
         if (action != 1) {
-            dst[2] = 0x3b; /* read CDR/CDRW/DVDROM/DVDR/DVDRAM */
+            dst[2] = 0x3f; /* read CDR/CDRW/Method2/DVDROM/DVDR/DVDRAM */
             dst[3] = 0x00; /* read-only drive */
-            /* Audio Play (0x01), Mode 2 Form 1/2, Multi Session */
-            dst[4] = 0x71;
+            /* Audio Play (0x01), DigPort1 (0x04), Mode 2 Form 1/2, Multi Session */
+            dst[4] = 0x75;
             /* CD-DA (0x03), R-W (0x0c), C2 Pointers (0x10), UPC/ISRC (0x60) */
             dst[5] = (3 << 5) | 0x1f;
             dst[6] = (1 << 0) | (1 << 3) | (1 << 5);
             if (s->tray_locked) {
                 dst[6] |= 1 << 1;
             }
-            dst[7] = 0x00; /* No volume & mute control, no changer */
-            stw_be_p(dst + 8, 704);  /* 4x read speed */
-            dst[10] = 0;             /* Two volume levels */
-            dst[11] = 2;
-            stw_be_p(dst + 12, 512); /* 512k buffer */
-            stw_be_p(dst + 14, 704); /* 4x read speed current */
+            dst[7] = 0x00;            /* No volume & mute control, no changer */
+            stw_be_p(dst + 8, 5632);  /* 32x max read speed (5632 KB/s) */
+            stw_be_p(dst + 10, 256);  /* 256 volume levels */
+            stw_be_p(dst + 12, 512);  /* 512k buffer */
+            stw_be_p(dst + 14, 5632); /* 32x current read speed */
+            stw_be_p(dst + 22, 1);    /* Copy Management Revision 1 */
         }
-        return 22;
+        return 26;
 
     default:
         return -1;
@@ -1474,7 +1539,6 @@ static void cmd_read(IDEState *s, uint8_t* buf)
 {
     uint32_t nb_sectors;
     int32_t lba;
-    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
     int64_t start, end;
 
     /* Total logical sectors of ATAPI_SECTOR_SIZE(=2048) bytes */
@@ -1498,7 +1562,7 @@ static void cmd_read(IDEState *s, uint8_t* buf)
     }
     start = (int64_t)lba;
     end = start + (int64_t)nb_sectors;
-    if (start < min_lba || start >= (int64_t)total_sectors ||
+    if (start < 0 || start >= (int64_t)total_sectors ||
         end > (int64_t)total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
@@ -1522,7 +1586,6 @@ static void cmd_read_cd_common(IDEState *s, int32_t lba, uint32_t nb_sectors,
 {
     /* Total logical sectors of ATAPI_SECTOR_SIZE(=2048) bytes */
     uint64_t total_sectors = s->nb_sectors >> 2;
-    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
     int64_t start = (int64_t)lba;
     int64_t end = start + (int64_t)nb_sectors;
     uint8_t transfer_request = read_flags & 0xf8;
@@ -1532,7 +1595,7 @@ static void cmd_read_cd_common(IDEState *s, int32_t lba, uint32_t nb_sectors,
         return;
     }
 
-    if (start < min_lba || start >= (int64_t)total_sectors ||
+    if (start < 0 || start >= (int64_t)total_sectors ||
         end > (int64_t)total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
@@ -1655,14 +1718,14 @@ static void cmd_seek(IDEState *s, uint8_t* buf)
 {
     int32_t lba = (int32_t)ldl_be_p(buf + 2);
     uint64_t total_sectors = s->nb_sectors >> 2;
-    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
 
-    if ((int64_t)lba < min_lba || (int64_t)lba >= (int64_t)total_sectors) {
+    if (lba < 0 || (uint64_t)lba >= total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }
 
     s->cd_cur_lba = lba;
+    s->cd_last_end_lba = (int64_t)lba;
     ide_atapi_cmd_ok(s);
 }
 
@@ -1792,10 +1855,9 @@ static void cmd_read_header(IDEState *s, uint8_t *buf)
     int32_t lba = (int32_t)ldl_be_p(buf + 2);
     int max_len = lduw_be_p(buf + 7);
     uint64_t total_sectors = s->nb_sectors >> 2;
-    int64_t min_lba = s->cue ? -CDROM_PREGAP_SECTORS : 0;
     uint8_t data_mode = 0x01;
 
-    if ((int64_t)lba < min_lba || (int64_t)lba >= (int64_t)total_sectors) {
+    if (lba < 0 || (uint64_t)lba >= total_sectors) {
         ide_atapi_cmd_error(s, ILLEGAL_REQUEST, ASC_LOGICAL_BLOCK_OOR);
         return;
     }

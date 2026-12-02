@@ -137,6 +137,10 @@ struct IDEState {
     int32_t cur_io_buffer_len;
     uint8_t end_transfer_fn_idx;
     QEMUTimer *sector_write_timer; /* only used for win2k install hack */
+    QEMUTimer *cd_seek_timer; /* CUE/BIN non-sequential optical seek delay */
+    int64_t cd_last_end_lba;  /* LBA immediately after last CUE/BIN read */
+    int64_t cd_seek_delay_ns; /* Pending seek delay for active CUE/BIN DMA */
+    bool cd_seek_pending;     /* True while cd_seek_timer is armed */
     uint32_t irq_count; /* counts IRQs when using win2k install hack */
     /* CF-ATA extended error */
     uint8_t ext_error;
