@@ -682,6 +682,63 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::End();
     }
 
+    if (y2kbox_ui_show_host_transfer_browser) {
+        ImGui::OpenPopup("Select Host–Guest Transfer Directory");
+        y2kbox_ui_show_host_transfer_browser = false;
+    }
+    if (ImGui::BeginPopupModal("Select Host–Guest Transfer Directory", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("Choose the host folder to expose to Windows XP as a writable FAT hard disk.");
+        ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_browser_directory.c_str());
+        if (ImGui::Button("Up##HostTransfer")) {
+            auto parent = std::filesystem::path(y2kbox_ui_host_transfer_browser_directory).parent_path();
+            if (!parent.empty()) y2kbox_ui_host_transfer_browser_directory = parent.string();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Use This Folder##HostTransfer")) {
+            std::error_code ec;
+            auto selected = std::filesystem::absolute(y2kbox_ui_host_transfer_browser_directory, ec);
+            if (ec || !std::filesystem::is_directory(selected, ec) || ec) {
+                y2kbox_ui_host_transfer_error = "Select an existing accessible directory.";
+            } else if (!y2kbox_preferences_set_host_transfer_directory(selected.string().c_str())) {
+                y2kbox_ui_host_transfer_error = "Could not save preferences.ini.";
+            } else {
+                y2kbox_ui_host_transfer_directory = selected.string();
+                if (y2kbox_ui_enable_host_transfer_after_browse) {
+                    if (!y2kbox_preferences_set_host_transfer_enabled(true)) {
+                        y2kbox_ui_host_transfer_error = "Directory saved, but enable state could not be saved.";
+                    } else {
+                        y2kbox_ui_host_transfer_enabled = true;
+                        y2kbox_ui_show_restart_warning = true;
+                        ImGui::CloseCurrentPopup();
+                    }
+                } else {
+                    y2kbox_ui_show_restart_warning = true;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui::BeginChild("Host transfer directory list", ImVec2(560.0f, 260.0f), true);
+        std::error_code directory_error;
+        std::vector<std::filesystem::directory_entry> entries;
+        for (std::filesystem::directory_iterator it(y2kbox_ui_host_transfer_browser_directory, directory_error), end;
+             !directory_error && it != end; it.increment(directory_error)) entries.push_back(*it);
+        for (const auto &entry : entries) {
+            std::error_code entry_error;
+            if (entry.is_directory(entry_error) && !entry_error) {
+                std::string label = "[DIR] " + entry.path().filename().string();
+                if (ImGui::Selectable(label.c_str())) y2kbox_ui_host_transfer_browser_directory = entry.path().string();
+            }
+        }
+        if (directory_error) ImGui::TextDisabled("Unable to read this directory.");
+        ImGui::EndChild();
+        if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
+        if (ImGui::Button("Cancel##HostTransfer")) {
+            y2kbox_ui_enable_host_transfer_after_browse = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
     y2kbox_ui_render_cdrom_dialog(y2kbox_ui_show_cd_browser,
                                   y2kbox_ui_cd_directory,
                                   y2kbox_ui_cd_error);
