@@ -860,10 +860,16 @@ CD-ROM, BIN/CUE parsing, and disc-drive behavior
 * DuckStation CUE parser: https://github.com/stenzek/duckstation/blob/master/src/util/cd_image_cue.cpp - a mature emulator CUE-sheet parser.
 * Cue sheet (.cue) format overview: https://emulation.gametechwiki.com/index.php/Cue_sheet_(.cue)
 * GNU ccd2cue CUE-sheet format documentation: https://www.gnu.org/software/ccd2cue/manual/html_node/CUE-sheet-format.html#CUE-sheet-format
-* Copy protection overview: https://emulation.gametechwiki.com/index.php/Copy_protection
+* CDEmu: https://github.com/cdemu/cdemu - Linux optical-disc device emulation framework; useful reference for virtual drive behavior and image integration.
+* libmirage: https://cdemu.sourceforge.io/about/libmirage/ - library for parsing and handling optical-disc image formats, used by CDEmu.
+* Redump database: http://redump.org/ - preservation database of verified disc dumps and associated disc metadata; useful as a reference for validating image/track layouts.
 * Disc-drive emulation overview: https://emulation.gametechwiki.com/index.php/Disc_Drive_emulation
 
 Copy-protection compatibility references
+* Copy protection overview: https://emulation.gametechwiki.com/index.php/Copy_protection - general overview of optical-disc copy-protection systems and their behavior.
+* 86Box SafeDisc emulation change: https://github.com/86Box/86Box/commit/8944c920aee2ee631af530cab53f57b9753e1e3b - implementation reference reported to support SafeDisc protections through version 2.8; relevant research for T20 BIN/CUE compatibility, not evidence that Y2KBox already supports SafeDisc.
+* SafeDisc copy protection for CUE/BIN images: https://felsqualle.com/posts/2025/09/86box-safedisc-copy-protection-for-cue-bin-images/ - technical write-up on the 86Box SafeDisc work and CUE/BIN image handling.
+* SafeDiscShim: https://github.com/RibShark/SafeDiscShim - shim project relevant to researching SafeDisc behavior and compatibility.
 * DiscCheckEmu: https://github.com/Luca1991/DiscCheckEmu - reference for emulating standard/passive disc checks through API interception; it does not directly handle active SafeDisc or SecuROM protections.
 * SafeDiscLoader2: https://github.com/nckstwrt/SafeDiscLoader2 - reference for SafeDisc compatibility and additional disc-check handling in legacy Windows games.
 
