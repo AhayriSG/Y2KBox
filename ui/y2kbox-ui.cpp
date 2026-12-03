@@ -35,6 +35,12 @@ static bool y2kbox_ui_usage_guide_save_error;
 static bool y2kbox_ui_show_hdd_browser;
 static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
+static bool y2kbox_ui_show_host_transfer_browser;
+static bool y2kbox_ui_host_transfer_enabled;
+static bool y2kbox_ui_enable_host_transfer_after_browse;
+static std::string y2kbox_ui_host_transfer_directory;
+static std::string y2kbox_ui_host_transfer_browser_directory;
+static std::string y2kbox_ui_host_transfer_error;
 static bool y2kbox_ui_show_missing_hdd_dialog;
 static bool y2kbox_ui_show_missing_cdrom_dialog;
 static bool y2kbox_ui_show_missing_floppy_dialog;
@@ -78,6 +84,7 @@ static bool y2kbox_ui_any_dialog_open(void)
            y2kbox_ui_show_hdd_browser ||
            y2kbox_ui_show_cd_browser ||
            y2kbox_ui_show_floppy_browser ||
+           y2kbox_ui_show_host_transfer_browser ||
            y2kbox_ui_show_missing_hdd_dialog ||
            y2kbox_ui_show_missing_cdrom_dialog ||
            y2kbox_ui_show_missing_floppy_dialog ||
@@ -203,6 +210,10 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
         y2kbox_ui_show_missing_floppy_dialog = true;
     }
     g_free(configured_floppy);
+    char *configured_host_transfer = y2kbox_preferences_get_host_transfer_directory();
+    y2kbox_ui_host_transfer_directory = configured_host_transfer ? configured_host_transfer : "";
+    g_free(configured_host_transfer);
+    y2kbox_ui_host_transfer_enabled = y2kbox_preferences_get_host_transfer_enabled();
     y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
     y2kbox_ui_boot_priority = y2kbox_preferences_get_boot_priority();
     y2kbox_ui_start_fullscreen = y2kbox_preferences_get_start_fullscreen();
@@ -215,6 +226,8 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_show_hdd_browser = false;
     y2kbox_ui_show_cd_browser = false;
     y2kbox_ui_show_floppy_browser = false;
+    y2kbox_ui_show_host_transfer_browser = false;
+    y2kbox_ui_enable_host_transfer_after_browse = false;
     y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_show_diagnostic_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
@@ -527,6 +540,44 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 ImGui::TextWrapped("Select a disk image before starting the machine.");
             }
 
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextUnformatted("Host–Guest Transfer");
+            bool host_transfer_enabled = y2kbox_ui_host_transfer_enabled;
+            if (ImGui::Checkbox("Enable Host–Guest Transfer", &host_transfer_enabled)) {
+                if (!host_transfer_enabled) {
+                    if (y2kbox_preferences_set_host_transfer_enabled(false)) {
+                        y2kbox_ui_host_transfer_enabled = false;
+                        y2kbox_ui_show_restart_warning = true;
+                    } else {
+                        y2kbox_ui_host_transfer_error = "Could not save preferences.ini.";
+                    }
+                } else if (!y2kbox_ui_host_transfer_directory.empty() &&
+                           std::filesystem::is_directory(y2kbox_ui_host_transfer_directory)) {
+                    if (y2kbox_preferences_set_host_transfer_enabled(true)) {
+                        y2kbox_ui_host_transfer_enabled = true;
+                        y2kbox_ui_show_restart_warning = true;
+                    } else {
+                        y2kbox_ui_host_transfer_error = "Could not save preferences.ini.";
+                    }
+                } else {
+                    y2kbox_ui_enable_host_transfer_after_browse = true;
+                    char *base_path = SDL_GetBasePath();
+                    y2kbox_ui_host_transfer_browser_directory = base_path ? base_path : ".";
+                    SDL_free(base_path);
+                    y2kbox_ui_show_host_transfer_browser = true;
+                }
+            }
+            ImGui::TextWrapped("Directory: %s", y2kbox_ui_host_transfer_directory.empty() ? "(not selected)" : y2kbox_ui_host_transfer_directory.c_str());
+            ImGui::BeginDisabled(!y2kbox_ui_host_transfer_enabled);
+            if (ImGui::Button("Select Directory...")) {
+                y2kbox_ui_enable_host_transfer_after_browse = false;
+                y2kbox_ui_host_transfer_browser_directory = y2kbox_ui_host_transfer_directory.empty() ? "." : y2kbox_ui_host_transfer_directory;
+                y2kbox_ui_show_host_transfer_browser = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::TextDisabled("Changes take effect after restarting Y2KBox.");
+            if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextUnformatted("Boot Priority");
