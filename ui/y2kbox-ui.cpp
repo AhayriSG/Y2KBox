@@ -577,6 +577,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             }
             ImGui::EndDisabled();
             ImGui::TextDisabled("Changes take effect after restarting Y2KBox.");
+            ImGui::TextWrapped("Important: QEMU marks writable VVFAT as beta/testing. Use ASCII filenames only, do not edit this folder from the host while XP is using it, and do not use VM snapshots with this feature enabled.");
             if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
             ImGui::Spacing();
             ImGui::Separator();
