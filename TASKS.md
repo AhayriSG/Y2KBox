@@ -741,3 +741,15 @@ Investigate whether narrowly scoped guest-state inspection could answer a concre
 * Any proposed inspection must be targeted, read-only, bounded, and capture-gated. Do not dump arbitrary guest memory, scan broadly for signatures, or collect unrelated guest/application data. Do not attempt to recover proprietary driver source or reconstruct its private implementation.
 * Research only; no implementation is authorized by this task. Any implementation proposal requires a separate review and explicit owner approval, with scope, safeguards, compatibility impact, and validation plan stated first.
 * **DoD:** provide evidence of a specific T28 observability gap, assess whether targeted guest-state inspection can answer it safely and reliably, and recommend either a narrowly scoped follow-up or no further work. Do not proceed to implementation without approval.
+
+
+## T30 (P3) Research EAX-compatible sound card emulation — 🔴 TODO (long-term deferred)
+**Status:** TODO (long-term; defer pending an upstream 86Box EAX-capable sound-card implementation)
+
+Investigate a path to support Environmental Audio Extensions (EAX) in Windows XP games through suitable emulated sound-card hardware. Use the game compatibility list in HANDOFF.md section 9 as a starting point for identifying titles and EAX versions/features worth targeting. Keep this separate from the current AC'97 audio device and ordinary audio playback; the goal is legacy game's EAX effects and hardware-accelerated 3D-audio behavior, not merely sound output.
+
+* **Dependency / timing:** 86Box may implement EAX-capable sound-card emulation in the near future. Defer this task until a concrete upstream implementation is available to inspect; monitor 86Box development rather than starting speculative device work beforehand. The anticipated 86Box work is a research opportunity, not a confirmed feature or a Y2KBox dependency.
+* Once an implementation is available, review its emulated card model, EAX version/feature coverage, guest driver requirements, DirectSound3D/EAX interfaces, and any relevant tests or compatibility evidence. Compare the exact behavior with the games in the HANDOFF.md reference list.
+* Assess whether the implementation or its design can inform a Y2KBox-compatible approach. Review licensing and architectural fit before considering any code reuse; do not assume 86Box code can be copied without review.
+* **Research only:** no sound-card replacement, new device, guest driver change, code port, or implementation is authorized by this task. Any implementation proposal requires a separate scope and explicit owner approval.
+* **DoD:** after a concrete 86Box implementation is available, provide an evidence-based feasibility assessment covering EAX versions/features, XP driver compatibility, guest API behavior, candidate games, licensing, performance, and a proposed validation plan. Recommend implementation, a narrower target, or no further work.
