@@ -307,17 +307,21 @@ int main(int argc, char **argv)
 
             /*
              * Host–Guest Transfer is a startup-only writable FAT disk.
-             * It is attached as a secondary IDE hard disk; no runtime hotplug
-             * or eject operation is attempted by the frontend.
+             * Attach the vvfat backend explicitly through VirtIO block; no
+             * runtime hotplug or eject operation is attempted by the frontend.
              */
             if (host_transfer_enabled) {
                 char *escaped_path =
                     y2kbox_escape_drive_path(host_transfer_directory);
                 char *host_transfer_drive_arg = g_strdup_printf(
-                    "file=fat:rw:%s,if=ide,index=1", escaped_path);
+                    "id=host-transfer,if=none,file=fat:rw:%s,format=raw",
+                    escaped_path);
                 g_free(escaped_path);
                 product_argv[product_argc++] = (char *)"-drive";
                 product_argv[product_argc++] = host_transfer_drive_arg;
+                product_argv[product_argc++] = (char *)"-device";
+                product_argv[product_argc++] =
+                    (char *)"virtio-blk-pci,drive=host-transfer";
             }
 
             /* Preserve additional QEMU options while removing Y2KBox media flags. */
