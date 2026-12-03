@@ -121,7 +121,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::Spacing();
                     ImGui::TextUnformatted("File Transfer");
                     ImGui::Separator();
-                    ImGui::TextWrapped("Host–Guest Transfer: Enable the feature and choose a host directory under Settings > System. Y2KBox attaches that directory as a writable FAT virtual disk when the VM starts. In Windows XP, use the additional disk for bidirectional file copying.");
+                    ImGui::TextWrapped("Host-Guest Transfer: Enable the feature and choose a host directory under Settings > System. Y2KBox attaches that directory as a writable FAT virtual disk when the VM starts. In Windows XP, use the additional disk for bidirectional file copying.");
                     ImGui::TextWrapped("This is startup-attached transfer, not live folder synchronization. Host-side changes made after Y2KBox starts become available to the guest on the next Y2KBox launch. While the VM is running, treat the selected host directory as guest-owned and do not modify its contents from the host. Some guest-to-host changes may appear immediately; others may become visible after Y2KBox closes.");
                     ImGui::TextWrapped("The writable FAT transfer disk has limitations: use ASCII filenames, do not run Y2KBox with -snapshot, and do not rely on VM snapshots or loadvm with this feature.");
 
@@ -131,7 +131,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextWrapped("If you prefer offline access to the guest system disk, shut down Y2KBox completely and use qemu-img.exe to convert the QCOW2 disk to a dynamic VHDX file:");
                     ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \"source.qcow2\" -O vhdx -o subformat=dynamic \"guest-export.vhdx\"");
                     ImGui::TextWrapped("In Windows, right-click guest-export.vhdx and choose Mount. It appears as a drive in the host, so you can copy files out of the XP filesystem. Dismount the VHDX in Windows when finished. This is an offline export/copy; convert the QCOW2 again after later guest changes to export an updated copy.");
-                    ImGui::TextWrapped("For host-to-guest transfer without the Host–Guest Transfer disk, you can also create an ISO containing the files on the host, then mount it through Machine > Mount/Eject Disc Image. Windows XP can access the files from the emulated Disc Drive.");
+                    ImGui::TextWrapped("For host-to-guest transfer without the Host-Guest Transfer disk, you can also create an ISO containing the files on the host, then mount it through Machine > Mount/Eject Disc Image. Windows XP can access the files from the emulated Disc Drive.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("Disc Images and Copy Protection");
