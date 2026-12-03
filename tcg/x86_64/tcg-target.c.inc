@@ -376,19 +376,6 @@ static bool tcg_target_const_match(int64_t val, int ct,
 #define OPC_SHIFT_cl	(0xd3)
 #define OPC_SARX        (0xf7 | P_EXT38 | P_SIMDF3)
 #define OPC_SHUFPS      (0xc6 | P_EXT)
-#define OPC_ADDPS       (0x58 | P_EXT)
-#define OPC_ADDPD       (0x58 | P_EXT | P_DATA16)
-#define OPC_ADDSS       (0x58 | P_EXT | P_SIMDF3)
-#define OPC_ADDSD       (0x58 | P_EXT | P_SIMDF2)
-#define OPC_SUBPS       (0x5c | P_EXT)
-#define OPC_SUBPD       (0x5c | P_EXT | P_DATA16)
-#define OPC_SUBSS       (0x5c | P_EXT | P_SIMDF3)
-#define OPC_SUBSD       (0x5c | P_EXT | P_SIMDF2)
-#define OPC_MULPS       (0x59 | P_EXT)
-#define OPC_MULPD       (0x59 | P_EXT | P_DATA16)
-#define OPC_MULSS       (0x59 | P_EXT | P_SIMDF3)
-#define OPC_MULSD       (0x59 | P_EXT | P_SIMDF2)
-#define OPC_CVTSS2SD    (0x5a | P_EXT | P_SIMDF3)
 #define OPC_SHLX        (0xf7 | P_EXT38 | P_DATA16)
 #define OPC_SHRX        (0xf7 | P_EXT38 | P_SIMDF2)
 #define OPC_SHRD_Ib     (0xac | P_EXT)
@@ -4003,38 +3990,6 @@ static void tcg_out_vec_op(TCGContext *s, TCGOpcode opc,
         tcg_out_vex_modrm(s, OPC_GRP14, 3, a0, a1);
         tcg_out8(s, a2);
         break;
-    case INDEX_op_x86_fadd_vec:
-        if (type == TCG_TYPE_V64) {
-            insn = (vece == MO_64) ? OPC_ADDSD : OPC_ADDSS;
-        } else {
-            insn = (vece == MO_64) ? OPC_ADDPD : OPC_ADDPS;
-        }
-        goto gen_simd;
-    case INDEX_op_x86_fsub_vec:
-        if (type == TCG_TYPE_V64) {
-            insn = (vece == MO_64) ? OPC_SUBSD : OPC_SUBSS;
-        } else {
-            insn = (vece == MO_64) ? OPC_SUBPD : OPC_SUBPS;
-        }
-        goto gen_simd;
-    case INDEX_op_x86_fmul_vec:
-        if (type == TCG_TYPE_V64) {
-            insn = (vece == MO_64) ? OPC_MULSD : OPC_MULSS;
-        } else {
-            insn = (vece == MO_64) ? OPC_MULPD : OPC_MULPS;
-        }
-        goto gen_simd;
-    case INDEX_op_x86_cvtss2sd_vec:
-        tcg_out_vex_modrm(s, OPC_CVTSS2SD, a0, a1, a1);
-        break;
-    case INDEX_op_x86_movd_to_vec:
-        tcg_out_vex_modrm(s, OPC_MOVD_VyEy | (vece == MO_64 ? P_VEXW : 0),
-                          a0, 0, a1);
-        break;
-    case INDEX_op_x86_movd_from_vec:
-        tcg_out_vex_modrm(s, OPC_MOVD_EyVy | (vece == MO_64 ? P_VEXW : 0),
-                          a1, 0, a0);
-        break;
 
     case INDEX_op_mov_vec:  /* Always emitted via tcg_out_mov.  */
     case INDEX_op_dup_vec:  /* Always emitted via tcg_out_dup_vec.  */
@@ -4124,84 +4079,13 @@ void tcg_gen_x86_shufps_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b,
               tcgv_vec_arg(a), tcgv_vec_arg(b), imm);
 }
 
-static void tcg_gen_x86_fp_binary_vec(TCGOpcode opc, TCGv_vec r,
-                                      TCGv_vec a, TCGv_vec b, unsigned vece)
-{
-    TCGType type = tcgv_vec_temp(r)->base_type;
-    tcg_debug_assert(type == TCG_TYPE_V64 || type == TCG_TYPE_V128);
-    tcg_debug_assert(tcgv_vec_temp(a)->base_type >= type);
-    tcg_debug_assert(tcgv_vec_temp(b)->base_type >= type);
-    tcg_debug_assert(vece == MO_32 || vece == MO_64);
-    vec_gen_3(opc, type, vece, tcgv_vec_arg(r),
-              tcgv_vec_arg(a), tcgv_vec_arg(b));
-}
-
-void tcg_gen_x86_fadd_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece)
-{
-    tcg_gen_x86_fp_binary_vec(INDEX_op_x86_fadd_vec, r, a, b, vece);
-}
-
-void tcg_gen_x86_fsub_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece)
-{
-    tcg_gen_x86_fp_binary_vec(INDEX_op_x86_fsub_vec, r, a, b, vece);
-}
-
-void tcg_gen_x86_fmul_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece)
-{
-    tcg_gen_x86_fp_binary_vec(INDEX_op_x86_fmul_vec, r, a, b, vece);
-}
-
-void tcg_gen_x86_cvtss2sd_vec(TCGv_vec r, TCGv_vec a)
-{
-    TCGType type = tcgv_vec_temp(r)->base_type;
-    tcg_debug_assert(type == TCG_TYPE_V64 || type == TCG_TYPE_V128);
-    tcg_debug_assert(tcgv_vec_temp(a)->base_type >= type);
-    vec_gen_2(INDEX_op_x86_cvtss2sd_vec, type, MO_64,
-              tcgv_vec_arg(r), tcgv_vec_arg(a));
-}
-
-void tcg_gen_x86_movd_i32_to_vec(TCGv_vec r, TCGv_i32 a)
-{
-    TCGType type = tcgv_vec_temp(r)->base_type;
-    tcg_debug_assert(type == TCG_TYPE_V64 || type == TCG_TYPE_V128);
-    vec_gen_2(INDEX_op_x86_movd_to_vec, type, MO_32,
-              tcgv_vec_arg(r), tcgv_i32_arg(a));
-}
-
-void tcg_gen_x86_movd_i32_from_vec(TCGv_i32 r, TCGv_vec a)
-{
-    TCGType type = tcgv_vec_temp(a)->base_type;
-    tcg_debug_assert(type == TCG_TYPE_V64 || type == TCG_TYPE_V128);
-    vec_gen_2(INDEX_op_x86_movd_from_vec, type, MO_32,
-              tcgv_i32_arg(r), tcgv_vec_arg(a));
-}
-
-void tcg_gen_x86_movq_i64_to_vec(TCGv_vec r, TCGv_i64 a)
-{
-    TCGType type = tcgv_vec_temp(r)->base_type;
-    tcg_debug_assert(type == TCG_TYPE_V64 || type == TCG_TYPE_V128);
-    vec_gen_2(INDEX_op_x86_movd_to_vec, type, MO_64,
-              tcgv_vec_arg(r), tcgv_i64_arg(a));
-}
-
-void tcg_gen_x86_movq_i64_from_vec(TCGv_i64 r, TCGv_vec a)
-{
-    TCGType type = tcgv_vec_temp(a)->base_type;
-    tcg_debug_assert(type == TCG_TYPE_V64 || type == TCG_TYPE_V128);
-    vec_gen_2(INDEX_op_x86_movd_from_vec, type, MO_64,
-              tcgv_i64_arg(r), tcgv_vec_arg(a));
-}
-
 static TCGConstraintSetIndex
 tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
 {
     switch (op) {
     case INDEX_op_ld_vec:
     case INDEX_op_dupm_vec:
-    case INDEX_op_x86_movd_to_vec:
         return C_O1_I1(x, r);
-    case INDEX_op_x86_movd_from_vec:
-        return C_O1_I1(r, x);
 
     case INDEX_op_st_vec:
         return C_O0_I2(x, r);
@@ -4248,9 +4132,6 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_punpckh_vec:
     case INDEX_op_x86_vpshldi_vec:
     case INDEX_op_x86_vgf2p8affineqb_vec:
-    case INDEX_op_x86_fadd_vec:
-    case INDEX_op_x86_fsub_vec:
-    case INDEX_op_x86_fmul_vec:
         return C_O1_I2(x, x, x);
 
     case INDEX_op_abs_vec:
@@ -4264,7 +4145,6 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_pshufd_vec:
     case INDEX_op_x86_pshuflw_vec:
     case INDEX_op_x86_pshufhw_vec:
-    case INDEX_op_x86_cvtss2sd_vec:
         return C_O1_I1(x, x);
 
     case INDEX_op_x86_vpshldv_vec:

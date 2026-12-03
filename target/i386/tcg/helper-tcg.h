@@ -95,8 +95,6 @@ static inline unsigned int compute_pf(uint8_t x)
 
 /* misc_helper.c */
 void cpu_load_eflags(CPUX86State *env, int eflags, int update_mask);
-bool x86_hx87_enabled(void);
-
 /* system/svm_helper.c */
 #ifndef CONFIG_USER_ONLY
 G_NORETURN void cpu_vmexit(CPUX86State *nenv, uint64_t exit_code,

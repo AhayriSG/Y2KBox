@@ -5206,7 +5206,7 @@ static void gen_WAIT(DisasContext *s, X86DecodedInsn *decode)
     } else {
         /* needs to be treated as I/O because of ferr_irq */
         translator_io_start(&s->base);
-        gen_helper_fwait(tcg_env);
+        gen_fwait();
     }
 }
 

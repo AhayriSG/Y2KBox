@@ -260,11 +260,6 @@ static void __attribute__((constructor)) hx87_init(void)
     hx87_off = getenv("XPQEMU_NO_HX87") != NULL;
 }
 
-bool x86_hx87_enabled(void)
-{
-    return !hx87_off;
-}
-
 void x86_hx87_flags_changed(void)
 {
     hx87.sw_dirty = false;
@@ -524,9 +519,6 @@ static inline void fx_arith_do(CPUX86State *env, int op, floatx80 *res,
                          : [r] "=m"(*res) : [a] "m"(*a), [b] "m"(*b) : "st", "st(1)");
             break;
         }
-        if (unlikely(!(env->fpus & FPUS_PE))) {
-            x86_hx87_peek_sw(env);
-        }
         return;
     }
     fx_arith_slow(env, op, res, a, b);
@@ -608,9 +600,6 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
                          : [a] "+m"(*a) : [b] "m"(val) : "st");
             break;
         }
-        if (unlikely(!(env->fpus & FPUS_PE))) {
-            x86_hx87_peek_sw(env);
-        }
         return;
     }
     fx_arith_m64_slow(env, op, val);
@@ -691,9 +680,6 @@ static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
             asm volatile("fldt %[a]\n\tfdivrs %[b]\n\tfstpt %[a]"
                          : [a] "+m"(*a) : [b] "m"(val) : "st");
             break;
-        }
-        if (unlikely(!(env->fpus & FPUS_PE))) {
-            x86_hx87_peek_sw(env);
         }
         return;
     }
@@ -1674,6 +1660,7 @@ void HELPER(fldcw)(CPUX86State *env, uint32_t val)
 void HELPER(fclex)(CPUX86State *env)
 {
     env->fpus &= 0x7f00;
+    env->hx87_sw_dirty = 0;
     x86_hx87_flags_changed();
 }
 
@@ -1688,6 +1675,7 @@ void HELPER(fwait)(CPUX86State *env)
 static void do_fninit(CPUX86State *env)
 {
     env->fpus = 0;
+    env->hx87_sw_dirty = 0;
     x86_hx87_flags_changed();
     env->fpstt = 0;
     env->fpcs = 0;
@@ -3403,6 +3391,7 @@ static void cpu_set_fpus(CPUX86State *env, uint16_t fpus)
 {
     env->fpstt = (fpus >> 11) & 7;
     env->fpus = fpus & ~0x3800 & ~FPUS_B;
+    env->hx87_sw_dirty = 0;
     x86_hx87_flags_changed();
     env->fpus |= env->fpus & FPUS_SE ? FPUS_B : 0;
 #if !defined(CONFIG_USER_ONLY)
@@ -3870,8 +3859,10 @@ static void do_xrstor_pkru(X86Access *ac, target_ulong ptr)
 
 static void do_fxrstor(X86Access *ac, target_ulong ptr)
 {
-    x86_hx87_flags_changed();
     CPUX86State *env = ac->env;
+
+    env->hx87_sw_dirty = 0;
+    x86_hx87_flags_changed();
 
     do_xrstor_fpu(ac, ptr);
     if (env->cr[4] & CR4_OSFXSR_MASK) {
