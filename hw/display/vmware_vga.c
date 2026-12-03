@@ -884,7 +884,8 @@ void vmsvga_trace_screen_readback_supersede(struct vmsvga_state_s *s,
 /* Full per-event VMVGA logging is opt-in; the default capture is summarized. */
 bool vmsvga_trace_detail_enabled(const struct vmsvga_state_s *s)
 {
-    return s != NULL && s->debug_log && s->debug_detail;
+    return s != NULL && qatomic_read(&s->debug_log) &&
+           qatomic_read(&s->debug_detail);
 }
 
 uint64_t vmsvga_trace_event_sequence(const struct vmsvga_state_s *s)
@@ -1357,7 +1358,7 @@ static inline void vmsvga_trace_fifo_record(struct vmsvga_state_s *s,
             "stop=0x%08x next=0x%08x sync=%u\n",
             cmd, name != NULL ? name : (is_3d ? "SVGA3D" : "UNKNOWN"),
             is_3d ? "3D" : "2D", supported_3d, s->fifo_stop,
-            s->fifo_next, s->sync);
+            s->fifo_next, qatomic_read(&s->sync));
 }
 
 static inline void vmsvga_trace_fifo_stall(struct vmsvga_state_s *s,
@@ -6449,8 +6450,9 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     can_release_bql =
         tcg_enabled() && s->device_lock_initialized && bql_locked() &&
         !qatomic_read(&s->device_lock_owned) && !s->cb_fifo_scratch_in_use &&
-        !trace_flight && s->enable && s->config && s->svga3d_capable &&
-        s->svga3d != NULL;
+        !vmsvga_trace_detail_enabled(s) &&
+        !(trace_flight && VMVGA_TRACE_DEEP_FIFO) &&
+        s->enable && s->config && s->svga3d_capable && s->svga3d != NULL;
 
     while ((len >= 1) && maxloop > 0) {
         uint32_t next_cmd;
@@ -12477,7 +12479,7 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
         VPRINT("vmsvga_io_write SVGA_VALUE_PORT\n");
         if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_SYNC &&
             qatomic_load_acquire(&s->bql_released) &&
-            !vmsvga_trace_flight_enabled()) {
+            !vmsvga_trace_detail_enabled(s)) {
             /*
              * While the main thread holds s->device_lock without BQL, the
              * device is guaranteed enabled and configured, and s->fifo_bh
@@ -12712,7 +12714,7 @@ static void pci_vmsvga_uninit(PCIDevice *dev)
     if (s->chip.debug_log) {
         assert(qatomic_read(&vmvga_trace_debug_capture_devices) > 0);
         qatomic_dec(&vmvga_trace_debug_capture_devices);
-        s->chip.debug_log = false;
+        qatomic_set(&s->chip.debug_log, false);
     }
     if (s->chip.device_lock_initialized) {
         qemu_mutex_destroy(&s->chip.device_lock);
@@ -12779,7 +12781,7 @@ static void vmsvga_set_debug_detail(Object *obj, bool enabled, Error **errp)
         return;
     }
 
-    s->chip.debug_detail = enabled;
+    qatomic_set(&s->chip.debug_detail, enabled);
 }
 
 static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
@@ -12795,7 +12797,7 @@ static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
     }
 
     if (enabled) {
-        s->chip.debug_log = true;
+        qatomic_set(&s->chip.debug_log, true);
         qatomic_inc(&vmvga_trace_debug_capture_devices);
         vmsvga_trace_flight_reset(&s->chip);
         vmsvga3d_dxvk_vb_ring_profile_capture(
@@ -12804,7 +12806,7 @@ static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
         vmsvga_trace_flight_histogram(&s->chip, "capture-stop");
         vmsvga3d_dxvk_vb_ring_profile_capture(
             s->chip.dxvk, false, false);
-        s->chip.debug_log = false;
+        qatomic_set(&s->chip.debug_log, false);
         assert(qatomic_read(&vmvga_trace_debug_capture_devices) > 0);
         qatomic_dec(&vmvga_trace_debug_capture_devices);
     }
