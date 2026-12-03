@@ -23,8 +23,8 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
     }
     ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Restart Required")) {
-        ImGui::TextWrapped("The HDD image setting has been saved.");
-        ImGui::TextWrapped("Restart Y2KBox for the new boot disk selection to take effect.");
+        ImGui::TextWrapped("The system setting has been saved.");
+        ImGui::TextWrapped("Restart Y2KBox for the change to take effect.");
         if (ImGui::Button("OK")) {
             ImGui::CloseCurrentPopup();
         }

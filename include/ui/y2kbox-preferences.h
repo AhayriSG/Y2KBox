@@ -17,6 +17,10 @@ bool y2kbox_preferences_set_cdrom_image(const char *path);
 char *y2kbox_preferences_get_cdrom_favorite_directory(void);
 bool y2kbox_preferences_set_cdrom_favorite_directory(const char *path);
 char *y2kbox_preferences_get_floppy_favorite_directory(void);
+char *y2kbox_preferences_get_host_transfer_directory(void);
+bool y2kbox_preferences_set_host_transfer_directory(const char *path);
+bool y2kbox_preferences_get_host_transfer_enabled(void);
+bool y2kbox_preferences_set_host_transfer_enabled(bool enabled);
 bool y2kbox_preferences_set_floppy_favorite_directory(const char *path);
 /* Boot priority values persisted in preferences.ini. */
 enum {

@@ -149,6 +149,56 @@ bool y2kbox_preferences_set_cdrom_favorite_directory(const char *path)
 {
     return y2kbox_preferences_set_path("CDROMFavoriteDirectory", path);
 }
+char *y2kbox_preferences_get_host_transfer_directory(void)
+{
+    return y2kbox_preferences_resolve_path("HostTransferDirectory");
+}
+bool y2kbox_preferences_set_host_transfer_directory(const char *path)
+{
+    return y2kbox_preferences_set_path("HostTransferDirectory", path);
+}
+
+bool y2kbox_preferences_get_host_transfer_enabled(void)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    bool enabled = false;
+
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
+        enabled = g_key_file_get_boolean(key_file, "System",
+                                         "HostTransferEnabled", NULL);
+    }
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return enabled;
+}
+
+bool y2kbox_preferences_set_host_transfer_enabled(bool enabled)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    char *data;
+    gsize length;
+    bool success;
+
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_boolean(key_file, "System", "HostTransferEnabled", enabled);
+    data = g_key_file_to_data(key_file, &length, NULL);
+    success = data && g_file_set_contents(filename, data, length, NULL);
+    g_free(data);
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return success;
+}
+
 char *y2kbox_preferences_get_floppy_favorite_directory(void)
 {
     return y2kbox_preferences_resolve_path("FloppyFavoriteDirectory");

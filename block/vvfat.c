@@ -460,7 +460,14 @@ static char is_short_name(const direntry_t* direntry)
 
 static char is_directory(const direntry_t* direntry)
 {
-    return direntry->attributes & 0x10 && direntry->name[0] != DIR_DELETED;
+    /*
+     * A FAT directory entry whose first name byte is DIR_FREE or
+     * DIR_DELETED is not a live entry.  The remaining bytes (including
+     * attributes and the first-cluster fields) may contain stale data, so
+     * checking only the directory attribute can mistake a free slot for a
+     * directory while walking the in-memory directory table during commit.
+     */
+    return is_short_name(direntry) && (direntry->attributes & 0x10);
 }
 
 static inline char is_dot(const direntry_t* direntry)

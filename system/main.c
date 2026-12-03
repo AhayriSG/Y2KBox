@@ -84,6 +84,8 @@ int main(int argc, char **argv)
         char *hdd_image = y2kbox_preferences_get_hdd_image();
         char *floppy_image = y2kbox_preferences_get_floppy_image();
         char *cdrom_image = y2kbox_preferences_get_cdrom_image();
+        char *host_transfer_directory = y2kbox_preferences_get_host_transfer_directory();
+        bool host_transfer_enabled = y2kbox_preferences_get_host_transfer_enabled();
         char *hdd_drive_arg = NULL;
         char *cdrom_drive_arg;
         char *floppy_drive_arg;
@@ -181,6 +183,13 @@ int main(int argc, char **argv)
             int product_argc = 0;
 
             product_argv = g_newa(char *, argc + 32);
+            if (host_transfer_enabled &&
+                (!host_transfer_directory || !host_transfer_directory[0] ||
+                 !g_file_test(host_transfer_directory, G_FILE_TEST_IS_DIR))) {
+                /* A missing directory must not leave the feature enabled. */
+                y2kbox_preferences_set_host_transfer_enabled(false);
+                host_transfer_enabled = false;
+            }
             if (hdd_image && !g_file_test(hdd_image, G_FILE_TEST_IS_REGULAR)) {
                 g_free(hdd_image);
                 hdd_image = NULL;
@@ -296,6 +305,25 @@ int main(int argc, char **argv)
                 product_argv[product_argc++] = (char *)"-S";
             }
 
+            /*
+             * Host–Guest Transfer is a startup-only writable FAT disk.
+             * Attach the vvfat backend explicitly through VirtIO block; no
+             * runtime hotplug or eject operation is attempted by the frontend.
+             */
+            if (host_transfer_enabled) {
+                char *escaped_path =
+                    y2kbox_escape_drive_path(host_transfer_directory);
+                char *host_transfer_drive_arg = g_strdup_printf(
+                    "id=host-transfer,if=none,file=fat:rw:%s,format=raw",
+                    escaped_path);
+                g_free(escaped_path);
+                product_argv[product_argc++] = (char *)"-drive";
+                product_argv[product_argc++] = host_transfer_drive_arg;
+                product_argv[product_argc++] = (char *)"-device";
+                product_argv[product_argc++] =
+                    (char *)"virtio-blk-pci,drive=host-transfer";
+            }
+
             /* Preserve additional QEMU options while removing Y2KBox media flags. */
             for (i = 1; i < argc; i++) {
                 if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd")) {
@@ -317,6 +345,7 @@ int main(int argc, char **argv)
         g_free(hdd_image);
         g_free(floppy_image);
         g_free(cdrom_image);
+        g_free(host_transfer_directory);
     }
 #endif
     qemu_init(argc, argv);
