@@ -503,7 +503,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     }
 
     if (y2kbox_ui_show_system_settings) {
-        ImGui::SetNextWindowSize(ImVec2(560.0f, 390.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(560.0f, 440.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("System Settings", &y2kbox_ui_show_system_settings)) {
             ImGui::TextUnformatted("Hard Disk Drive");
             ImGui::Separator();
@@ -557,7 +557,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 y2kbox_ui_show_host_transfer_browser = true;
             }
             ImGui::TextDisabled("Choose the directory separately; changing either setting takes effect after restarting Y2KBox.");
-            ImGui::TextWrapped("Important: writable VVFAT is a beta/testing feature, not live folder synchronization. New host-side files are not guaranteed to appear in XP until the next Y2KBox launch. While Y2KBox is running with this feature enabled, do not create, modify, rename, move, or delete files in the shared directory from the host. Use ASCII filenames only and do not use VM snapshots with this feature enabled.");
+            ImGui::TextWrapped("Transfer timing: Files copied or changed in XP are written back to the host folder when Y2KBox closes. Files added or changed on the host appear in XP the next time Y2KBox launches. File changes are not synchronized live.");
+            ImGui::TextWrapped("Important: writable VVFAT is a beta/testing feature. While Y2KBox is running with this feature enabled, do not create, modify, rename, move, or delete files in the shared directory from the host. Use ASCII filenames only and do not use VM snapshots with this feature enabled.");
             if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
             ImGui::Spacing();
             ImGui::Separator();
