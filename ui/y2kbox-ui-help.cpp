@@ -107,7 +107,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::Spacing();
                     ImGui::TextUnformatted("ReShade");
                     ImGui::Separator();
-                    ImGui::TextWrapped("To use ReShade with Y2KBox, extract ReShade into the Y2KBox application directory and rename the extracted ReShade.dll to d3d9.dll. The VGA CRT preset requires this DLL rename to work. CRT and Signal shader presets can be used with Y2KBox.");
+                    ImGui::TextWrapped("To use ReShade with Y2KBox, extract ReShade into the Y2KBox application directory and rename the extracted ReShade.dll to d3d9.dll. The VGA CRT preset requires this DLL rename to work.");
                     if (ImGui::Button("Download VGA CRT ReShade preset")) {
                         SDL_OpenURL("https://raw.githubusercontent.com/AhayriSG/Y2KBox/main/tools/VGA%20CRT%20shader%20preset%20(fx).tar.gz");
                     }
