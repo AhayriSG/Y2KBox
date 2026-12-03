@@ -373,6 +373,8 @@ QEMU_ARG_NONNULL
 void tcg_gen_x86_packus_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, unsigned vece);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_shufps_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, int64_t imm);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret);
 
 /* Host pointer ops */
 

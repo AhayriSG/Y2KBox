@@ -2055,7 +2055,8 @@ typedef struct CPUArchState {
 
     /* emulator internal variables */
     float_status fp_status;
-    uint8_t hx87_sw_dirty; /* mirrors host x87 TLS sw_dirty for inline fnstsw */
+    uint8_t hx87_sw_dirty; /* 1 iff host x87 TLS is armed for env (masked, valid CW/epoch) */
+    uint32_t hx87_epoch;   /* per-vCPU generation bumped when guest clears/loads FPU flags */
     floatx80 ft0;
 
     float_status mmx_status; /* for 3DNow! float ops */
@@ -2978,12 +2979,13 @@ static inline void cpu_set_mxcsr(CPUX86State *env, uint32_t mxcsr)
 }
 
 /* XP fork: host x87 fast path (fpu_helper.c) - guest FPU exception flags were cleared/loaded */
-void x86_hx87_flags_changed(void);
+void x86_hx87_flags_changed(CPUX86State *env);
 void x86_hx87_sync_sw(CPUX86State *env);
 
 static inline void cpu_set_fpuc(CPUX86State *env, uint16_t fpuc)
 {
      env->fpuc = fpuc;
+     env->hx87_sw_dirty = 0;
      if (tcg_enabled()) {
         update_fp_status(env);
      }

@@ -21,6 +21,9 @@
 #include <math.h>
 #if defined(__x86_64__) && defined(__SSE2__)
 #include <emmintrin.h>
+#ifdef __SSE4_1__
+#include <smmintrin.h>
+#endif
 #endif
 #include "cpu.h"
 #include "tcg-cpu.h"
@@ -244,13 +247,13 @@ static void merge_exception_flags(CPUX86State *env, int old_flags)
  */
 typedef struct HostX87 {
     CPUX86State *owner;     /* guest CPU whose flags the host SW currently tracks */
-    unsigned epoch;
+    uint32_t epoch;
     uint16_t cw;            /* host control word currently loaded */
     bool sw_dirty;          /* host SW has exception bits not yet merged into owner->fpus */
 } HostX87;
 
 static __thread HostX87 hx87 = { .cw = 0x37f };
-static unsigned hx87_epoch;
+static uint32_t hx87_epoch_gen;
 static bool hx87_off;           /* XPQEMU_NO_HX87=1 disables the fast path (A/B tests, safety valve) */
 
 static void __attribute__((constructor)) hx87_init(void)
@@ -260,10 +263,13 @@ static void __attribute__((constructor)) hx87_init(void)
     hx87_off = getenv("XPQEMU_NO_HX87") != NULL;
 }
 
-void x86_hx87_flags_changed(void)
+void x86_hx87_flags_changed(CPUX86State *env)
 {
-    hx87.sw_dirty = false;
-    qatomic_inc(&hx87_epoch);
+    env->hx87_sw_dirty = 0;
+    env->hx87_epoch = qatomic_fetch_inc(&hx87_epoch_gen) + 1;
+    if (hx87.owner == env) {
+        hx87.sw_dirty = false;
+    }
 }
 
 void x86_hx87_sync_sw(CPUX86State *env)
@@ -273,7 +279,7 @@ void x86_hx87_sync_sw(CPUX86State *env)
         return;
     }
     hx87.sw_dirty = false;
-    if (hx87.epoch == qatomic_read(&hx87_epoch)) {
+    if (hx87.epoch == env->hx87_epoch) {
         uint16_t sw;
         asm volatile("fnstsw %0" : "=a"(sw));
         fpu_set_exception(env, sw & 0x3f);
@@ -285,7 +291,7 @@ static inline void x86_hx87_peek_sw(CPUX86State *env)
     env->hx87_sw_dirty = 0;
     if (hx87.sw_dirty && hx87.owner == env) {
         hx87.sw_dirty = false;
-        if (likely(hx87.epoch == qatomic_read(&hx87_epoch))) {
+        if (likely(hx87.epoch == env->hx87_epoch)) {
             uint16_t sw;
             asm volatile("fnstsw %0" : "=a"(sw));
             fpu_set_exception(env, sw & 0x3f);
@@ -293,13 +299,32 @@ static inline void x86_hx87_peek_sw(CPUX86State *env)
     }
 }
 
-static __attribute__((noinline, cold)) void
-hx87_prepare_slow(CPUX86State *env, uint16_t want, unsigned ep)
+/*
+ * Invariant: env->hx87_sw_dirty == 1 iff on the current host thread:
+ *   !hx87_off, hx87.owner == env, hx87.epoch == env->hx87_epoch,
+ *   hx87.sw_dirty == true, (env->fpuc & 0x3f) == 0x3f,
+ *   (env->fpuc & 0x300) != 0x100, and hx87.cw == ((env->fpuc & 0xf00) | 0x3f).
+ *
+ * Cleared whenever env->fpuc changes (cpu_set_fpuc), exception flags are
+ * cleared/loaded (x86_hx87_flags_changed), host SW is synced (x86_hx87_sync_sw
+ * / cpu_exec_exit), or another vCPU claims this host thread's x87 unit.
+ */
+static __attribute__((noinline, cold)) bool
+hx87_prepare_cold(CPUX86State *env)
 {
+    uint16_t fpuc = env->fpuc;
+    uint16_t want;
+    uint32_t ep;
+
+    if (unlikely(hx87_off || (fpuc & 0x3f) != 0x3f || (fpuc & 0x300) == 0x100)) {
+        return false;                       /* unmasked exception or reserved precision: softfloat */
+    }
+    want = (fpuc & 0xf00) | 0x3f;
+    ep = env->hx87_epoch;
     if (hx87.owner != env || hx87.epoch != ep) {
         if (hx87.owner != NULL) {
             hx87.owner->hx87_sw_dirty = 0;
-            if (hx87.sw_dirty && hx87.epoch == ep) {
+            if (hx87.sw_dirty && hx87.epoch == hx87.owner->hx87_epoch) {
                 uint16_t sw;
                 asm volatile("fnstsw %0" : "=a"(sw));
                 fpu_set_exception(hx87.owner, sw & 0x3f);
@@ -315,75 +340,52 @@ hx87_prepare_slow(CPUX86State *env, uint16_t want, unsigned ep)
     }
     hx87.sw_dirty = true;
     env->hx87_sw_dirty = 1;
+    return true;
 }
 
 static inline bool hx87_prepare(CPUX86State *env)
 {
-    uint16_t fpuc = env->fpuc;
-    uint16_t want;
-    unsigned ep;
-
-    if (unlikely(hx87_off || (fpuc & 0x3f) != 0x3f || (fpuc & 0x300) == 0x100)) {
-        return false;                       /* unmasked exception or reserved precision: softfloat */
+    if (likely(env->hx87_sw_dirty)) {
+        return true;
     }
-    want = (fpuc & 0xf00) | 0x3f;
-    ep = qatomic_read(&hx87_epoch);
-    if (unlikely(hx87.owner != env || hx87.epoch != ep ||
-                 hx87.cw != want)) {
-        hx87_prepare_slow(env, want, ep);
-    } else if (unlikely(!hx87.sw_dirty)) {
-        /*
-         * Owner, epoch, and control word already match; host SW sticky bits
-         * are idempotent under OR into env->fpus, so re-arming sw_dirty
-         * inline avoids hx87_prepare_slow() after an x86_hx87_peek_sw().
-         */
-        hx87.sw_dirty = true;
-        env->hx87_sw_dirty = 1;
-    }
-    return true;
+    return hx87_prepare_cold(env);
 }
 
 static inline bool fx_normal(floatx80 v)
 {
-    uint16_t e = v.high & 0x7fff;
-
-    return e != 0 && e != 0x7fff && (v.low >> 63);
+    return (uint16_t)((v.high & 0x7fff) - 1) < 0x7ffe && (int64_t)v.low < 0;
 }
 
 static inline bool fx_normal_or_zero(floatx80 v)
 {
     uint16_t e = v.high & 0x7fff;
 
-    return (e != 0 && e != 0x7fff && (v.low >> 63)) ||
+    return ((uint16_t)(e - 1) < 0x7ffe && (int64_t)v.low < 0) ||
            (e == 0 && v.low == 0);
 }
 
 static inline bool fx_f64_normal(uint64_t i)
 {
-    uint32_t e = (i >> 52) & 0x7ff;
-
-    return e != 0 && e != 0x7ff;
+    return (uint64_t)((i << 1) - (1ULL << 53)) < (0x7feULL << 53);
 }
 
 static inline bool fx_f64_noz(uint64_t i)
 {
-    uint32_t e = (i >> 52) & 0x7ff;
+    uint64_t a = i << 1;
 
-    return (e != 0 && e != 0x7ff) || (i << 1) == 0;
+    return (uint64_t)(a - (1ULL << 53)) < (0x7feULL << 53) || a == 0;
 }
 
 static inline bool fx_f32_normal(uint32_t i)
 {
-    uint32_t e = (i >> 23) & 0xff;
-
-    return e != 0 && e != 0xff;
+    return (uint32_t)((i << 1) - (1U << 24)) < (0xfeU << 24);
 }
 
 static inline bool fx_f32_noz(uint32_t i)
 {
-    uint32_t e = (i >> 23) & 0xff;
+    uint32_t a = i << 1;
 
-    return (e != 0 && e != 0xff) || (i << 1) == 0;
+    return (uint32_t)(a - (1U << 24)) < (0xfeU << 24) || a == 0;
 }
 
 enum { HX_ADD, HX_SUB, HX_SUBR, HX_MUL, HX_DIV, HX_DIVR };
@@ -1660,8 +1662,7 @@ void HELPER(fldcw)(CPUX86State *env, uint32_t val)
 void HELPER(fclex)(CPUX86State *env)
 {
     env->fpus &= 0x7f00;
-    env->hx87_sw_dirty = 0;
-    x86_hx87_flags_changed();
+    x86_hx87_flags_changed(env);
 }
 
 void HELPER(fwait)(CPUX86State *env)
@@ -1675,8 +1676,7 @@ void HELPER(fwait)(CPUX86State *env)
 static void do_fninit(CPUX86State *env)
 {
     env->fpus = 0;
-    env->hx87_sw_dirty = 0;
-    x86_hx87_flags_changed();
+    x86_hx87_flags_changed(env);
     env->fpstt = 0;
     env->fpcs = 0;
     env->fpds = 0;
@@ -3391,8 +3391,7 @@ static void cpu_set_fpus(CPUX86State *env, uint16_t fpus)
 {
     env->fpstt = (fpus >> 11) & 7;
     env->fpus = fpus & ~0x3800 & ~FPUS_B;
-    env->hx87_sw_dirty = 0;
-    x86_hx87_flags_changed();
+    x86_hx87_flags_changed(env);
     env->fpus |= env->fpus & FPUS_SE ? FPUS_B : 0;
 #if !defined(CONFIG_USER_ONLY)
     if (!(env->fpus & FPUS_SE)) {
@@ -3861,8 +3860,7 @@ static void do_fxrstor(X86Access *ac, target_ulong ptr)
 {
     CPUX86State *env = ac->env;
 
-    env->hx87_sw_dirty = 0;
-    x86_hx87_flags_changed();
+    x86_hx87_flags_changed(env);
 
     do_xrstor_fpu(ac, ptr);
     if (env->cr[4] & CR4_OSFXSR_MASK) {
@@ -4305,6 +4303,73 @@ static inline bool sse_f64_safe_mul(uint64_t u)
 {
     uint32_t e = (uint32_t)((u >> 52) & 0x7ff);
     return (uint32_t)(e - 514) <= (1533 - 514) || (u << 1) == 0;
+}
+
+static inline bool sse_v128_is_zero(__m128i v)
+{
+#ifdef __SSE4_1__
+    return _mm_testz_si128(v, v) != 0;
+#else
+    return _mm_movemask_epi8(v) == 0;
+#endif
+}
+
+/*
+ * Return a non-zero mask in any float32 lane that is neither +/-0.0 nor
+ * a normal float32 with biased exponent in [lo_exp, hi_exp].
+ * Since ma = v & 0x7fffffff is non-negative as int32, signed _mm_cmpgt_epi32
+ * provides exact unsigned range checks on pure SSE2.
+ */
+static inline __m128i sse_f32x4_bad_range(__m128i v, int lo_exp, int hi_exp)
+{
+    __m128i ma = _mm_and_si128(v, _mm_set1_epi32(0x7fffffff));
+    __m128i zero = _mm_setzero_si128();
+    __m128i is_zero = _mm_cmpeq_epi32(ma, zero);
+    __m128i v_lo = _mm_set1_epi32(lo_exp << 23);
+    __m128i v_hi_m1 = _mm_set1_epi32(((hi_exp + 1) << 23) - 1);
+    __m128i too_lo = _mm_andnot_si128(is_zero, _mm_cmpgt_epi32(v_lo, ma));
+    __m128i too_hi = _mm_cmpgt_epi32(ma, v_hi_m1);
+    return _mm_or_si128(too_lo, too_hi);
+}
+
+static inline __m128i sse_f32x4_bad_add(__m128i v)
+{
+    return sse_f32x4_bad_range(v, 25, 253);
+}
+
+static inline __m128i sse_f32x4_bad_mul(__m128i v)
+{
+    return sse_f32x4_bad_range(v, 65, 189);
+}
+
+/*
+ * Return a non-zero mask in the high dword of any float64 lane that is
+ * neither +/-0.0 nor a normal float64 with biased exponent in [lo_exp, hi_exp].
+ * Uses 32-bit SSE2 compares on high dwords plus pairwise zero detection so
+ * 64-bit subnormals with non-zero low dwords are rejected accurately.
+ */
+static inline __m128i sse_f64x2_bad_range(__m128i v, int lo_exp, int hi_exp)
+{
+    __m128i abs_mask = _mm_set_epi32(0x7fffffff, -1, 0x7fffffff, -1);
+    __m128i hi_mask = _mm_set_epi32(-1, 0, -1, 0);
+    __m128i ma = _mm_and_si128(v, abs_mask);
+    __m128i eq0 = _mm_cmpeq_epi32(ma, _mm_setzero_si128());
+    __m128i is_zero64 = _mm_and_si128(eq0, _mm_shuffle_epi32(eq0, 0xb1));
+    __m128i v_lo = _mm_set1_epi32(lo_exp << 20);
+    __m128i v_hi_m1 = _mm_set1_epi32(((hi_exp + 1) << 20) - 1);
+    __m128i too_lo = _mm_andnot_si128(is_zero64, _mm_cmpgt_epi32(v_lo, ma));
+    __m128i too_hi = _mm_cmpgt_epi32(ma, v_hi_m1);
+    return _mm_and_si128(_mm_or_si128(too_lo, too_hi), hi_mask);
+}
+
+static inline __m128i sse_f64x2_bad_add(__m128i v)
+{
+    return sse_f64x2_bad_range(v, 54, 2044);
+}
+
+static inline __m128i sse_f64x2_bad_mul(__m128i v)
+{
+    return sse_f64x2_bad_range(v, 514, 1533);
 }
 #endif
 

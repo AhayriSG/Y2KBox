@@ -1679,6 +1679,74 @@ static void gen_fpreg_ptr(TCGv_ptr ptr, TCGv_i32 idx)
     tcg_gen_add_ptr(ptr, tcg_env, ptr);
 }
 
+/*
+ * XP fork: branchless inline int32 -> floatx80 conversion (fildl/filds/fixxx).
+ * Exact for all 2^32 signed 32-bit integers regardless of x87 PC/RC, with no
+ * exception flags raised. Uses host lzcnt via tcg_gen_clzi_i32.
+ */
+static void gen_int32_to_floatx80(TCGv_i32 val, TCGv_i64 out_low,
+                                  TCGv_i32 out_high)
+{
+    TCGv_i32 sign_mask = tcg_temp_new_i32();
+    TCGv_i32 abs32 = tcg_temp_new_i32();
+    TCGv_i32 lz = tcg_temp_new_i32();
+    TCGv_i32 exp = tcg_temp_new_i32();
+    TCGv_i32 sign16 = tcg_temp_new_i32();
+    TCGv_i64 abs64 = tcg_temp_new_i64();
+    TCGv_i64 lz64 = tcg_temp_new_i64();
+
+    tcg_gen_sari_i32(sign_mask, val, 31);
+    tcg_gen_xor_i32(abs32, val, sign_mask);
+    tcg_gen_sub_i32(abs32, abs32, sign_mask);
+    tcg_gen_clzi_i32(lz, abs32, 32);
+
+    /*
+     * 0 <= lz <= 32, so 64-bit shift count is strictly < 64.
+     * When val == 0, abs64 == 0 so out_low is already 0.
+     */
+    tcg_gen_extu_i32_i64(abs64, abs32);
+    tcg_gen_extu_i32_i64(lz64, lz);
+    tcg_gen_shl_i64(out_low, abs64, lz64);
+    tcg_gen_shli_i64(out_low, out_low, 32);
+
+    tcg_gen_subfi_i32(exp, 16383 + 31, lz);
+    tcg_gen_andi_i32(sign16, sign_mask, 0x8000);
+    tcg_gen_or_i32(exp, exp, sign16);
+    tcg_gen_movcond_i32(TCG_COND_EQ, out_high, val, tcg_constant_i32(0),
+                        tcg_constant_i32(0), exp);
+}
+
+static void gen_fildl_FT0(TCGv_i32 val)
+{
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i32 high = tcg_temp_new_i32();
+
+    gen_int32_to_floatx80(val, low, high);
+    tcg_gen_st_i64(low, tcg_env, offsetof(CPUX86State, ft0.low));
+    tcg_gen_st16_i32(high, tcg_env, offsetof(CPUX86State, ft0.high));
+}
+
+static void gen_fildl_ST0(TCGv_i32 val)
+{
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i32 high = tcg_temp_new_i32();
+    TCGv_i32 stt = tcg_temp_new_i32();
+    TCGv_ptr ptr = tcg_temp_new_ptr();
+    TCGv_ptr tag_ptr = tcg_temp_new_ptr();
+
+    gen_int32_to_floatx80(val, low, high);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_subi_i32(stt, stt, 1);
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_st_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    gen_fpreg_ptr(ptr, stt);
+    tcg_gen_st_i64(low, ptr, offsetof(CPUX86State, fpregs[0].d.low));
+    tcg_gen_st16_i32(high, ptr, offsetof(CPUX86State, fpregs[0].d.high));
+    tcg_gen_ext_i32_ptr(tag_ptr, stt);
+    tcg_gen_add_ptr(tag_ptr, tcg_env, tag_ptr);
+    tcg_gen_st8_i32(tcg_constant_i32(0), tag_ptr, offsetof(CPUX86State, fptags));
+}
+
 static void gen_flds_ST0(TCGv_i32 val)
 {
     TCGLabel *l_zero_or_slow = gen_new_label();
@@ -2088,11 +2156,37 @@ static void gen_helper_fp_arith_ST0_FT0(int op)
 
 /*
  * XP fork: inline TCG fnstsw fast path.
- * When env->hx87_sw_dirty == 0, no unmerged host x87 SW bits exist, so
- * fnstsw computes (env->fpus & ~0x3800) | ((env->fpstt & 7) << 11) inline.
+ * When env->hx87_sw_dirty == 1, the host x87 unit is owned by this vCPU with
+ * all exceptions masked ((env->fpuc & 0x3f) == 0x3f), so host fnstsw bits 0..5
+ * can be ORed directly into env->fpus inline without calling helper_fnstsw()
+ * and without disarming hx87_sw_dirty.
  */
 static void gen_fnstsw(TCGv_i32 res)
 {
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
+    TCGLabel *l_merge_done = gen_new_label();
+    TCGv_i32 dirty = tcg_temp_new_i32();
+    TCGv_i32 fpus = tcg_temp_new_i32();
+    TCGv_i32 stt = tcg_temp_new_i32();
+
+    tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+    tcg_gen_ld8u_i32(dirty, tcg_env, offsetof(CPUX86State, hx87_sw_dirty));
+    tcg_gen_brcondi_i32(TCG_COND_EQ, dirty, 0, l_merge_done);
+    {
+        TCGv_i32 hsw = tcg_temp_new_i32();
+        tcg_gen_x86_fnstsw_i32(hsw);
+        tcg_gen_andi_i32(hsw, hsw, 0x3f);
+        tcg_gen_or_i32(fpus, fpus, hsw);
+        tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+    }
+    gen_set_label(l_merge_done);
+
+    tcg_gen_andi_i32(fpus, fpus, ~0x3800);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_shli_i32(stt, stt, 11);
+    tcg_gen_or_i32(res, fpus, stt);
+#else
     TCGLabel *l_slow = gen_new_label();
     TCGLabel *l_done = gen_new_label();
     TCGv_i32 dirty = tcg_temp_new_i32();
@@ -2113,25 +2207,24 @@ static void gen_fnstsw(TCGv_i32 res)
     gen_set_label(l_slow);
     gen_helper_fnstsw(res, tcg_env);
     gen_set_label(l_done);
+#endif
 }
 
 
 /*
  * XP fork: inline TCG fwait fast path.
- * When env->hx87_sw_dirty == 0 and no unmasked FPU exception summary bit
- * (FPUS_SE) is pending, fwait is a no-op.
+ * When env->hx87_sw_dirty == 1, all x87 exceptions are guaranteed masked
+ * ((env->fpuc & 0x3f) == 0x3f), so merging host SW bits can never set FPUS_SE.
+ * Thus fwait only needs to invoke helper_fwait() when FPUS_SE is already set.
  */
 static void gen_fwait(void)
 {
     TCGLabel *l_done = gen_new_label();
-    TCGv_i32 dirty = tcg_temp_new_i32();
     TCGv_i32 fpus = tcg_temp_new_i32();
 
-    tcg_gen_ld8u_i32(dirty, tcg_env, offsetof(CPUX86State, hx87_sw_dirty));
     tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
     tcg_gen_andi_i32(fpus, fpus, 0x0080 /* FPUS_SE */);
-    tcg_gen_or_i32(dirty, dirty, fpus);
-    tcg_gen_brcondi_i32(TCG_COND_EQ, dirty, 0, l_done);
+    tcg_gen_brcondi_i32(TCG_COND_EQ, fpus, 0, l_done);
     gen_helper_fwait(tcg_env);
     gen_set_label(l_done);
 }
@@ -2999,7 +3092,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
-            gen_helper_fildl_FT0(tcg_env, t32);
+            gen_fildl_FT0(t32);
             gen_helper_fp_arith_ST0_FT0(op & 7);
             break;
 
@@ -3014,7 +3107,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LESW);
-            gen_helper_fildl_FT0(tcg_env, t32);
+            gen_fildl_FT0(t32);
             gen_helper_fp_arith_ST0_FT0(op & 7);
             break;
 
@@ -3028,7 +3121,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
-            gen_helper_fildl_ST0(tcg_env, t32);
+            gen_fildl_ST0(t32);
             break;
         case 0x28: /* fldl */
             t64 = tcg_temp_new_i64();
@@ -3040,7 +3133,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LESW);
-            gen_helper_fildl_ST0(tcg_env, t32);
+            gen_fildl_ST0(t32);
             break;
 
         case 0x19: /* fisttpl */
