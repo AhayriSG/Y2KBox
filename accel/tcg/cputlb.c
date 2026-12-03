@@ -284,7 +284,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
     tlb_window_reset(desc, now, 0);
     /* desc->n_used_entries is cleared by the caller */
     uint32_t dirty_cap = (uint32_t)MAX(new_size / 8, (size_t)64);
-    uint32_t nonglobal_cap = (uint32_t)MAX(new_size / 4, (size_t)64);
+    uint32_t nonglobal_cap = (uint32_t)new_size;
     fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
     fast->table = g_try_new(CPUTLBEntry, new_size);
     desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
@@ -306,7 +306,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
         }
         new_size = MAX(new_size >> 1, 1 << CPU_TLB_DYN_MIN_BITS);
         dirty_cap = (uint32_t)MAX(new_size / 8, (size_t)64);
-        nonglobal_cap = (uint32_t)MAX(new_size / 4, (size_t)64);
+        nonglobal_cap = (uint32_t)new_size;
         fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
 
         g_free(fast->table);
@@ -473,7 +473,7 @@ static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
 {
     size_t n_entries = 1 << CPU_TLB_DYN_DEFAULT_BITS;
     uint32_t dirty_cap = (uint32_t)MAX(n_entries / 8, (size_t)64);
-    uint32_t nonglobal_cap = (uint32_t)MAX(n_entries / 4, (size_t)64);
+    uint32_t nonglobal_cap = (uint32_t)n_entries;
 
     tlb_window_reset(desc, now, 0);
     desc->n_used_entries = 0;
@@ -1900,13 +1900,12 @@ static void notdirty_write(CPUState *cpu, vaddr mem_vaddr, unsigned size,
     }
 
     /*
-     * Set both VGA and migration bits for simplicity and to remove
-     * the notdirty callback faster.
+     * Set both VGA and migration bits (skipping atomic writes when already
+     * set) and check whether the page is now dirty across all clients in one
+     * RCU critical section. Remove the notdirty callback only if code has
+     * been flushed.
      */
-    physical_memory_set_dirty_range(ram_addr, size, DIRTY_CLIENTS_NOCODE);
-
-    /* We remove the notdirty callback only if the code has been flushed. */
-    if (!physical_memory_is_clean(ram_addr)) {
+    if (!physical_memory_set_dirty_nocode_and_check_clean(ram_addr, size)) {
         trace_memory_notdirty_set_dirty(mem_vaddr);
         tlb_set_dirty(cpu, mem_vaddr);
     }
