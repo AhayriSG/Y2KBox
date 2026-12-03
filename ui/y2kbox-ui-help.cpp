@@ -116,7 +116,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::Spacing();
                     ImGui::TextUnformatted("Mouse");
                     ImGui::Separator();
-                    ImGui::TextWrapped("Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
+                    ImGui::TextWrapped("Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not used because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("Networking");
