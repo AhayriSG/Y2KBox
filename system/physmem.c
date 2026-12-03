@@ -714,7 +714,13 @@ address_space_translate_for_iotlb(CPUState *cpu, int asidx, hwaddr orig_addr,
         /* We need all the permissions, so pass IOMMU_NONE so the IOMMU
          * doesn't short-cut its translation table walk.
          */
+        hwaddr iommu_rem;
+
         iotlb = imrc->translate(iommu_mr, addr, IOMMU_NONE, iommu_idx);
+        iommu_rem = (iotlb.addr_mask - (addr & iotlb.addr_mask)) + 1;
+        if (iommu_rem != 0 && *plen > iommu_rem) {
+            *plen = iommu_rem;
+        }
         addr = ((iotlb.translated_addr & ~iotlb.addr_mask)
                 | (addr & iotlb.addr_mask));
         /* Update the caller's prot bits to remove permissions the IOMMU
