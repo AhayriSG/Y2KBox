@@ -341,6 +341,9 @@ int x86_cpu_gdb_write_register(CPUState *cs, uint8_t *mem_buf, int n)
             return 4;
 
         case IDX_FP_REGS + 8:
+            if (tcg_enabled()) {
+                x86_hx87_sync_sw(env);
+            }
             cpu_set_fpuc(env, ldl_p(mem_buf));
             return 4;
         case IDX_FP_REGS + 9:
@@ -348,7 +351,7 @@ int x86_cpu_gdb_write_register(CPUState *cs, uint8_t *mem_buf, int n)
             env->fpstt = (tmp >> 11) & 7;
             env->fpus = tmp & ~0x3800;
             if (tcg_enabled()) {
-                x86_hx87_flags_changed();
+                x86_hx87_flags_changed(env);
             }
             return 4;
         case IDX_FP_REGS + 10: /* ftag */

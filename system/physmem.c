@@ -714,7 +714,13 @@ address_space_translate_for_iotlb(CPUState *cpu, int asidx, hwaddr orig_addr,
         /* We need all the permissions, so pass IOMMU_NONE so the IOMMU
          * doesn't short-cut its translation table walk.
          */
+        hwaddr iommu_rem;
+
         iotlb = imrc->translate(iommu_mr, addr, IOMMU_NONE, iommu_idx);
+        iommu_rem = (iotlb.addr_mask - (addr & iotlb.addr_mask)) + 1;
+        if (iommu_rem != 0 && *plen > iommu_rem) {
+            *plen = iommu_rem;
+        }
         addr = ((iotlb.translated_addr & ~iotlb.addr_mask)
                 | (addr & iotlb.addr_mask));
         /* Update the caller's prot bits to remove permissions the IOMMU
@@ -887,57 +893,40 @@ void physical_memory_dirty_bits_cleared(ram_addr_t start, ram_addr_t length)
     }
 }
 
-static bool physical_memory_get_dirty(ram_addr_t start, ram_addr_t length,
-                                      unsigned client)
+bool physical_memory_get_dirty_flag(ram_addr_t addr, unsigned client)
 {
+    unsigned long page, idx, offset;
     DirtyMemoryBlocks *blocks;
-    unsigned long end, page;
-    unsigned long idx, offset, base;
-    bool dirty = false;
 
     assert(client < DIRTY_MEMORY_NUM);
 
-    end = TARGET_PAGE_ALIGN(start + length) >> TARGET_PAGE_BITS;
-    page = start >> TARGET_PAGE_BITS;
+    page = addr >> TARGET_PAGE_BITS;
+    idx = page / DIRTY_MEMORY_BLOCK_SIZE;
+    offset = page % DIRTY_MEMORY_BLOCK_SIZE;
 
-    WITH_RCU_READ_LOCK_GUARD() {
-        blocks = qatomic_rcu_read(&ram_list.dirty_memory[client]);
-
-        idx = page / DIRTY_MEMORY_BLOCK_SIZE;
-        offset = page % DIRTY_MEMORY_BLOCK_SIZE;
-        base = page - offset;
-        while (page < end) {
-            unsigned long next = MIN(end, base + DIRTY_MEMORY_BLOCK_SIZE);
-            unsigned long num = next - base;
-            unsigned long found = find_next_bit(blocks->blocks[idx],
-                                                num, offset);
-            if (found < num) {
-                dirty = true;
-                break;
-            }
-
-            page = next;
-            idx++;
-            offset = 0;
-            base += DIRTY_MEMORY_BLOCK_SIZE;
-        }
-    }
-
-    return dirty;
-}
-
-bool physical_memory_get_dirty_flag(ram_addr_t addr, unsigned client)
-{
-    return physical_memory_get_dirty(addr, 1, client);
+    RCU_READ_LOCK_GUARD();
+    blocks = qatomic_rcu_read(&ram_list.dirty_memory[client]);
+    return test_bit(offset, blocks->blocks[idx]);
 }
 
 bool physical_memory_is_clean(ram_addr_t addr)
 {
-    bool vga = physical_memory_get_dirty_flag(addr, DIRTY_MEMORY_VGA);
-    bool code = physical_memory_get_dirty_flag(addr, DIRTY_MEMORY_CODE);
-    bool migration =
-        physical_memory_get_dirty_flag(addr, DIRTY_MEMORY_MIGRATION);
-    return !(vga && code && migration);
+    unsigned long page = addr >> TARGET_PAGE_BITS;
+    unsigned long idx = page / DIRTY_MEMORY_BLOCK_SIZE;
+    unsigned long offset = page % DIRTY_MEMORY_BLOCK_SIZE;
+    DirtyMemoryBlocks *blocks;
+
+    RCU_READ_LOCK_GUARD();
+    blocks = qatomic_rcu_read(&ram_list.dirty_memory[DIRTY_MEMORY_CODE]);
+    if (!test_bit(offset, blocks->blocks[idx])) {
+        return true;
+    }
+    blocks = qatomic_rcu_read(&ram_list.dirty_memory[DIRTY_MEMORY_VGA]);
+    if (!test_bit(offset, blocks->blocks[idx])) {
+        return true;
+    }
+    blocks = qatomic_rcu_read(&ram_list.dirty_memory[DIRTY_MEMORY_MIGRATION]);
+    return !test_bit(offset, blocks->blocks[idx]);
 }
 
 static bool physical_memory_all_dirty(ram_addr_t start, ram_addr_t length,
@@ -1058,6 +1047,42 @@ void physical_memory_set_dirty_range(ram_addr_t start, ram_addr_t length,
         }
     }
 
+}
+
+bool physical_memory_set_dirty_nocode_and_check_clean(ram_addr_t start,
+                                                      ram_addr_t length)
+{
+    if (likely(length > 0 &&
+               ((start ^ (start + length - 1)) & TARGET_PAGE_MASK) == 0)) {
+        unsigned long page = start >> TARGET_PAGE_BITS;
+        unsigned long idx = page / DIRTY_MEMORY_BLOCK_SIZE;
+        unsigned long offset = page % DIRTY_MEMORY_BLOCK_SIZE;
+        DirtyMemoryBlocks *blocks;
+        unsigned long *mig_bm, *vga_bm, *code_bm;
+
+        RCU_READ_LOCK_GUARD();
+        blocks = qatomic_rcu_read(&ram_list.dirty_memory[DIRTY_MEMORY_MIGRATION]);
+        mig_bm = blocks->blocks[idx];
+        if (unlikely(!test_bit(offset, mig_bm))) {
+            set_bit_atomic(offset, mig_bm);
+        }
+
+        blocks = qatomic_rcu_read(&ram_list.dirty_memory[DIRTY_MEMORY_VGA]);
+        vga_bm = blocks->blocks[idx];
+        if (unlikely(!test_bit(offset, vga_bm))) {
+            set_bit_atomic(offset, vga_bm);
+        }
+
+        blocks = qatomic_rcu_read(&ram_list.dirty_memory[DIRTY_MEMORY_CODE]);
+        code_bm = blocks->blocks[idx];
+        if (!test_bit(offset, code_bm)) {
+            return true;
+        }
+        return !(test_bit(offset, vga_bm) && test_bit(offset, mig_bm));
+    }
+
+    physical_memory_set_dirty_range(start, length, DIRTY_CLIENTS_NOCODE);
+    return physical_memory_is_clean(start);
 }
 
 /*

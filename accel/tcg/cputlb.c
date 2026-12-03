@@ -284,7 +284,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
     tlb_window_reset(desc, now, 0);
     /* desc->n_used_entries is cleared by the caller */
     uint32_t dirty_cap = (uint32_t)MAX(new_size / 8, (size_t)64);
-    uint32_t nonglobal_cap = (uint32_t)MAX(new_size / 4, (size_t)64);
+    uint32_t nonglobal_cap = (uint32_t)new_size;
     fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
     fast->table = g_try_new(CPUTLBEntry, new_size);
     desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
@@ -306,7 +306,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
         }
         new_size = MAX(new_size >> 1, 1 << CPU_TLB_DYN_MIN_BITS);
         dirty_cap = (uint32_t)MAX(new_size / 8, (size_t)64);
-        nonglobal_cap = (uint32_t)MAX(new_size / 4, (size_t)64);
+        nonglobal_cap = (uint32_t)new_size;
         fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
 
         g_free(fast->table);
@@ -473,7 +473,7 @@ static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
 {
     size_t n_entries = 1 << CPU_TLB_DYN_DEFAULT_BITS;
     uint32_t dirty_cap = (uint32_t)MAX(n_entries / 8, (size_t)64);
-    uint32_t nonglobal_cap = (uint32_t)MAX(n_entries / 4, (size_t)64);
+    uint32_t nonglobal_cap = (uint32_t)n_entries;
 
     tlb_window_reset(desc, now, 0);
     desc->n_used_entries = 0;
@@ -1632,6 +1632,82 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
             tlb_mark_index_nonglobal_locked(desc, index);
         }
     }
+
+    /*
+     * When mapping a 2 MiB / 4 MiB RAM page into SoftTLB, opportunistically
+     * pre-fill up to 7 contiguous forward 4 KiB sibling slots inside the same
+     * large page and contiguous host RAM section whenever those slots are
+     * currently empty and SoftTLB occupancy stays safely below the resize
+     * threshold (<65%).  Unrelated valid entries are never evicted.
+     */
+    if (full->lg_page_size >= 21 && is_ram && !section->readonly && !is_romd &&
+        full->tlb_fill_flags == 0 && !(prot & PAGE_WRITE_INV) &&
+        (prot & (PAGE_READ | PAGE_WRITE | PAGE_EXEC)) != 0 &&
+        QTAILQ_EMPTY(&cpu->watchpoints)) {
+        CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
+        size_t n_entries = tlb_n_entries(fast);
+        hwaddr lp_size = (hwaddr)1 << full->lg_page_size;
+        hwaddr lp_rem = lp_size - (addr_page & (lp_size - 1));
+        hwaddr batch_bytes = MIN(sz, lp_rem);
+        CPUTLBEntryFull base_full = *full;
+
+        if (n_entries >= 256 && batch_bytes >= 2 * TARGET_PAGE_SIZE) {
+            unsigned max_step = (unsigned)MIN((hwaddr)8,
+                                              batch_bytes >> TARGET_PAGE_BITS);
+
+            for (unsigned step = 1; step < max_step; step++) {
+                vaddr sub_addr;
+                hwaddr delta;
+                size_t sub_idx;
+                CPUTLBEntry *sub_te;
+                CPUTLBEntryFull *sub_full;
+                CPUTLBEntry sub_tn;
+                unsigned sub_wflags;
+
+                if (desc->n_used_entries * 100 >= n_entries * 65) {
+                    break;
+                }
+
+                delta = (hwaddr)step << TARGET_PAGE_BITS;
+                sub_addr = addr_page + delta;
+                sub_idx = tlb_index(cpu, mmu_idx, sub_addr);
+                sub_te = tlb_entry(cpu, mmu_idx, sub_addr);
+                if (!tlb_entry_is_empty(sub_te)) {
+                    continue;
+                }
+
+                tlb_flush_vtlb_page_locked(cpu, mmu_idx, sub_addr);
+
+                desc->fulltlb[sub_idx] = base_full;
+                sub_full = &desc->fulltlb[sub_idx];
+                sub_full->phys_addr = paddr_page + delta;
+                sub_tn.addend = tn.addend;
+
+                sub_wflags = read_flags;
+                if ((prot & PAGE_WRITE) &&
+                    physical_memory_is_clean(iotlb + delta)) {
+                    sub_wflags |= TLB_NOTDIRTY;
+                }
+
+                tlb_set_compare(sub_full, &sub_tn, sub_addr, read_flags,
+                                MMU_INST_FETCH, prot & PAGE_EXEC);
+                tlb_set_compare(sub_full, &sub_tn, sub_addr, read_flags,
+                                MMU_DATA_LOAD, prot & PAGE_READ);
+                tlb_set_compare(sub_full, &sub_tn, sub_addr, sub_wflags,
+                                MMU_DATA_STORE, prot & PAGE_WRITE);
+
+                copy_tlb_helper_locked(sub_te, &sub_tn);
+                tlb_mark_index_dirty_locked(desc, sub_idx);
+                tlb_n_used_entries_inc(cpu, mmu_idx);
+                if (sub_full->global) {
+                    desc->global_count++;
+                } else {
+                    tlb_mark_index_nonglobal_locked(desc, sub_idx);
+                }
+            }
+        }
+    }
+
     qemu_spin_unlock(&tlb->c.lock);
 }
 
@@ -1824,13 +1900,12 @@ static void notdirty_write(CPUState *cpu, vaddr mem_vaddr, unsigned size,
     }
 
     /*
-     * Set both VGA and migration bits for simplicity and to remove
-     * the notdirty callback faster.
+     * Set both VGA and migration bits (skipping atomic writes when already
+     * set) and check whether the page is now dirty across all clients in one
+     * RCU critical section. Remove the notdirty callback only if code has
+     * been flushed.
      */
-    physical_memory_set_dirty_range(ram_addr, size, DIRTY_CLIENTS_NOCODE);
-
-    /* We remove the notdirty callback only if the code has been flushed. */
-    if (!physical_memory_is_clean(ram_addr)) {
+    if (!physical_memory_set_dirty_nocode_and_check_clean(ram_addr, size)) {
         trace_memory_notdirty_set_dirty(mem_vaddr);
         tlb_set_dirty(cpu, mem_vaddr);
     }

@@ -1841,7 +1841,7 @@ static void gen_CLTS(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_helper_clts(tcg_env);
     /* abort block because static cpu state changed */
-    s->base.is_jmp = DISAS_EOB_NEXT;
+    s->base.is_jmp = DISAS_EOB_NEXT_FAST;
 }
 
 static void gen_CMC(DisasContext *s, X86DecodedInsn *decode)
@@ -2661,12 +2661,14 @@ static void gen_IRET(DisasContext *s, X86DecodedInsn *decode)
 {
     if (!PE(s) || VM86(s)) {
         gen_helper_iret_real(tcg_env, tcg_constant_i32(s->dflag - 1));
+        assume_cc_op(s, CC_OP_EFLAGS);
+        s->base.is_jmp = DISAS_EOB_ONLY;
     } else {
         gen_helper_iret_protected(tcg_env, tcg_constant_i32(s->dflag - 1),
                                   eip_next_i32(s));
+        assume_cc_op(s, CC_OP_EFLAGS);
+        s->base.is_jmp = DISAS_EOB_ONLY_FAST;
     }
-    assume_cc_op(s, CC_OP_EFLAGS);
-    s->base.is_jmp = DISAS_EOB_ONLY;
 }
 
 static void gen_Jcc(DisasContext *s, X86DecodedInsn *decode)
@@ -3500,8 +3502,8 @@ static void gen_POPF(DisasContext *s, X86DecodedInsn *decode)
     gen_helper_write_eflags(tcg_env, s->T0, tcg_constant_i32(mask));
     gen_pop_update(s, ot);
     set_cc_op(s, CC_OP_EFLAGS);
-    /* abort translation because TF/AC flag may change */
-    s->base.is_jmp = DISAS_EOB_NEXT;
+    /* abort translation because TF/AC/IF flags may change */
+    s->base.is_jmp = DISAS_EOB_NEXT_FAST;
 }
 
 static void gen_PSHUFW(DisasContext *s, X86DecodedInsn *decode)
@@ -4078,13 +4080,14 @@ static void gen_RETF(DisasContext *s, X86DecodedInsn *decode)
         gen_op_movl_seg_real(s, R_CS, s->T0);
         /* add stack offset */
         gen_stack_update(s, adjust + (2 << s->dflag));
+        s->base.is_jmp = DISAS_EOB_ONLY;
     } else {
         gen_update_cc_op(s);
         gen_update_eip_cur(s);
         gen_helper_lret_protected(tcg_env, tcg_constant_i32(s->dflag - 1),
                                   tcg_constant_i32(adjust));
+        s->base.is_jmp = DISAS_EOB_ONLY_FAST;
     }
-    s->base.is_jmp = DISAS_EOB_ONLY;
 }
 
 /*
@@ -4600,13 +4603,13 @@ static void gen_SYSCALL(DisasContext *s, X86DecodedInsn *decode)
 static void gen_SYSENTER(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_helper_sysenter(tcg_env);
-    s->base.is_jmp = DISAS_EOB_ONLY;
+    s->base.is_jmp = DISAS_EOB_ONLY_FAST;
 }
 
 static void gen_SYSEXIT(DisasContext *s, X86DecodedInsn *decode)
 {
     gen_helper_sysexit(tcg_env, tcg_constant_i32(s->dflag - 1));
-    s->base.is_jmp = DISAS_EOB_ONLY;
+    s->base.is_jmp = DISAS_EOB_ONLY_FAST;
 }
 
 static void gen_SYSRET(DisasContext *s, X86DecodedInsn *decode)
@@ -5203,7 +5206,7 @@ static void gen_WAIT(DisasContext *s, X86DecodedInsn *decode)
     } else {
         /* needs to be treated as I/O because of ferr_irq */
         translator_io_start(&s->base);
-        gen_helper_fwait(tcg_env);
+        gen_fwait();
     }
 }
 

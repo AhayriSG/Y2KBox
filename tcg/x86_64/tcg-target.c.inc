@@ -4079,6 +4079,23 @@ void tcg_gen_x86_shufps_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b,
               tcgv_vec_arg(a), tcgv_vec_arg(b), imm);
 }
 
+static void tcg_out_x86_fnstsw(TCGContext *s, TCGReg a0)
+{
+    tcg_debug_assert(a0 == TCG_REG_EAX);
+    /* fnstsw %ax */
+    tcg_out8(s, 0xdf);
+    tcg_out8(s, 0xe0);
+    /* movzwl %ax, %eax */
+    tcg_out8(s, 0x0f);
+    tcg_out8(s, 0xb7);
+    tcg_out8(s, 0xc0);
+}
+
+void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret)
+{
+    tcg_gen_op1(INDEX_op_x86_fnstsw, TCG_TYPE_I32, tcgv_i32_arg(ret));
+}
+
 static TCGConstraintSetIndex
 tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
 {
@@ -4155,6 +4172,9 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
         return C_O1_I3(x, x, x, x);
     case INDEX_op_cmpsel_vec:
         return C_O1_I4(x, x, x, xO, x);
+
+    case INDEX_op_x86_fnstsw:
+        return C_O1_I0(a);
 
     default:
         return C_NotImplemented;

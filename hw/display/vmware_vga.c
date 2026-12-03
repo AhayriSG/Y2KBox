@@ -36,6 +36,7 @@
 #include "system/tcg.h"
 #include "qemu/cutils.h"
 #include "qemu/host-utils.h"
+#include "qemu/error-report.h"
 #include "qemu/main-loop.h"
 #include "qemu/mem-reentrancy.h"
 #include "qemu/rcu.h"
@@ -883,7 +884,8 @@ void vmsvga_trace_screen_readback_supersede(struct vmsvga_state_s *s,
 /* Full per-event VMVGA logging is opt-in; the default capture is summarized. */
 bool vmsvga_trace_detail_enabled(const struct vmsvga_state_s *s)
 {
-    return s != NULL && s->debug_log && s->debug_detail;
+    return s != NULL && qatomic_read(&s->debug_log) &&
+           qatomic_read(&s->debug_detail);
 }
 
 uint64_t vmsvga_trace_event_sequence(const struct vmsvga_state_s *s)
@@ -1356,7 +1358,7 @@ static inline void vmsvga_trace_fifo_record(struct vmsvga_state_s *s,
             "stop=0x%08x next=0x%08x sync=%u\n",
             cmd, name != NULL ? name : (is_3d ? "SVGA3D" : "UNKNOWN"),
             is_3d ? "3D" : "2D", supported_3d, s->fifo_stop,
-            s->fifo_next, s->sync);
+            s->fifo_next, qatomic_read(&s->sync));
 }
 
 static inline void vmsvga_trace_fifo_stall(struct vmsvga_state_s *s,
@@ -6448,8 +6450,9 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     can_release_bql =
         tcg_enabled() && s->device_lock_initialized && bql_locked() &&
         !qatomic_read(&s->device_lock_owned) && !s->cb_fifo_scratch_in_use &&
-        !trace_flight && s->enable && s->config && s->svga3d_capable &&
-        s->svga3d != NULL;
+        !vmsvga_trace_detail_enabled(s) &&
+        !(trace_flight && VMVGA_TRACE_DEEP_FIFO) &&
+        s->enable && s->config && s->svga3d_capable && s->svga3d != NULL;
 
     while ((len >= 1) && maxloop > 0) {
         uint32_t next_cmd;
@@ -9793,27 +9796,27 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
     VPRINT("vmsvga_value_read was just executed\n");
 
     uint32_t ret;
-
     struct vmsvga_state_s *s = opaque;
+    const uint32_t index = qatomic_read(&s->index);
     struct pci_vmsvga_state_s *pci_vmsvga =
         container_of(s, struct pci_vmsvga_state_s, chip);
 
-    if (s->index >= SVGA_REG_PALETTE_MIN && s->index <= SVGA_REG_PALETTE_MAX) {
-        ret = s->svgapalettebase[s->index - SVGA_REG_PALETTE_MIN];
+    if (index >= SVGA_REG_PALETTE_MIN && index <= SVGA_REG_PALETTE_MAX) {
+        ret = s->svgapalettebase[index - SVGA_REG_PALETTE_MIN];
         VMVGA_QEMU_TRACE(TRACE_VMWARE_PALETTE_READ,
-                          trace_vmware_palette_read(s->index, ret));
+                          trace_vmware_palette_read(index, ret));
         return ret;
     }
 
-    if (s->index >= SVGA_SCRATCH_BASE &&
-        s->index < SVGA_SCRATCH_BASE + s->scratch_size) {
-        ret = s->scratch[s->index - SVGA_SCRATCH_BASE];
+    if (index >= SVGA_SCRATCH_BASE &&
+        index < SVGA_SCRATCH_BASE + s->scratch_size) {
+        ret = s->scratch[index - SVGA_SCRATCH_BASE];
         VMVGA_QEMU_TRACE(TRACE_VMWARE_SCRATCH_READ,
-                          trace_vmware_scratch_read(s->index, ret));
+                          trace_vmware_scratch_read(index, ret));
         return ret;
     }
 
-    switch (s->index) {
+    switch (index) {
     case SVGA_REG_FENCE_GOAL:
         ret = 0;
         if (vmsvga_trace_flight_enabled()) {
@@ -9826,62 +9829,62 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
                     "fifo-goal=%u mask=0x%08x status=0x%08x\n",
                     ret, s->fence_goal, fifo_goal, s->irq_mask, s->irq_status);
         }
-        VPRINT("SVGA_REG_FENCE_GOAL register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_FENCE_GOAL register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_ID:
         ret = s->svgaid;
-        VPRINT("SVGA_REG_ID register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_ID register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_ENABLE:
         ret = s->enable | (s->hidden ? SVGA_REG_ENABLE_HIDE : 0);
-        VPRINT("SVGA_REG_ENABLE register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_ENABLE register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_WIDTH:
         ret = vmsvga_read_width(s);
-        VPRINT("SVGA_REG_WIDTH register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_WIDTH register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_HEIGHT:
         ret = vmsvga_read_height(s);
-        VPRINT("SVGA_REG_HEIGHT register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_HEIGHT register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_MAX_WIDTH:
         ret = VMSVGA_LEGACY_MAX_WIDTH;
-        VPRINT("SVGA_REG_MAX_WIDTH register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MAX_WIDTH register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_MAX_HEIGHT:
         ret = VMSVGA_LEGACY_MAX_HEIGHT;
-        VPRINT("SVGA_REG_MAX_HEIGHT register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MAX_HEIGHT register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_SCREENTARGET_MAX_WIDTH:
         ret = VMSVGA_MAX_WIDTH;
         VPRINT(
             "SVGA_REG_SCREENTARGET_MAX_WIDTH register %u with the return of %u\n",
-            s->index, ret);
+            index, ret);
         break;
     case SVGA_REG_SCREENTARGET_MAX_HEIGHT:
         ret = VMSVGA_MAX_HEIGHT;
         VPRINT(
             "SVGA_REG_SCREENTARGET_MAX_HEIGHT register %u with the return of %u\n",
-            s->index, ret);
+            index, ret);
         break;
     case SVGA_REG_BITS_PER_PIXEL:
         ret = s->new_depth ? s->new_depth : VMSVGA_HOST_BITS_PER_PIXEL;
         VPRINT("SVGA_REG_BITS_PER_PIXEL register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_HOST_BITS_PER_PIXEL:
         ret = VMSVGA_HOST_BITS_PER_PIXEL;
         VPRINT("SVGA_REG_HOST_BITS_PER_PIXEL register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DEPTH:
         ret = s->new_depth == 32 ? 24 : (s->new_depth ? s->new_depth : 24);
-        VPRINT("SVGA_REG_DEPTH register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_DEPTH register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_PSEUDOCOLOR:
         if (s->new_depth == 8) {
@@ -9889,7 +9892,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         } else {
             ret = 0;
         }
-        VPRINT("SVGA_REG_PSEUDOCOLOR register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_PSEUDOCOLOR register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_RED_MASK:
@@ -9902,7 +9905,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         } else {
             ret = 0x00ff0000;
         }
-        VPRINT("SVGA_REG_RED_MASK register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_RED_MASK register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_GREEN_MASK:
@@ -9915,7 +9918,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         } else {
             ret = 0x0000ff00;
         }
-        VPRINT("SVGA_REG_GREEN_MASK register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_GREEN_MASK register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_BLUE_MASK:
@@ -9928,7 +9931,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         } else {
             ret = 0x000000ff;
         }
-        VPRINT("SVGA_REG_BLUE_MASK register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_BLUE_MASK register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_BYTES_PER_LINE:
@@ -9943,31 +9946,31 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
                       : 0;
         }
         VPRINT("SVGA_REG_BYTES_PER_LINE register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_FB_START:
         ret = pci_get_bar_addr(PCI_DEVICE(pci_vmsvga), 1);
-        VPRINT("SVGA_REG_FB_START register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_FB_START register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_FB_OFFSET:
         ret = 0;
-        VPRINT("SVGA_REG_FB_OFFSET register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_FB_OFFSET register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_BLANK_SCREEN_TARGETS:
         ret = 0;
         VPRINT("SVGA_REG_BLANK_SCREEN_TARGETS register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_VRAM_SIZE:
         ret = s->vga.vram_size;
-        VPRINT("SVGA_REG_VRAM_SIZE register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_VRAM_SIZE register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_FB_SIZE:
         ret = vmsvga_framebuffer_size(s);
-        VPRINT("SVGA_REG_FB_SIZE register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_FB_SIZE register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_MOB_MAX_SIZE:
@@ -9975,14 +9978,14 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
          * active unless guest-backed objects are advertised. */
         ret = 128U * 1024U * 1024U;
         VPRINT("SVGA_REG_MOB_MAX_SIZE register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_GBOBJECT_MEM_SIZE_KB:
         /* Guest-backed objects live in guest memory, not BAR1 VRAM.  Keep the
          * residency budget independent of vgamem_mb. */
         ret = VMSVGA_GBOBJECT_MEM_SIZE_KB;
         VPRINT("SVGA_REG_GBOBJECT_MEM_SIZE_KB register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_SUGGESTED_GBOBJECT_MEM_SIZE_KB:
         /* Legacy form of GBOBJECT_MEM_SIZE_KB.  The 1 GiB value safely fits
@@ -9990,11 +9993,11 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         ret = VMSVGA_GBOBJECT_MEM_SIZE_KB;
         VPRINT("SVGA_REG_SUGGESTED_GBOBJECT_MEM_SIZE_KB register %u with the "
                "return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_MSHINT:
         ret = 0;
-        VPRINT("SVGA_REG_MSHINT register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MSHINT register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_MAX_PRIMARY_BOUNDING_BOX_MEM:
@@ -10002,12 +10005,12 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         ret = VMSVGA_MAX_PRIMARY_MEM_SIZE;
         VPRINT("SVGA_REG_MAX_PRIMARY_BOUNDING_BOX_MEM register %u with the return "
                "of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CAPABILITIES:
         ret = vmsvga_get_capabilities(s);
         VPRINT("SVGA_REG_CAPABILITIES register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CAP2:
 #ifdef EXPCAPS
@@ -10047,7 +10050,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         } else {
             ret &= ~(SVGA_CAP2_INTRA_SURFACE_COPY | SVGA_CAP2_CURSOR_MOB);
         }
-        VPRINT("SVGA_REG_CAP2 register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_CAP2 register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_GUEST_DRIVER_ID:
     case SVGA_REG_GUEST_DRIVER_VERSION1:
@@ -10056,26 +10059,26 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         /* DX2-era guest driver identification is advisory/write-mostly.
          * Accept reads without exposing migration-visible state. */
         ret = 0;
-        VPRINT("guest driver register %u with the return of %u\n", s->index, ret);
+        VPRINT("guest driver register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_MEM_START:
         ret = pci_get_bar_addr(PCI_DEVICE(pci_vmsvga), 2);
-        VPRINT("SVGA_REG_MEM_START register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MEM_START register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_MEM_SIZE:
         ret = s->fifo_size;
-        VPRINT("SVGA_REG_MEM_SIZE register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MEM_SIZE register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_CONFIG_DONE:
         ret = s->config;
-        VPRINT("SVGA_REG_CONFIG_DONE register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_CONFIG_DONE register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_SYNC:
         ret = 0;
-        VPRINT("SVGA_REG_SYNC register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_SYNC register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_BUSY:
         if (vmsvga_trace_flight_enabled()) {
@@ -10088,11 +10091,11 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
         }
         ret = qatomic_read(&s->sync);
         /* vmware_value_read already traces this register when enabled. */
-        VPRINT("SVGA_REG_BUSY register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_BUSY register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_GUEST_ID:
         ret = s->guest;
-        VPRINT("SVGA_REG_GUEST_ID register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_GUEST_ID register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_DEAD:
@@ -10100,41 +10103,41 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
          * value for compatibility, but use the current canonical register name. */
         ret = s->cursor;
         VPRINT("SVGA_REG_DEAD register %u with the legacy cursor return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CURSOR_X:
         ret = s->cursor_x;
-        VPRINT("SVGA_REG_CURSOR_X register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_CURSOR_X register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_CURSOR_Y:
         ret = s->cursor_y;
-        VPRINT("SVGA_REG_CURSOR_Y register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_CURSOR_Y register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_CURSOR_ON:
         ret = s->cursor_on;
-        VPRINT("SVGA_REG_CURSOR_ON register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_CURSOR_ON register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_SCRATCH_SIZE:
         ret = s->scratch_size;
         VPRINT("SVGA_REG_SCRATCH_SIZE register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_MEM_REGS:
         ret = SVGA_FIFO_NUM_REGS;
-        VPRINT("SVGA_REG_MEM_REGS register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MEM_REGS register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_NUM_DISPLAYS:
         ret = 1;
         VPRINT("SVGA_REG_NUM_DISPLAYS register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_PITCHLOCK:
         ret = s->pitchlock;
-        VPRINT("SVGA_REG_PITCHLOCK register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_PITCHLOCK register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_IRQMASK:
@@ -10145,148 +10148,148 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
                     "status=0x%08x line=%u\n",
                     ret, s->irq_status, !!(s->irq_status & ret));
         }
-        VPRINT("SVGA_REG_IRQMASK register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_IRQMASK register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_NUM_GUEST_DISPLAYS:
         ret = s->num_gd;
         VPRINT("SVGA_REG_NUM_GUEST_DISPLAYS register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DISPLAY_ID:
         ret = s->display_id;
-        VPRINT("SVGA_REG_DISPLAY_ID register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_DISPLAY_ID register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_DISPLAY_IS_PRIMARY:
         ret = s->display_id == 0 ? s->disp_prim : 0;
         VPRINT("SVGA_REG_DISPLAY_IS_PRIMARY register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DISPLAY_POSITION_X:
         ret = s->display_id == 0 ? s->disp_x : 0;
         VPRINT("SVGA_REG_DISPLAY_POSITION_X register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DISPLAY_POSITION_Y:
         ret = s->display_id == 0 ? s->disp_y : 0;
         VPRINT("SVGA_REG_DISPLAY_POSITION_Y register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DISPLAY_WIDTH:
         ret = s->display_id == 0
                   ? (s->disp_width != 0 ? s->disp_width : vmsvga_read_width(s))
                   : 0;
         VPRINT("SVGA_REG_DISPLAY_WIDTH register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DISPLAY_HEIGHT:
         ret = s->display_id == 0
                   ? (s->disp_height != 0 ? s->disp_height : vmsvga_read_height(s))
                   : 0;
         VPRINT("SVGA_REG_DISPLAY_HEIGHT register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_GMRS_MAX_PAGES:
         ret = VMSVGA_GMR_MAX_PAGES;
         VPRINT("SVGA_REG_GMRS_MAX_PAGES register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_GMR_ID:
         ret = s->gmrid;
-        VPRINT("SVGA_REG_GMR_ID register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_GMR_ID register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_GMR_MAX_IDS:
         ret = (uint32_t)ARRAY_SIZE(s->gmrs);
-        VPRINT("SVGA_REG_GMR_MAX_IDS register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_GMR_MAX_IDS register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_GMR_MAX_DESCRIPTOR_LENGTH:
         ret = VMSVGA_GMR_MAX_DESCRIPTOR_LENGTH;
         VPRINT("SVGA_REG_GMR_MAX_DESCRIPTOR_LENGTH register %u with the return of "
                "%u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_TRACES:
         ret = s->traces;
-        VPRINT("SVGA_REG_TRACES register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_TRACES register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_COMMAND_LOW:
         ret = s->cmd_low;
-        VPRINT("SVGA_REG_COMMAND_LOW register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_COMMAND_LOW register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_COMMAND_HIGH:
         ret = s->cmd_high;
         VPRINT("SVGA_REG_COMMAND_HIGH register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CMD_PREPEND_LOW:
         ret = s->cmd_prepend_low;
         VPRINT("SVGA_REG_CMD_PREPEND_LOW register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CMD_PREPEND_HIGH:
         ret = s->cmd_prepend_high;
         VPRINT("SVGA_REG_CMD_PREPEND_HIGH register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_DEV_CAP:
         ret = s->devcap_val;
-        VPRINT("SVGA_REG_DEV_CAP register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_DEV_CAP register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_MEMORY_SIZE:
         ret = vmsvga_memory_size(s);
-        VPRINT("SVGA_REG_MEMORY_SIZE register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_MEMORY_SIZE register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_SCREENDMA:
         ret = SVGA_SCREENDMA_REG_NOT_PRESENT;
-        VPRINT("SVGA_REG_SCREENDMA register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_SCREENDMA register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_FENCE:
         ret = 0;
-        VPRINT("SVGA_REG_FENCE register %u with the return of %u\n", s->index, ret);
+        VPRINT("SVGA_REG_FENCE register %u with the return of %u\n", index, ret);
         break;
     case SVGA_REG_FIFO_CAPS:
         ret = 0;
-        VPRINT("SVGA_REG_FIFO_CAPS register %u with the return of %u\n", s->index,
+        VPRINT("SVGA_REG_FIFO_CAPS register %u with the return of %u\n", index,
                ret);
         break;
     case SVGA_REG_CURSOR_MAX_DIMENSION:
         ret = vmsvga_guest_backed_objects_capable(s)
                   ? VMSVGA_CURSOR_MAX_DIMENSION : 0;
         VPRINT("SVGA_REG_CURSOR_MAX_DIMENSION register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CURSOR_MAX_BYTE_SIZE:
         ret = vmsvga_guest_backed_objects_capable(s)
                   ? VMSVGA_CURSOR_MAX_BYTE_SIZE : 0;
         VPRINT("SVGA_REG_CURSOR_MAX_BYTE_SIZE register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     case SVGA_REG_CURSOR_MOBID:
         /* Submission register: the cursor image is snapshotted on write. */
         ret = SVGA3D_INVALID_ID;
         VPRINT("SVGA_REG_CURSOR_MOBID register %u with the return of %u\n",
-               s->index, ret);
+               index, ret);
         break;
     default:
-        VMVGA_TRACE_WARNING("unknown register read index=%u", s->index);
+        VMVGA_TRACE_WARNING("unknown register read index=%u", index);
         ret = 0;
-        VPRINT("default register %u with the return of %u\n", s->index, ret);
+        VPRINT("default register %u with the return of %u\n", index, ret);
         break;
     }
 
-    vmsvga_trace_key_reg_read(s, s->index, ret);
+    vmsvga_trace_key_reg_read(s, index, ret);
 
-    if (s->index != SVGA_REG_BUSY) {
+    if (index != SVGA_REG_BUSY) {
         VMVGA_QEMU_TRACE(TRACE_VMWARE_VALUE_READ,
-                          trace_vmware_value_read(s->index, ret));
+                          trace_vmware_value_read(index, ret));
     }
 
     return ret;
@@ -10297,11 +10300,12 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
     VPRINT("vmsvga_value_write was just executed\n");
 
     struct vmsvga_state_s *s = opaque;
+    const uint32_t index = qatomic_read(&s->index);
 
-    if (s->index >= SVGA_REG_PALETTE_MIN && s->index <= SVGA_REG_PALETTE_MAX) {
-        uint32_t palette_offset = s->index - SVGA_REG_PALETTE_MIN;
+    if (index >= SVGA_REG_PALETTE_MIN && index <= SVGA_REG_PALETTE_MAX) {
+        uint32_t palette_offset = index - SVGA_REG_PALETTE_MIN;
         VMVGA_QEMU_TRACE(TRACE_VMWARE_PALETTE_WRITE,
-                          trace_vmware_palette_write(s->index, value));
+                          trace_vmware_palette_write(index, value));
         s->svgapalettebase[palette_offset] = value & 0xff;
 #ifdef CONFIG_PIXMAN
         vmsvga_palette_update_entry(s, palette_offset / 3);
@@ -10313,20 +10317,20 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
         return;
     }
 
-    if (s->index >= SVGA_SCRATCH_BASE &&
-        s->index < SVGA_SCRATCH_BASE + s->scratch_size) {
+    if (index >= SVGA_SCRATCH_BASE &&
+        index < SVGA_SCRATCH_BASE + s->scratch_size) {
         VMVGA_QEMU_TRACE(TRACE_VMWARE_SCRATCH_WRITE,
-                          trace_vmware_scratch_write(s->index, value));
-        s->scratch[s->index - SVGA_SCRATCH_BASE] = value;
+                          trace_vmware_scratch_write(index, value));
+        s->scratch[index - SVGA_SCRATCH_BASE] = value;
         return;
     }
 
-    if (s->index != SVGA_REG_SYNC) {
+    if (index != SVGA_REG_SYNC) {
         VMVGA_QEMU_TRACE(TRACE_VMWARE_VALUE_WRITE,
-                          trace_vmware_value_write(s->index, value));
+                          trace_vmware_value_write(index, value));
     }
 
-    switch (s->index) {
+    switch (index) {
     case SVGA_REG_ID:
         if (value == SVGA_ID_0 || value == SVGA_ID_1 || value == SVGA_ID_2) {
             s->svgaid = value;
@@ -10341,7 +10345,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
                 vmsvga_legacy_vga_prime(s);
             }
         }
-        VPRINT("SVGA_REG_ID register %u with the value of %u\n", s->index, value);
+        VPRINT("SVGA_REG_ID register %u with the value of %u\n", index, value);
         break;
     case SVGA_REG_FENCE_GOAL:
         if (vmsvga_trace_flight_enabled()) {
@@ -10356,7 +10360,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
                     value, s->fence_goal, fifo_goal, s->fence, s->irq_mask,
                     s->irq_status);
         }
-        VMVGA_TRACE_WARNING("FENCE_GOAL register=%u ignored value=%u", s->index,
+        VMVGA_TRACE_WARNING("FENCE_GOAL register=%u ignored value=%u", index,
                             value);
         break;
     case SVGA_REG_ENABLE: {
@@ -10414,7 +10418,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           vmsvga_invalidate(s, "enable-register");
           vmsvga_trace_resource_snapshot(s, "enable");
           /* vmware_value_write already traces this register when enabled. */
-          VPRINT("SVGA_REG_ENABLE register %u with the value of %u\n", s->index,
+          VPRINT("SVGA_REG_ENABLE register %u with the value of %u\n", index,
                  value);
           break;
       }
@@ -10425,7 +10429,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
                 vmsvga_legacy_handoff_arm_timeout(s);
             }
         }
-        VPRINT("SVGA_REG_WIDTH register %u with the value of %u\n", s->index,
+        VPRINT("SVGA_REG_WIDTH register %u with the value of %u\n", index,
                value);
         break;
     case SVGA_REG_HEIGHT:
@@ -10435,7 +10439,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
                 vmsvga_legacy_handoff_arm_timeout(s);
             }
         }
-        VPRINT("SVGA_REG_HEIGHT register %u with the value of %u\n", s->index,
+        VPRINT("SVGA_REG_HEIGHT register %u with the value of %u\n", index,
                value);
         break;
     case SVGA_REG_BITS_PER_PIXEL:
@@ -10451,7 +10455,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           }
       }
       VPRINT("SVGA_REG_BITS_PER_PIXEL register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_CONFIG_DONE: {
         bool was_config = s->config;
@@ -10493,7 +10497,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
         vmsvga_update_dirty_log(s);
         vmsvga_trace_resource_snapshot(s, "config-done");
         /* vmware_value_write already traces this register when enabled. */
-        VPRINT("SVGA_REG_CONFIG_DONE register %u with the value of %u\n", s->index,
+        VPRINT("SVGA_REG_CONFIG_DONE register %u with the value of %u\n", index,
                value);
         break;
     }
@@ -10562,15 +10566,15 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
                   s->sync, sync_scheduled, s->irq_mask, s->irq_status);
       }
       /* vmware_value_write already traces this register when enabled. */
-      VPRINT("SVGA_REG_SYNC register %u with the value of %u\n", s->index, value);
+      VPRINT("SVGA_REG_SYNC register %u with the value of %u\n", index, value);
       break;
   }
   case SVGA_REG_BUSY:
-      VPRINT("SVGA_REG_BUSY register %u with the value of %u\n", s->index, value);
+      VPRINT("SVGA_REG_BUSY register %u with the value of %u\n", index, value);
       break;
   case SVGA_REG_GUEST_ID:
       s->guest = value;
-      VPRINT("SVGA_REG_GUEST_ID register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_GUEST_ID register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_DEAD:
@@ -10578,19 +10582,19 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
        * legacy write behavior for old guests while exposing the modern map. */
       s->cursor = value;
       s->cursor_id_pending = true;
-      VPRINT("SVGA_REG_DEAD register %u with legacy cursor value %u\n", s->index,
+      VPRINT("SVGA_REG_DEAD register %u with legacy cursor value %u\n", index,
              value);
       break;
   case SVGA_REG_CURSOR_X:
       s->cursor_x = value;
       s->cursor_x_valid = true;
-      VPRINT("SVGA_REG_CURSOR_X register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_CURSOR_X register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_CURSOR_Y:
       s->cursor_y = value;
       s->cursor_y_valid = true;
-      VPRINT("SVGA_REG_CURSOR_Y register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_CURSOR_Y register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_CURSOR_ON:
@@ -10598,7 +10602,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           s->cursor_on = value;
           vmsvga_cursor_commit_indexed(s);
       }
-      VPRINT("SVGA_REG_CURSOR_ON register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_CURSOR_ON register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_CURSOR_MOBID:
@@ -10607,7 +10611,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
       }
       break;
   case SVGA_REG_BYTES_PER_LINE:
-      VPRINT("SVGA_REG_BYTES_PER_LINE register %u is read-only\n", s->index);
+      VPRINT("SVGA_REG_BYTES_PER_LINE register %u is read-only\n", index);
       break;
   case SVGA_REG_PITCHLOCK:
       if (value == 0 || value <= s->vga.vram_size) {
@@ -10616,7 +10620,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
               vmsvga_legacy_handoff_arm_timeout(s);
           }
       }
-      VPRINT("SVGA_REG_PITCHLOCK register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_PITCHLOCK register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_IRQMASK: {
@@ -10642,41 +10646,41 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
             container_of(s, struct pci_vmsvga_state_s, chip);
         pci_set_irq(PCI_DEVICE(pci_vmsvga), new_line);
 #endif
-        VPRINT("SVGA_REG_IRQMASK register %u with the value of %u\n", s->index,
+        VPRINT("SVGA_REG_IRQMASK register %u with the value of %u\n", index,
                value);
         break;
     }
   case SVGA_REG_NUM_GUEST_DISPLAYS:
       s->num_gd = MIN(value, 1u);
       VPRINT("SVGA_REG_NUM_GUEST_DISPLAYS register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_DISPLAY_IS_PRIMARY:
       if (s->display_id == 0) {
           s->disp_prim = !!value;
       }
       VPRINT("SVGA_REG_DISPLAY_IS_PRIMARY register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_DISPLAY_POSITION_X:
       if (s->display_id == 0) {
           s->disp_x = value;
       }
       VPRINT("SVGA_REG_DISPLAY_POSITION_X register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_DISPLAY_POSITION_Y:
       if (s->display_id == 0) {
           s->disp_y = value;
       }
       VPRINT("SVGA_REG_DISPLAY_POSITION_Y register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_DISPLAY_ID:
       if (value == 0 || value == UINT32_MAX) {
           s->display_id = value;
       }
-      VPRINT("SVGA_REG_DISPLAY_ID register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_DISPLAY_ID register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_DISPLAY_WIDTH:
@@ -10684,14 +10688,14 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           s->disp_width = value;
       }
       VPRINT("SVGA_REG_DISPLAY_WIDTH register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_DISPLAY_HEIGHT:
       if (s->display_id == 0 && value <= VMSVGA_MAX_HEIGHT) {
           s->disp_height = value;
       }
       VPRINT("SVGA_REG_DISPLAY_HEIGHT register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_GUEST_DRIVER_ID:
   case SVGA_REG_GUEST_DRIVER_VERSION1:
@@ -10700,17 +10704,17 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
       /* DX2-era guest driver identification is advisory. The device only
        * needs to accept the reporting sequence; no rendering state depends
        * on these values. */
-      VPRINT("guest driver register %u with the value of %u\n", s->index, value);
+      VPRINT("guest driver register %u with the value of %u\n", index, value);
       break;
   case SVGA_REG_TRACES:
       s->traces = !!value;
       vmsvga_update_dirty_log(s);
-      VPRINT("SVGA_REG_TRACES register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_TRACES register %u with the value of %u\n", index,
              s->traces);
       break;
   case SVGA_REG_COMMAND_LOW:
       s->cmd_low = value;
-      VPRINT("SVGA_REG_COMMAND_LOW register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_COMMAND_LOW register %u with the value of %u\n", index,
              value);
       if (vmsvga_command_buffers_capable(s)) {
           vmsvga3d_command_buffer_submit(s, s->cmd_low, s->cmd_high, false);
@@ -10718,13 +10722,13 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
       break;
   case SVGA_REG_COMMAND_HIGH:
       s->cmd_high = value;
-      VPRINT("SVGA_REG_COMMAND_HIGH register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_COMMAND_HIGH register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_CMD_PREPEND_LOW:
       s->cmd_prepend_low = value;
       VPRINT("SVGA_REG_CMD_PREPEND_LOW register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       if (vmsvga_command_buffers_capable(s)) {
           vmsvga3d_command_buffer_submit(s, s->cmd_prepend_low,
                                          s->cmd_prepend_high, true);
@@ -10733,18 +10737,18 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
   case SVGA_REG_CMD_PREPEND_HIGH:
       s->cmd_prepend_high = value;
       VPRINT("SVGA_REG_CMD_PREPEND_HIGH register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_GMR_ID:
       s->gmrid = value;
-      VPRINT("SVGA_REG_GMR_ID register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_GMR_ID register %u with the value of %u\n", index,
              value);
       break;
   case SVGA_REG_GMR_DESCRIPTOR:
       s->gmrdesc = value;
       vmsvga_gmr_descriptor_write(s, value);
       VPRINT("SVGA_REG_GMR_DESCRIPTOR register %u with the value of %u\n",
-             s->index, value);
+             index, value);
       break;
   case SVGA_REG_DEV_CAP:
       if (s->svga3d_capable) {
@@ -10760,16 +10764,16 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           vmsvga_trace_devcap(s, value, s->devcap_val,
                                vmsvga3d_devcap_name(value));
       }
-      VPRINT("SVGA_REG_DEV_CAP register %u with the value of %u\n", s->index,
+      VPRINT("SVGA_REG_DEV_CAP register %u with the value of %u\n", index,
              value);
       break;
   default:
-      VMVGA_TRACE_WARNING("unknown register write index=%u value=%u", s->index,
+      VMVGA_TRACE_WARNING("unknown register write index=%u value=%u", index,
                           value);
-      VPRINT("default register %u with the value of %u\n", s->index, value);
+      VPRINT("default register %u with the value of %u\n", index, value);
   }
 
-  vmsvga_trace_key_reg_write(s, s->index, value);
+  vmsvga_trace_key_reg_write(s, index, value);
 
   return;
 }
@@ -12356,12 +12360,66 @@ static void vmsvga_init(DeviceState *dev, struct vmsvga_state_s *s,
     vmsvga_set_fifo_capabilities(s);
 }
 
+/*
+ * s->io_bar uses lockless_io so SVGA_INDEX_PORT and BQL-released
+ * SVGA_REG_SYNC wakeups execute without waiting on or bouncing BQL.
+ * All other BAR0 port accesses acquire BQL (if not already held), flush any
+ * coalesced MMIO writes, enforce the device re-entrancy guard under BQL, and
+ * serialize with the FIFO loop via BQL -> s->device_lock.
+ */
+static inline bool vmsvga_io_enter_bql(struct vmsvga_state_s *s, hwaddr addr,
+                                       bool *take_bql_out,
+                                       bool *rg_applied_out)
+{
+    bool take_bql = !bql_locked();
+    bool rg_applied = false;
+
+    if (take_bql) {
+        uint64_t perf_bql_ns =
+            qemu_perf_stats_begin(QEMU_PERF_TCG_MMIO_BQL_WAIT);
+        bql_lock();
+        qemu_perf_stats_end(QEMU_PERF_TCG_MMIO_BQL_WAIT, perf_bql_ns);
+    }
+    qemu_flush_coalesced_mmio_buffer();
+    if (s->reentrancy_guard != NULL) {
+        if (s->reentrancy_guard->engaged_in_io) {
+            warn_report_once("Blocked re-entrant IO on MemoryRegion: "
+                             "vmsvga-io at addr: 0x%" HWADDR_PRIX,
+                             addr);
+            if (take_bql) {
+                bql_unlock();
+            }
+            *take_bql_out = false;
+            *rg_applied_out = false;
+            return false;
+        }
+        s->reentrancy_guard->engaged_in_io = true;
+        rg_applied = true;
+    }
+    *take_bql_out = take_bql;
+    *rg_applied_out = rg_applied;
+    return true;
+}
+
+static inline void vmsvga_io_leave_bql(struct vmsvga_state_s *s, bool take_bql,
+                                       bool rg_applied)
+{
+    if (rg_applied && s->reentrancy_guard != NULL) {
+        s->reentrancy_guard->engaged_in_io = false;
+    }
+    if (take_bql) {
+        bql_unlock();
+    }
+}
+
 static uint64_t vmsvga_io_read(void *opaque, hwaddr addr, unsigned size)
 {
     VPRINT("vmsvga_io_read was just executed\n");
 
     struct vmsvga_state_s *s = opaque;
     uint64_t ret;
+    bool take_bql;
+    bool rg_applied;
 
     switch (addr) {
     case SVGA_INDEX_PORT:
@@ -12369,21 +12427,33 @@ static uint64_t vmsvga_io_read(void *opaque, hwaddr addr, unsigned size)
         return vmsvga_index_read(s, addr);
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_read SVGA_VALUE_PORT\n");
+        if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
+            return UINT32_MAX;
+        }
         vmsvga_io_lock(s);
         ret = vmsvga_value_read(s, addr);
         vmsvga_io_unlock(s);
+        vmsvga_io_leave_bql(s, take_bql, rg_applied);
         return ret;
     case SVGA_BIOS_PORT:
         VPRINT("vmsvga_io_read SVGA_BIOS_PORT\n");
+        if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
+            return UINT32_MAX;
+        }
         vmsvga_io_lock(s);
         ret = vmsvga_bios_read(s, addr);
         vmsvga_io_unlock(s);
+        vmsvga_io_leave_bql(s, take_bql, rg_applied);
         return ret;
     case SVGA_IRQSTATUS_PORT:
         VPRINT("vmsvga_io_read SVGA_IRQSTATUS_PORT\n");
+        if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
+            return UINT32_MAX;
+        }
         vmsvga_io_lock(s);
         ret = vmsvga_irqstatus_read(s, addr);
         vmsvga_io_unlock(s);
+        vmsvga_io_leave_bql(s, take_bql, rg_applied);
         return ret;
     default:
         VPRINT("vmsvga_io_read default\n");
@@ -12397,6 +12467,9 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
     VPRINT("vmsvga_io_write was just executed\n");
 
     struct vmsvga_state_s *s = opaque;
+    bool take_bql;
+    bool rg_applied;
+
     switch (addr) {
     case SVGA_INDEX_PORT:
         VPRINT("vmsvga_io_write SVGA_INDEX_PORT\n");
@@ -12406,7 +12479,7 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
         VPRINT("vmsvga_io_write SVGA_VALUE_PORT\n");
         if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_SYNC &&
             qatomic_load_acquire(&s->bql_released) &&
-            !vmsvga_trace_flight_enabled()) {
+            !vmsvga_trace_detail_enabled(s)) {
             /*
              * While the main thread holds s->device_lock without BQL, the
              * device is guaranteed enabled and configured, and s->fifo_bh
@@ -12417,21 +12490,33 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
             qemu_bh_schedule(s->fifo_bh);
             break;
         }
+        if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
+            break;
+        }
         vmsvga_io_lock(s);
         vmsvga_value_write(s, addr, data);
         vmsvga_io_unlock(s);
+        vmsvga_io_leave_bql(s, take_bql, rg_applied);
         break;
     case SVGA_BIOS_PORT:
         VPRINT("vmsvga_io_write SVGA_BIOS_PORT\n");
+        if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
+            break;
+        }
         vmsvga_io_lock(s);
         vmsvga_bios_write(s, addr, data);
         vmsvga_io_unlock(s);
+        vmsvga_io_leave_bql(s, take_bql, rg_applied);
         break;
     case SVGA_IRQSTATUS_PORT:
         VPRINT("vmsvga_io_write SVGA_IRQSTATUS_PORT\n");
+        if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
+            break;
+        }
         vmsvga_io_lock(s);
         vmsvga_irqstatus_write(s, addr, data);
         vmsvga_io_unlock(s);
+        vmsvga_io_leave_bql(s, take_bql, rg_applied);
         break;
     default:
         VPRINT("vmsvga_io_write default\n");
@@ -12514,7 +12599,7 @@ static void pci_vmsvga_realize(PCIDevice *dev, Error **errp)
 
     memory_region_init_io(&s->io_bar, OBJECT(dev), &vmsvga_io_ops, &s->chip,
                           "vmsvga-io", 0x10);
-    memory_region_set_flush_coalesced(&s->io_bar);
+    memory_region_enable_lockless_io(&s->io_bar);
 
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_IO, &s->io_bar);
     vmsvga_init(DEVICE(dev), &s->chip, pci_address_space(dev),
@@ -12629,7 +12714,7 @@ static void pci_vmsvga_uninit(PCIDevice *dev)
     if (s->chip.debug_log) {
         assert(qatomic_read(&vmvga_trace_debug_capture_devices) > 0);
         qatomic_dec(&vmvga_trace_debug_capture_devices);
-        s->chip.debug_log = false;
+        qatomic_set(&s->chip.debug_log, false);
     }
     if (s->chip.device_lock_initialized) {
         qemu_mutex_destroy(&s->chip.device_lock);
@@ -12696,7 +12781,7 @@ static void vmsvga_set_debug_detail(Object *obj, bool enabled, Error **errp)
         return;
     }
 
-    s->chip.debug_detail = enabled;
+    qatomic_set(&s->chip.debug_detail, enabled);
 }
 
 static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
@@ -12712,7 +12797,7 @@ static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
     }
 
     if (enabled) {
-        s->chip.debug_log = true;
+        qatomic_set(&s->chip.debug_log, true);
         qatomic_inc(&vmvga_trace_debug_capture_devices);
         vmsvga_trace_flight_reset(&s->chip);
         vmsvga3d_dxvk_vb_ring_profile_capture(
@@ -12721,7 +12806,7 @@ static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
         vmsvga_trace_flight_histogram(&s->chip, "capture-stop");
         vmsvga3d_dxvk_vb_ring_profile_capture(
             s->chip.dxvk, false, false);
-        s->chip.debug_log = false;
+        qatomic_set(&s->chip.debug_log, false);
         assert(qatomic_read(&vmvga_trace_debug_capture_devices) > 0);
         qatomic_dec(&vmvga_trace_debug_capture_devices);
     }

@@ -203,6 +203,15 @@ struct PageDesc {
     uint64_t code_bitmap;
 };
 
+static inline void page_code_bitmap_store(PageDesc *p, uint64_t val)
+{
+#if HOST_LONG_BITS >= 64
+    qatomic_store_release(&p->code_bitmap, val);
+#else
+    p->code_bitmap = val;
+#endif
+}
+
 static inline uint64_t page_code_bitmap_mask(tb_page_addr_t start,
                                              tb_page_addr_t last)
 {
@@ -712,8 +721,8 @@ static void tb_remove_all_1(int level, void **lp)
 
         for (i = 0; i < V_L2_SIZE; ++i) {
             page_lock(&pd[i]);
-            pd[i].first_tb = (uintptr_t)NULL;
-            pd[i].code_bitmap = 0;
+            qatomic_set(&pd[i].first_tb, (uintptr_t)NULL);
+            page_code_bitmap_store(&pd[i], 0);
             page_unlock(&pd[i]);
         }
     } else {
@@ -746,8 +755,8 @@ static void tb_page_add(PageDesc *p, TranslationBlock *tb, unsigned int n)
 
     tb->page_next[n] = p->first_tb;
     page_already_protected = p->first_tb != 0;
-    p->first_tb = (uintptr_t)tb | n;
-    p->code_bitmap |= tb_page_code_bitmap_mask(tb, n);
+    page_code_bitmap_store(p, p->code_bitmap | tb_page_code_bitmap_mask(tb, n));
+    qatomic_store_release(&p->first_tb, (uintptr_t)tb | n);
 
     /*
      * If some code is already present, then the pages are already
@@ -783,9 +792,9 @@ static void tb_page_remove(PageDesc *pd, TranslationBlock *tb)
     pprev = &pd->first_tb;
     PAGE_FOR_EACH_TB(unused, unused, pd, tb1, n1) {
         if (tb1 == tb) {
-            *pprev = tb1->page_next[n1];
+            qatomic_set(pprev, tb1->page_next[n1]);
             if (!pd->first_tb) {
-                pd->code_bitmap = 0;
+                page_code_bitmap_store(pd, 0);
             }
             return;
         }
@@ -1216,11 +1225,11 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
         }
     }
 
-    p->code_bitmap = remaining_bitmap;
+    page_code_bitmap_store(p, remaining_bitmap);
 
     /* if no code remaining, no need to continue to use slow writes */
     if (!p->first_tb) {
-        p->code_bitmap = 0;
+        page_code_bitmap_store(p, 0);
         tlb_unprotect_code(start);
     }
 
@@ -1294,13 +1303,33 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
 
         /*
          * Mixed code/data guest pages hit this path on every data store while
-         * any TB remains on the page.  Check the single PageDesc under its
-         * own lock first so non-overlapping stores avoid allocating a
+         * any TB remains on the page.
+         *
+         * In single-vCPU TCG (!qemu_tcg_mttcg_enabled()), only this vCPU
+         * thread ever adds TBs or sets bits in p->code_bitmap; concurrent DMA
+         * invalidators only remove TBs and clear bits. Reading code_bitmap
+         * with acquire semantics before first_tb ensures that if a concurrent
+         * removal cleared first_tb and then zeroed code_bitmap, we observe
+         * first_tb == 0 and fall through to page_lock() + tlb_unprotect_code().
+         * Otherwise (bitmap & mask) == 0 && first_tb != 0 proves no live TB
+         * overlaps [start, last] without acquiring page_lock(p).
+         */
+#if HOST_LONG_BITS >= 64
+        if (likely(!qemu_tcg_mttcg_enabled())) {
+            uint64_t bitmap = qatomic_load_acquire(&p->code_bitmap);
+            if ((bitmap & mask) == 0 && qatomic_read(&p->first_tb) != 0) {
+                return;
+            }
+        }
+#endif
+
+        /*
+         * Check the single PageDesc under its own lock before allocating a
          * page_collection/QTree and calling tcg_tb_lookup().
          */
         page_lock(p);
         if (!p->first_tb) {
-            p->code_bitmap = 0;
+            page_code_bitmap_store(p, 0);
             tlb_unprotect_code(start);
             page_unlock(p);
             return;

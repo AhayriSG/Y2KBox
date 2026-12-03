@@ -183,6 +183,20 @@ static void xmm_cache_flush(DisasContext *s);
  */
 #define DISAS_EOB_RECHECK_TF   DISAS_TARGET_4
 
+/*
+ * XP fork: point EIP to next instruction, then use guarded
+ * lookup_and_goto_ptr_state (exiting to main loop only when
+ * cpu->interrupt_request != 0 or TF/CF_NO_GOTO_PTR).
+ */
+#define DISAS_EOB_NEXT_FAST    DISAS_TARGET_5
+
+/*
+ * XP fork: EIP already updated; use guarded lookup_and_goto_ptr_state
+ * (exiting to main loop only when cpu->interrupt_request != 0 or
+ * TF/CF_NO_GOTO_PTR).
+ */
+#define DISAS_EOB_ONLY_FAST    DISAS_TARGET_6
+
 /* The environment in which user-only runs is constrained. */
 #ifdef CONFIG_USER_ONLY
 #define PE(S)     true
@@ -962,16 +976,98 @@ static CCPrepare gen_prepare_eflags_c(DisasContext *s, TCGv reg)
                              .reg = cpu_cc_src, .imm = CC_C };
 
     default:
-       /* The need to compute only C from CC_OP_DYNAMIC is important
-          in efficiently implementing e.g. INC at the start of a TB.  */
-       gen_update_cc_op(s);
-       if (!reg) {
-           reg = tcg_temp_new();
-       }
-       gen_helper_cc_compute_c(reg, cpu_cc_dst, cpu_cc_src,
-                               cpu_cc_src2, cpu_cc_op);
-       return (CCPrepare) { .cond = TCG_COND_NE, .reg = reg,
-                            .rhs_type = CC_PREPARE_DIRECT };
+        {
+            /*
+             * The need to compute only C from CC_OP_DYNAMIC is important
+             * in efficiently implementing e.g. INC/DEC at the start of a TB
+             * or carry-dependent ops after cross-TB jumps.  Inline the hot
+             * 32-bit CC_OP cases before falling back to helper_cc_compute_c.
+             */
+            TCGLabel *l_not_incdec = gen_new_label();
+            TCGLabel *l_not_logic = gen_new_label();
+            TCGLabel *l_not_subl = gen_new_label();
+            TCGLabel *l_not_addl = gen_new_label();
+            TCGLabel *l_not_eflags = gen_new_label();
+            TCGLabel *l_not_shll = gen_new_label();
+            TCGLabel *l_slow = gen_new_label();
+            TCGLabel *l_done = gen_new_label();
+            TCGv_i32 tmp_op = tcg_temp_new_i32();
+            TCGv tmp_a = tcg_temp_new();
+            TCGv tmp_b = tcg_temp_new();
+
+            QEMU_BUILD_BUG_ON(CC_OP_LOGICQ - CC_OP_LOGICB != 3);
+            QEMU_BUILD_BUG_ON(CC_OP_DECQ - CC_OP_INCB != 7);
+            QEMU_BUILD_BUG_ON(CC_OP_SARQ - CC_OP_SARB != 3);
+
+            gen_update_cc_op(s);
+            if (!reg) {
+                reg = tcg_temp_new();
+            }
+
+            /* CC_OP_INCB .. CC_OP_DECQ: carry is already 0/1 in cpu_cc_src */
+            tcg_gen_subi_i32(tmp_op, cpu_cc_op, CC_OP_INCB);
+            tcg_gen_brcondi_i32(TCG_COND_GTU, tmp_op,
+                                CC_OP_DECQ - CC_OP_INCB, l_not_incdec);
+            tcg_gen_mov_tl(reg, cpu_cc_src);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_LOGICB .. CC_OP_LOGICQ: carry is always 0 */
+            gen_set_label(l_not_incdec);
+            tcg_gen_subi_i32(tmp_op, cpu_cc_op, CC_OP_LOGICB);
+            tcg_gen_brcondi_i32(TCG_COND_GTU, tmp_op,
+                                CC_OP_LOGICQ - CC_OP_LOGICB, l_not_logic);
+            tcg_gen_movi_tl(reg, 0);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_SUBL: (uint32_t)(dst + src) < (uint32_t)src */
+            gen_set_label(l_not_logic);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_SUBL,
+                                l_not_subl);
+            tcg_gen_add_tl(tmp_a, cpu_cc_dst, cpu_cc_src);
+            tcg_gen_ext32u_tl(tmp_a, tmp_a);
+            tcg_gen_ext32u_tl(tmp_b, cpu_cc_src);
+            tcg_gen_setcond_tl(TCG_COND_LTU, reg, tmp_a, tmp_b);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_ADDL: (uint32_t)dst < (uint32_t)src */
+            gen_set_label(l_not_subl);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_ADDL,
+                                l_not_addl);
+            tcg_gen_ext32u_tl(tmp_a, cpu_cc_dst);
+            tcg_gen_ext32u_tl(tmp_b, cpu_cc_src);
+            tcg_gen_setcond_tl(TCG_COND_LTU, reg, tmp_a, tmp_b);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_EFLAGS: cpu_cc_src & 1 */
+            gen_set_label(l_not_addl);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_EFLAGS,
+                                l_not_eflags);
+            tcg_gen_andi_tl(reg, cpu_cc_src, CC_C);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_SHLL: (cpu_cc_src >> 31) & 1 */
+            gen_set_label(l_not_eflags);
+            tcg_gen_brcondi_i32(TCG_COND_NE, cpu_cc_op, CC_OP_SHLL,
+                                l_not_shll);
+            tcg_gen_extract_tl(reg, cpu_cc_src, 31, 1);
+            tcg_gen_br(l_done);
+
+            /* CC_OP_SARB .. CC_OP_SARQ: cpu_cc_src & 1 */
+            gen_set_label(l_not_shll);
+            tcg_gen_subi_i32(tmp_op, cpu_cc_op, CC_OP_SARB);
+            tcg_gen_brcondi_i32(TCG_COND_GTU, tmp_op,
+                                CC_OP_SARQ - CC_OP_SARB, l_slow);
+            tcg_gen_andi_tl(reg, cpu_cc_src, CC_C);
+            tcg_gen_br(l_done);
+
+            gen_set_label(l_slow);
+            gen_helper_cc_compute_c(reg, cpu_cc_dst, cpu_cc_src,
+                                    cpu_cc_src2, cpu_cc_op);
+
+            gen_set_label(l_done);
+            return (CCPrepare) { .cond = TCG_COND_NE, .reg = reg,
+                                 .rhs_type = CC_PREPARE_DIRECT };
+        }
     }
 }
 
@@ -1583,6 +1679,74 @@ static void gen_fpreg_ptr(TCGv_ptr ptr, TCGv_i32 idx)
     tcg_gen_add_ptr(ptr, tcg_env, ptr);
 }
 
+/*
+ * XP fork: branchless inline int32 -> floatx80 conversion (fildl/filds/fixxx).
+ * Exact for all 2^32 signed 32-bit integers regardless of x87 PC/RC, with no
+ * exception flags raised. Uses host lzcnt via tcg_gen_clzi_i32.
+ */
+static void gen_int32_to_floatx80(TCGv_i32 val, TCGv_i64 out_low,
+                                  TCGv_i32 out_high)
+{
+    TCGv_i32 sign_mask = tcg_temp_new_i32();
+    TCGv_i32 abs32 = tcg_temp_new_i32();
+    TCGv_i32 lz = tcg_temp_new_i32();
+    TCGv_i32 exp = tcg_temp_new_i32();
+    TCGv_i32 sign16 = tcg_temp_new_i32();
+    TCGv_i64 abs64 = tcg_temp_new_i64();
+    TCGv_i64 lz64 = tcg_temp_new_i64();
+
+    tcg_gen_sari_i32(sign_mask, val, 31);
+    tcg_gen_xor_i32(abs32, val, sign_mask);
+    tcg_gen_sub_i32(abs32, abs32, sign_mask);
+    tcg_gen_clzi_i32(lz, abs32, 32);
+
+    /*
+     * 0 <= lz <= 32, so 64-bit shift count is strictly < 64.
+     * When val == 0, abs64 == 0 so out_low is already 0.
+     */
+    tcg_gen_extu_i32_i64(abs64, abs32);
+    tcg_gen_extu_i32_i64(lz64, lz);
+    tcg_gen_shl_i64(out_low, abs64, lz64);
+    tcg_gen_shli_i64(out_low, out_low, 32);
+
+    tcg_gen_subfi_i32(exp, 16383 + 31, lz);
+    tcg_gen_andi_i32(sign16, sign_mask, 0x8000);
+    tcg_gen_or_i32(exp, exp, sign16);
+    tcg_gen_movcond_i32(TCG_COND_EQ, out_high, val, tcg_constant_i32(0),
+                        tcg_constant_i32(0), exp);
+}
+
+static void gen_fildl_FT0(TCGv_i32 val)
+{
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i32 high = tcg_temp_new_i32();
+
+    gen_int32_to_floatx80(val, low, high);
+    tcg_gen_st_i64(low, tcg_env, offsetof(CPUX86State, ft0.low));
+    tcg_gen_st16_i32(high, tcg_env, offsetof(CPUX86State, ft0.high));
+}
+
+static void gen_fildl_ST0(TCGv_i32 val)
+{
+    TCGv_i64 low = tcg_temp_new_i64();
+    TCGv_i32 high = tcg_temp_new_i32();
+    TCGv_i32 stt = tcg_temp_new_i32();
+    TCGv_ptr ptr = tcg_temp_new_ptr();
+    TCGv_ptr tag_ptr = tcg_temp_new_ptr();
+
+    gen_int32_to_floatx80(val, low, high);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_subi_i32(stt, stt, 1);
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_st_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    gen_fpreg_ptr(ptr, stt);
+    tcg_gen_st_i64(low, ptr, offsetof(CPUX86State, fpregs[0].d.low));
+    tcg_gen_st16_i32(high, ptr, offsetof(CPUX86State, fpregs[0].d.high));
+    tcg_gen_ext_i32_ptr(tag_ptr, stt);
+    tcg_gen_add_ptr(tag_ptr, tcg_env, tag_ptr);
+    tcg_gen_st8_i32(tcg_constant_i32(0), tag_ptr, offsetof(CPUX86State, fptags));
+}
+
 static void gen_flds_ST0(TCGv_i32 val)
 {
     TCGLabel *l_zero_or_slow = gen_new_label();
@@ -1990,6 +2154,81 @@ static void gen_helper_fp_arith_ST0_FT0(int op)
     }
 }
 
+/*
+ * XP fork: inline TCG fnstsw fast path.
+ * When env->hx87_sw_dirty == 1, the host x87 unit is owned by this vCPU with
+ * all exceptions masked ((env->fpuc & 0x3f) == 0x3f), so host fnstsw bits 0..5
+ * can be ORed directly into env->fpus inline without calling helper_fnstsw()
+ * and without disarming hx87_sw_dirty.
+ */
+static void gen_fnstsw(TCGv_i32 res)
+{
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
+    TCGLabel *l_merge_done = gen_new_label();
+    TCGv_i32 dirty = tcg_temp_new_i32();
+    TCGv_i32 fpus = tcg_temp_new_i32();
+    TCGv_i32 stt = tcg_temp_new_i32();
+
+    tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+    tcg_gen_ld8u_i32(dirty, tcg_env, offsetof(CPUX86State, hx87_sw_dirty));
+    tcg_gen_brcondi_i32(TCG_COND_EQ, dirty, 0, l_merge_done);
+    {
+        TCGv_i32 hsw = tcg_temp_new_i32();
+        tcg_gen_x86_fnstsw_i32(hsw);
+        tcg_gen_andi_i32(hsw, hsw, 0x3f);
+        tcg_gen_or_i32(fpus, fpus, hsw);
+        tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+    }
+    gen_set_label(l_merge_done);
+
+    tcg_gen_andi_i32(fpus, fpus, ~0x3800);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_shli_i32(stt, stt, 11);
+    tcg_gen_or_i32(res, fpus, stt);
+#else
+    TCGLabel *l_slow = gen_new_label();
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i32 dirty = tcg_temp_new_i32();
+    TCGv_i32 fpus = tcg_temp_new_i32();
+    TCGv_i32 stt = tcg_temp_new_i32();
+
+    tcg_gen_ld8u_i32(dirty, tcg_env, offsetof(CPUX86State, hx87_sw_dirty));
+    tcg_gen_brcondi_i32(TCG_COND_NE, dirty, 0, l_slow);
+
+    tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+    tcg_gen_andi_i32(fpus, fpus, ~0x3800);
+    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
+    tcg_gen_andi_i32(stt, stt, 7);
+    tcg_gen_shli_i32(stt, stt, 11);
+    tcg_gen_or_i32(res, fpus, stt);
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_slow);
+    gen_helper_fnstsw(res, tcg_env);
+    gen_set_label(l_done);
+#endif
+}
+
+
+/*
+ * XP fork: inline TCG fwait fast path.
+ * When env->hx87_sw_dirty == 1, all x87 exceptions are guaranteed masked
+ * ((env->fpuc & 0x3f) == 0x3f), so merging host SW bits can never set FPUS_SE.
+ * Thus fwait only needs to invoke helper_fwait() when FPUS_SE is already set.
+ */
+static void gen_fwait(void)
+{
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i32 fpus = tcg_temp_new_i32();
+
+    tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+    tcg_gen_andi_i32(fpus, fpus, 0x0080 /* FPUS_SE */);
+    tcg_gen_brcondi_i32(TCG_COND_EQ, fpus, 0, l_done);
+    gen_helper_fwait(tcg_env);
+    gen_set_label(l_done);
+}
+
 static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 {
     switch (op) {
@@ -2053,6 +2292,7 @@ static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 {
     TCGv_i32 tmp = tcg_constant_i32(opreg);
+
     switch (op) {
     case 0:
         gen_helper_fadd_ST0_STN(tcg_env, tmp);
@@ -2085,6 +2325,7 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 {
     TCGv_i32 tmp = tcg_constant_i32(opreg);
+
     switch (op) {
     case 0:
         gen_helper_fadd_STN_ST0(tcg_env, tmp);
@@ -2111,6 +2352,7 @@ static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 static void gen_helper_fp_arith_STN_ST0_pop(int op, int opreg)
 {
     TCGv_i32 tmp = tcg_constant_i32(opreg);
+
     switch (op) {
     case 0:
         gen_helper_faddp_STN_ST0(tcg_env, tmp);
@@ -2372,7 +2614,7 @@ static void gen_movl_seg(DisasContext *s, X86Seg seg_reg, TCGv src, bool inhibit
          * to SS, DS and ES may change the ADDSEG flags.
          */
         if (seg_reg == R_SS || (CODE32(s) && seg_reg < R_FS)) {
-            s->base.is_jmp = DISAS_EOB_NEXT;
+            s->base.is_jmp = DISAS_EOB_NEXT_FAST;
         }
     } else {
         gen_op_movl_seg_real(s, seg_reg, src);
@@ -2608,42 +2850,63 @@ gen_eob(DisasContext *s, int mode)
         tcg_gen_exit_tb(NULL, 0);
     } else if (s->flags & HF_TF_MASK) {
         gen_helper_single_step(tcg_env);
-    } else if (mode == DISAS_JUMP &&
-               /* give irqs a chance to happen */
-               !inhibit_reset) {
+    } else if ((mode == DISAS_JUMP ||
+                mode == DISAS_EOB_INHIBIT_IRQ ||
+                mode == DISAS_EOB_NEXT_FAST ||
+                mode == DISAS_EOB_ONLY_FAST) &&
+               !(tb_cflags(s->base.tb) & CF_NO_GOTO_PTR)) {
 #ifndef TARGET_X86_64
-        if (tb_cflags(s->base.tb) & CF_NO_GOTO_PTR) {
+        bool check_irq = (inhibit_reset ||
+                          mode == DISAS_EOB_NEXT_FAST ||
+                          mode == DISAS_EOB_ONLY_FAST);
+        TCGLabel *l_exit = NULL;
+        TCGv_i32 cs_base32, pc32, hflags, eflags;
+        TCGv_i64 pc64, cs_base64;
+
+        QEMU_BUILD_BUG_ON(sizeof(target_ulong) != 4);
+        if (check_irq) {
+            TCGv_i32 irq = tcg_temp_new_i32();
+            l_exit = gen_new_label();
+            tcg_gen_ld_i32(irq, tcg_env,
+                           (intptr_t)offsetof(X86CPU,
+                                              parent_obj.interrupt_request) -
+                           (intptr_t)offsetof(X86CPU, env));
+            tcg_gen_brcondi_i32(TCG_COND_NE, irq, 0, l_exit);
+        }
+
+        cs_base32 = tcg_temp_new_i32();
+        pc32 = tcg_temp_new_i32();
+        hflags = tcg_temp_new_i32();
+        eflags = tcg_temp_new_i32();
+        pc64 = tcg_temp_new_i64();
+        cs_base64 = tcg_temp_new_i64();
+
+        tcg_gen_ld_i32(cs_base32, tcg_env,
+                       offsetof(CPUX86State, segs[R_CS].base));
+        tcg_gen_add_i32(pc32, cs_base32, cpu_eip);
+        tcg_gen_extu_i32_i64(pc64, pc32);
+        tcg_gen_extu_i32_i64(cs_base64, cs_base32);
+        tcg_gen_ld_i32(hflags, tcg_env, offsetof(CPUX86State, hflags));
+        tcg_gen_ld_i32(eflags, tcg_env, offsetof(CPUX86State, eflags));
+        tcg_gen_andi_i32(eflags, eflags,
+                         IOPL_MASK | TF_MASK | RF_MASK | VM_MASK | AC_MASK);
+        tcg_gen_or_i32(hflags, hflags, eflags);
+        tcg_gen_lookup_and_goto_ptr_state(pc64, cs_base64, hflags);
+
+        if (check_irq) {
+            gen_set_label(l_exit);
             tcg_gen_exit_tb(NULL, 0);
-        } else {
-            TCGv_i32 cs_base32 = tcg_temp_new_i32();
-            TCGv_i32 pc32 = tcg_temp_new_i32();
-            TCGv_i32 hflags = tcg_temp_new_i32();
-            TCGv_i32 eflags = tcg_temp_new_i32();
-            TCGv_i64 pc64 = tcg_temp_new_i64();
-            TCGv_i64 cs_base64 = tcg_temp_new_i64();
-
-            QEMU_BUILD_BUG_ON(sizeof(target_ulong) != 4);
-            tcg_gen_ld_i32(cs_base32, tcg_env,
-                           offsetof(CPUX86State, segs[R_CS].base));
-            tcg_gen_add_i32(pc32, cs_base32, cpu_eip);
-            tcg_gen_extu_i32_i64(pc64, pc32);
-            tcg_gen_extu_i32_i64(cs_base64, cs_base32);
-
-            tcg_gen_ld_i32(hflags, tcg_env, offsetof(CPUX86State, hflags));
-            tcg_gen_ld_i32(eflags, tcg_env, offsetof(CPUX86State, eflags));
-            tcg_gen_andi_i32(eflags, eflags,
-                             IOPL_MASK | TF_MASK | RF_MASK | VM_MASK | AC_MASK);
-            tcg_gen_or_i32(hflags, hflags, eflags);
-
-            tcg_gen_lookup_and_goto_ptr_state(pc64, cs_base64, hflags);
         }
 #else
-        tcg_gen_lookup_and_goto_ptr();
+        if (mode == DISAS_JUMP && !inhibit_reset) {
+            tcg_gen_lookup_and_goto_ptr();
+        } else {
+            tcg_gen_exit_tb(NULL, 0);
+        }
 #endif
     } else {
         tcg_gen_exit_tb(NULL, 0);
     }
-
     s->base.is_jmp = DISAS_NORETURN;
 }
 
@@ -2829,7 +3092,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
-            gen_helper_fildl_FT0(tcg_env, t32);
+            gen_fildl_FT0(t32);
             gen_helper_fp_arith_ST0_FT0(op & 7);
             break;
 
@@ -2844,7 +3107,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LESW);
-            gen_helper_fildl_FT0(tcg_env, t32);
+            gen_fildl_FT0(t32);
             gen_helper_fp_arith_ST0_FT0(op & 7);
             break;
 
@@ -2858,7 +3121,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
-            gen_helper_fildl_ST0(tcg_env, t32);
+            gen_fildl_ST0(t32);
             break;
         case 0x28: /* fldl */
             t64 = tcg_temp_new_i64();
@@ -2870,7 +3133,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LESW);
-            gen_helper_fildl_ST0(tcg_env, t32);
+            gen_fildl_ST0(t32);
             break;
 
         case 0x19: /* fisttpl */
@@ -2975,7 +3238,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x2f: /* fnstsw mem */
             t32 = tcg_temp_new_i32();
-            gen_helper_fnstsw(t32, tcg_env);
+            gen_fnstsw(t32);
             tcg_gen_qemu_st_i32(t32, s->A0,
                                 s->mem_index, MO_LEUW);
             update_fip = update_fdp = false;
@@ -3039,7 +3302,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                  * needs to be treated as I/O because of ferr_irq
                  */
                 translator_io_start(&s->base);
-                gen_helper_fwait(tcg_env);
+                gen_fwait();
                 update_fip = false;
                 break;
             default:
@@ -3269,7 +3532,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             switch (rm) {
             case 0:
                 t32 = tcg_temp_new_i32();
-                gen_helper_fnstsw(t32, tcg_env);
+                gen_fnstsw(t32);
                 tcg_gen_extu_i32_tl(s->T0, t32);
                 gen_op_mov_reg_v(s, MO_16, R_EAX, s->T0);
                 break;
@@ -4204,10 +4467,10 @@ static void i386_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
              * If single step mode, we generate only one instruction and
              * generate an exception.
              * If irq were inhibited with HF_INHIBIT_IRQ_MASK, we clear
-             * the flag and abort the translation to give the irqs a
-             * chance to happen.
+             * the flag and check for pending interrupts in gen_eob().
              */
-            dc->base.is_jmp = DISAS_EOB_NEXT;
+            dc->base.is_jmp = (dc->flags & HF_TF_MASK) ?
+                DISAS_EOB_NEXT : DISAS_EOB_NEXT_FAST;
         } else if (!translator_is_same_page(&dc->base, dc->base.pc_next)) {
             dc->base.is_jmp = DISAS_TOO_MANY;
         }
@@ -4238,11 +4501,13 @@ static void i386_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
         gen_jmp_rel_csize(dc, 0, 0);
         break;
     case DISAS_EOB_NEXT:
+    case DISAS_EOB_NEXT_FAST:
     case DISAS_EOB_INHIBIT_IRQ:
         assert(dc->base.pc_next == dc->pc);
         gen_update_eip_cur(dc);
         /* fall through */
     case DISAS_EOB_ONLY:
+    case DISAS_EOB_ONLY_FAST:
     case DISAS_EOB_RECHECK_TF:
     case DISAS_JUMP:
         gen_eob(dc, dc->base.is_jmp);
