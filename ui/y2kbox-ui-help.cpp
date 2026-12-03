@@ -119,11 +119,6 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextWrapped("Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not used because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
 
                     ImGui::Spacing();
-                    ImGui::TextUnformatted("Networking");
-                    ImGui::Separator();
-                    ImGui::TextWrapped("Install the XP x86 NetKVM driver from virtio-win-0.1.141_x86.vfd before using VirtIO networking.");
-
-                    ImGui::Spacing();
                     ImGui::TextUnformatted("File Transfer");
                     ImGui::Separator();
                     ImGui::TextWrapped("Host–Guest Transfer: Enable the feature and choose a host directory under Settings > System. Y2KBox attaches that directory as a writable FAT virtual disk when the VM starts. In Windows XP, use the additional disk for bidirectional file copying.");
