@@ -67,7 +67,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
         if (ImGui::Begin("Y2KBox Usage Guide", &show_usage_guide)) {
             if (ImGui::BeginTabBar("UsageGuideTabs")) {
                 if (ImGui::BeginTabItem("Usage")) {
-                    ImGui::BeginChild("UsageGuideUsage", ImVec2(0.0f, 270.0f), false);
+                    ImGui::BeginChild("UsageGuideUsage", ImVec2(0.0f, 0.0f), false);
                     ImGui::TextWrapped("1. Create a virtual hard disk using qemu-img (which is not included with Y2KBox). Choose the size you want, for example 10 GB:");
                     ImGui::TextWrapped("qemu-img create -f qcow2 xp.qcow2 10G");
                     ImGui::Spacing();
@@ -99,22 +99,55 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Additional Info")) {
-                    ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 270.0f), false);
-                    ImGui::TextWrapped("Display refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
-                    ImGui::TextWrapped("ReShade shaders: ReShade can be used with Y2KBox by placing ReShade in the Y2KBox application directory and renaming ReShade.dll to d3d9.dll. CRT and Signal shader presets can be used with Y2KBox.");
+                    ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 0.0f), false);
+                    ImGui::TextUnformatted("Display");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("ReShade");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("To use ReShade with Y2KBox, extract ReShade into the Y2KBox application directory and rename the extracted ReShade.dll to d3d9.dll. The VGA CRT preset requires this DLL rename to work. CRT and Signal shader presets can be used with Y2KBox.");
+                    if (ImGui::Button("Download VGA CRT ReShade preset")) {
+                        SDL_OpenURL("https://raw.githubusercontent.com/AhayriSG/Y2KBox/main/tools/VGA%20CRT%20shader%20preset%20(fx).tar.gz");
+                    }
                     ImGui::TextWrapped("Overlay/bezel presets are not recommended: presets that resize, reposition, or otherwise geometrically transform the displayed image can cause the guest mouse cursor to become misaligned, because Y2KBox mouse-coordinate mapping does not account for ReShade post-processing transformations.");
+
                     ImGui::Spacing();
-                    ImGui::TextWrapped("Mouse: Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
+                    ImGui::TextUnformatted("Mouse");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not recommended; USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
+
                     ImGui::Spacing();
-                    ImGui::TextWrapped("Networking and retro web browsing: Install the XP x86 NetKVM driver from virtio-win-0.1.141_x86.vfd before using VirtIO networking.");
+                    ImGui::TextUnformatted("Networking");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Install the XP x86 NetKVM driver from virtio-win-0.1.141_x86.vfd before using VirtIO networking.");
+
                     ImGui::Spacing();
-                    ImGui::TextWrapped("File transfer (guest to host): Until T20a is implemented, there is no direct shared-folder or copy/paste transfer. As a workaround, shut down Y2KBox completely, then use qemu-img.exe to convert the QCOW2 system disk to a dynamic VHDX file:");
-                    ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \"source.qcow2\" -O vhdx -o subformat=dynamic \"guest-export.vhdx\"");
-                    ImGui::TextWrapped("In Windows, right-click guest-export.vhdx and choose Mount. It appears as a drive in the host, so you can copy files out of the XP filesystem. Dismount the VHDX in Windows when finished. This is an offline export/copy, not a live shared folder; convert the QCOW2 again after later guest changes to export an updated copy.");
+                    ImGui::TextUnformatted("File Transfer");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Host–Guest Transfer: Enable the feature and choose a host directory under Settings > System. Y2KBox attaches that directory as a writable FAT virtual disk when the VM starts. In Windows XP, use the additional disk for bidirectional file copying.");
+                    ImGui::TextWrapped("This is startup-attached transfer, not live folder synchronization. Host-side changes made after Y2KBox starts become available to the guest on the next Y2KBox launch. While the VM is running, treat the selected host directory as guest-owned and do not modify its contents from the host. Some guest-to-host changes may appear immediately; others may become visible after Y2KBox closes.");
+                    ImGui::TextWrapped("The writable FAT transfer disk has limitations: use ASCII filenames, do not run Y2KBox with -snapshot, and do not rely on VM snapshots or loadvm with this feature.");
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Offline QCOW2 Export");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("If you prefer offline access to the guest system disk, shut down Y2KBox completely and use qemu-img.exe to convert the QCOW2 disk to a dynamic VHDX file:");
+                    ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \\"source.qcow2\\" -O vhdx -o subformat=dynamic \\"guest-export.vhdx\\"");
+                    ImGui::TextWrapped("In Windows, right-click guest-export.vhdx and choose Mount. It appears as a drive in the host, so you can copy files out of the XP filesystem. Dismount the VHDX in Windows when finished. This is an offline export/copy; convert the QCOW2 again after later guest changes to export an updated copy.");
+                    ImGui::TextWrapped("For host-to-guest transfer without the Host–Guest Transfer disk, you can also create an ISO containing the files on the host, then mount it through Machine > Mount/Eject Disc Image. Windows XP can access the files from the emulated Disc Drive.");
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Disc Images and Copy Protection");
+                    ImGui::Separator();
                     ImGui::TextWrapped("The integrated GUI supports mounting and ejecting ISO and BIN/CUE images through the existing IDE Disc Drive, including while the VM is running.");
                     ImGui::TextWrapped("The BIN/CUE implementation parses CUE sheets with the supported track modes, backing-file types, and flags (including DCP), and supports multi-file and multi-disc image sets.");
-                    ImGui::TextWrapped("For host-to-guest file transfer, create an ISO containing the files on the host, then mount it through Machine > Mount/Eject Disc Image. Windows XP can access the files from the emulated Disc Drive.");
-                    ImGui::TextWrapped("Daemon Tools 3.47 is still recommended as an optional in-guest workaround for games that use copy-protection methods the emulated CD-ROM may not reproduce correctly.");
+                    ImGui::TextWrapped("Daemon Tools 3.47 is an optional in-guest workaround for games that use copy-protection methods the emulated CD-ROM may not reproduce correctly.");
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Retro Web Browsing");
+                    ImGui::Separator();
                     ImGui::TextWrapped("For Protoweb in Internet Explorer, open Tools > Internet Options > Connections > LAN Settings, enable the proxy server, and enter wayback.protoweb.org with port 7851 as the HTTP proxy.");
                     ImGui::TextWrapped("Protoweb periodically changes its server list. If the proxy stops working, check the current server and proxy configuration; alternate servers and optional automatic proxy configuration may be listed there:");
                     if (ImGui::Button("Open Protoweb server and proxy settings")) {
