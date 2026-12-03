@@ -794,6 +794,58 @@ QEMU-based x86 emulation
   These are narrow optimizations from a different Xbox/UMA workload. Compare the
   exact patches with this QEMU 11.1.90 source and profile before adapting them.
 
+  Additional Xemu-Symphony fork commit references (reviewed 2026-12-03;
+  these are commits in the Symphony fork, not confirmation of upstream xemu
+  acceptance):
+  - `e52132eb71`, [Preserve x87 load precision](https://github.com/Synkronicity/Xemu-Symphony/commit/e52132eb7100504fd173df6539c6c95c76816830)
+    - Corrects x87 precision-control handling: precision control applies to
+      arithmetic results, not FLD loads. The original hard-FPU register-cache
+      and SoftFloat load paths could prematurely round FLD m64 values when
+      single precision was selected. Includes a regression test covering an
+      exact double load and single-precision arithmetic. The commit identifies
+      xemu issue #2883 as the issue it fixes.
+    - Y2KBox already has its own exact float32/float64-to-floatx80 load paths
+      (`fx_exact_conv32()`, `fx_exact_conv64()`, `fx_ld32_noz()`, and
+      `fx_ld64_noz()`) and a native host-x87 arithmetic fast path. Do not
+      port the patch wholesale. Use its regression test as a reference for
+      independently validating exact loads and precision-controlled arithmetic.
+  - `5a6b9db1a9`, [Stub RDPMC to return zero when performance counters are unavailable](https://github.com/Synkronicity/Xemu-Symphony/commit/5a6b9db1a975e412be7e6eabd1bffb626c7ceda7)
+    - Returns EDX:EAX = 0 rather than raising #UD when performance-monitoring
+      counters are not emulated, while preserving the CPL/CR4.PCE #GP check.
+      The change addresses software that reads Pentium III performance
+      counters and otherwise faults under emulation.
+    - Potential x86 guest-compatibility reference, not an automatic
+      optimization. Investigate actual XP game/software requirements and
+      guest-visible compatibility implications before considering it.
+  - `385706396e`, [NV2A lock-free fast path for GPU fence polling](https://github.com/Synkronicity/Xemu-Symphony/commit/385706396eaa31a53957a25a4869cf7aed95ebd0)
+    - Avoids taking the NV2A PGRAPH lock for repeated reads of the Xbox GPU
+      fence register, using an atomic snapshot and memory barriers to coordinate
+      with the fence writer. This is specific to NV2A MMIO and its FIFO/PGRAPH
+      threading model; it is not directly applicable to Y2KBox's VMware SVGA
+      device.
+  - `8f7b43699d`, [Upload S3TC textures without CPU decompression](https://github.com/Synkronicity/Xemu-Symphony/commit/8f7b43699d4a3c1b6ea9954d573d11b672baa3cc)
+    - Uploads DXT/S3TC blocks directly through the NV2A OpenGL renderer's
+      compressed-texture API when the host supports the required extension
+      and the texture does not need cubemap border fixup. This is specific to
+      xemu's NV2A/OpenGL renderer, not a direct match for Y2KBox's VMware
+      SVGA3D and DXVK rendering path.
+  - `d6f0cc1e9f`, [End FLDCW translation blocks only when precision control changes; make PC-relative TBs opt-in](https://github.com/Synkronicity/Xemu-Symphony/commit/d6f0cc1e9f09823db32fe68ce3a4b1cc388e67e6)
+    - Contains two separate changes: only exit the translation block after
+      FLDCW when the x87 precision-control bit changes, and stop enabling
+      `CF_PCREL` by default in system-mode TCG (an environment variable can
+      opt back in).
+    - Y2KBox currently enables `CF_PCREL` in `x86_cpu_realizefn()`. Compare
+      the translation-block aliasing and invalidation implications against
+      our QEMU 11.1.90 tree and existing SoftMMU/TB invalidation optimizations.
+      Review the FLDCW translator behavior independently; do not assume the
+      two changes must be adopted together. Profile and regression-test before
+      considering either change.
+  These commits come from a different Xbox/NV2A workload and architecture.
+  Treat them as research references, not ready-made Y2KBox fixes. Verify
+  behavior against our QEMU 11.1.90 tree, preserve guest compatibility, and
+  require measurements or regression tests before adapting anything.
+
+
 Misc x86 emulation
 * xbased (same focus as xemu): https://github.com/crazyriddler/xbased
 * Bochs PR "Improve glxgears support for GeForce":
