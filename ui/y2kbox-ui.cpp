@@ -37,7 +37,6 @@ static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
 static bool y2kbox_ui_show_host_transfer_browser;
 static bool y2kbox_ui_host_transfer_enabled;
-static bool y2kbox_ui_enable_host_transfer_after_browse;
 static std::string y2kbox_ui_host_transfer_directory;
 static std::string y2kbox_ui_host_transfer_browser_directory;
 static std::string y2kbox_ui_host_transfer_error;
@@ -227,7 +226,6 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_show_cd_browser = false;
     y2kbox_ui_show_floppy_browser = false;
     y2kbox_ui_show_host_transfer_browser = false;
-    y2kbox_ui_enable_host_transfer_after_browse = false;
     y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_show_diagnostic_restart_warning = false;
     y2kbox_ui_mouse_in_menu_bar = false;
@@ -555,7 +553,6 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             }
             ImGui::TextWrapped("Directory: %s", y2kbox_ui_host_transfer_directory.empty() ? "(not selected)" : y2kbox_ui_host_transfer_directory.c_str());
             if (ImGui::Button("Select Directory...")) {
-                y2kbox_ui_enable_host_transfer_after_browse = false;
                 y2kbox_ui_host_transfer_browser_directory = y2kbox_ui_host_transfer_directory.empty() ? "." : y2kbox_ui_host_transfer_directory;
                 y2kbox_ui_show_host_transfer_browser = true;
             }
@@ -707,7 +704,6 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::EndChild();
         if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
         if (ImGui::Button("Cancel##HostTransfer")) {
-            y2kbox_ui_enable_host_transfer_after_browse = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
