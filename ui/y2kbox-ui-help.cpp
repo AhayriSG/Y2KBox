@@ -129,7 +129,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextUnformatted("Offline QCOW2 Export");
                     ImGui::Separator();
                     ImGui::TextWrapped("If you prefer offline access to the guest system disk, shut down Y2KBox completely and use qemu-img.exe to convert the QCOW2 disk to a dynamic VHDX file:");
-                    ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \\"source.qcow2\\" -O vhdx -o subformat=dynamic \\"guest-export.vhdx\\"");
+                    ImGui::TextWrapped(".\\qemu-img.exe convert -f qcow2 \"source.qcow2\" -O vhdx -o subformat=dynamic \"guest-export.vhdx\"");
                     ImGui::TextWrapped("In Windows, right-click guest-export.vhdx and choose Mount. It appears as a drive in the host, so you can copy files out of the XP filesystem. Dismount the VHDX in Windows when finished. This is an offline export/copy; convert the QCOW2 again after later guest changes to export an updated copy.");
                     ImGui::TextWrapped("For host-to-guest transfer without the Host–Guest Transfer disk, you can also create an ISO containing the files on the host, then mount it through Machine > Mount/Eject Disc Image. Windows XP can access the files from the emulated Disc Drive.");
 
