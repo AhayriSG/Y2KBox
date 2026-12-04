@@ -1,5 +1,6 @@
 #!/bin/bash
-# x87 differential test: same binary, host-x87 fast path vs softfloat (XPQEMU_NO_HX87=1), per-operation checksums.
+# x87 differential consistency test: host-x87 fast path vs SoftFloat in the same QEMU binary.
+# This detects disagreements; it is not an independent hardware-correctness oracle.
 # usage: xp/bench/x87cmp.sh BUILD_DIR [TRIALS]   (needs nasm). Exit 1 if any operation differs. Used by CI.
 D=${1:-build}; T=${2:-2000}
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -31,13 +32,27 @@ for mode in soft fast; do
 done
 
 paste "$D/x87_soft.records" "$D/x87_fast.records" | awk -F '\t' '
+function hexbyte(x, i, c, n, value) {
+  value = 0
+  for (i = 1; i <= length(x); i++) {
+    c = substr(x, i, 1)
+    n = index("0123456789ABCDEF", c) - 1
+    value = value * 16 + n
+  }
+  return value
+}
 {
   if ($1 != $2 && !bad) {
     split($1, s, ":")
     split($2, f, ":")
-    printf "FRNDINT mismatch at trial=%s CW=%s input80(le)=%s\n", substr(s[1], 2), s[2], s[3]
-    printf "  SoftFloat: result80(le)=%s status16(le)=%s\n", s[4], s[5]
-    printf "  Host-x87:  result80(le)=%s status16(le)=%s\n", f[4], f[5]
+    cw = hexbyte(substr(s[2], 3, 2)) * 256 + hexbyte(substr(s[2], 1, 2))
+    pc = int(cw / 256) % 4
+    rc = int(cw / 1024) % 4
+    pc_name = (pc == 0 ? "24-bit" : pc == 2 ? "53-bit" : pc == 3 ? "64-bit" : "reserved")
+    rc_name = (rc == 0 ? "nearest" : rc == 1 ? "down" : rc == 2 ? "up" : "truncate")
+    printf "FRNDINT mismatch at trial=%s CW=0x%04X PC=%s RC=%s input80(le)=%s\\n", substr(s[1], 2), cw, pc_name, rc_name, s[3]
+    printf "  SoftFloat: result80(le)=%s status16(le)=%s\\n", s[4], s[5]
+    printf "  Host-x87:  result80(le)=%s status16(le)=%s\\n", f[4], f[5]
     bad=1
   }
 }
