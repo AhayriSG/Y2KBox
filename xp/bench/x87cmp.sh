@@ -11,10 +11,39 @@ run() {   # $1 = output file, rest = env assignments
       -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file="$D/x87ops.img",format=raw,if=ide \
       -chardev file,id=d,path="$out.raw" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>&1
   grep -E '^[0-9A-F]{8}' "$out.raw" | tr -d '\r' | cut -c1-8 | head -46 > "$out"
+  grep "^R" "$out.raw" > "$out.records"
 }
 run "$D/x87_soft.txt" XPQEMU_NO_HX87=1
 run "$D/x87_fast.txt" X=1
 names=(fadd0,1 fadd1,0 fsub0,1 fsub1,0 fsubr0,1 fsubr1,0 fmul0,1 fmul1,0 fdiv0,1 fdiv1,0 fdivr0,1 fdivr1,0 fsqrt faddm64 fmulm64 fsubm64 fdivm64 fsubrm32 faddm32 fdivrm32 fldm64 fldm32 fstm64 fstm32 fchs fabs frndint fxch fcom fucom fsubrm64 fdivrm64 fmulm32 fsubm32 fdivm32 fcomm64 fcomm32 fildm32 fiaddm32 fldst1 fstst1 fld1 fldz fcomi fucomi lazy_sw)
 n=$(wc -l < "$D/x87_soft.txt")
 [ "$n" -eq 46 ] || { echo "x87cmp: expected 46 checksums, got $n (test did not complete)"; exit 1; }
+# FRNDINT records retain each randomized input, x87 control word, result,
+# and status word. All byte strings are rendered in memory (little-endian) order.
+expected_records=$((T * 12))
+for mode in soft fast; do
+  records="$D/x87_${mode}.records"
+  count=$(wc -l < "$records")
+  [ "$count" -eq "$expected_records" ] || {
+    echo "x87cmp: expected $expected_records FRNDINT records for $mode, got $count"
+    exit 1
+  }
+done
+
+paste "$D/x87_soft.records" "$D/x87_fast.records" | awk -F '\t' '
+{
+  if ($1 != $2 && !bad) {
+    split($1, s, ":")
+    split($2, f, ":")
+    printf "FRNDINT mismatch at trial=%s CW=%s input80(le)=%s\n", substr(s[1], 2), s[2], s[3]
+    printf "  SoftFloat: result80(le)=%s status16(le)=%s\n", s[4], s[5]
+    printf "  Host-x87:  result80(le)=%s status16(le)=%s\n", f[4], f[5]
+    bad=1
+  }
+}
+END {
+  if (bad) exit 1
+  print "FRNDINT: all per-case records identical"
+}
+
 paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operations identical (fast vs softfloat)"}'
