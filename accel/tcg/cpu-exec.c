@@ -160,7 +160,27 @@ struct tb_desc {
     tb_page_addr_t page_addr0;
 };
 
-static bool tb_lookup_cmp(const void *p, const void *d)
+static bool __attribute__((noinline, cold))
+tb_lookup_cmp_page1(const struct tb_desc *desc, tb_page_addr_t tb_phys_page1)
+{
+    tb_page_addr_t phys_page1;
+    vaddr virt_page1;
+
+    /*
+     * We know that the first page matched, and an otherwise valid TB
+     * encountered an incomplete instruction at the end of that page,
+     * therefore we know that generating a new TB from the current PC
+     * must also require reading from the next page -- even if the
+     * second pages do not match, and therefore the resulting insn
+     * is different for the new TB.  Therefore any exception raised
+     * here by the faulting lookup is not premature.
+     */
+    virt_page1 = TARGET_PAGE_ALIGN(desc->s.pc);
+    phys_page1 = get_page_addr_code(desc->env, virt_page1);
+    return tb_phys_page1 == phys_page1;
+}
+
+static inline bool tb_lookup_cmp_inline(const void *p, const void *d)
 {
     const TranslationBlock *tb = p;
     const struct tb_desc *desc = d;
@@ -172,29 +192,17 @@ static bool tb_lookup_cmp(const void *p, const void *d)
         tb_cflags(tb) == desc->s.cflags) {
         /* check next page if needed */
         tb_page_addr_t tb_phys_page1 = tb_page_addr1(tb);
-        if (tb_phys_page1 == -1) {
+        if (likely(tb_phys_page1 == -1)) {
             return true;
-        } else {
-            tb_page_addr_t phys_page1;
-            vaddr virt_page1;
-
-            /*
-             * We know that the first page matched, and an otherwise valid TB
-             * encountered an incomplete instruction at the end of that page,
-             * therefore we know that generating a new TB from the current PC
-             * must also require reading from the next page -- even if the
-             * second pages do not match, and therefore the resulting insn
-             * is different for the new TB.  Therefore any exception raised
-             * here by the faulting lookup is not premature.
-             */
-            virt_page1 = TARGET_PAGE_ALIGN(desc->s.pc);
-            phys_page1 = get_page_addr_code(desc->env, virt_page1);
-            if (tb_phys_page1 == phys_page1) {
-                return true;
-            }
         }
+        return tb_lookup_cmp_page1(desc, tb_phys_page1);
     }
     return false;
+}
+
+static bool tb_lookup_cmp(const void *p, const void *d)
+{
+    return tb_lookup_cmp_inline(p, d);
 }
 
 static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s,
@@ -218,7 +226,8 @@ static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s,
     desc.page_addr0 = phys_pc;
     h = tb_hash_func(phys_pc, (s.cflags & CF_PCREL ? 0 : s.pc),
                      s.flags, s.cs_base, s.cflags);
-    tb = qht_lookup_inline(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
+    tb = qht_lookup_inline_ex(&tb_ctx.htable, &desc, h,
+                              tb_lookup_cmp_inline, tb_lookup_cmp);
     if (is_global) {
         *is_global = tb != NULL && page_global && tb_page_addr1(tb) == -1;
     }

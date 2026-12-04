@@ -151,7 +151,7 @@ qht_map_to_bucket(const struct qht_map *map, uint32_t hash)
     return &map->buckets[hash & (map->n_buckets - 1)];
 }
 
-static inline void *
+static inline __attribute__((always_inline)) void *
 qht_do_lookup(const struct qht_bucket *head, qht_lookup_func_t func,
               const void *userp, uint32_t hash)
 {
@@ -201,11 +201,13 @@ void *qht_lookup__slowpath(const struct qht_bucket *b, qht_lookup_func_t func,
                            const void *userp, uint32_t hash);
 
 /**
- * qht_lookup_inline - Inline QHT lookup specializing @func at the call site.
+ * qht_lookup_inline_ex - Inline QHT lookup using @fast_func on the inlined
+ * fast path (whose address is never escaped to out-of-line helpers) and
+ * @slow_func for the rare seqlock-retry slow path.
  */
 static inline __attribute__((always_inline)) void *
-qht_lookup_inline(const struct qht *ht, const void *userp, uint32_t hash,
-                  qht_lookup_func_t func)
+qht_lookup_inline_ex(const struct qht *ht, const void *userp, uint32_t hash,
+                     qht_lookup_func_t fast_func, qht_lookup_func_t slow_func)
 {
     const struct qht_bucket *b;
     const struct qht_map *map;
@@ -216,11 +218,21 @@ qht_lookup_inline(const struct qht *ht, const void *userp, uint32_t hash,
     b = qht_map_to_bucket(map, hash);
 
     version = seqlock_read_begin(&b->sequence);
-    ret = qht_do_lookup(b, func, userp, hash);
+    ret = qht_do_lookup(b, fast_func, userp, hash);
     if (likely(!seqlock_read_retry(&b->sequence, version))) {
         return ret;
     }
-    return qht_lookup__slowpath(b, func, userp, hash);
+    return qht_lookup__slowpath(b, slow_func, userp, hash);
+}
+
+/**
+ * qht_lookup_inline - Inline QHT lookup specializing @func at the call site.
+ */
+static inline __attribute__((always_inline)) void *
+qht_lookup_inline(const struct qht *ht, const void *userp, uint32_t hash,
+                  qht_lookup_func_t func)
+{
+    return qht_lookup_inline_ex(ht, userp, hash, func, func);
 }
 
 void *qht_lookup_custom(const struct qht *ht, const void *userp, uint32_t hash,

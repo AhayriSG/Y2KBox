@@ -12,19 +12,20 @@
 #include "qemu/rcu.h"
 #include "exec/cpu-common.h"
 
-#define TB_JMP_CACHE_BITS 14
+#define TB_JMP_CACHE_BITS 15
 #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
 #define TB_JMP_CACHE_WAYS 2
 
 #ifdef CONFIG_SOFTMMU
 /*
- * Split the 14-bit jump-cache set index into 9 page-bucket bits
- * (512 buckets, 2 MiB stride on 4 KiB targets) and 5 intra-page set bits
- * (32 sets per page x 2 ways = 64 slots per page).  This gives 4x fewer
- * cross-page collisions on multi-megabyte guest code footprints while
- * keeping TLB page invalidations to one contiguous 32-set (2 KiB) slice.
+ * Split the 15-bit jump-cache set index into 8 page-bucket bits
+ * (256 buckets, 1 MiB stride on 4 KiB targets) and 7 intra-page set bits
+ * (128 sets per page x 2 ways = 256 slots per page).  This restores 128
+ * sets/page to avoid intra-page conflict misses on hot 4 KiB code pages while
+ * doubling page buckets from 128 to 256 (65,536 total slots, exact fit in
+ * uint16_t nonglobal_slots[]) and keeping the 8 KiB per-page scan slice.
  */
-#define TB_JMP_ADDR_BITS 5
+#define TB_JMP_ADDR_BITS 7
 #define TB_JMP_PAGE_BITS (TB_JMP_CACHE_BITS - TB_JMP_ADDR_BITS)
 #define TB_JMP_PAGE_SIZE (1 << TB_JMP_ADDR_BITS)
 #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)
