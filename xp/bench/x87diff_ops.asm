@@ -1,6 +1,6 @@
-; x87 differential test: random operands x all precision/rounding modes x many ops -> one FNV checksum.
-; Build: nasm -fbin -DTRIALS=10000 x87diff.asm -o x87diff.img . Run, read the hex checksum on port 0x402.
-; The checksum must be IDENTICAL before/after any x87 implementation change.
+; x87 differential consistency test: random operands x all precision/rounding modes.
+; Aggregate FNV checksums compare host-x87 and SoftFloat paths; they are not a
+; hardware-correctness oracle. FRNDINT additionally emits per-case input/CW/result/status records.
 %ifndef TRIALS
 %define TRIALS 10000
 %endif
