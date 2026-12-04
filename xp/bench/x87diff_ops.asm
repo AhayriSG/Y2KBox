@@ -372,6 +372,12 @@ mix:
 
 emit_frndint:
     mov dx, 0x402
+    mov al, 'X'
+    out dx, al
+    mov al, '8'
+    out dx, al
+    mov al, '7'
+    out dx, al
     mov al, 'R'
     out dx, al
     mov si, TRIALNO
