@@ -172,3 +172,153 @@ END {
 ' || exit 1
 
 paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
+ "$out.raw" > "$records" || true
+  if [ ! -s "$out" ]; then
+    echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
+    echo "x87cmp: last debug-output lines from $out.raw:"
+    tail -n 20 "$out.raw" || true
+    return 1
+  fi
+  # isa-debug-exit returns (value << 1) | 1; the guest deliberately writes
+  # zero to port 0xf4 after completing, so status 1 is the expected success.
+  if [ "$qemu_status" -ne 1 ]; then
+    echo "x87cmp: QEMU exited with unexpected status $qemu_status for $out"
+    tail -n 20 "$out.raw" || true
+    return 1
+  fi
+}
+run "$D/x87_soft.txt" XPQEMU_NO_HX87=1
+run "$D/x87_fast.txt" X=1
+names=(fadd0,1 fadd1,0 fsub0,1 fsub1,0 fsubr0,1 fsubr1,0 fmul0,1 fmul1,0 fdiv0,1 fdiv1,0 fdivr0,1 fdivr1,0 fsqrt faddm64 fmulm64 fsubm64 fdivm64 fsubrm32 faddm32 fdivrm32 fldm64 fldm32 fstm64 fstm32 fchs fabs frndint fxch fcom fucom fsubrm64 fdivrm64 fmulm32 fsubm32 fdivm32 fcomm64 fcomm32 fildm32 fiaddm32 fldst1 fstst1 fld1 fldz fcomi fucomi lazy_sw)
+n=$(wc -l < "$D/x87_soft.txt")
+[ "$n" -eq 46 ] || { echo "x87cmp: expected 46 checksums, got $n (test did not complete)"; exit 1; }
+# FRNDINT records retain each randomized input, x87 control word, result,
+# and status word. All byte strings are rendered in memory (little-endian) order.
+expected_records=$((T * 12))
+for mode in soft fast; do
+  records="$D/x87_${mode}.records"
+  count=$(wc -l < "$records")
+  [ "$count" -eq "$expected_records" ] || {
+    echo "x87cmp: expected $expected_records FRNDINT records for $mode, got $count"
+    exit 1
+  }
+done
+
+paste "$D/x87_soft.records" "$D/x87_fast.records" | awk -F '\t' '
+function hexbyte(x, i, c, n, value) {
+  value = 0
+  for (i = 1; i <= length(x); i++) {
+    c = substr(x, i, 1)
+    n = index("0123456789ABCDEF", c) - 1
+    value = value * 16 + n
+  }
+  return value
+}
+function le16(x) {
+  return hexbyte(substr(x, 3, 2)) * 256 + hexbyte(substr(x, 1, 2))
+}
+function le32(x) {
+  return hexbyte(substr(x, 7, 2)) * 16777216 + hexbyte(substr(x, 5, 2)) * 65536 + hexbyte(substr(x, 3, 2)) * 256 + hexbyte(substr(x, 1, 2))
+}
+function reverse_bytes(x, i, result) {
+  result = ""
+  for (i = length(x) - 1; i >= 1; i -= 2) result = result substr(x, i, 2)
+  return result
+}
+{
+  if ($1 != $2 && !bad) {
+    split($1, s, ":")
+    split($2, f, ":")
+    cw = le16(s[2])
+    pc = int(cw / 256) % 4
+    rc = int(cw / 1024) % 4
+    pc_name = (pc == 0 ? "24-bit" : pc == 2 ? "53-bit" : pc == 3 ? "64-bit" : "reserved")
+    rc_name = (rc == 0 ? "nearest" : rc == 1 ? "down" : rc == 2 ? "up" : "truncate")
+    printf "FRNDINT mismatch at trial=%d CW=0x%04X PC=%s RC=%s input80=0x%s\n", le32(substr(s[1], 2)), cw, pc_name, rc_name, reverse_bytes(s[3])
+    printf "  SoftFloat: result80=0x%s status16=0x%04X\n", reverse_bytes(s[4]), le16(s[5])
+    printf "  Host-x87:  result80=0x%s status16=0x%04X\n", reverse_bytes(f[4]), le16(f[5])
+    bad=1
+  }
+}
+END {
+  if (bad) exit 1
+  print "FRNDINT: all per-case records identical"
+}
+' || exit 1
+
+paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
+ "$out.raw" > "$records" || true
+  if [ ! -s "$out" ]; then
+    echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
+    echo "x87cmp: last debug-output lines from $out.raw:"
+    tail -n 20 "$out.raw" || true
+    return 1
+  fi
+  # isa-debug-exit returns (value << 1) | 1; the guest deliberately writes
+  # zero to port 0xf4 after completing, so status 1 is the expected success.
+  if [ "$qemu_status" -ne 1 ]; then
+    echo "x87cmp: QEMU exited with unexpected status $qemu_status for $out"
+    tail -n 20 "$out.raw" || true
+    return 1
+  fi
+}
+run "$D/x87_soft.txt" XPQEMU_NO_HX87=1
+run "$D/x87_fast.txt" X=1
+names=(fadd0,1 fadd1,0 fsub0,1 fsub1,0 fsubr0,1 fsubr1,0 fmul0,1 fmul1,0 fdiv0,1 fdiv1,0 fdivr0,1 fdivr1,0 fsqrt faddm64 fmulm64 fsubm64 fdivm64 fsubrm32 faddm32 fdivrm32 fldm64 fldm32 fstm64 fstm32 fchs fabs frndint fxch fcom fucom fsubrm64 fdivrm64 fmulm32 fsubm32 fdivm32 fcomm64 fcomm32 fildm32 fiaddm32 fldst1 fstst1 fld1 fldz fcomi fucomi lazy_sw)
+n=$(wc -l < "$D/x87_soft.txt")
+[ "$n" -eq 46 ] || { echo "x87cmp: expected 46 checksums, got $n (test did not complete)"; exit 1; }
+# FRNDINT records retain each randomized input, x87 control word, result,
+# and status word. All byte strings are rendered in memory (little-endian) order.
+expected_records=$((T * 12))
+for mode in soft fast; do
+  records="$D/x87_${mode}.records"
+  count=$(wc -l < "$records")
+  [ "$count" -eq "$expected_records" ] || {
+    echo "x87cmp: expected $expected_records FRNDINT records for $mode, got $count"
+    exit 1
+  }
+done
+
+paste "$D/x87_soft.records" "$D/x87_fast.records" | awk -F '\t' '
+function hexbyte(x, i, c, n, value) {
+  value = 0
+  for (i = 1; i <= length(x); i++) {
+    c = substr(x, i, 1)
+    n = index("0123456789ABCDEF", c) - 1
+    value = value * 16 + n
+  }
+  return value
+}
+function le16(x) {
+  return hexbyte(substr(x, 3, 2)) * 256 + hexbyte(substr(x, 1, 2))
+}
+function le32(x) {
+  return hexbyte(substr(x, 7, 2)) * 16777216 + hexbyte(substr(x, 5, 2)) * 65536 + hexbyte(substr(x, 3, 2)) * 256 + hexbyte(substr(x, 1, 2))
+}
+function reverse_bytes(x, i, result) {
+  result = ""
+  for (i = length(x) - 1; i >= 1; i -= 2) result = result substr(x, i, 2)
+  return result
+}
+{
+  if ($1 != $2 && !bad) {
+    split($1, s, ":")
+    split($2, f, ":")
+    cw = le16(s[2])
+    pc = int(cw / 256) % 4
+    rc = int(cw / 1024) % 4
+    pc_name = (pc == 0 ? "24-bit" : pc == 2 ? "53-bit" : pc == 3 ? "64-bit" : "reserved")
+    rc_name = (rc == 0 ? "nearest" : rc == 1 ? "down" : rc == 2 ? "up" : "truncate")
+    printf "FRNDINT mismatch at trial=%d CW=0x%04X PC=%s RC=%s input80=0x%s\n", le32(substr(s[1], 2)), cw, pc_name, rc_name, reverse_bytes(s[3])
+    printf "  SoftFloat: result80=0x%s status16=0x%04X\n", reverse_bytes(s[4]), le16(s[5])
+    printf "  Host-x87:  result80=0x%s status16=0x%04X\n", reverse_bytes(f[4]), le16(f[5])
+    bad=1
+  }
+}
+END {
+  if (bad) exit 1
+  print "FRNDINT: all per-case records identical"
+}
+' || exit 1
+
+paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
