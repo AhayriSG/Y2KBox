@@ -20706,9 +20706,13 @@ static bool vmsvga3d_fifo_cmd_allows_bql_release(
     case SVGA_3D_CMD_SETVIEWPORT:
     case SVGA_3D_CMD_SETZRANGE:
     case SVGA_3D_CMD_SETTRANSFORM:
+    case SVGA_3D_CMD_INVALIDATE_GB_SURFACE:
+    case SVGA_3D_CMD_INVALIDATE_GB_IMAGE:
         return true;
     case SVGA_3D_CMD_UPDATE_GB_IMAGE:
     case SVGA_3D_CMD_SET_SHADER:
+    case SVGA_3D_CMD_BIND_GB_SURFACE:
+    case SVGA_3D_CMD_BIND_GB_SURFACE_WITH_PITCH:
         return !s->gbo_has_non_direct;
     default:
         return false;
