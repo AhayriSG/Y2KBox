@@ -194,3 +194,15 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
   compresses the restored capture to `.log.gz` using zlib. Original text is
   retained if compression fails; simple-mode behavior is unchanged. Static
   source review only; no build/runtime/XP/CI verification.
+
+## Session 172
+
+- **Session 172 — NFS Underground 2 perf optimization part 12:** added
+  register-preserving host-x87 JIT trampolines (`tcg-target-hx87.c.inc`, 32
+  ops in permanent prologue space), broadened VMVGA BQL-free FIFO batching
+  (`SVGA_CMD_FENCE`, `BIND_GB_SURFACE`, `INVALIDATE_GB_SURFACE/IMAGE`) and
+  lockless `SVGA_REG_BUSY`/`SVGA_REG_SYNC` fast paths, vectorized QHT lookup
+  with inline `tb_lookup_cmp` specialization, rebalanced `CPUJumpCache`
+  (`TB_JMP_ADDR_BITS=5`), and preserved global kernel victim TLB entries
+  across non-global CR3 flushes. Standalone JIT/ASan/UBSan/disassembly tests
+  passed; full QEMU/CI/Windows XP runtime verification remains pending.
