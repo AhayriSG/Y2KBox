@@ -12445,16 +12445,6 @@ static uint64_t vmsvga_io_read(void *opaque, hwaddr addr, unsigned size)
         return vmsvga_index_read(s, addr);
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_read SVGA_VALUE_PORT\n");
-        if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_BUSY &&
-            qatomic_load_acquire(&s->bql_released) &&
-            !vmsvga_trace_detail_enabled(s)) {
-            /*
-             * While the main thread holds s->device_lock without BQL,
-             * the FIFO is actively draining; truthfully report busy
-             * without bumping io_waiters or interrupting the batch.
-             */
-            return 1;
-        }
         if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
             return UINT32_MAX;
         }
