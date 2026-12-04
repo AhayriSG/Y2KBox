@@ -18,14 +18,13 @@
 
 #ifdef CONFIG_SOFTMMU
 /*
- * Split the 14-bit jump-cache set index evenly into 7 page-bucket bits
- * (128 buckets, 512 KiB stride on 4 KiB targets) and 7 intra-page set bits
- * (128 sets per page x 2 ways = 256 slots per page).  Only the bottom
- * TB_JMP_ADDR_BITS vary for addresses on the same guest page so TLB page
- * invalidations scan one contiguous 128-set (8 KiB) slice and clear only
- * entries matching the invalidated guest page.
+ * Split the 14-bit jump-cache set index into 9 page-bucket bits
+ * (512 buckets, 2 MiB stride on 4 KiB targets) and 5 intra-page set bits
+ * (32 sets per page x 2 ways = 64 slots per page).  This gives 4x fewer
+ * cross-page collisions on multi-megabyte guest code footprints while
+ * keeping TLB page invalidations to one contiguous 32-set (2 KiB) slice.
  */
-#define TB_JMP_ADDR_BITS 7
+#define TB_JMP_ADDR_BITS 5
 #define TB_JMP_PAGE_BITS (TB_JMP_CACHE_BITS - TB_JMP_ADDR_BITS)
 #define TB_JMP_PAGE_SIZE (1 << TB_JMP_ADDR_BITS)
 #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)

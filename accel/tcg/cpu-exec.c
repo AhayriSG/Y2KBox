@@ -218,7 +218,7 @@ static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s,
     desc.page_addr0 = phys_pc;
     h = tb_hash_func(phys_pc, (s.cflags & CF_PCREL ? 0 : s.pc),
                      s.flags, s.cs_base, s.cflags);
-    tb = qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
+    tb = qht_lookup_inline(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
     if (is_global) {
         *is_global = tb != NULL && page_global && tb_page_addr1(tb) == -1;
     }

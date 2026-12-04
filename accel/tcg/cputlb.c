@@ -577,16 +577,29 @@ static bool tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
     desc->nonglobal_count = 0;
 
     if (desc->vindex != 0) {
-        if (desc->vindex >= CPU_VTLB_SIZE) {
-            memset(desc->vtable, -1, sizeof(desc->vtable));
-        } else {
-            size_t j;
+        size_t n = MIN(desc->vindex, (size_t)CPU_VTLB_SIZE);
+        size_t keep = 0;
+        size_t j;
 
-            for (j = 0; j < desc->vindex; j++) {
-                memset(&desc->vtable[j], -1, sizeof(CPUTLBEntry));
+        /*
+         * Preserve global kernel victim TLB entries across non-global
+         * CR3 flushes by compacting them to [0, keep) and clearing the
+         * trailing slots.
+         */
+        for (j = 0; j < n; j++) {
+            if (!tlb_entry_is_empty(&desc->vtable[j]) &&
+                desc->vfulltlb[j].global) {
+                if (keep != j) {
+                    desc->vtable[keep] = desc->vtable[j];
+                    desc->vfulltlb[keep] = desc->vfulltlb[j];
+                }
+                keep++;
             }
         }
-        desc->vindex = 0;
+        for (j = keep; j < n; j++) {
+            memset(&desc->vtable[j], -1, sizeof(CPUTLBEntry));
+        }
+        desc->vindex = keep;
     }
 
     if (window_expired) {
@@ -1838,17 +1851,18 @@ static void io_failed(CPUState *cpu, CPUTLBEntryFull *full, vaddr addr,
 static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
                            MMUAccessType access_type, vaddr page)
 {
+    CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+    CPUTLBEntry *vtable = desc->vtable;
     size_t vidx, n;
 
     assert_cpu_is_self(cpu);
-    n = MIN(cpu->neg.tlb.d[mmu_idx].vindex, (size_t)CPU_VTLB_SIZE);
+    n = MIN(desc->vindex, (size_t)CPU_VTLB_SIZE);
     for (vidx = 0; vidx < n; ++vidx) {
-        CPUTLBEntry *vtlb = &cpu->neg.tlb.d[mmu_idx].vtable[vidx];
+        CPUTLBEntry *vtlb = &vtable[vidx];
         uint64_t cmp = tlb_read_idx(vtlb, access_type);
 
         if (cmp == page) {
             /* Found entry in victim tlb, swap tlb and iotlb.  */
-            CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
             CPUTLBEntry tmptlb, *tlb = &cpu_tlb_fast(cpu, mmu_idx)->table[index];
             CPUTLBEntryFull *f1 = &desc->fulltlb[index];
             CPUTLBEntryFull *f2 = &desc->vfulltlb[vidx];

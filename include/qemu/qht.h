@@ -7,9 +7,15 @@
 #ifndef QEMU_QHT_H
 #define QEMU_QHT_H
 
+#include "qemu/atomic.h"
+#include "qemu/host-utils.h"
+#include "qemu/rcu.h"
 #include "qemu/seqlock.h"
 #include "qemu/thread.h"
 #include "qemu/qdist.h"
+#if defined(__SSE2__) && !defined(CONFIG_TSAN)
+#include <emmintrin.h>
+#endif
 
 typedef bool (*qht_cmp_func_t)(const void *a, const void *b);
 
@@ -104,6 +110,119 @@ bool qht_insert(struct qht *ht, void *p, uint32_t hash, void **existing);
  * Returns the corresponding pointer when a match is found.
  * Returns NULL otherwise.
  */
+#define QHT_BUCKET_ALIGN 64
+#if HOST_LONG_BITS == 32
+#define QHT_BUCKET_ENTRIES 6
+#else /* 64-bit */
+#define QHT_BUCKET_ENTRIES 4
+#endif
+
+struct qht_bucket {
+    QemuSpin lock;
+    QemuSeqLock sequence;
+    uint32_t hashes[QHT_BUCKET_ENTRIES];
+    void *pointers[QHT_BUCKET_ENTRIES];
+    struct qht_bucket *next;
+} QEMU_ALIGNED(QHT_BUCKET_ALIGN);
+
+QEMU_BUILD_BUG_ON(sizeof(struct qht_bucket) > QHT_BUCKET_ALIGN);
+
+#define QHT_TSAN_BUCKET_LOCKS_BITS 4
+#define QHT_TSAN_BUCKET_LOCKS (1 << QHT_TSAN_BUCKET_LOCKS_BITS)
+
+struct qht_tsan_lock {
+    QemuSpin lock;
+} QEMU_ALIGNED(QHT_BUCKET_ALIGN);
+
+struct qht_map {
+    struct rcu_head rcu;
+    struct qht_bucket *buckets;
+    size_t n_buckets;
+    size_t n_added_buckets;
+    size_t n_added_buckets_threshold;
+#ifdef CONFIG_TSAN
+    struct qht_tsan_lock tsan_bucket_locks[QHT_TSAN_BUCKET_LOCKS];
+#endif
+};
+
+static inline struct qht_bucket *
+qht_map_to_bucket(const struct qht_map *map, uint32_t hash)
+{
+    return &map->buckets[hash & (map->n_buckets - 1)];
+}
+
+static inline void *
+qht_do_lookup(const struct qht_bucket *head, qht_lookup_func_t func,
+              const void *userp, uint32_t hash)
+{
+    const struct qht_bucket *b = head;
+
+#if defined(__SSE2__) && QHT_BUCKET_ENTRIES == 4 && !defined(CONFIG_TSAN)
+    const __m128i target = _mm_set1_epi32((int)hash);
+    do {
+        __m128i hvec = _mm_loadu_si128((const __m128i *)b->hashes);
+        unsigned mask = (unsigned)_mm_movemask_ps(
+            _mm_castsi128_ps(_mm_cmpeq_epi32(hvec, target)));
+        while (mask) {
+            unsigned i = (unsigned)ctz32(mask);
+            void *p = qatomic_rcu_read(&b->pointers[i]);
+            if (likely(p) && likely(func(p, userp))) {
+                return p;
+            }
+            mask &= mask - 1;
+        }
+        b = qatomic_rcu_read(&b->next);
+    } while (b);
+#else
+    int i;
+
+    do {
+        for (i = 0; i < QHT_BUCKET_ENTRIES; i++) {
+            if (qatomic_read(&b->hashes[i]) == hash) {
+                /*
+                 * The pointer is dereferenced before seqlock_read_retry,
+                 * so (unlike qht_insert__locked) we need to use
+                 * qatomic_rcu_read here.
+                 */
+                void *p = qatomic_rcu_read(&b->pointers[i]);
+                if (likely(p) && likely(func(p, userp))) {
+                    return p;
+                }
+            }
+        }
+        b = qatomic_rcu_read(&b->next);
+    } while (b);
+#endif
+
+    return NULL;
+}
+
+void *qht_lookup__slowpath(const struct qht_bucket *b, qht_lookup_func_t func,
+                           const void *userp, uint32_t hash);
+
+/**
+ * qht_lookup_inline - Inline QHT lookup specializing @func at the call site.
+ */
+static inline __attribute__((always_inline)) void *
+qht_lookup_inline(const struct qht *ht, const void *userp, uint32_t hash,
+                  qht_lookup_func_t func)
+{
+    const struct qht_bucket *b;
+    const struct qht_map *map;
+    unsigned int version;
+    void *ret;
+
+    map = qatomic_rcu_read(&ht->map);
+    b = qht_map_to_bucket(map, hash);
+
+    version = seqlock_read_begin(&b->sequence);
+    ret = qht_do_lookup(b, func, userp, hash);
+    if (likely(!seqlock_read_retry(&b->sequence, version))) {
+        return ret;
+    }
+    return qht_lookup__slowpath(b, func, userp, hash);
+}
+
 void *qht_lookup_custom(const struct qht *ht, const void *userp, uint32_t hash,
                         qht_lookup_func_t func);
 
