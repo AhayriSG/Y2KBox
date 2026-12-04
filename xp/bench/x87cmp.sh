@@ -22,7 +22,7 @@ run() {   # $1 = output file, rest = env assignments
   # No checksum match is a test failure, but must not abort before the raw
   # capture and per-case records are preserved for diagnosis under pipefail.
   grep -E '^[0-9A-F]{8}' "$out.raw" | tr -d '\r' | cut -c1-8 | head -46 > "$out" || true
-  grep -E '^R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}
+  grep -E '^R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}$' "$out.raw" > "$records" || true
   if [ ! -s "$out" ]; then
     echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
     echo "x87cmp: last debug-output lines from $out.raw:"
@@ -97,7 +97,6 @@ END {
 ' || exit 1
 
 paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
- "$out.raw" > "$records" || true
   if [ ! -s "$out" ]; then
     echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
     echo "x87cmp: last debug-output lines from $out.raw:"
@@ -172,7 +171,6 @@ END {
 ' || exit 1
 
 paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
- "$out.raw" > "$records" || true
   if [ ! -s "$out" ]; then
     echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
     echo "x87cmp: last debug-output lines from $out.raw:"
@@ -247,7 +245,6 @@ END {
 ' || exit 1
 
 paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
- "$out.raw" > "$records" || true
   if [ ! -s "$out" ]; then
     echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
     echo "x87cmp: last debug-output lines from $out.raw:"
