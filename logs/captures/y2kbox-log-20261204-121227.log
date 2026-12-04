@@ -1,0 +1,1041 @@
+Y2KBOX-DIAG fd_probe=redirected
+Y2KBOX-DIAG stdio_probe=written
+Y2KBOX-DIAG stdio_probe_result=fd:4 fd2_handle:2216 stream_handle:3696 before:0 fprintf:32/0/0 fflush:0/0/0
+Y2KBOX-PROF-STATUS available=1 sampler=windows_x64_tcg
+Y2KBOX-DIAG capture_mode=simple
+VMVGA-FIFO-FIRST cmd=1051 name=SVGA3D class=3D supported3d=1 stop=0x000a334c next=0x000bdc38 sync=1
+VMVGA-FIFO-FIRST cmd=1130 name=SVGA3D class=3D supported3d=1 stop=0x000a33dc next=0x000bdc38 sync=1
+VMVGA-FIFO-FIRST cmd=1063 name=SVGA3D class=3D supported3d=1 stop=0x000a35ac next=0x000bdc38 sync=1
+VMVGA-FIFO-FIRST cmd=30 name=SVGA_CMD_FENCE class=2D supported3d=0 stop=0x000a8764 next=0x000bdc38 sync=1
+VMVGA-FIFO-FIRST cmd=1049 name=SVGA3D class=3D supported3d=1 stop=0x000ab568 next=0x000bdc38 sync=1
+VMVGA-FIFO-FIRST cmd=1061 name=SVGA3D class=3D supported3d=1 stop=0x000b84b0 next=0x000bdc38 sync=1
+VMVGA-FIFO-FIRST cmd=1101 name=SVGA3D class=3D supported3d=0 stop=0x000b84d8 next=0x000bdc38 sync=1
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x000bdc38 next=0x000bdc38 mask=0x00000000 status=0x00000000 fence=103460 fifo-goal=0 reg-goal=0
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=0 busy=0 stop=0x000bf328 next=0x000bf328 mask=0x00000000 status=0x00000000 fence=103461 fifo-goal=0 reg-goal=0
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=0 busy=0 stop=0x000bf328 next=0x000bf328 mask=0x00000000 status=0x00000000 fence=103461 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=ready sid=1 seq=1173 rects=1 wait=0 dropped=0
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-3D-VERSION guest=0x00020001 host=0x00020001 revised=0x00020001 capable=1
+VMVGA-FLIGHT reason=display seq=825 fifo=823(+823) 2d=5(+5) 3d=818(+818) update=0(+0) surface2d=0(+0) screenblit=0(+0) gmr=0(+0) fence=5(+5) sync=0(+0) busyread=1(+1) stalls=0(+0) prefilter=0(+0) dirtypages=0(+0) damage=1(+1) pending=1 fifo_busy=0 min=0x0000048c max=0x00200000 stop=0x000bf328 next=0x000bfcf4 fifo_caps=0x000003d7 sync_state=0
+VMVGA-SYNC-STATS fifo_busy_before_sync: zero=0 one=0 unavailable=0
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=0 busy=0 stop=0x000c4988 next=0x000c4988 mask=0x00000000 status=0x00000000 fence=103462 fifo-goal=0 reg-goal=0
+VMVGA-FIFO-FIRST cmd=1055 name=SVGA3D class=3D supported3d=1 stop=0x000c87ac next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1064 name=SVGA3D class=3D supported3d=1 stop=0x000c87c8 next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1048 name=SVGA3D class=3D supported3d=1 stop=0x000c87e4 next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1106 name=SVGA3D class=3D supported3d=0 stop=0x000c883c next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1099 name=SVGA3D class=3D supported3d=0 stop=0x000c8848 next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1050 name=SVGA3D class=3D supported3d=1 stop=0x000c8884 next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1047 name=SVGA3D class=3D supported3d=1 stop=0x000cfb60 next=0x000d00d4 sync=1
+VMVGA-FIFO-FIRST cmd=1042 name=SVGA3D class=3D supported3d=1 stop=0x000d0060 next=0x000d00d4 sync=1
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_SURFACE_COPY id=1042 action=HANDLE fifo=0x000d005c
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-FIFO-FIRST cmd=1126 name=SVGA3D class=3D supported3d=0 stop=0x000d7ed8 next=0x000d7f10 sync=1
+VMVGA-SCREEN-READBACK backend=d3d9 phase=supersede-flip old-sid=1
+VMVGA-FIFO-FIRST cmd=1127 name=SVGA3D class=3D supported3d=0 stop=0x000d7ef0 next=0x000d7f10 sync=1
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1141 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-FIFO-FIRST cmd=1057 name=SVGA3D class=3D supported3d=1 stop=0x000d7ff4 next=0x000dd838 sync=1
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000d7ff0
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000d8a08
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000e6e78
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000ea2dc
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000ee09c
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x000f18b0 next=0x000f18b0 mask=0x00000000 status=0x00000000 fence=103471 fifo-goal=0 reg-goal=0
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000f43e8
+VMVGA-3D-CMD path=D3D9 name=SVGA_3D_CMD_CLEAR id=1057 action=HANDLE fifo=0x000f9bd0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=ready sid=2 seq=1141 rects=1 wait=0 dropped=0
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=supersede-flip old-sid=2
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1142 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x001a70a0 next=0x001a70a0 mask=0x00000000 status=0x00000000 fence=103505 fifo-goal=0 reg-goal=0
+VMVGA-FIFO-FIRST cmd=1097 name=SVGA3D class=3D supported3d=0 stop=0x001aee4c next=0x001aeec4 sync=1
+VMVGA-SURFACE result=OK sid=1386 format=17 flags=0x0000000000000020 mips=1 arrays=1 size=32x32x1 samples=0 bytes=1024 total=112369244 redefined=0
+VMVGA-FIFO-FIRST cmd=1093 name=SVGA3D class=3D supported3d=1 stop=0x001aee78 next=0x001aeec4 sync=1
+VMVGA-MOB define mobid=1166 format=0 base=0x0000000000047390 size=4096 pages=1 runs=1 cached-runs=1 direct-runs=1 result=OK
+VMVGA-FIFO-FIRST cmd=1123 name=SVGA3D class=3D supported3d=1 stop=0x001aeea0 next=0x001aeec4 sync=1
+VMVGA-GART unmap offset=0x0156b000 first=5483 pages=1 result=OK
+VMVGA-FIFO-FIRST cmd=1122 name=SVGA3D class=3D supported3d=1 stop=0x001aeeb0 next=0x001aeec4 sync=1
+VMVGA-GART map mobid=1166 offset=0x0156b000 first=5483 pages=1 result=OK
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1142 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x001bfaf8 next=0x001bfaf8 mask=0x00000000 status=0x00000000 fence=103512 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1142 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1174 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1174 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1174 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1143 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1143 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x00005414 next=0x00005414 mask=0x00000000 status=0x00000000 fence=103526 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1143 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1175 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1175 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1175 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1176 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1176 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1176 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1144 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1144 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1144 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1177 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1177 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1177 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1178 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1178 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1178 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1179 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1179 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x0014ed98 next=0x0014ed98 mask=0x00000000 status=0x00000000 fence=103596 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1179 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1145 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1145 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1145 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1180 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1180 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1180 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1146 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1146 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1146 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1147 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1147 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1147 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1181 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1181 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1181 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1182 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1182 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1182 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1148 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1148 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x00033258 next=0x00033258 mask=0x00000000 status=0x00000000 fence=103642 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1148 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1183 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1183 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x0005a1e4 next=0x0005a1e4 mask=0x00000000 status=0x00000000 fence=103648 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1183 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1149 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1149 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1149 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1150 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1150 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1150 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1151 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1151 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x0017ac78 next=0x0017ac78 mask=0x00000000 status=0x00000000 fence=103708 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1151 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1184 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1184 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1184 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1185 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1185 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1185 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1186 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1186 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1186 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1187 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1187 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1187 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1152 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=ready sid=2 seq=1152 rects=1 wait=0 dropped=0
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x001c9694 next=0x001c9694 mask=0x00000000 status=0x00000000 fence=103821 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SURFACE result=OK sid=1387 format=17 flags=0x0000000000000020 mips=1 arrays=1 size=32x32x1 samples=0 bytes=1024 total=112370268 redefined=0
+VMVGA-MOB define mobid=1167 format=0 base=0x0000000000047451 size=4096 pages=1 runs=1 cached-runs=1 direct-runs=1 result=OK
+VMVGA-GART unmap offset=0x0156c000 first=5484 pages=1 result=OK
+VMVGA-GART map mobid=1167 offset=0x0156c000 first=5484 pages=1 result=OK
+VMVGA-SURFACE result=OK sid=1388 format=17 flags=0x0000000000000020 mips=1 arrays=1 size=32x32x1 samples=0 bytes=1024 total=112371292 redefined=0
+VMVGA-MOB define mobid=1168 format=0 base=0x0000000000047452 size=4096 pages=1 runs=1 cached-runs=1 direct-runs=1 result=OK
+VMVGA-GART unmap offset=0x0156d000 first=5485 pages=1 result=OK
+VMVGA-GART map mobid=1168 offset=0x0156d000 first=5485 pages=1 result=OK
+VMVGA-SURFACE result=OK sid=1398 format=17 flags=0x0000000000000020 mips=1 arrays=1 size=32x32x1 samples=0 bytes=1024 total=112372316 redefined=0
+VMVGA-MOB define mobid=1169 format=0 base=0x0000000000047413 size=4096 pages=1 runs=1 cached-runs=1 direct-runs=1 result=OK
+VMVGA-GART unmap offset=0x0156e000 first=5486 pages=1 result=OK
+VMVGA-GART map mobid=1169 offset=0x0156e000 first=5486 pages=1 result=OK
+VMVGA-SURFACE result=OK sid=1399 format=17 flags=0x0000000000000020 mips=1 arrays=1 size=32x32x1 samples=0 bytes=1024 total=112373340 redefined=0
+VMVGA-MOB define mobid=1170 format=0 base=0x00000000000473d4 size=4096 pages=1 runs=1 cached-runs=1 direct-runs=1 result=OK
+VMVGA-GART unmap offset=0x0156f000 first=5487 pages=1 result=OK
+VMVGA-GART map mobid=1170 offset=0x0156f000 first=5487 pages=1 result=OK
+VMVGA-SURFACE result=OK sid=1400 format=17 flags=0x0000000000000020 mips=1 arrays=1 size=32x32x1 samples=0 bytes=1024 total=112374364 redefined=0
+VMVGA-MOB define mobid=1171 format=0 base=0x00000000000475d5 size=4096 pages=1 runs=1 cached-runs=1 direct-runs=1 result=OK
+VMVGA-GART unmap offset=0x01570000 first=5488 pages=1 result=OK
+VMVGA-GART map mobid=1171 offset=0x01570000 first=5488 pages=1 result=OK
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x00010cb0 next=0x00010cb0 mask=0x00000000 status=0x00000000 fence=103841 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1188 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x000313bc next=0x000a2544 mask=0x00000000 status=0x00000000 fence=103847 fifo-goal=0 reg-goal=0
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x00050a3c next=0x000a2544 mask=0x00000000 status=0x00000000 fence=103852 fifo-goal=0 reg-goal=0
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x00070a08 next=0x000a2544 mask=0x00000000 status=0x00000000 fence=103858 fifo-goal=0 reg-goal=0
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x0009cc1c next=0x000a2544 mask=0x00000000 status=0x00000000 fence=103867 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1188 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1188 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1153 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1153 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1153 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1189 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1189 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1189 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1154 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x0017f714 next=0x0017f714 mask=0x00000000 status=0x00000000 fence=103999 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1154 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1154 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1190 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x000a3de0 next=0x000a3de0 mask=0x00000000 status=0x00000000 fence=104053 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1190 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1190 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1155 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1155 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1155 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1191 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1191 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1191 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1156 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-FLIGHT reason=display seq=141210 fifo=141040(+140217) 2d=703(+698) 3d=140337(+139519) update=0(+0) surface2d=0(+0) screenblit=0(+0) gmr=0(+0) fence=703(+698) sync=0(+0) busyread=136(+135) stalls=0(+0) prefilter=0(+0) dirtypages=0(+0) damage=34(+33) pending=0 fifo_busy=0 min=0x0000048c max=0x00200000 stop=0x000e5a58 next=0x000e5a58 fifo_caps=0x000003d7 sync_state=0
+VMVGA-SYNC-STATS fifo_busy_before_sync: zero=0 one=0 unavailable=0
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1156 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1156 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1192 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x000942f8 next=0x000942f8 mask=0x00000000 status=0x00000000 fence=104238 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1192 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1192 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1157 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1157 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1157 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1193 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1193 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x0010be44 next=0x0010be44 mask=0x00000000 status=0x00000000 fence=104354 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1193 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1158 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x00132300 next=0x0013a58c mask=0x00000000 status=0x00000000 fence=104361 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1158 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1158 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1194 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1194 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1194 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1159 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1159 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1159 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1195 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1195 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1195 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1160 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1160 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1160 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1196 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1196 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1196 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1161 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1161 slots=1 bytes=2457600
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x001d7aec next=0x001d7aec mask=0x00000000 status=0x00000000 fence=104588 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=2 seq=1161 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1197 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=1 seq=1197 slots=1 bytes=2457600
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retired-ready sid=1 seq=1197 rects=1 wait=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1162 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x000b6da0 next=0x000b6da0 mask=0x00000000 status=0x00000000 fence=104629 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=ready sid=2 seq=1162 rects=1 wait=0 dropped=0
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-SYNC fifo-run-end reason=processed sync=1 pending=1 busy=1 stop=0x0012a748 next=0x0012a748 mask=0x00000000 status=0x00000000 fence=104650 fifo-goal=0 reg-goal=0
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=1 seq=1198 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-SCREEN-READBACK backend=d3d9 phase=ready sid=1 seq=1198 rects=1 wait=0 dropped=0
+VMVGA-DAMAGE x=0 y=0 w=640 h=480
+VMVGA-D3D9-COPY src=2:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=2 dst=22 accel=complete fallback=none
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x0000481c next=0x0000481c mask=0x00000000 status=0x00000000 fence=104692 fifo-goal=0 reg-goal=0
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x00020e44 next=0x00020e44 mask=0x00000000 status=0x00000000 fence=104698 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=submit sid=2 seq=1163 slot=0 rects=1 source-rects=1 cumulative=0 bbox=0,0/640x480
+VMVGA-D3D9-COPY src=1:0:0 dst=22:0:0 boxes=1 src-active=0 dst-active=0 src-resident=1 src-bounce=1 src-kind=2 src-usage=0x00000001 dst-resident=1 dst-bounce=1 dst-kind=2 dst-usage=0x00000001 plan=gpu-preferred lock-single=0 lock-src-ro=0 update-dst=0
+VMVGA-D3D9-COPY box[0] src=0,0,0 dst=0,0,0 size=640x480x1
+VMVGA-D3D9-COPY result src=1 dst=22 accel=complete fallback=none
+VMVGA-SYNC fifo-run-end reason=processed sync=0 pending=1 busy=1 stop=0x000bdc6c next=0x000bdc6c mask=0x00000000 status=0x00000000 fence=104727 fifo-goal=0 reg-goal=0
+VMVGA-SCREEN-READBACK backend=d3d9 phase=retire sid=2 seq=1163 slots=1 bytes=2457600
+VMVGA-FLIGHT reason=capture-stop seq=254178 fifo=253933(+112893) 2d=1296(+593) 3d=252637(+112300) update=0(+0) surface2d=0(+0) screenblit=0(+0) gmr=0(+0) fence=1296(+593) sync=0(+0) busyread=197(+61) stalls=0(+0) prefilter=0(+0) dirtypages=0(+0) damage=48(+14) pending=0 fifo_busy=0 min=0x0000048c max=0x00200000 stop=0x0013e2c8 next=0x0013e2c8 fifo_caps=0x000003d7 sync_state=0
+VMVGA-SYNC-STATS fifo_busy_before_sync: zero=0 one=0 unavailable=0
+VMVGA-SCREEN-READBACK-STATS reason=capture-stop supersede-flip=78 first-sid=1 last-sid=2 event-lines=2 other-sid-events=0
+VMVGA-SCREEN-READBACK-STATS sid=1 count=39
+VMVGA-SCREEN-READBACK-STATS sid=2 count=39
+VMVGA-FIFO-COUNT cmd=1051 name=SVGA3D/UNKNOWN count=107063
+VMVGA-FIFO-COUNT cmd=1130 name=SVGA3D/UNKNOWN count=58109
+VMVGA-FIFO-COUNT cmd=1063 name=SVGA3D/UNKNOWN count=45551
+VMVGA-FIFO-COUNT cmd=30 name=SVGA_CMD_FENCE count=1296
+VMVGA-FIFO-COUNT cmd=1049 name=SVGA3D/UNKNOWN count=7686
+VMVGA-FIFO-COUNT cmd=1061 name=SVGA3D/UNKNOWN count=2006
+VMVGA-FIFO-COUNT cmd=1101 name=SVGA3D/UNKNOWN count=20189
+VMVGA-FIFO-COUNT cmd=1055 name=SVGA3D/UNKNOWN count=1078
+VMVGA-FIFO-COUNT cmd=1064 name=SVGA3D/UNKNOWN count=1981
+VMVGA-FIFO-COUNT cmd=1048 name=SVGA3D/UNKNOWN count=1078
+VMVGA-FIFO-COUNT cmd=1106 name=SVGA3D/UNKNOWN count=79
+VMVGA-FIFO-COUNT cmd=1099 name=SVGA3D/UNKNOWN count=85
+VMVGA-FIFO-COUNT cmd=1050 name=SVGA3D/UNKNOWN count=7124
+VMVGA-FIFO-COUNT cmd=1047 name=SVGA3D/UNKNOWN count=150
+VMVGA-FIFO-COUNT cmd=1042 name=SVGA3D/UNKNOWN count=25
+VMVGA-FIFO-COUNT cmd=1126 name=SVGA3D/UNKNOWN count=78
+VMVGA-FIFO-COUNT cmd=1127 name=SVGA3D/UNKNOWN count=78
+VMVGA-FIFO-COUNT cmd=1057 name=SVGA3D/UNKNOWN count=253
+VMVGA-FIFO-COUNT cmd=1097 name=SVGA3D/UNKNOWN count=6
+VMVGA-FIFO-COUNT cmd=1093 name=SVGA3D/UNKNOWN count=6
+VMVGA-FIFO-COUNT cmd=1123 name=SVGA3D/UNKNOWN count=6
+VMVGA-FIFO-COUNT cmd=1122 name=SVGA3D/UNKNOWN count=6
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1172 capacity_bytes=648 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1160 capacity_bytes=720 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1167 capacity_bytes=12132 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2051 capacity_bytes=11232 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2046 capacity_bytes=3744 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2042 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2040 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2034 capacity_bytes=1560 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2032 capacity_bytes=1368 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2030 capacity_bytes=1176 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2028 capacity_bytes=7536 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2020 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2018 capacity_bytes=1368 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2016 capacity_bytes=864 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2014 capacity_bytes=384 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2009 capacity_bytes=288 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2007 capacity_bytes=768 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=2000 capacity_bytes=3264 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1995 capacity_bytes=1392 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1993 capacity_bytes=1560 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1991 capacity_bytes=5304 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1989 capacity_bytes=5256 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1978 capacity_bytes=3024 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1972 capacity_bytes=8136 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1965 capacity_bytes=912 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1955 capacity_bytes=2688 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1953 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1951 capacity_bytes=792 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1949 capacity_bytes=3120 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1947 capacity_bytes=4320 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1940 capacity_bytes=2976 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1932 capacity_bytes=1008 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1925 capacity_bytes=5760 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1917 capacity_bytes=864 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1915 capacity_bytes=1440 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1913 capacity_bytes=10752 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1911 capacity_bytes=2448 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1898 capacity_bytes=3456 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1890 capacity_bytes=1176 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1888 capacity_bytes=3060 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1886 capacity_bytes=4104 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1884 capacity_bytes=14148 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1882 capacity_bytes=1260 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1880 capacity_bytes=720 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1872 capacity_bytes=2040 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1866 capacity_bytes=3336 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1864 capacity_bytes=1464 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1808 capacity_bytes=19224 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1806 capacity_bytes=4824 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1804 capacity_bytes=21168 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1802 capacity_bytes=11700 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1800 capacity_bytes=5544 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1798 capacity_bytes=15912 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1796 capacity_bytes=3276 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1794 capacity_bytes=8244 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1788 capacity_bytes=1548 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1786 capacity_bytes=1656 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1784 capacity_bytes=1440 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1782 capacity_bytes=1080 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1780 capacity_bytes=18828 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1778 capacity_bytes=5724 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1776 capacity_bytes=10368 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1774 capacity_bytes=16452 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1772 capacity_bytes=21528 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1770 capacity_bytes=20628 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1768 capacity_bytes=3780 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1766 capacity_bytes=5184 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1764 capacity_bytes=4176 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1754 capacity_bytes=288 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1747 capacity_bytes=2112 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1745 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1720 capacity_bytes=1296 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1718 capacity_bytes=1296 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1707 capacity_bytes=1272 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1705 capacity_bytes=1320 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1703 capacity_bytes=13608 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1692 capacity_bytes=6288 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1690 capacity_bytes=1296 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1688 capacity_bytes=1992 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1676 capacity_bytes=5760 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1671 capacity_bytes=6672 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1663 capacity_bytes=8448 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1661 capacity_bytes=912 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1651 capacity_bytes=8448 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1649 capacity_bytes=5424 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1638 capacity_bytes=1344 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1636 capacity_bytes=5184 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1634 capacity_bytes=6696 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1626 capacity_bytes=18600 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1615 capacity_bytes=528 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1613 capacity_bytes=2328 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1611 capacity_bytes=4344 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1597 capacity_bytes=3360 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1595 capacity_bytes=10560 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1593 capacity_bytes=7128 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1591 capacity_bytes=3312 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1589 capacity_bytes=7104 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1587 capacity_bytes=6024 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1585 capacity_bytes=2616 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1578 capacity_bytes=252 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1576 capacity_bytes=216 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1563 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1561 capacity_bytes=864 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1559 capacity_bytes=960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1531 capacity_bytes=7032 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1518 capacity_bytes=4272 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1511 capacity_bytes=1008 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1501 capacity_bytes=4536 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1499 capacity_bytes=2448 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1497 capacity_bytes=2880 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1495 capacity_bytes=3960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1484 capacity_bytes=1404 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1482 capacity_bytes=6912 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1479 capacity_bytes=2304 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1477 capacity_bytes=2448 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1475 capacity_bytes=2340 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1473 capacity_bytes=1296 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1471 capacity_bytes=3168 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1469 capacity_bytes=1188 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1467 capacity_bytes=3024 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1465 capacity_bytes=1368 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1463 capacity_bytes=7128 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1461 capacity_bytes=4248 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1459 capacity_bytes=5328 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1457 capacity_bytes=9600 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1455 capacity_bytes=720 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1444 capacity_bytes=4152 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1442 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1431 capacity_bytes=648 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1421 capacity_bytes=5280 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1414 capacity_bytes=3456 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1410 capacity_bytes=1176 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1408 capacity_bytes=10896 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1406 capacity_bytes=252 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1396 capacity_bytes=4272 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1394 capacity_bytes=12528 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1392 capacity_bytes=9240 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1378 capacity_bytes=6864 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1365 capacity_bytes=11376 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1363 capacity_bytes=2424 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1356 capacity_bytes=1764 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1318 capacity_bytes=1008 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1316 capacity_bytes=1728 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1314 capacity_bytes=1044 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1308 capacity_bytes=17784 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1306 capacity_bytes=4176 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1304 capacity_bytes=3276 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1302 capacity_bytes=9360 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1300 capacity_bytes=26280 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1298 capacity_bytes=17388 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1296 capacity_bytes=8604 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1294 capacity_bytes=3924 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1292 capacity_bytes=3924 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1286 capacity_bytes=8136 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1284 capacity_bytes=9504 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1278 capacity_bytes=10368 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1276 capacity_bytes=8352 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1274 capacity_bytes=21960 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1272 capacity_bytes=7020 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1270 capacity_bytes=3456 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1268 capacity_bytes=5184 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1266 capacity_bytes=6120 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1264 capacity_bytes=6048 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1262 capacity_bytes=7632 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1260 capacity_bytes=7632 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1258 capacity_bytes=27540 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1256 capacity_bytes=8892 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1254 capacity_bytes=23184 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1252 capacity_bytes=19692 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1242 capacity_bytes=96 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1203 capacity_bytes=2496 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1183 capacity_bytes=864 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1181 capacity_bytes=1080 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1158 capacity_bytes=2496 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1156 capacity_bytes=2016 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1154 capacity_bytes=1440 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1152 capacity_bytes=720 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1150 capacity_bytes=2232 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1148 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1146 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1144 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1142 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1129 capacity_bytes=8256 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1118 capacity_bytes=9384 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1116 capacity_bytes=384 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1110 capacity_bytes=1272 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1095 capacity_bytes=6504 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1093 capacity_bytes=1584 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1085 capacity_bytes=2088 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1083 capacity_bytes=4992 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1081 capacity_bytes=1296 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1079 capacity_bytes=2424 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1072 capacity_bytes=2496 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1070 capacity_bytes=3504 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1068 capacity_bytes=19944 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1061 capacity_bytes=14808 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1053 capacity_bytes=9336 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1046 capacity_bytes=8520 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1033 capacity_bytes=912 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=1020 capacity_bytes=1152 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=966 capacity_bytes=4008 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=959 capacity_bytes=2592 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=952 capacity_bytes=1392 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=950 capacity_bytes=2688 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=944 capacity_bytes=1056 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=937 capacity_bytes=768 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=926 capacity_bytes=3288 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=913 capacity_bytes=7104 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=907 capacity_bytes=2352 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=901 capacity_bytes=33600 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=899 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=897 capacity_bytes=1752 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=865 capacity_bytes=2736 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=850 capacity_bytes=1680 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=844 capacity_bytes=5592 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=842 capacity_bytes=9192 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=835 capacity_bytes=5736 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=833 capacity_bytes=20904 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=825 capacity_bytes=4776 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=819 capacity_bytes=1056 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=814 capacity_bytes=1152 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=806 capacity_bytes=576 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=799 capacity_bytes=384 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=788 capacity_bytes=768 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=783 capacity_bytes=1560 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=781 capacity_bytes=3096 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=779 capacity_bytes=480 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=777 capacity_bytes=6288 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=775 capacity_bytes=4560 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=768 capacity_bytes=1728 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=766 capacity_bytes=1584 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=755 capacity_bytes=9024 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=749 capacity_bytes=2880 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=742 capacity_bytes=936 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=730 capacity_bytes=3816 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=728 capacity_bytes=5088 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=717 capacity_bytes=12048 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=709 capacity_bytes=2976 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=707 capacity_bytes=1680 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=705 capacity_bytes=4416 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=703 capacity_bytes=6432 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=701 capacity_bytes=3408 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=699 capacity_bytes=3888 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=697 capacity_bytes=7560 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=695 capacity_bytes=888 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=693 capacity_bytes=504 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=691 capacity_bytes=1200 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=689 capacity_bytes=1440 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=687 capacity_bytes=2040 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=685 capacity_bytes=1920 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=683 capacity_bytes=888 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=681 capacity_bytes=552 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=669 capacity_bytes=1392 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=667 capacity_bytes=1704 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=665 capacity_bytes=2040 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=633 capacity_bytes=2808 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=631 capacity_bytes=8592 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=629 capacity_bytes=9600 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=496 capacity_bytes=1344 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=494 capacity_bytes=1584 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=470 capacity_bytes=2280 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=463 capacity_bytes=2040 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=453 capacity_bytes=4680 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=451 capacity_bytes=3624 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=434 capacity_bytes=3168 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=432 capacity_bytes=2424 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=426 capacity_bytes=744 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=419 capacity_bytes=1392 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=417 capacity_bytes=1632 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=409 capacity_bytes=744 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=396 capacity_bytes=2304 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=388 capacity_bytes=192 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=334 capacity_bytes=2016 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=326 capacity_bytes=2328 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=324 capacity_bytes=1632 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=302 capacity_bytes=216 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=293 capacity_bytes=180 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=291 capacity_bytes=180 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=269 capacity_bytes=384 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=255 capacity_bytes=504 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=250 capacity_bytes=1800 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=243 capacity_bytes=288 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=238 capacity_bytes=240 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=232 capacity_bytes=1440 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=206 capacity_bytes=16344 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=204 capacity_bytes=384 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=197 capacity_bytes=1464 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=170 capacity_bytes=1608 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=162 capacity_bytes=2712 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=154 capacity_bytes=5688 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=148 capacity_bytes=1188 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=146 capacity_bytes=2556 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=144 capacity_bytes=10404 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=142 capacity_bytes=4680 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=139 capacity_bytes=4140 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=132 capacity_bytes=1116 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=130 capacity_bytes=1116 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=128 capacity_bytes=2340 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=122 capacity_bytes=2844 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=120 capacity_bytes=2196 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=118 capacity_bytes=8784 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=116 capacity_bytes=2232 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=114 capacity_bytes=3024 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=112 capacity_bytes=1404 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=110 capacity_bytes=1404 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=108 capacity_bytes=2772 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=106 capacity_bytes=7344 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=104 capacity_bytes=720 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=102 capacity_bytes=2952 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=100 capacity_bytes=6192 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=98 capacity_bytes=1224 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=96 capacity_bytes=1224 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=94 capacity_bytes=1224 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=92 capacity_bytes=2772 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=90 capacity_bytes=756 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=88 capacity_bytes=3312 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=86 capacity_bytes=7992 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=84 capacity_bytes=2736 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=82 capacity_bytes=4140 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=80 capacity_bytes=1872 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=617 capacity_bytes=7884 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=615 capacity_bytes=5616 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=613 capacity_bytes=7884 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=611 capacity_bytes=3852 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=606 capacity_bytes=5616 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=600 capacity_bytes=1836 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=598 capacity_bytes=26064 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=596 capacity_bytes=3636 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=594 capacity_bytes=16164 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=592 capacity_bytes=6336 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=590 capacity_bytes=216 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=588 capacity_bytes=3888 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=586 capacity_bytes=3852 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=584 capacity_bytes=6372 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=582 capacity_bytes=4788 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=580 capacity_bytes=6156 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=578 capacity_bytes=1836 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=576 capacity_bytes=6372 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=574 capacity_bytes=4788 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=572 capacity_bytes=6012 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=570 capacity_bytes=216 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=568 capacity_bytes=2664 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=562 capacity_bytes=2700 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=551 capacity_bytes=18036 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=549 capacity_bytes=3600 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=547 capacity_bytes=3744 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=545 capacity_bytes=6516 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=536 capacity_bytes=10152 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=529 capacity_bytes=2088 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=523 capacity_bytes=3240 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=521 capacity_bytes=8496 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=519 capacity_bytes=3240 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=517 capacity_bytes=10908 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=515 capacity_bytes=22716 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=513 capacity_bytes=11520 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=511 capacity_bytes=16308 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=509 capacity_bytes=2736 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=507 capacity_bytes=11520 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=505 capacity_bytes=7380 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=503 capacity_bytes=19296 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=501 capacity_bytes=8820 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=499 capacity_bytes=7488 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=353 capacity_bytes=864 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=33 capacity_bytes=4194304 allocated_bytes=2781544 reused_bytes=2716008 discard_count=1 wrap_count=1 high_water_bytes=4194208 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=29 capacity_bytes=4194304 allocated_bytes=0 reused_bytes=0 discard_count=0 wrap_count=0 high_water_bytes=0 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=28 capacity_bytes=524288 allocated_bytes=60000 reused_bytes=60000 discard_count=0 wrap_count=0 high_water_bytes=328288 overlap_discard_count=0 allocation_failures=0
+Y2KBOX-PERF capture_ms=1887
+Y2KBOX-PERF stat=cpu.exec count=1692 work_units=0 max_work_units=0 total_us=1776541 max_us=13101 over_1ms=890 over_10ms=1 over_100ms=0
+Y2KBOX-PERF stat=cpu.exec_gap count=1692 work_units=0 max_work_units=0 total_us=1778219 max_us=13103 over_1ms=931 over_10ms=1 over_100ms=0
+Y2KBOX-PERF stat=tcg.tb_flush count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.tb_invalidate_range count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.tlb_reset_dirty count=1 work_units=0 max_work_units=0 total_us=28 max_us=28 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.fifo_run count=1805 work_units=0 max_work_units=0 total_us=203364 max_us=10864 over_1ms=30 over_10ms=1 over_100ms=0
+Y2KBOX-PERF stat=vmvga.command_dispatch count=252637 work_units=0 max_work_units=0 total_us=166249 max_us=2282 over_1ms=26 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gart_map_resolve count=6 work_units=6 max_work_units=0 total_us=3 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gart_map_alias count=6 work_units=6 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gart_map_commit count=6 work_units=6 max_work_units=0 total_us=3 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gart_unmap_alias count=6 work_units=6 max_work_units=0 total_us=1 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gart_unmap_commit count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.txn_coalesced_flush count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.txn_flatviews_reset count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.txn_listener_begin count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.txn_address_space_flatview count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.txn_ioeventfd_update count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.txn_listener_commit count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_total count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_render count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_simplify count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_dispatch_build count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_dispatch_compact count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_flat_ranges count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_simplified_ranges count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.topology_roots count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_insert count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_range_realloc count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_scan count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_memmove count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_ref count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_size count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_simplified_size count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_search count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_merge count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_batch_ranges count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_tree_insert count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=memory.flatview_tree_flatten count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_update count=77 work_units=0 max_work_units=0 total_us=56235 max_us=2158 over_1ms=12 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_fifo count=77 work_units=0 max_work_units=0 total_us=7728 max_us=802 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_queries count=77 work_units=0 max_work_units=0 total_us=22 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_deferred_flush count=77 work_units=0 max_work_units=0 total_us=41059 max_us=1932 over_1ms=7 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_scan_prep count=77 work_units=0 max_work_units=0 total_us=31 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_dirty_scan count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_frontend count=77 work_units=0 max_work_units=0 total_us=6005 max_us=148 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_legacy_present count=77 work_units=0 max_work_units=0 total_us=6 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.display_screen_target count=77 work_units=0 max_work_units=0 total_us=41042 max_us=1932 over_1ms=7 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_accel count=253 work_units=0 max_work_units=0 total_us=1526 max_us=17 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_fallback count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_note count=253 work_units=0 max_work_units=0 total_us=16 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_retire count=77 work_units=0 max_work_units=0 total_us=9898 max_us=299 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_flush_mode count=77 work_units=0 max_work_units=0 total_us=31133 max_us=1931 over_1ms=7 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_quiesce count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_async_poll count=77 work_units=0 max_work_units=0 total_us=20556 max_us=1931 over_1ms=7 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_materialize count=506 work_units=0 max_work_units=0 total_us=171 max_us=3 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_shadow count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_backend count=253 work_units=0 max_work_units=0 total_us=1184 max_us=13 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_cpu_sync count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_async_submit count=48 work_units=0 max_work_units=0 total_us=10518 max_us=245 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_sync_readback count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.screen_target_present count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_shadow_color count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_shadow_depth count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_depth_only_pixels count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_stencil_only_pixels count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_depth_stencil_pixels count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_full_surface count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_stretch_rect count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_get_render_target_data count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_lock_copy count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_full_lock count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_full_copy count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_full_unlock count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_lock count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_copy count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_unlock count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_create_rt count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_create_staging count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_stretch count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_get_data count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_hash count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_release count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.present_copy count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.present_convert count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.present_source_format count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.clear_depth_format count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_trace_band count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.readback_secondary_copy count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_handler count=45551 work_units=0 max_work_units=0 total_us=79453 max_us=36 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_validate count=45551 work_units=0 max_work_units=0 total_us=1367 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_prepare count=45551 work_units=0 max_work_units=0 total_us=1011 max_us=6 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_note count=45551 work_units=0 max_work_units=0 total_us=1708 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_trace count=45551 work_units=0 max_work_units=0 total_us=1022 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_tail_total count=45551 work_units=0 max_work_units=0 total_us=4471 max_us=2 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_tail_end_scene count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_tail_reset_state count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_tail_state count=45551 work_units=0 max_work_units=0 total_us=992 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_tail_trace count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_total count=45551 work_units=0 max_work_units=0 total_us=62608 max_us=35 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_layout count=45551 work_units=0 max_work_units=0 total_us=1366 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_state count=45551 work_units=0 max_work_units=0 total_us=11323 max_us=33 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_resource count=70946 work_units=0 max_work_units=0 total_us=15377 max_us=10 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.d3d9_draw_submit count=45551 work_units=1016088 max_work_units=0 total_us=22192 max_us=5 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_preserve count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_mob_read count=20189 work_units=2787400 max_work_units=0 total_us=850 max_us=3 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_native_upload count=20183 work_units=0 max_work_units=0 total_us=1712 max_us=4 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_cb_refresh count=20189 work_units=0 max_work_units=0 total_us=473 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_total count=20189 work_units=0 max_work_units=0 total_us=10216 max_us=6 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_lookup count=20189 work_units=0 max_work_units=0 total_us=820 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_layout count=20189 work_units=0 max_work_units=0 total_us=733 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_backend count=20189 work_units=0 max_work_units=0 total_us=511 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=vmvga.gb_update_surface_changed count=20189 work_units=0 max_work_units=0 total_us=526 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.d3d9_shader_create count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=audio.mix_out count=168 work_units=0 max_work_units=0 total_us=709 max_us=8 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=audio.mix_out_gap count=167 work_units=0 max_work_units=0 total_us=1770205 max_us=14580 over_1ms=167 over_10ms=167 over_100ms=0
+Y2KBOX-PERF stat=audio.sdl_callback_out count=163 work_units=0 max_work_units=0 total_us=36 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=audio.sdl_callback_gap count=162 work_units=0 max_work_units=0 total_us=1880007 max_us=20009 over_1ms=162 over_10ms=104 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock count=20181 work_units=0 max_work_units=0 total_us=5709 max_us=9 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_vertex count=20181 work_units=2841544 max_work_units=0 total_us=5839 max_us=9 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_index count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_full_range count=26 work_units=125536 max_work_units=0 total_us=20 max_us=2 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_partial_range count=20155 work_units=2716008 max_work_units=0 total_us=5966 max_us=9 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_discard count=1 work_units=65536 max_work_units=0 total_us=1 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_discard_invalidate count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_nooverwrite count=20180 work_units=2776008 max_work_units=0 total_us=3266 max_us=9 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_flags_zero count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_overlap count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_invalidate count=79 work_units=5177344 max_work_units=65536 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_size_le_4k count=20180 work_units=2776008 max_work_units=0 total_us=3428 max_us=9 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_size_le_64k count=1 work_units=65536 max_work_units=0 total_us=1 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_size_le_256k count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_lock_size_gt_256k count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_copy count=20181 work_units=2841544 max_work_units=0 total_us=630 max_us=3 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_unlock count=20181 work_units=0 max_work_units=0 total_us=1068 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_deferred count=20181 work_units=2776136 max_work_units=0 total_us=540 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_flush count=20181 work_units=2776136 max_work_units=0 total_us=11250 max_us=10 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_deferred_merge count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_flush_draw count=20180 work_units=0 max_work_units=0 total_us=1755443 max_us=58500 over_1ms=368 over_10ms=27 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_flush_evict count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_flush_replace count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_flush_updates count=20181 work_units=20181 max_work_units=1 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_buffer_discard_supersede count=0 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_texture_lock count=8 work_units=0 max_work_units=0 total_us=3 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_texture_copy count=8 work_units=11264 max_work_units=0 total_us=2 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_texture_unlock count=8 work_units=0 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=dxvk.upload_texture_update count=8 work_units=0 max_work_units=0 total_us=6 max_us=2 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.tb_gen_code count=1859 work_units=0 max_work_units=0 total_us=15912 max_us=170 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.tb_exec_loops count=0 work_units=658380 max_work_units=0 total_us=0 max_us=0 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.cpu_exception count=803 work_units=0 max_work_units=0 total_us=636 max_us=309 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.cpu_interrupt count=29386 work_units=0 max_work_units=0 total_us=16753 max_us=1324 over_1ms=2 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.tlb_fill count=278571 work_units=0 max_work_units=0 total_us=25354 max_us=11 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.mmio_bql_wait count=136420 work_units=0 max_work_units=0 total_us=87970 max_us=4100 over_1ms=36 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.pio_in count=248338 work_units=0 max_work_units=0 total_us=34554 max_us=1527 over_1ms=7 over_10ms=0 over_100ms=0
+Y2KBOX-PERF stat=tcg.pio_out count=55209 work_units=0 max_work_units=0 total_us=24755 max_us=1700 over_1ms=9 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1042 command=SVGA_3D_CMD_SURFACE_COPY count=25 total_us=15291 max_us=743 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1047 command=SVGA_3D_CMD_SETTRANSFORM count=150 total_us=12 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1048 command=SVGA_3D_CMD_SETZRANGE count=1078 total_us=71 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1049 command=SVGA_3D_CMD_SETRENDERSTATE count=7686 total_us=577 max_us=4 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1050 command=SVGA_3D_CMD_SETRENDERTARGET count=7124 total_us=498 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1051 command=SVGA_3D_CMD_SETTEXTURESTATE count=107063 total_us=7894 max_us=2 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1055 command=SVGA_3D_CMD_SETVIEWPORT count=1078 total_us=70 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1057 command=SVGA_3D_CMD_CLEAR count=253 total_us=2518 max_us=162 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1061 command=SVGA_3D_CMD_SET_SHADER count=2006 total_us=142 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1063 command=SVGA_3D_CMD_DRAW_PRIMITIVES count=45551 total_us=83692 max_us=36 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1064 command=SVGA_3D_CMD_SETSCISSORRECT count=1981 total_us=134 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1093 command=SVGA_3D_CMD_DEFINE_GB_MOB count=6 total_us=1082 max_us=187 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1097 command=SVGA_3D_CMD_DEFINE_GB_SURFACE count=6 total_us=1345 max_us=268 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1099 command=SVGA_3D_CMD_BIND_GB_SURFACE count=85 total_us=36 max_us=2 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1101 command=SVGA_3D_CMD_UPDATE_GB_IMAGE count=20189 total_us=12189 max_us=6 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1106 command=SVGA_3D_CMD_INVALIDATE_GB_SURFACE count=79 total_us=21 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1122 command=SVGA_3D_CMD_MAP_MOB_INTO_GART count=6 total_us=633 max_us=107 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1123 command=SVGA_3D_CMD_UNMAP_GART_RANGE count=6 total_us=551 max_us=93 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1126 command=SVGA_3D_CMD_BIND_GB_SCREENTARGET count=78 total_us=42126 max_us=2282 over_1ms=26 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1127 command=SVGA_3D_CMD_UPDATE_GB_SCREENTARGET count=78 total_us=24 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF command_id=1130 command=SVGA_3D_CMD_SET_GB_SHADERCONSTS_INLINE count=58109 total_us=4470 max_us=1 over_1ms=0 over_10ms=0 over_100ms=0
+Y2KBOX-PERF pio_port=0x007e dir=out count=25219 total_us=20655 max_us=1700 over_1ms=9
+Y2KBOX-PERF pio_port=0xc5b1 dir=in count=22801 total_us=17016 max_us=1527 over_1ms=7
+Y2KBOX-PERF pio_port=0x0608 dir=in count=220255 total_us=16082 max_us=10 over_1ms=0
+Y2KBOX-PERF pio_port=0xc5b1 dir=out count=1775 total_us=1452 max_us=11 over_1ms=0
+Y2KBOX-PERF pio_port=0xc5b0 dir=out count=24576 total_us=1378 max_us=7 over_1ms=0
+Y2KBOX-PERF pio_port=0x0070 dir=out count=3318 total_us=1137 max_us=53 over_1ms=0
+Y2KBOX-PERF pio_port=0x0071 dir=in count=3318 total_us=1123 max_us=9 over_1ms=0
+Y2KBOX-PERF pio_port=0xc414 dir=in count=1123 total_us=180 max_us=9 over_1ms=0
+Y2KBOX-PERF pio_port=0xc416 dir=out count=147 total_us=100 max_us=7 over_1ms=0
+Y2KBOX-PERF pio_port=0xc418 dir=in count=488 total_us=66 max_us=1 over_1ms=0
+Y2KBOX-PERF pio_port=0xc430 dir=in count=147 total_us=45 max_us=3 over_1ms=0
+Y2KBOX-PERF pio_port=0xc416 dir=in count=147 total_us=21 max_us=1 over_1ms=0
+Y2KBOX-PERF pio_port=0xc415 dir=out count=147 total_us=14 max_us=1 over_1ms=0
+Y2KBOX-PERF pio_port=0x0170 dir=out count=12 total_us=11 max_us=5 over_1ms=0
+Y2KBOX-PERF pio_port=0x0064 dir=in count=12 total_us=7 max_us=3 over_1ms=0
+Y2KBOX-PERF pio_port=0x0060 dir=in count=6 total_us=5 max_us=1 over_1ms=0
+Y2KBOX-PERF note=category_times_overlap_do_not_sum
+Y2KBOX-PROF-TCG-SEC sec=0 tb_gen=1596 tb_exec_loops=0 tb_exec_work=356441 cpu_exception=451 cpu_interrupt=18615 tlb_fill=142488 mmio_bql_wait=86927 pio_in=225476 pio_out=35091
+Y2KBOX-PROF-TCG-SEC sec=1 tb_gen=263 tb_exec_loops=0 tb_exec_work=301939 cpu_exception=352 cpu_interrupt=10771 tlb_fill=136083 mmio_bql_wait=49493 pio_in=22862 pio_out=20118
+Y2KBOX-PROF-META samples=959 duration_ms=1923 jit=549(57.2%) jit_cpl0=295(30.8%) jit_cpl3=254(26.5%) qemu_c=163(17.0%) os_dll=247(25.8%) halted=0(0.0%) host_pe=163 host_dbghelp=247 host_unresolved=0 jit_guest_pc_zero=0 sample_cap=131072 sample_cap_hit=0 timeline_cap_secs=600 timeline_cap_hit=0 sampled_sec_max=1 pe_syms=23332 self_check=OK dbghelp=1
+Y2KBOX-PROF-SEC sec=0 df=0 samples=499 jit=55.7% cpl0=30.1% qemu_c=21.4% os=22.8% top1=[TCG_JIT_CPL0](30.1%) top2=[TCG_JIT_CPL3](25.7%)
+Y2KBOX-PROF-SEC sec=1 df=0 samples=460 jit=58.9% cpl0=31.5% qemu_c=12.2% os=28.9% top1=[TCG_JIT_CPL0](31.5%) top2=[TCG_JIT_CPL3](27.4%)
+Y2KBOX-PROF-TOP rank=1 samples=295 pct=30.76% sym=[TCG_JIT_CPL0] mod=tcg-jit rva=0x0
+Y2KBOX-PROF-TOP rank=2 samples=254 pct=26.49% sym=[TCG_JIT_CPL3] mod=tcg-jit rva=0x0
+Y2KBOX-PROF-TOP rank=3 samples=113 pct=11.78% sym=NtWaitForAlertByThreadId mod=ntdll.dll rva=0xa0fc0
+Y2KBOX-PROF-TOP rank=4 samples=103 pct=10.74% sym=memset+0x3300 mod=ntdll.dll rva=0xa79c0
+Y2KBOX-PROF-TOP rank=5 samples=30 pct=3.13% sym=tb_htable_lookup.constprop.0 mod=y2kbox.exe rva=0x3f460
+Y2KBOX-PROF-TOP rank=6 samples=15 pct=1.56% sym=RtlQueryPerformanceCounter mod=ntdll.dll rva=0x40160
+Y2KBOX-PROF-TOP rank=7 samples=10 pct=1.04% sym=do_ld4_mmu mod=y2kbox.exe rva=0x53370
+Y2KBOX-PROF-TOP rank=8 samples=10 pct=1.04% sym=target_i386_helper_fmuls_ST0 mod=y2kbox.exe rva=0x33ed90
+Y2KBOX-PROF-TOP rank=9 samples=9 pct=0.94% sym=helper_lookup_tb_ptr_miss mod=y2kbox.exe rva=0x40750
+Y2KBOX-PROF-TOP rank=10 samples=7 pct=0.73% sym=tb_lookup_cmp mod=y2kbox.exe rva=0x3eea0
+Y2KBOX-PROF-TOP rank=11 samples=6 pct=0.63% sym=g_get_monotonic_time mod=libglib-2.0-0.dll rva=0x47490
+Y2KBOX-PROF-TOP rank=12 samples=6 pct=0.63% sym=target_i386_helper_faddp_STN_ST0 mod=y2kbox.exe rva=0x33faf0
+Y2KBOX-PROF-TOP rank=13 samples=5 pct=0.52% sym=x86_cpu_synchronize_from_tb mod=y2kbox.exe rva=0x35df40
+Y2KBOX-PROF-TOP rank=14 samples=4 pct=0.42% sym=RtlAcquireSRWLockExclusive mod=ntdll.dll rva=0x290a0
+Y2KBOX-PROF-TOP rank=15 samples=4 pct=0.42% sym=cpu_exec_loop mod=y2kbox.exe rva=0x3fc70
+Y2KBOX-PROF-TOP rank=16 samples=4 pct=0.42% sym=probe_access_internal mod=y2kbox.exe rva=0x52900
+Y2KBOX-PROF-TOP rank=17 samples=3 pct=0.31% sym=mmu_lookup mod=y2kbox.exe rva=0x52d90
+Y2KBOX-PROF-TOP rank=18 samples=3 pct=0.31% sym=object_dynamic_cast_assert mod=y2kbox.exe rva=0x3ae360
+Y2KBOX-PROF-TOP rank=19 samples=3 pct=0.31% sym=parts128_canonicalize mod=y2kbox.exe rva=0xfe20
+Y2KBOX-PROF-TOP rank=20 samples=3 pct=0.31% sym=qemu_ram_block_from_host mod=y2kbox.exe rva=0x2bd0d0
+Y2KBOX-PROF-TOP rank=21 samples=3 pct=0.31% sym=target_i386_helper_cc_compute_all mod=y2kbox.exe rva=0x338ca0
+Y2KBOX-PROF-TOP rank=22 samples=2 pct=0.21% sym=get_bql_locked mod=y2kbox.exe rva=0x2a6fc0
+Y2KBOX-PROF-TOP rank=23 samples=2 pct=0.21% sym=physical_memory_range_includes_clean mod=y2kbox.exe rva=0x2ba830
+Y2KBOX-PROF-TOP rank=24 samples=2 pct=0.21% sym=qemu_mutex_lock_impl mod=y2kbox.exe rva=0x5fe400
+Y2KBOX-PROF-TOP rank=25 samples=2 pct=0.21% sym=target_i386_helper_cc_compute_nz mod=y2kbox.exe rva=0x338be0
+Y2KBOX-PROF-TOP rank=26 samples=2 pct=0.21% sym=target_i386_helper_fadd_ST0_STN mod=y2kbox.exe rva=0x33e800
+Y2KBOX-PROF-TOP rank=27 samples=2 pct=0.21% sym=target_i386_helper_fsts_ST0 mod=y2kbox.exe rva=0x33c7d0
+Y2KBOX-PROF-TOP rank=28 samples=2 pct=0.21% sym=target_i386_helper_load_seg mod=y2kbox.exe rva=0x35b670
+Y2KBOX-PROF-TOP rank=29 samples=2 pct=0.21% sym=tb_jmp_cache_store mod=y2kbox.exe rva=0x3ef80
+Y2KBOX-PROF-TOP rank=30 samples=2 pct=0.21% sym=tlb_set_page_full mod=y2kbox.exe rva=0x518a0
+Y2KBOX-PROF-OS-CALLER rank=1 samples=97 pct=10.11% os_pct=39.27% call=ntdll.dll!NtWaitForAlertByThreadId<-TCG_JIT
+Y2KBOX-PROF-OS-CALLER rank=2 samples=77 pct=8.03% os_pct=31.17% call=ntdll.dll!memset+0x3300<-qemu_mutex_lock_impl
+Y2KBOX-PROF-OS-CALLER rank=3 samples=16 pct=1.67% os_pct=6.48% call=ntdll.dll!memset+0x3300<-plugin_vcpu_cb__discon
+Y2KBOX-PROF-OS-CALLER rank=4 samples=9 pct=0.94% os_pct=3.64% call=ntdll.dll!memset+0x3300<-TCG_JIT
+Y2KBOX-PROF-OS-CALLER rank=5 samples=8 pct=0.83% os_pct=3.24% call=ntdll.dll!NtWaitForAlertByThreadId<-memory_region_read_accessor
+Y2KBOX-PROF-OS-CALLER rank=6 samples=7 pct=0.73% os_pct=2.83% call=ntdll.dll!NtWaitForAlertByThreadId<-qemu_thread_is_self
+Y2KBOX-PROF-OS-CALLER rank=7 samples=5 pct=0.52% os_pct=2.02% call=ntdll.dll!RtlQueryPerformanceCounter<-TCG_JIT
+Y2KBOX-PROF-OS-CALLER rank=8 samples=4 pct=0.42% os_pct=1.62% call=ntdll.dll!RtlAcquireSRWLockExclusive<-TCG_JIT
+Y2KBOX-PROF-OS-CALLER rank=9 samples=3 pct=0.31% os_pct=1.21% call=libglib-2.0-0.dll!g_get_monotonic_time<-qemu_perf_stats_begin
+Y2KBOX-PROF-OS-CALLER rank=10 samples=2 pct=0.21% os_pct=0.81% call=ntdll.dll!RtlQueryPerformanceCounter<-cpu_loop_exit_noexc
+Y2KBOX-PROF-OS-CALLER rank=11 samples=2 pct=0.21% os_pct=0.81% call=ntdll.dll!RtlQueryPerformanceCounter<-qemu_perf_stats_end
+Y2KBOX-PROF-OS-CALLER rank=12 samples=2 pct=0.21% os_pct=0.81% call=ntdll.dll!RtlQueryPerformanceCounter<-target_i386_helper_load_seg
+Y2KBOX-PROF-OS-CALLER rank=13 samples=1 pct=0.10% os_pct=0.40% call=KERNEL32.DLL!QueryPerformanceCounter<-target_i386_helper_outl
+Y2KBOX-PROF-OS-CALLER rank=14 samples=1 pct=0.10% os_pct=0.40% call=KERNELBASE.dll!SetEvent<-TCG_JIT
+Y2KBOX-PROF-OS-CALLER rank=15 samples=1 pct=0.10% os_pct=0.40% call=libglib-2.0-0.dll!g_get_monotonic_time<-TCG_JIT
+Y2KBOX-PROF-PHASE phase=low_fps secs=2 frames=0 samples=959 jit=57.2% cpl0=30.8% qemu_c=17.0% os=25.8%
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=1 samples=295 pct=30.76% sym=[TCG_JIT_CPL0] mod=tcg-jit rva=0x0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=2 samples=254 pct=26.49% sym=[TCG_JIT_CPL3] mod=tcg-jit rva=0x0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=3 samples=113 pct=11.78% sym=NtWaitForAlertByThreadId mod=ntdll.dll rva=0xa0fc0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=4 samples=103 pct=10.74% sym=memset+0x3300 mod=ntdll.dll rva=0xa79c0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=5 samples=30 pct=3.13% sym=tb_htable_lookup.constprop.0 mod=y2kbox.exe rva=0x3f460
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=6 samples=15 pct=1.56% sym=RtlQueryPerformanceCounter mod=ntdll.dll rva=0x40160
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=7 samples=10 pct=1.04% sym=do_ld4_mmu mod=y2kbox.exe rva=0x53370
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=8 samples=10 pct=1.04% sym=target_i386_helper_fmuls_ST0 mod=y2kbox.exe rva=0x33ed90
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=9 samples=9 pct=0.94% sym=helper_lookup_tb_ptr_miss mod=y2kbox.exe rva=0x40750
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=10 samples=7 pct=0.73% sym=tb_lookup_cmp mod=y2kbox.exe rva=0x3eea0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=11 samples=6 pct=0.63% sym=g_get_monotonic_time mod=libglib-2.0-0.dll rva=0x47490
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=12 samples=6 pct=0.63% sym=target_i386_helper_faddp_STN_ST0 mod=y2kbox.exe rva=0x33faf0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=13 samples=5 pct=0.52% sym=x86_cpu_synchronize_from_tb mod=y2kbox.exe rva=0x35df40
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=14 samples=4 pct=0.42% sym=RtlAcquireSRWLockExclusive mod=ntdll.dll rva=0x290a0
+Y2KBOX-PROF-PHASE-TOP phase=low_fps rank=15 samples=4 pct=0.42% sym=cpu_exec_loop mod=y2kbox.exe rva=0x3fc70
+Y2KBOX-PROF-JIT phase=all rank=1 samples=16 pct_jit=2.91% pct_all=1.67% cpl=0 guest_pc=0xbf9f9980
+Y2KBOX-PROF-JIT phase=all rank=2 samples=14 pct_jit=2.55% pct_all=1.46% cpl=0 guest_pc=0xbf9f57a0
+Y2KBOX-PROF-JIT phase=all rank=3 samples=6 pct_jit=1.09% pct_all=0.63% cpl=3 guest_pc=0x005bc060
+Y2KBOX-PROF-JIT phase=all rank=4 samples=6 pct_jit=1.09% pct_all=0.63% cpl=3 guest_pc=0x00669590
+Y2KBOX-PROF-JIT phase=all rank=5 samples=6 pct_jit=1.09% pct_all=0.63% cpl=0 guest_pc=0xbf9d7840
+Y2KBOX-PROF-JIT phase=all rank=6 samples=5 pct_jit=0.91% pct_all=0.52% cpl=3 guest_pc=0x00660760
+Y2KBOX-PROF-JIT phase=all rank=7 samples=5 pct_jit=0.91% pct_all=0.52% cpl=3 guest_pc=0x00668fe0
+Y2KBOX-PROF-JIT phase=all rank=8 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x005bc110
+Y2KBOX-PROF-JIT phase=all rank=9 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x00662ef0
+Y2KBOX-PROF-JIT phase=all rank=10 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x006647b0
+Y2KBOX-PROF-JIT phase=all rank=11 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x4feb78d0
+Y2KBOX-PROF-JIT phase=all rank=12 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0x806f6db0
+Y2KBOX-PROF-JIT phase=all rank=13 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0xbf9ea550
+Y2KBOX-PROF-JIT phase=all rank=14 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0xbf9eabd0
+Y2KBOX-PROF-JIT phase=all rank=15 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0xbf9fa950
+Y2KBOX-PROF-JIT phase=low_fps rank=1 samples=16 pct_jit=2.91% pct_all=1.67% cpl=0 guest_pc=0xbf9f9980
+Y2KBOX-PROF-JIT phase=low_fps rank=2 samples=14 pct_jit=2.55% pct_all=1.46% cpl=0 guest_pc=0xbf9f57a0
+Y2KBOX-PROF-JIT phase=low_fps rank=3 samples=6 pct_jit=1.09% pct_all=0.63% cpl=3 guest_pc=0x005bc060
+Y2KBOX-PROF-JIT phase=low_fps rank=4 samples=6 pct_jit=1.09% pct_all=0.63% cpl=3 guest_pc=0x00669590
+Y2KBOX-PROF-JIT phase=low_fps rank=5 samples=6 pct_jit=1.09% pct_all=0.63% cpl=0 guest_pc=0xbf9d7840
+Y2KBOX-PROF-JIT phase=low_fps rank=6 samples=5 pct_jit=0.91% pct_all=0.52% cpl=3 guest_pc=0x00660760
+Y2KBOX-PROF-JIT phase=low_fps rank=7 samples=5 pct_jit=0.91% pct_all=0.52% cpl=3 guest_pc=0x00668fe0
+Y2KBOX-PROF-JIT phase=low_fps rank=8 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x005bc110
+Y2KBOX-PROF-JIT phase=low_fps rank=9 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x00662ef0
+Y2KBOX-PROF-JIT phase=low_fps rank=10 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x006647b0
+Y2KBOX-PROF-JIT phase=low_fps rank=11 samples=4 pct_jit=0.73% pct_all=0.42% cpl=3 guest_pc=0x4feb78d0
+Y2KBOX-PROF-JIT phase=low_fps rank=12 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0x806f6db0
+Y2KBOX-PROF-JIT phase=low_fps rank=13 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0xbf9ea550
+Y2KBOX-PROF-JIT phase=low_fps rank=14 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0xbf9eabd0
+Y2KBOX-PROF-JIT phase=low_fps rank=15 samples=4 pct_jit=0.73% pct_all=0.42% cpl=0 guest_pc=0xbf9fa950
+Y2KBOX-DIAG fd_probe=before_restore
