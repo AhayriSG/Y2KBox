@@ -2823,3 +2823,15 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   5. Treat x87 control-word, precision, rounding, exception/status-flag behavior, and timing-sensitive audio/gameplay as compatibility requirements—not merely arithmetic benchmark correctness. Passing isolated differential tests or CI is not a substitute for these in-game checks.
   6. Do not merge a recovered optimization until its performance contribution is measured separately and the affected game regressions have been retested on the actual Windows XP guest.
 - **Validation/evidence boundary:** The owner runtime A/B establishes that the two symptoms disappear when both native FP fast-path families are disabled, with a substantial performance cost. It does not yet establish the exact offending code path or prove which individual PR #12 commits are safe to retain.
+
+
+## Session 173 — 2026-12-04 — External contribution: Linux/KVM userspace APIC BQL assertion fix (PR #13, issue #6)
+
+- **Contributor:** [freemangman](https://github.com/freemangman).
+- **Issue resolved:** [#6](https://github.com/AhayriSG/Y2KBox/issues/6) reported that Y2KBox aborted while Windows XP SP3 was reaching the desktop on a Linux Mint / Ubuntu 24.04-based host using KVM, with `cpu_interrupt: assertion failed: (bql_locked())`. The report included a Simple Mode log and a full stderr/stdout trace.
+- **Fix submitted:** [PR #13](https://github.com/AhayriSG/Y2KBox/pull/13), `fix(i386/apic): resolve userspace APIC BQL assertion under KVM`. In `target/i386/cpu-apic.c`, restored the accelerator-aware APIC class selection and validation:
+  - When KVM is enabled, verify `kvm_irqchip_in_kernel()`; report `KVM does not support userspace APIC` and return `NULL` if the in-kernel irqchip is unavailable.
+  - Select `kvm-apic` for KVM and `mshv-apic` for MSHV, retaining the generic `apic` class otherwise.
+  - The patch also restores the APIC MMIO mapping block's indentation and removes an extra blank line.
+- **Disposition:** PR #13 was merged into `main` on 2026-12-04. Merge commit: [`5bdeaca890270d504cb3960a065f699262088bee`](https://github.com/AhayriSG/Y2KBox/commit/5bdeaca890270d504cb3960a065f699262088bee). Issue #6 was closed as completed by the merge.
+- **Review signal:** Codacy reported 0 new issues on the PR. Do not treat that static-analysis result alone as runtime validation; record any owner-side Linux/KVM reproduction test separately when available.
