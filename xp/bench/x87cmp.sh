@@ -41,18 +41,29 @@ function hexbyte(x, i, c, n, value) {
   }
   return value
 }
+function le16(x) {
+  return hexbyte(substr(x, 3, 2)) * 256 + hexbyte(substr(x, 1, 2))
+}
+function le32(x) {
+  return hexbyte(substr(x, 7, 2)) * 16777216 + hexbyte(substr(x, 5, 2)) * 65536 + hexbyte(substr(x, 3, 2)) * 256 + hexbyte(substr(x, 1, 2))
+}
+function reverse_bytes(x, i, result) {
+  result = ""
+  for (i = length(x) - 1; i >= 1; i -= 2) result = result substr(x, i, 2)
+  return result
+}
 {
   if ($1 != $2 && !bad) {
     split($1, s, ":")
     split($2, f, ":")
-    cw = hexbyte(substr(s[2], 3, 2)) * 256 + hexbyte(substr(s[2], 1, 2))
+    cw = le16(s[2])
     pc = int(cw / 256) % 4
     rc = int(cw / 1024) % 4
     pc_name = (pc == 0 ? "24-bit" : pc == 2 ? "53-bit" : pc == 3 ? "64-bit" : "reserved")
     rc_name = (rc == 0 ? "nearest" : rc == 1 ? "down" : rc == 2 ? "up" : "truncate")
-    printf "FRNDINT mismatch at trial=%s CW=0x%04X PC=%s RC=%s input80(le)=%s\n", substr(s[1], 2), cw, pc_name, rc_name, s[3]
-    printf "  SoftFloat: result80(le)=%s status16(le)=%s\n", s[4], s[5]
-    printf "  Host-x87:  result80(le)=%s status16(le)=%s\n", f[4], f[5]
+    printf "FRNDINT mismatch at trial=%d CW=0x%04X PC=%s RC=%s input80=0x%s\n", le32(substr(s[1], 2)), cw, pc_name, rc_name, reverse_bytes(s[3])
+    printf "  SoftFloat: result80=0x%s status16=0x%04X\n", reverse_bytes(s[4]), le16(s[5])
+    printf "  Host-x87:  result80=0x%s status16=0x%04X\n", reverse_bytes(f[4]), le16(f[5])
     bad=1
   }
 }
