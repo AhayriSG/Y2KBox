@@ -206,3 +206,19 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
   (`TB_JMP_ADDR_BITS=5`), and preserved global kernel victim TLB entries
   across non-global CR3 flushes. Standalone JIT/ASan/UBSan/disassembly tests
   passed; full QEMU/CI/Windows XP runtime verification remains pending.
+
+## Session 173
+- **Session 173 — NFS Underground 2 perf optimization part 12b + x87 FPU accuracy & `rdpmc` fixes (PR #12):**
+  root-caused post-PR #12 Simple Mode (`11.05 -> 11.18 FPS`), fixed the
+  `#ifdef TCG_TARGET_HAS_x86_hx87` guard that had compiled out all 32 host-x87
+  JIT trampolines, inlined `fnstcw`, preserved `hx87_sw_dirty` across masked
+  `fldcw` (`_ftol()`), reverted the lockless `SVGA_REG_BUSY` spin storm while
+  keeping lockless `SVGA_REG_SYNC` + BQL-free FIFO, enabled lockless I/O on
+  stateless `system_io` (port `0x007e`), rebalanced `CPUJumpCache` to
+  `TB_JMP_CACHE_BITS=15, TB_JMP_ADDR_BITS=7` (`256` buckets × `128` sets/page)
+  with force-inlined `qht_lookup_inline_ex` / `tb_lookup_cmp_inline`, fixed
+  D3D9 `PC=single` precision truncation in x87 `fsin`/`fcos`/`fsincos`/`fptan`/
+  `frndint`/`fprem`/`fprem1`/`fbld` (with hardware x87 fast paths), and stubbed
+  `rdpmc` to return `0`. Standalone hardware/ABI/disassembly tests passed;
+  full QEMU/CI/Windows XP runtime verification (including NFSU2 Replay Mode
+  and TOCA Race Driver 3 retests) remains pending.
