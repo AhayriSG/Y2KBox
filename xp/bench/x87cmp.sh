@@ -50,9 +50,9 @@ function hexbyte(x, i, c, n, value) {
     rc = int(cw / 1024) % 4
     pc_name = (pc == 0 ? "24-bit" : pc == 2 ? "53-bit" : pc == 3 ? "64-bit" : "reserved")
     rc_name = (rc == 0 ? "nearest" : rc == 1 ? "down" : rc == 2 ? "up" : "truncate")
-    printf "FRNDINT mismatch at trial=%s CW=0x%04X PC=%s RC=%s input80(le)=%s\\n", substr(s[1], 2), cw, pc_name, rc_name, s[3]
-    printf "  SoftFloat: result80(le)=%s status16(le)=%s\\n", s[4], s[5]
-    printf "  Host-x87:  result80(le)=%s status16(le)=%s\\n", f[4], f[5]
+    printf "FRNDINT mismatch at trial=%s CW=0x%04X PC=%s RC=%s input80(le)=%s\n", substr(s[1], 2), cw, pc_name, rc_name, s[3]
+    printf "  SoftFloat: result80(le)=%s status16(le)=%s\n", s[4], s[5]
+    printf "  Host-x87:  result80(le)=%s status16(le)=%s\n", f[4], f[5]
     bad=1
   }
 }
