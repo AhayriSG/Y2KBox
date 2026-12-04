@@ -1655,8 +1655,37 @@ void update_fp_status(CPUX86State *env)
 
 void HELPER(fldcw)(CPUX86State *env, uint32_t val)
 {
+    uint16_t fpuc = (uint16_t)val;
+
+    if (unlikely(fpuc == env->fpuc)) {
+        return;
+    }
+#if defined(__x86_64__)
+    /*
+     * Fast path for MSVC _ftol() / Direct3D rounding-mode toggles when all
+     * x87 exceptions remain masked and precision is not reserved: update the
+     * host x87 control word in place and keep env->hx87_sw_dirty == 1 so the
+     * next host-x87 JIT trampoline stays on its fast path instead of spilling
+     * all host registers into a cold C helper call.
+     *
+     * Because all exception mask bits remain 1 ((fpuc & 0x3f) == 0x3f), no
+     * pending sticky exception flag in the host SW can become unmasked here,
+     * so deferring the SW merge preserves exact x87 semantics.
+     */
+    if (likely(env->hx87_sw_dirty && (fpuc & 0x3f) == 0x3f &&
+               (fpuc & 0x300) != 0x100)) {
+        uint16_t want = (fpuc & 0xf00) | 0x3f;
+        env->fpuc = fpuc;
+        update_fp_status(env);
+        if (hx87.cw != want) {
+            asm volatile("fldcw %0" : : "m"(want));
+            hx87.cw = want;
+        }
+        return;
+    }
+#endif
     x86_hx87_sync_sw(env);
-    cpu_set_fpuc(env, val);
+    cpu_set_fpuc(env, fpuc);
 }
 
 void HELPER(fclex)(CPUX86State *env)

@@ -1862,7 +1862,7 @@ static void gen_fldl_ST0(TCGv_i64 val)
 
 static void gen_fsts_ST0(TCGv_i32 res)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         tcg_gen_x86_hx87_st32(res, TCG_X86_HX87_FSTS_ST0);
         return;
@@ -1923,7 +1923,7 @@ static void gen_fsts_ST0(TCGv_i32 res)
 
 static void gen_fstl_ST0(TCGv_i64 res)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         tcg_gen_x86_hx87_st64(res, TCG_X86_HX87_FSTL_ST0);
         return;
@@ -2243,7 +2243,7 @@ static void gen_fwait(void)
 
 static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
@@ -2299,7 +2299,7 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 
 static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
@@ -2355,7 +2355,7 @@ static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 
 static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
@@ -2414,7 +2414,7 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 /* NOTE the exception in "r" op ordering */
 static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
@@ -2467,7 +2467,7 @@ static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 /* NOTE the exception in "r" op ordering (popping variants) */
 static void gen_helper_fp_arith_STN_ST0_pop(int op, int opreg)
 {
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER)
     if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
@@ -3356,7 +3356,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x0f: /* fnstcw mem */
             t32 = tcg_temp_new_i32();
-            gen_helper_fnstcw(t32, tcg_env);
+            tcg_gen_ld16u_i32(t32, tcg_env, offsetof(CPUX86State, fpuc));
             tcg_gen_qemu_st_i32(t32, s->A0,
                                 s->mem_index, MO_LEUW);
             update_fip = update_fdp = false;
@@ -4481,7 +4481,7 @@ void tcg_x86_init(void)
                                      bnd_regu_names[i]);
     }
 
-#ifdef TCG_TARGET_HAS_x86_hx87
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
     if (getenv("XPQEMU_NO_HX87") == NULL) {
         QEMU_BUILD_BUG_ON(sizeof(FPReg) != 16);
         QEMU_BUILD_BUG_ON(offsetof(FPReg, d) != 0);
