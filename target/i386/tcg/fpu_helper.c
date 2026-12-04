@@ -3356,6 +3356,16 @@ void HELPER(frndint)(CPUX86State *env)
 #endif
     int old_flags = save_exception_flags(env);
     FloatX80RoundPrec old_prec = tmp_maximise_precision(&env->fp_status);
+
+    /*
+     * x87 treats exponent-zero, nonzero extended operands (including
+     * pseudo-denormals with the explicit integer bit set) as denormals
+     * for exception reporting. SoftFloat canonicalizes these encodings
+     * but does not raise the x87 denormal-operand flag for FRNDINT.
+     */
+    if ((ST0.high & 0x7fff) == 0 && ST0.low != 0) {
+        float_raise(float_flag_input_denormal_used, &env->fp_status);
+    }
     ST0 = floatx80_round_to_int(ST0, &env->fp_status);
     set_floatx80_rounding_precision(old_prec, &env->fp_status);
     merge_exception_flags(env, old_flags);
