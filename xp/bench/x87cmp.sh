@@ -22,7 +22,13 @@ run() {   # $1 = output file, rest = env assignments
   # No checksum match is a test failure, but must not abort before the raw
   # capture and per-case records are preserved for diagnosis under pipefail.
   grep -E '^[0-9A-F]{8}' "$out.raw" | tr -d '\r' | cut -c1-8 | head -46 > "$out" || true
-  grep -E '^X87R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}  if [ ! -s "$out" ]; then
+  grep -E '^X87R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}$' "$out.raw" > "$records" || true
+  # SeaBIOS also writes to the debugcon port. X87R uniquely marks our records.
+  legacy_records=$(grep -Ec '^R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}$' "$out.raw" || true)
+  if [ "$legacy_records" -gt 0 ]; then
+    echo "x87cmp: $legacy_records non-X87R lines matched the old record shape in $out.raw"
+  fi
+  if [ ! -s "$out" ]; then
     echo "x87cmp: no checksum output from $out (QEMU exit=$qemu_status; raw bytes=$(wc -c < "$out.raw"))"
     echo "x87cmp: last debug-output lines from $out.raw:"
     tail -n 20 "$out.raw" || true
