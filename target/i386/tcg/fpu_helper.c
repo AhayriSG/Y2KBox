@@ -3348,12 +3348,7 @@ void HELPER(fsincos)(CPUX86State *env)
 void HELPER(frndint)(CPUX86State *env)
 {
 #if defined(__x86_64__)
-    /*
-     * Keep non-canonical and special floatx80 encodings on the SoftFloat
-     * path. Host FRNDINT may handle unnormal, denormal, infinity, and NaN
-     * operands differently from QEMU's architectural x87 emulation.
-     */
-    if (likely(!hx87_off && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
+    if (likely(!hx87_off && hx87_prepare(env))) {
         asm volatile("fldt %[a]\n\tfrndint\n\tfstpt %[a]"
                      : [a] "+m"(ST0) : : "st");
         return;
