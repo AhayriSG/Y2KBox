@@ -8,10 +8,13 @@ B="$D/qemu-system-i386"; [ -x "$B.exe" ] && B="$B.exe"
 nasm -fbin -DTRIALS=$T "$HERE/x87diff_ops.asm" -o "$D/x87ops.img" || exit 1
 run() {   # $1 = output file, rest = env assignments
   out=$1; shift; rm -f "$out.raw" "$out" "$out.records"
-  env "$@" timeout 200 "$B" -L "$D/pc-bios" -accel tcg -display none -monitor none -serial none -no-reboot \
+  if env "$@" timeout 200 "$B" -L "$D/pc-bios" -accel tcg -display none -monitor none -serial none -no-reboot \
       -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file="$D/x87ops.img",format=raw,if=ide \
-      -chardev file,id=d,path="$out.raw" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>&1
-  qemu_status=$?
+      -chardev file,id=d,path="$out.raw" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>&1; then
+    qemu_status=0
+  else
+    qemu_status=$?
+  fi
   if [ ! -f "$out.raw" ]; then
     echo "x87cmp: QEMU did not create debug output for $out (exit=$qemu_status)"
     return 1
@@ -26,8 +29,10 @@ run() {   # $1 = output file, rest = env assignments
     tail -n 20 "$out.raw" || true
     return 1
   fi
-  if [ "$qemu_status" -ne 0 ]; then
-    echo "x87cmp: QEMU exited with status $qemu_status for $out"
+  # isa-debug-exit returns (value << 1) | 1; the guest deliberately writes
+  # zero to port 0xf4 after completing, so status 1 is the expected success.
+  if [ "$qemu_status" -ne 1 ]; then
+    echo "x87cmp: QEMU exited with unexpected status $qemu_status for $out"
     tail -n 20 "$out.raw" || true
     return 1
   fi
