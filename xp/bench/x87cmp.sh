@@ -2,14 +2,14 @@
 # x87 differential consistency test: host-x87 fast path vs SoftFloat in the same QEMU binary.
 # This detects disagreements; it is not an independent hardware-correctness oracle.
 # usage: xp/bench/x87cmp.sh BUILD_DIR [TRIALS]   (needs nasm). Exit 1 if any operation differs. Used by CI.
-D=\${1:-build}; T=\${2:-2000}
+D=${1:-build}; T=${2:-2000}
 HERE="$(cd "$(dirname "$0")" && pwd)"
 B="$D/qemu-system-i386"; [ -x "$B.exe" ] && B="$B.exe"
 nasm -fbin -DTRIALS=$T "$HERE/x87diff_ops.asm" -o "$D/x87ops.img" || exit 1
 run() {   # $1 = output file, rest = env assignments
-  out=$1; shift; records="\${out%.txt}.records"; rm -f "$out.raw" "$out" "$records"
-  if env "$@" timeout 200 "$B" -L "$D/pc-bios" -accel tcg -display none -monitor none -serial none -no-reboot \\
-      -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file="$D/x87ops.img",format=raw,if=ide \\
+  out=$1; shift; records="${out%.txt}.records"; rm -f "$out.raw" "$out" "$records"
+  if env "$@" timeout 200 "$B" -L "$D/pc-bios" -accel tcg -display none -monitor none -serial none -no-reboot \
+      -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file="$D/x87ops.img",format=raw,if=ide \
       -chardev file,id=d,path="$out.raw" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>&1; then
     qemu_status=0
   else
@@ -20,7 +20,7 @@ run() {   # $1 = output file, rest = env assignments
     return 1
   fi
   # Preserve raw output and per-case records even when a later comparison fails.
-  grep -E '^[0-9A-F]{8}' "$out.raw" | tr -d '\\r' | cut -c1-8 | head -46 > "$out" || true
+  grep -E '^[0-9A-F]{8}' "$out.raw" | tr -d '\r' | cut -c1-8 | head -46 > "$out" || true
   grep -E '^X87R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}$' "$out.raw" > "$records" || true
   # SeaBIOS also writes to the debugcon port. X87R uniquely marks our records.
   legacy_records=$(grep -Ec '^R[0-9A-F]{8}:[0-9A-F]{4}:[0-9A-F]{20}:[0-9A-F]{20}:[0-9A-F]{4}$' "$out.raw" || true)
@@ -49,7 +49,7 @@ n=$(wc -l < "$D/x87_soft.txt")
 # FRNDINT records retain each randomized input, x87 control word, result, and status word.
 expected_records=$((T * 12))
 for mode in soft fast; do
-  records="$D/x87_\${mode}.records"
+  records="$D/x87_${mode}.records"
   count=$(wc -l < "$records")
   [ "$count" -eq "$expected_records" ] || {
     echo "x87cmp: expected $expected_records FRNDINT records for $mode, got $count"
@@ -57,7 +57,7 @@ for mode in soft fast; do
   }
 done
 
-paste "$D/x87_soft.records" "$D/x87_fast.records" | awk -F '\\t' '
+paste "$D/x87_soft.records" "$D/x87_fast.records" | awk -F '\t' '
 function hexbyte(x, i, c, n, value) {
   value = 0
   for (i = 1; i <= length(x); i++) {
@@ -87,9 +87,9 @@ function reverse_bytes(x, i, result) {
     rc = int(cw / 1024) % 4
     pc_name = (pc == 0 ? "24-bit" : pc == 2 ? "53-bit" : pc == 3 ? "64-bit" : "reserved")
     rc_name = (rc == 0 ? "nearest" : rc == 1 ? "down" : rc == 2 ? "up" : "truncate")
-    printf "FRNDINT mismatch at trial=%d CW=0x%04X PC=%s RC=%s input80=0x%s\\n", le32(substr(s[1], 2)), cw, pc_name, rc_name, reverse_bytes(s[3])
-    printf "  SoftFloat: result80=0x%s status16=0x%04X\\n", reverse_bytes(s[4]), le16(s[5])
-    printf "  Host-x87:  result80=0x%s status16=0x%04X\\n", reverse_bytes(f[4]), le16(f[5])
+    printf "FRNDINT mismatch at trial=%d CW=0x%04X PC=%s RC=%s input80=0x%s\n", le32(substr(s[1], 2)), cw, pc_name, rc_name, reverse_bytes(s[3])
+    printf "  SoftFloat: result80=0x%s status16=0x%04X\n", reverse_bytes(s[4]), le16(s[5])
+    printf "  Host-x87:  result80=0x%s status16=0x%04X\n", reverse_bytes(f[4]), le16(f[5])
     bad=1
   }
 }
@@ -99,4 +99,4 @@ END {
 }
 ' || exit 1
 
-paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="\${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
+paste -d' ' "$D/x87_soft.txt" "$D/x87_fast.txt" | awk -v names="${names[*]}" 'BEGIN{split(names,nm," ")} {if ($1!=$2) {bad++; printf "DIFF %-9s soft=%s fast=%s\n", nm[NR], $1, $2}} END{if (bad) {print "x87cmp: " bad " operation(s) differ"; exit 1} else print "x87cmp: all 46 operation checksums identical (host-x87 vs SoftFloat)"}' || exit 1
