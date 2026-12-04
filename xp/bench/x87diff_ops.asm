@@ -39,6 +39,7 @@ CWV   equ 0x612C
 MIXP  equ 0x6010
 CHKS  equ 0x6300
 RES   equ 0x6200            ; 48 bytes: res(10) pad res2(10) pad sw(2) pad out64 out32
+TRIALNO equ 0x6014           ; zero-based operand-set index
 
 main:
     mov eax, cr0
@@ -48,6 +49,7 @@ main:
     mov dword [SEED], 0x13572468
     mov dword [CHK], 0x811C9DC5
     mov dword [TRIAL], TRIALS
+    mov dword [TRIALNO], 0
     mov di, CHKS
     mov cx, 64
     mov eax, 0x811C9DC5
@@ -101,6 +103,28 @@ main:
 %assign opn opn+1
 %endmacro
 
+; FRNDINT gets a per-case record in addition to its normal checksum.
+; Record fields are emitted as raw little-endian bytes rendered in hex:
+; R<trial>:<CW>:<input80>:<result80>:<status16>
+%macro DOOP_FRNDINT 0
+    mov di, RES
+    mov cx, 12
+    xor eax, eax
+    rep stosd
+    fninit
+    fldcw [CWV]
+    fld tword [OPB]
+    fld tword [OPA]
+    frndint
+    fnstsw [RES+20]
+    fstp tword [RES]
+    fstp tword [RES+10]
+    mov word [MIXP], CHKS + 4*opn
+    call mix
+    call emit_frndint
+%assign opn opn+1
+%endmacro
+
     DOOP {fadd st0, st1}
     DOOP {fadd st1, st0}
     DOOP {fsub st0, st1}
@@ -127,7 +151,7 @@ main:
     DOOP {fst dword [RES+40]}
     DOOP {fchs}
     DOOP {fabs}
-    DOOP {frndint}
+    DOOP_FRNDINT
     DOOP {fxch st1}
     DOOP {fcom st1}
     DOOP {fucom st1}
@@ -212,6 +236,7 @@ main:
     inc word [CWI]
     cmp word [CWI], 12
     jb .cwloop
+    inc dword [TRIALNO]
     dec dword [TRIAL]
     jnz .trial
 
@@ -343,6 +368,63 @@ mix:
     inc si
     loop .l
     mov [bx], eax
+    ret
+
+emit_frndint:
+    mov dx, 0x402
+    mov al, 'R'
+    out dx, al
+    mov si, TRIALNO
+    mov cx, 4
+    call emit_hex
+    mov al, ':'
+    out dx, al
+    mov si, CWV
+    mov cx, 2
+    call emit_hex
+    mov al, ':'
+    out dx, al
+    mov si, OPA
+    mov cx, 10
+    call emit_hex
+    mov al, ':'
+    out dx, al
+    mov si, RES
+    mov cx, 10
+    call emit_hex
+    mov al, ':'
+    out dx, al
+    mov si, RES+20
+    mov cx, 2
+    call emit_hex
+    mov al, 10
+    out dx, al
+    ret
+
+; Emit CX bytes at DS:SI as hexadecimal, preserving each byte's order.
+emit_hex:
+.hex_byte:
+    lodsb
+    mov ah, al
+    shr al, 4
+    call emit_nibble
+    mov al, ah
+    and al, 0x0F
+    call emit_nibble
+    loop .hex_byte
+    ret
+
+emit_nibble:
+    and al, 0x0F
+    cmp al, 9
+    jbe .digit
+    add al, 'A' - 10
+    jmp .write
+.digit:
+    add al, '0'
+.write:
+    mov dx, 0x402
+    out dx, al
     ret
 
 cwtab:
