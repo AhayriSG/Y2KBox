@@ -113,24 +113,35 @@ static void do_fstt(X86Access *ac, target_ulong ptr, floatx80 f)
 
 static inline double floatx80_to_double(CPUX86State *env, floatx80 a)
 {
+    float_status st = env->fp_status;
     union {
         float64 f64;
         double d;
     } u;
 
-    u.f64 = floatx80_to_float64(a, &env->fp_status);
+    st.float_exception_flags = 0;
+    u.f64 = floatx80_to_float64(a, &st);
     return u.d;
 }
 
 static inline floatx80 double_to_floatx80(CPUX86State *env, double a)
 {
+    float_status st = env->fp_status;
     union {
         float64 f64;
         double d;
     } u;
 
+    /*
+     * x87 transcendentals (fsin/fcos/fsincos/fptan) always produce full 64-bit
+     * significand results regardless of Precision Control (PC). Direct3D 9
+     * sets PC=single (24-bit); converting without floatx80_precision_x would
+     * truncate every trig result to 24 bits and leak spurious inexact flags.
+     */
+    st.floatx80_rounding_precision = floatx80_precision_x;
+    st.float_exception_flags = 0;
     u.d = a;
-    return float64_to_floatx80(u.f64, &env->fp_status);
+    return float64_to_floatx80(u.f64, &st);
 }
 
 static void fpu_set_exception(CPUX86State *env, int mask)
@@ -1744,7 +1755,11 @@ void HELPER(fbld_ST0)(CPUX86State *env, target_ulong ptr)
         v = access_ldb(&ac, ptr + i);
         val = (val * 100) + ((v >> 4) * 10) + (v & 0xf);
     }
-    tmp = int64_to_floatx80(val, &env->fp_status);
+    {
+        FloatX80RoundPrec old_prec = tmp_maximise_precision(&env->fp_status);
+        tmp = int64_to_floatx80(val, &env->fp_status);
+        set_floatx80_rounding_precision(old_prec, &env->fp_status);
+    }
     if (access_ldb(&ac, ptr + 9) & 0x80) {
         tmp = floatx80_chs(tmp);
     }
@@ -2190,18 +2205,62 @@ void HELPER(f2xm1)(CPUX86State *env)
 
 void HELPER(fptan)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
-
-    if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
-        env->fpus |= 0x400;
-    } else {
-        fptemp = tan(fptemp);
-        ST0 = double_to_floatx80(env, fptemp);
-        fpush(env);
-        ST0 = floatx80_one;
-        env->fpus &= ~0x400; /* C2 <-- 0 */
-        /* the above code is for |arg| < 2**52 only */
+#if defined(__x86_64__)
+    if (likely(!hx87_off && hx87_prepare(env))) {
+        uint16_t sw;
+        floatx80 r0, r1;
+        asm volatile("fldt %[a]\n\t"
+                     "fptan\n\t"
+                     "fnstsw %[sw]\n\t"
+                     "testw $0x0400, %[sw]\n\t"
+                     "jnz 1f\n\t"
+                     "fstpt %[r0]\n\t"
+                     "fstpt %[r1]\n\t"
+                     "jmp 2f\n\t"
+                     "1:\n\t"
+                     "fstp %%st(0)\n\t"
+                     "2:"
+                     : [sw] "=&a"(sw), [r0] "=m"(r0), [r1] "=m"(r1)
+                     : [a] "m"(ST0)
+                     : "st", "st(1)", "cc");
+        env->fpus = (env->fpus & ~0x0600) | (sw & 0x0600);
+        if (likely((sw & 0x0400) == 0)) {
+            ST0 = r1;
+            fpush(env);
+            ST0 = r0;
+        }
+        return;
     }
+#endif
+    int old_flags = save_exception_flags(env);
+    if (floatx80_invalid_encoding(ST0, &env->fp_status) ||
+        floatx80_is_infinity(ST0, &env->fp_status)) {
+        float_raise(float_flag_invalid, &env->fp_status);
+        ST0 = floatx80_default_nan(&env->fp_status);
+        fpush(env);
+        ST0 = ST1;
+        env->fpus &= ~0x400;
+    } else if (floatx80_is_any_nan(ST0)) {
+        if (floatx80_is_signaling_nan(ST0, &env->fp_status)) {
+            float_raise(float_flag_invalid, &env->fp_status);
+            ST0 = floatx80_silence_nan(ST0, &env->fp_status);
+        }
+        fpush(env);
+        ST0 = ST1;
+        env->fpus &= ~0x400;
+    } else {
+        double fptemp = floatx80_to_double(env, ST0);
+        if ((fptemp >= MAXTAN) || (fptemp <= -MAXTAN)) {
+            env->fpus |= 0x400;
+        } else {
+            fptemp = tan(fptemp);
+            ST0 = double_to_floatx80(env, fptemp);
+            fpush(env);
+            ST0 = floatx80_one;
+            env->fpus &= ~0x400; /* C2 <-- 0 */
+        }
+    }
+    merge_exception_flags(env, old_flags);
 }
 
 /* Values of pi/4, pi/2, 3pi/4 and pi, with 128-bit precision.  */
@@ -2759,6 +2818,7 @@ void HELPER(fxtract)(CPUX86State *env)
 static void helper_fprem_common(CPUX86State *env, bool mod)
 {
     int old_flags = save_exception_flags(env);
+    FloatX80RoundPrec old_prec = tmp_maximise_precision(&env->fp_status);
     uint64_t quotient;
     CPU_LDoubleU temp0, temp1;
     int exp0, exp1, expdiff;
@@ -2804,6 +2864,7 @@ static void helper_fprem_common(CPUX86State *env, bool mod)
             env->fpus |= 0x400;  /* C2 <-- 1 */
         }
     }
+    set_floatx80_rounding_precision(old_prec, &env->fp_status);
     merge_exception_flags(env, old_flags);
 }
 
@@ -3227,23 +3288,76 @@ void HELPER(fsqrt)(CPUX86State *env)
 
 void HELPER(fsincos)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
-
-    if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
-        env->fpus |= 0x400;
-    } else {
-        ST0 = double_to_floatx80(env, sin(fptemp));
-        fpush(env);
-        ST0 = double_to_floatx80(env, cos(fptemp));
-        env->fpus &= ~0x400;  /* C2 <-- 0 */
-        /* the above code is for |arg| < 2**63 only */
+#if defined(__x86_64__)
+    if (likely(!hx87_off && hx87_prepare(env))) {
+        uint16_t sw;
+        floatx80 r0, r1;
+        asm volatile("fldt %[a]\n\t"
+                     "fsincos\n\t"
+                     "fnstsw %[sw]\n\t"
+                     "testw $0x0400, %[sw]\n\t"
+                     "jnz 1f\n\t"
+                     "fstpt %[r0]\n\t"
+                     "fstpt %[r1]\n\t"
+                     "jmp 2f\n\t"
+                     "1:\n\t"
+                     "fstp %%st(0)\n\t"
+                     "2:"
+                     : [sw] "=&a"(sw), [r0] "=m"(r0), [r1] "=m"(r1)
+                     : [a] "m"(ST0)
+                     : "st", "st(1)", "cc");
+        env->fpus = (env->fpus & ~0x0600) | (sw & 0x0600);
+        if (likely((sw & 0x0400) == 0)) {
+            ST0 = r1;
+            fpush(env);
+            ST0 = r0;
+        }
+        return;
     }
+#endif
+    int old_flags = save_exception_flags(env);
+    if (floatx80_invalid_encoding(ST0, &env->fp_status) ||
+        floatx80_is_infinity(ST0, &env->fp_status)) {
+        float_raise(float_flag_invalid, &env->fp_status);
+        ST0 = floatx80_default_nan(&env->fp_status);
+        fpush(env);
+        ST0 = ST1;
+        env->fpus &= ~0x400;
+    } else if (floatx80_is_any_nan(ST0)) {
+        if (floatx80_is_signaling_nan(ST0, &env->fp_status)) {
+            float_raise(float_flag_invalid, &env->fp_status);
+            ST0 = floatx80_silence_nan(ST0, &env->fp_status);
+        }
+        fpush(env);
+        ST0 = ST1;
+        env->fpus &= ~0x400;
+    } else {
+        double fptemp = floatx80_to_double(env, ST0);
+        if ((fptemp >= MAXTAN) || (fptemp <= -MAXTAN)) {
+            env->fpus |= 0x400;
+        } else {
+            ST0 = double_to_floatx80(env, sin(fptemp));
+            fpush(env);
+            ST0 = double_to_floatx80(env, cos(fptemp));
+            env->fpus &= ~0x400;  /* C2 <-- 0 */
+        }
+    }
+    merge_exception_flags(env, old_flags);
 }
 
 void HELPER(frndint)(CPUX86State *env)
 {
+#if defined(__x86_64__)
+    if (likely(!hx87_off && hx87_prepare(env))) {
+        asm volatile("fldt %[a]\n\tfrndint\n\tfstpt %[a]"
+                     : [a] "+m"(ST0) : : "st");
+        return;
+    }
+#endif
     int old_flags = save_exception_flags(env);
+    FloatX80RoundPrec old_prec = tmp_maximise_precision(&env->fp_status);
     ST0 = floatx80_round_to_int(ST0, &env->fp_status);
+    set_floatx80_rounding_precision(old_prec, &env->fp_status);
     merge_exception_flags(env, old_flags);
 }
 
@@ -3300,28 +3414,82 @@ void HELPER(fscale)(CPUX86State *env)
 
 void HELPER(fsin)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
-
-    if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
-        env->fpus |= 0x400;
-    } else {
-        ST0 = double_to_floatx80(env, sin(fptemp));
-        env->fpus &= ~0x400;  /* C2 <-- 0 */
-        /* the above code is for |arg| < 2**53 only */
+#if defined(__x86_64__)
+    if (likely(!hx87_off && hx87_prepare(env))) {
+        uint16_t sw;
+        asm volatile("fldt %[a]\n\t"
+                     "fsin\n\t"
+                     "fnstsw %[sw]\n\t"
+                     "fstpt %[a]"
+                     : [a] "+m"(ST0), [sw] "=&a"(sw)
+                     :
+                     : "st");
+        env->fpus = (env->fpus & ~0x0600) | (sw & 0x0600);
+        return;
     }
+#endif
+    int old_flags = save_exception_flags(env);
+    if (floatx80_invalid_encoding(ST0, &env->fp_status) ||
+        floatx80_is_infinity(ST0, &env->fp_status)) {
+        float_raise(float_flag_invalid, &env->fp_status);
+        ST0 = floatx80_default_nan(&env->fp_status);
+        env->fpus &= ~0x400;
+    } else if (floatx80_is_any_nan(ST0)) {
+        if (floatx80_is_signaling_nan(ST0, &env->fp_status)) {
+            float_raise(float_flag_invalid, &env->fp_status);
+            ST0 = floatx80_silence_nan(ST0, &env->fp_status);
+        }
+        env->fpus &= ~0x400;
+    } else {
+        double fptemp = floatx80_to_double(env, ST0);
+        if ((fptemp >= MAXTAN) || (fptemp <= -MAXTAN)) {
+            env->fpus |= 0x400;
+        } else {
+            ST0 = double_to_floatx80(env, sin(fptemp));
+            env->fpus &= ~0x400;  /* C2 <-- 0 */
+        }
+    }
+    merge_exception_flags(env, old_flags);
 }
 
 void HELPER(fcos)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
-
-    if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
-        env->fpus |= 0x400;
-    } else {
-        ST0 = double_to_floatx80(env, cos(fptemp));
-        env->fpus &= ~0x400;  /* C2 <-- 0 */
-        /* the above code is for |arg| < 2**63 only */
+#if defined(__x86_64__)
+    if (likely(!hx87_off && hx87_prepare(env))) {
+        uint16_t sw;
+        asm volatile("fldt %[a]\n\t"
+                     "fcos\n\t"
+                     "fnstsw %[sw]\n\t"
+                     "fstpt %[a]"
+                     : [a] "+m"(ST0), [sw] "=&a"(sw)
+                     :
+                     : "st");
+        env->fpus = (env->fpus & ~0x0600) | (sw & 0x0600);
+        return;
     }
+#endif
+    int old_flags = save_exception_flags(env);
+    if (floatx80_invalid_encoding(ST0, &env->fp_status) ||
+        floatx80_is_infinity(ST0, &env->fp_status)) {
+        float_raise(float_flag_invalid, &env->fp_status);
+        ST0 = floatx80_default_nan(&env->fp_status);
+        env->fpus &= ~0x400;
+    } else if (floatx80_is_any_nan(ST0)) {
+        if (floatx80_is_signaling_nan(ST0, &env->fp_status)) {
+            float_raise(float_flag_invalid, &env->fp_status);
+            ST0 = floatx80_silence_nan(ST0, &env->fp_status);
+        }
+        env->fpus &= ~0x400;
+    } else {
+        double fptemp = floatx80_to_double(env, ST0);
+        if ((fptemp >= MAXTAN) || (fptemp <= -MAXTAN)) {
+            env->fpus |= 0x400;
+        } else {
+            ST0 = double_to_floatx80(env, cos(fptemp));
+            env->fpus &= ~0x400;  /* C2 <-- 0 */
+        }
+    }
+    merge_exception_flags(env, old_flags);
 }
 
 void HELPER(fxam_ST0)(CPUX86State *env)
