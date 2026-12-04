@@ -21,7 +21,19 @@
 
 APICCommonClass *apic_get_class(Error **errp)
 {
-    return APIC_COMMON_CLASS(object_class_by_name("apic"));
+    const char *apic_type = "apic";
+
+    if (kvm_enabled()) {
+        if (!kvm_irqchip_in_kernel()) {
+            error_setg(errp, "KVM does not support userspace APIC");
+            return NULL;
+        }
+        apic_type = "kvm-apic";
+    } else if (mshv_enabled()) {
+        apic_type = "mshv-apic";
+    }
+
+    return APIC_COMMON_CLASS(object_class_by_name(apic_type));
 }
 
 void x86_cpu_apic_create(X86CPU *cpu, Error **errp)
@@ -62,7 +74,7 @@ void x86_cpu_apic_realize(X86CPU *cpu, Error **errp)
                                             &cpu->apic_state->io_memory,
                                             0x1000);
         apic_mmio_map_once = true;
-     }
+    }
 }
 
 #ifdef CONFIG_HMP
@@ -80,7 +92,6 @@ void hmp_info_local_apic(MonitorHMP *hmp, const QDict *qdict)
     } else {
         cs = monitor_hmp_get_cpu(hmp);
     }
-
 
     if (!cs) {
         monitor_hmp_printf(hmp, "No CPU available\n");
