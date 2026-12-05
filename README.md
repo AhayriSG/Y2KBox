@@ -31,14 +31,13 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
 **The basic workflow is simple:**
 
 1. Connect this repository to an AI coding agent with your GitHub account linked.
-2. Reproduce the issue in your game and capture a **2-second Full Mode log**. This also automatically generates a `.png` screenshot. Full Mode is for detailed diagnostics. **When you share the logs with the AI agent, explicitly tell it to use PERFSTATS from the Simple Mode log for performance analysis and to disregard PERFSTATS from the Full Mode log.** The resulting Full Mode log is compressed into a `.log.gz` file, which you can share directly without extracting it.
-3. Run the exact same scene again with **Simple Mode logging**, keeping the gameplay and on-screen activity as close as possible to the Full Mode capture. Try to capture roughly the same portion of gameplay, but it's fine if the Simple Mode capture lasts a little longer. Simple Mode captures the authoritative performance statistics (PERFSTATS) used for FPS and performance comparisons. Unlike Full Mode, it does not stop automatically, so **press `Ctrl+Alt+L` again when you have finished capturing**.
-4. Give the AI agent the **Full Mode `.log.gz` file, the Simple Mode `.log` file, and the automatically generated screenshot**. Describe the problem clearly, including what you expected to happen and what actually happened.
-5. If possible, provide a **reference screenshot** showing how the same scene is supposed to look. This helps the AI agent understand the visual difference you're reporting. You can even use a screenshot taken from a YouTube video, but mention that it comes from YouTube. Video compression, color grading, and other processing may affect the colors and image quality, so it may not be an exact visual reference.
-6. If you know whether the same issue occurs in VMware, mention that too. This can help identify a potential guest SVGA driver issue.
-7. If the agent proposes a fix in a pull request, test that new build in the same scene and capture the logs again. The agent can compare the results and decide whether further fixes or optimizations are needed.
+2. Reproduce the issue in your game and press **Ctrl+Alt+L** to start a **5-second Detailed capture**. It stops automatically; you can also stop it early by pressing Ctrl+Alt+L again after releasing the keys. Y2KBox saves a compressed `.log.gz` file and one `.png` screenshot of the guest display surface.
+3. Give the AI agent the **Detailed `.log.gz` file and its `.png` screenshot**. Describe the problem clearly, including what you expected to happen and what actually happened. The log includes performance statistics and reports the diagnostic logger's own overhead, so the agent can account for the capture's impact when analyzing performance.
+4. If possible, provide a **reference screenshot** showing how the same scene is supposed to look. This helps the AI agent understand the visual difference you're reporting. You can even use a screenshot taken from a YouTube video, but mention that it comes from YouTube. Video compression, color grading, and other processing may affect the colors and image quality, so it may not be an exact visual reference.
+5. If you know whether the same issue occurs in VMware, mention that too. This can help identify a potential guest SVGA driver issue.
+6. If the agent proposes a fix in a pull request, test that new build in the same scene and capture the logs again. The agent can compare the results and decide whether further fixes or optimizations are needed.
 
-Even a clear bug report with matching logs and a screenshot can make a real difference. You don't have to know the cause—just help us reproduce it.
+Even a clear bug report with a matching Detailed log and screenshot can make a real difference. You don't have to know the cause—just help us reproduce it.
 
 [Full steps are explained here](https://github.com/AhayriSG/Y2KBox#how-do-i-capture-diagnostic-logs-and-performance-information).
 
@@ -106,9 +105,8 @@ These options can be passed when launching Y2KBox:
 | Argument | Description |
 | --- | --- |
 | `-f` | Start fullscreen for this launch without changing the saved fullscreen preference. |
-| `-y2kboxdebugmode simple` | Enable compact Simple diagnostic logging. |
-| `-y2kboxdebugmode on` | Enable detailed Full diagnostic logging. |
-| `-y2kboxdebugmode cdvd-atapi` | Enable CD-ROM ATAPI tracing from startup and write `atapi.log` beside Y2KBox. |
+| `-y2kboxdebugmode on` | Enable the unified Detailed diagnostic capture mode. Legacy values `simple` and `detailed` are also accepted as aliases. |
+| `-y2kboxdebugmode cdvd-atapi` | Enable separate CD-ROM ATAPI tracing from startup and write `atapi.log` beside Y2KBox. |
 
 ### Launching with a frontend (LaunchBox / ES-DE)
 
@@ -156,93 +154,31 @@ for lavapipe software fallback).
 
 ### How do I capture diagnostic logs and performance information?
 
-Y2KBox provides two diagnostic capture modes: **Simple** and **Full**. The
-integrated frontend defaults to **Simple**; there is no Off profile. These
-capture modes are interval-based: selecting one does not continuously write
-logs while you play. CDVD-ATAPI is a separate, continuous tracing option
-explained below.
+Y2KBox combines the former Simple and Full modes into one high-performance **Detailed** capture mode. The integrated frontend uses this mode when you press **Ctrl+Alt+L**; there is no separate Simple or Full capture workflow. CDVD-ATAPI remains an independent tracing option.
 
-The command-line equivalents are `-y2kboxdebugmode simple` and
-`-y2kboxdebugmode on`:
+The command-line equivalent is `-y2kboxdebugmode on`. The legacy values `simple` and `detailed` are accepted as aliases. The internal mode identifier is `Y2KBOX_DIAGNOSTIC_DETAILED`. Older `preferences.ini` diagnostic values (`0`, `1`, and `2`) are migrated automatically.
 
-- **Simple** (`simple`): compact capture with bounded samples of repetitive
-  VMVGA events and interval summaries. It preserves explicit warnings for
-  malformed or unknown commands, rejected operations, invalid register
-  accesses, allocation failures, stalls, and other important state changes.
-- **Full** (`on`): detailed selected per-event VMVGA SYNC, fence, and 3D-command
-  output, including CPU-shadow vertex-position and UV bounds for supported
-  float vertex formats.
+**Detailed capture** records diagnostic events and performance information for a short, reproducible interval:
 
-Simple mode samples the first four SYNC writes/results, fence events, and
-FIFO-run-end records, plus the first eight selected 3D-command records. It also
-writes interval-scoped VMVGA flight-recorder totals when capture stops.
-The `Y2KBOX-PERF command` records retain per-command counts and timing
-measurements; sampling repetitive event lines does not discard command-level
-performance data. Simple mode reduces routine log volume without hiding
-warnings or errors. Some malformed FIFO packets are reported through
-`VMVGA-FIFO-STALL` diagnostics.
+- Press **Ctrl+Alt+L** to start a capture. Y2KBox automatically stops it after **5 seconds**.
+- To stop it earlier, release the hotkey keys and press **Ctrl+Alt+L** again.
+- The capture is streamed directly to a timestamped `y2kbox-log-YYYYMMDD-HHMMSS.log.gz` file in the launch working directory. Existing files are not overwritten.
+- A background writer uses a 1 MiB chunk buffer and zlib `wb1` compression, so log compression does not require a separate post-capture compression step.
+- Y2KBox saves one `.png` snapshot of the guest CPU display surface alongside the log. It is a single snapshot, not a sequence of frames. The PNG is unavailable in builds configured without libpng or Pixman, and snapshot creation can fail; check the `Y2KBOX-DIAG pixel_snapshot_result` record.
+- Incidental raw stderr output is included between `Y2KBOX-STDERR-BEGIN` and `Y2KBOX-STDERR-END` markers in the capture.
+- On stop, the log receives `Y2KBOX-LOG-OVERHEAD*` metrics describing the diagnostic logger's own impact.
 
-With the frontend running, the SDL title advertises **Ctrl+Alt+L**. Press it
-to start a capture in a new timestamped
-`y2kbox-log-YYYYMMDD-HHMMSS.log` file in the launch working directory.
-Existing files are never overwritten, and the VM continues running. Each
-capture starts with fresh `Y2KBOX-PERF` counters and timing baselines; it
-does not restart the VM or guest state.
+VMVGA D3D9 state snapshots are emitted per context. The first snapshot can contain a full state (`mode=full`); subsequent snapshots use lossless deltas (`mode=delta`), and unchanged state is identified with `unchanged=1`. This reduces repeated log volume without discarding state changes. The capture also keeps the VMVGA BQL-release and lockless `SVGA_REG_SYNC` paths active.
 
-- **Simple capture** continues until Ctrl+Alt+L is pressed again. It remains a
-  plain-text `.log` file.
-- **Full capture** automatically stops after two seconds. Once started, it
-  cannot be manually stopped with Ctrl+Alt+L; the hotkey is not a cancel
-  command during Full capture. The SDL title indicates the active capture.
+The hotkey enables the relevant VMVGA, VMPort GuestRPC, vdagent, and performance diagnostics only for the selected capture interval. These streams remain disabled between captures. No separate `-trace "vdagent*"` option is needed. Do **not** use shell-level `2> y2kbox-log.log` redirection with this feature: it redirects stderr before QEMU starts and defeats interval capture.
 
-**CDVD-ATAPI tracing** is independent of Simple and Full capture. Select
-**CDVD-ATAPI** in Settings → System, or launch with
-`-y2kboxdebugmode cdvd-atapi`. Tracing starts with the VM's first boot and
-continues until Y2KBox exits. It writes `atapi.log` beside the Y2KBox
-executable. It does not use Ctrl+Alt+L and does not create a timed capture.
+**Performance guidance:** Detailed mode is designed to keep diagnostic overhead low, and the log reports that overhead explicitly. Use the captured `PERFSTATS` together with the `Y2KBOX-LOG-OVERHEAD*` records when evaluating performance; do not assume that any instrumented capture is a perfectly uninstrumented baseline. For comparisons, reproduce the same game scene, resolution, settings, and similar capture conditions.
 
-When Full capture stops, Y2KBox attempts to save one PNG screenshot of the
-guest display surface, using the same filename as the log with a `.png`
-extension. This is a CPU-display-surface snapshot, not a sequence of frames.
-The PNG is unavailable in builds configured without libpng or Pixman, and a
-snapshot can also fail; check the log's `Y2KBOX-DIAG pixel_snapshot_result`
-record. Full logs are then compressed asynchronously by a background worker
-using zlib compression level 9 and saved as `.log.gz`. The original `.log`
-is removed only after compression succeeds; if compression fails, it is
-preserved. The PNG remains alongside the compressed log.
+**Helping optimize games:** Share the Detailed `.log.gz` file and its PNG screenshot, and describe the game, scene, resolution, settings, and reproduction steps. The performance records can help locate execution cost, while event traces and state snapshots can help diagnose graphics or rendering problems. Developers or an LLM-assisted coding agent can add targeted profiling counters if the existing statistics do not cover the suspected bottleneck.
 
-The hotkey enables the relevant VMVGA, VMPort GuestRPC, vdagent, and
-performance diagnostics only for the selected capture interval. These streams
-remain disabled between captures. No separate `-trace "vdagent*"` option is
-needed. Do **not** use shell-level `2> y2kbox-log.log` redirection with this
-feature: it redirects stderr before QEMU starts and defeats interval capture.
+**CDVD-ATAPI tracing** is independent of Detailed capture. Select **CDVD-ATAPI** in Settings → System, or launch with `-y2kboxdebugmode cdvd-atapi`. Its internal diagnostic value is `3`. Tracing starts with the VM's first boot and continues until Y2KBox exits. It writes `atapi.log` beside the Y2KBox executable. It does not use Ctrl+Alt+L and does not create a timed capture.
 
-**Performance guidance:** Recording diagnostics adds overhead from timestamp
-collection, counter updates, and diagnostic output. For performance analysis
-and comparisons, use **only PERF STATS from Simple mode** as the reference.
-Full mode enables substantially more instrumentation and can affect timing, so
-ignore its PERF STATS when evaluating normal emulation performance. Full logs
-are for detailed technical investigation—event traces and state snapshots can
-help diagnose graphics or rendering problems, but Full-mode performance
-statistics are not a benchmarking reference. Simple captures are lightweight,
-but should not be treated as a perfectly uninstrumented baseline. For
-comparisons, reproduce the same game scene, resolution, settings, and similar
-capture duration.
-
-**Helping optimize games:** If a game runs poorly, share the Simple-mode log
-and describe the game, scene, resolution, settings, and reproduction steps.
-Developers or an LLM-assisted coding agent can analyze the measurements and
-add targeted profiling counters if the existing statistics do not cover the
-suspected bottleneck. Performance counters help locate execution cost, but
-visual glitches may require Full-mode logs, the PNG screenshot, or additional
-targeted diagnostics.
-
-**Advanced graphics diagnostics:** Developers investigating VMware SVGA graphics
-issues can optionally enable `VMVGA_TRACE_DEEP_GB_UPDATE` at compile time to
-capture detailed successful GB-UPDATE operations. This trace is **disabled by
-default** because it can generate substantial logging volume. It is intended
-for targeted graphics investigations, not ordinary tester logging; the regular
-diagnostic hotkey does not require it.
+**Advanced graphics diagnostics:** Developers investigating VMware SVGA graphics issues can optionally enable `VMVGA_TRACE_DEEP_GB_UPDATE` at compile time to capture detailed successful GB-UPDATE operations. This trace is **disabled by default** because it can generate substantial logging volume. It is intended for targeted graphics investigations, not ordinary tester logging; the regular Detailed capture hotkey does not require it.
 
 ### Which version of QEMU is Y2KBox based on?
 
