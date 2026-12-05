@@ -128,6 +128,7 @@ jobs:
           grep -q '^OK' packunpacktest.out
       - name: x87/FPU two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
         run: |
+          bash xp/x87verify/check_i386_collector.sh build/i386-audit
           bash xp/x87verify/run_x87_verify.sh build \
             --tier ci \
             --summary-md "$GITHUB_STEP_SUMMARY" \

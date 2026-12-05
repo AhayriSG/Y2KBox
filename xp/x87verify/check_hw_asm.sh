@@ -1,7 +1,8 @@
 #!/bin/bash
 # Verify that the Stage 1 hardware execution kernel (x87_hw_exec_case) actually
 # emits genuine x87 FPU instructions and contains ZERO SSE/SSE2 floating-point
-# arithmetic substitutions.
+# arithmetic substitutions. Supports both x86-64 (ELF64/PE64) and 32-bit IA-32
+# (ELF32/PE32, Pentium 4 Northwood target).
 #
 # Usage: xp/x87verify/check_hw_asm.sh OBJECT_OR_BINARY
 #
@@ -20,15 +21,26 @@ fi
 DISASM="$(mktemp)"
 trap 'rm -f "$DISASM"' EXIT
 
-# Extract ONLY the x87_hw_exec_case function disassembly
-"$OBJDUMP" -M intel -d --disassemble=x87_hw_exec_case "$BIN" > "$DISASM"
+FILE_FMT="$("$OBJDUMP" -f "$BIN" | awk '/file format/{print $NF; exit}')"
+IS_I386=0
+case "$FILE_FMT" in
+    *i386*) IS_I386=1 ;;
+esac
 
-if ! grep -q 'x87_hw_exec_case' "$DISASM"; then
-    echo "check_hw_asm: FAIL — symbol x87_hw_exec_case not found in $BIN" >&2
+# Detect symbol name (Win32 PE/COFF cdecl prefixes '_' to C symbols)
+SYM="x87_hw_exec_case"
+"$OBJDUMP" -M intel -d --disassemble="$SYM" "$BIN" > "$DISASM" 2>/dev/null || true
+if ! grep -q "<${SYM}>:" "$DISASM"; then
+    SYM="_x87_hw_exec_case"
+    "$OBJDUMP" -M intel -d --disassemble="$SYM" "$BIN" > "$DISASM" 2>/dev/null || true
+fi
+
+if ! grep -q "<${SYM}>:" "$DISASM"; then
+    echo "check_hw_asm: FAIL — symbol x87_hw_exec_case (or _x87_hw_exec_case) not found in $BIN" >&2
     exit 1
 fi
 
-# 1. Verify required real x87 instructions are present
+# 1. Verify all 57 required real x87 instructions are present
 required_ops=(
     fadd faddp fsub fsubr fsubp fmul fmulp fdiv fdivr fdivp
     fsqrt fchs fabs frndint fprem fprem1
@@ -42,7 +54,7 @@ required_ops=(
 missing=0
 for op in "${required_ops[@]}"; do
     if ! grep -Eq "[[:space:]]${op}([[:space:]]|$)" "$DISASM"; then
-        echo "check_hw_asm: FAIL — missing expected x87 instruction '$op' in x87_hw_exec_case" >&2
+        echo "check_hw_asm: FAIL — missing expected x87 instruction '$op' in $SYM ($FILE_FMT)" >&2
         missing=$((missing + 1))
     fi
 done
@@ -52,10 +64,21 @@ if [ "$missing" -ne 0 ]; then
 fi
 
 # 2. Verify ZERO SSE/SSE2/AVX floating-point arithmetic substitutions exist
-forbidden_re='[[:space:]](v?(add|sub|mul|div|sqrt|min|max|rcp|rsqrt|cmp|comi|ucomi|cvt)[ps][sd]|xmm[0-9]+|ymm[0-9]+)'
-if grep -En "$forbidden_re" "$DISASM"; then
-    echo "check_hw_asm: FAIL — forbidden SSE/SSE2/AVX instruction found in x87_hw_exec_case!" >&2
+forbidden_fp_re='[[:space:]](v?(add|sub|mul|div|sqrt|min|max|rcp|rsqrt|cmp|comi|ucomi|cvt)[ps][sd]|xmm[0-9]+|ymm[0-9]+|zmm[0-9]+)'
+if grep -En "$forbidden_fp_re" "$DISASM"; then
+    echo "check_hw_asm: FAIL — forbidden SSE/SSE2/AVX instruction found in $SYM ($FILE_FMT)!" >&2
     exit 1
 fi
 
-echo "check_hw_asm: PASS — verified ${#required_ops[@]} real x87 mnemonics and 0 SSE/SSE2 FP substitutions in x87_hw_exec_case"
+# 3. For 32-bit IA-32 (Pentium 4 Northwood target), also forbid 64-bit registers
+#    and post-Northwood instructions (e.g. SSE3 fisttp introduced in Prescott).
+if [ "$IS_I386" -eq 1 ]; then
+    forbidden_i386_re='([[:space:],\[](r(ax|bx|cx|dx|si|di|bp|sp|ip|8|9|10|11|12|13|14|15))[[:space:],\]+-]|[[:space:]](fisttp|movbe|popcnt|lzcnt|tzcnt)([[:space:]]|$))'
+    if grep -En "$forbidden_i386_re" "$DISASM"; then
+        echo "check_hw_asm: FAIL — 64-bit register or post-Northwood instruction found in 32-bit $SYM ($FILE_FMT)!" >&2
+        exit 1
+    fi
+    echo "check_hw_asm: PASS — verified ${#required_ops[@]} real x87 mnemonics and 0 SSE/SSE2 FP substitutions in ${SYM} (32-bit IA-32 / ${FILE_FMT}, Pentium 4 Northwood ISA safe)"
+else
+    echo "check_hw_asm: PASS — verified ${#required_ops[@]} real x87 mnemonics and 0 SSE/SSE2 FP substitutions in ${SYM}"
+fi

@@ -17,7 +17,7 @@
 #   xp/x87verify/run_x87_verify.sh [BUILD_DIR] [options]
 #
 # Options:
-#   --stage all|isolation|stage1|stage2   (default: all)
+#   --stage all|isolation|stage1|stage2|hw-only   (default: all)
 #   --tier fast|ci|nightly                (default: ci)
 #   --trials N                            Override random trial count
 #   --seed HEX                            Deterministic 64-bit seed
@@ -71,7 +71,7 @@ done
 
 QEMU_BIN="$BUILD_DIR/qemu-system-i386"
 [ -x "$QEMU_BIN.exe" ] && QEMU_BIN="$QEMU_BIN.exe"
-if [ ! -x "$QEMU_BIN" ]; then
+if [ "$STAGE" != "hw-only" ] && [ ! -x "$QEMU_BIN" ]; then
     echo "run_x87_verify: FAIL — QEMU binary not found at $QEMU_BIN" >&2
     exit 1
 fi
@@ -93,8 +93,10 @@ echo "=== [Pre-flight] Building native Stage 1 harness & guest runners ==="
 "$HERE/check_hw_asm.sh" "$WORK_DIR/x87_hw_ops.o"
 "$CC" -std=c11 -O2 -Wall -Wextra -Werror "$HERE/x87_verify.c" "$WORK_DIR/x87_hw_ops.o" -o "$HOST_BIN"
 
-nasm -fbin "$HERE/x87_guest.asm" -o "$WORK_DIR/x87_guest.bin"
-nasm -fbin "$HERE/sse2_isolation_probe.asm" -o "$WORK_DIR/sse2_isolation_probe.bin"
+if [ "$STAGE" != "hw-only" ]; then
+    nasm -fbin "$HERE/x87_guest.asm" -o "$WORK_DIR/x87_guest.bin"
+    nasm -fbin "$HERE/sse2_isolation_probe.asm" -o "$WORK_DIR/sse2_isolation_probe.bin"
+fi
 
 echo "=== [Pre-flight] Host CPU Identity & Hardware Provenance ==="
 CPU_INFO="$("$HOST_BIN" --cpu-info | tr -d '\r')" || {
@@ -191,12 +193,15 @@ verify_isolation() {
         hxs="$(parse_stat "$st" hx87_soft)"
         ssf="$(parse_stat "$st" sse_fast)"
         sss="$(parse_stat "$st" sse_soft)"
-        local chk
-        chk="$(grep -aoE 'ISO=[0-9A-F]{8}' "$out" | head -n 1 || true)"
-        if [ -z "$chk" ]; then
-            echo "isolation: FAIL ($label) — missing ISO checksum output" >&2
+        local chk chk_sse chk_x87 chk_iso
+        chk_sse="$(grep -aoE 'SSE=[0-9A-F]{8}' "$out" | head -n 1 || true)"
+        chk_x87="$(grep -aoE 'X87=[0-9A-F]{8}' "$out" | head -n 1 || true)"
+        chk_iso="$(grep -aoE 'ISO=[0-9A-F]{8}' "$out" | head -n 1 || true)"
+        if [ -z "$chk_sse" ] || [ -z "$chk_x87" ] || [ -z "$chk_iso" ]; then
+            echo "isolation: FAIL ($label) — missing SSE/X87/ISO checksum output" >&2
             exit 1
         fi
+        chk="$chk_sse $chk_x87 $chk_iso"
         printf "  %-15s %s  %s\n" "$label" "$chk" "$line"
 
         # Verify enabled flags match requested config
@@ -228,8 +233,17 @@ verify_isolation() {
     lhxf="$(parse_stat "$st_leg" hx87_fast)"
     lssf="$(parse_stat "$st_leg" sse_fast)"
     printf "  %-15s %s\n" "legacy_no_hx87" "$(cat "$st_leg")"
+    local leg_sse leg_x87 leg_iso leg_chk
+    leg_sse="$(grep -aoE 'SSE=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
+    leg_x87="$(grep -aoE 'X87=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
+    leg_iso="$(grep -aoE 'ISO=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
+    leg_chk="$leg_sse $leg_x87 $leg_iso"
     if [ "$lhxf" -ne 0 ] || [ "$lssf" -le 0 ]; then
         echo "isolation: FAIL — legacy XPQEMU_NO_HX87=1 must disable x87 ONLY (hx87_fast=$lhxf sse_fast=$lssf)" >&2
+        exit 1
+    fi
+    if [ "$leg_chk" != "$chk_ref" ]; then
+        echo "isolation: FAIL (legacy_no_hx87) checksum mismatch: got '$leg_chk' expected '$chk_ref'" >&2
         exit 1
     fi
 
@@ -260,6 +274,26 @@ GEN_ARGS=(--gen-cases "$WORK_DIR/cases.bin" --tier "$TIER" --seed "$SEED")
 [ -n "$OP_FILTER" ] && GEN_ARGS+=(--op "$OP_FILTER")
 [ -n "$CASE_ID" ] && GEN_ARGS+=(--case-id "$CASE_ID")
 "$HOST_BIN" "${GEN_ARGS[@]}"
+
+if [ "$STAGE" = "hw-only" ]; then
+    echo "=== [Stage 1 Hardware Capture Only] Executing shared corpus on physical x87 hardware ==="
+    HW_ARGS=(--run-hw "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin")
+    [ -n "$REF_OUT" ] && HW_ARGS+=(--ref-out "$REF_OUT")
+    "$HOST_BIN" "${HW_ARGS[@]}"
+    if [ -n "$REF_BIN_OUT" ]; then
+        cp "$WORK_DIR/hw.bin" "$REF_BIN_OUT"
+    fi
+    if [ -n "$SUMMARY_MD" ]; then
+        {
+            echo "## Stage 1 Hardware Reference Capture (hw-only)"
+            echo ""
+            echo "- **CPU:** \`$CPU_BRAND\` (\`$CPU_HW_CLASS\`, Northwood=\`$CPU_IS_NORTHWOOD\`)"
+            echo "- **Seed / Tier:** \`$SEED\` / \`$TIER\`"
+            echo ""
+        } >> "$SUMMARY_MD"
+    fi
+    exit 0
+fi
 
 # Run QEMU SoftFloat reference once (shared by Stage 1 and Stage 2!)
 echo "=== [QEMU SoftFloat] Executing shared corpus (Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1) ==="

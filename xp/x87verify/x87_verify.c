@@ -55,105 +55,105 @@ typedef struct X87OpMeta {
 } X87OpMeta;
 
 /* Condition code bit masks (C0=1, C1=2, C2=4, C3=8) */
-#define CC_NONE   0x00
-#define CC_C1     0x02
-#define CC_C2     0x04
-#define CC_FCOM   0x0D /* C0, C2, C3 (C1=0) */
-#define CC_ALL    0x0F /* C0, C1, C2, C3 */
+#define X87_CC_NONE   0x00
+#define X87_CC_C1     0x02
+#define X87_CC_C2     0x04
+#define X87_CC_FCOM   0x0D /* C0, C2, C3 (C1=0) */
+#define X87_CC_ALL    0x0F /* C0, C1, C2, C3 */
 
 static const X87OpMeta OP_META[OP_COUNT] = {
     /* Core reg-reg arithmetic */
-    { OP_FADD_ST0_ST1,  "fadd_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FADD_ST1_ST0,  "fadd_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FADDP_ST1_ST0, "faddp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
-    { OP_FSUB_ST0_ST1,  "fsub_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FSUB_ST1_ST0,  "fsub_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FSUBR_ST0_ST1, "fsubr_st0_st1", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FSUBR_ST1_ST0, "fsubr_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FSUBP_ST1_ST0, "fsubp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
-    { OP_FMUL_ST0_ST1,  "fmul_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FMUL_ST1_ST0,  "fmul_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FMULP_ST1_ST0, "fmulp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
-    { OP_FDIV_ST0_ST1,  "fdiv_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FDIV_ST1_ST0,  "fdiv_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FDIVR_ST0_ST1, "fdivr_st0_st1", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FDIVR_ST1_ST0, "fdivr_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FDIVP_ST1_ST0, "fdivp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_FADD_ST0_ST1,  "fadd_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FADD_ST1_ST0,  "fadd_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FADDP_ST1_ST0, "faddp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
+    { OP_FSUB_ST0_ST1,  "fsub_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FSUB_ST1_ST0,  "fsub_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FSUBR_ST0_ST1, "fsubr_st0_st1", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FSUBR_ST1_ST0, "fsubr_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FSUBP_ST1_ST0, "fsubp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
+    { OP_FMUL_ST0_ST1,  "fmul_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FMUL_ST1_ST0,  "fmul_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FMULP_ST1_ST0, "fmulp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
+    { OP_FDIV_ST0_ST1,  "fdiv_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FDIV_ST1_ST0,  "fdiv_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FDIVR_ST0_ST1, "fdivr_st0_st1", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FDIVR_ST1_ST0, "fdivr_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FDIVP_ST1_ST0, "fdivp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
 
     /* Memory arithmetic */
-    { OP_FADD_M64,  "fadd_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
-    { OP_FSUB_M64,  "fsub_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
-    { OP_FSUBR_M64, "fsubr_m64", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
-    { OP_FMUL_M64,  "fmul_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
-    { OP_FDIV_M64,  "fdiv_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
-    { OP_FDIVR_M64, "fdivr_m64", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
-    { OP_FADD_M32,  "fadd_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
-    { OP_FSUB_M32,  "fsub_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
-    { OP_FSUBR_M32, "fsubr_m32", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
-    { OP_FMUL_M32,  "fmul_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
-    { OP_FDIV_M32,  "fdiv_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
-    { OP_FDIVR_M32, "fdivr_m32", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+    { OP_FADD_M64,  "fadd_m64",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 1, 0 },
+    { OP_FSUB_M64,  "fsub_m64",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 1, 0 },
+    { OP_FSUBR_M64, "fsubr_m64", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 1, 0 },
+    { OP_FMUL_M64,  "fmul_m64",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 1, 0 },
+    { OP_FDIV_M64,  "fdiv_m64",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 1, 0 },
+    { OP_FDIVR_M64, "fdivr_m64", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 1, 0 },
+    { OP_FADD_M32,  "fadd_m32",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 1 },
+    { OP_FSUB_M32,  "fsub_m32",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 1 },
+    { OP_FSUBR_M32, "fsubr_m32", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 1 },
+    { OP_FMUL_M32,  "fmul_m32",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 1 },
+    { OP_FDIV_M32,  "fdiv_m32",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 1 },
+    { OP_FDIVR_M32, "fdivr_m32", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 1 },
 
     /* Sqrt & unary */
-    { OP_FSQRT, "fsqrt", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FCHS,  "fchs",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
-    { OP_FABS,  "fabs",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
+    { OP_FSQRT, "fsqrt", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FCHS,  "fchs",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 1, 0, 0 },
+    { OP_FABS,  "fabs",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 1, 0, 0 },
 
     /* Rounding & remainder */
-    { OP_FRNDINT, "frndint", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FPREM,   "fprem",   CMP_CLASS_EXACT, 0, 0, 0, CC_ALL, 1, 0, 0 },
-    { OP_FPREM1,  "fprem1",  CMP_CLASS_EXACT, 0, 0, 0, CC_ALL, 1, 0, 0 },
+    { OP_FRNDINT, "frndint", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FPREM,   "fprem",   CMP_CLASS_EXACT, 0, 0, 0, X87_CC_ALL, 1, 0, 0 },
+    { OP_FPREM1,  "fprem1",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_ALL, 1, 0, 0 },
 
     /* Transcendentals & scaling */
-    { OP_FSIN,    "fsin",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
-    { OP_FCOS,    "fcos",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
-    { OP_FSINCOS, "fsincos", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
-    { OP_FPTAN,   "fptan",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
-    { OP_FPATAN,  "fpatan",  CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 0, 0, 0 },
-    { OP_F2XM1,   "f2xm1",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FYL2X,   "fyl2x",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 0, 0, 0 },
-    { OP_FYL2XP1, "fyl2xp1", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 0, 0, 0 },
-    { OP_FSCALE,  "fscale",  CMP_CLASS_EXACT,              0, 0, 0, CC_C1, 1, 0, 0 },
-    { OP_FXTRACT, "fxtract", CMP_CLASS_EXACT,              0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FSIN,    "fsin",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0 },
+    { OP_FCOS,    "fcos",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0 },
+    { OP_FSINCOS, "fsincos", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0 },
+    { OP_FPTAN,   "fptan",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0 },
+    { OP_FPATAN,  "fpatan",  CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
+    { OP_F2XM1,   "f2xm1",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FYL2X,   "fyl2x",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
+    { OP_FYL2XP1, "fyl2xp1", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 0, 0, 0 },
+    { OP_FSCALE,  "fscale",  CMP_CLASS_EXACT,              0, 0, 0, X87_CC_C1, 1, 0, 0 },
+    { OP_FXTRACT, "fxtract", CMP_CLASS_EXACT,              0, 0, 0, X87_CC_C1, 1, 0, 0 },
 
     /* Loads, stores, integer & BCD conversions, constants */
-    { OP_FLD_M64,   "fld_m64",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 1, 0 },
-    { OP_FLD_M32,   "fld_m32",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 1 },
-    { OP_FLD_M80,   "fld_m80",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
-    { OP_FLD_ST1,   "fld_st1",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
-    { OP_FST_M64,   "fst_m64",   CMP_CLASS_EXACT, 8, 0, 0, CC_C1,   1, 0, 0 },
-    { OP_FST_M32,   "fst_m32",   CMP_CLASS_EXACT, 4, 0, 0, CC_C1,   1, 0, 0 },
-    { OP_FSTP_M80,  "fstp_m80",  CMP_CLASS_EXACT, 10, 0, 0, CC_NONE, 0, 0, 0 },
-    { OP_FST_ST1,   "fst_st1",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
-    { OP_FILD_M16,  "fild_m16",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
-    { OP_FILD_M32,  "fild_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 1 },
-    { OP_FILD_M64,  "fild_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 1, 0 },
-    { OP_FIADD_M32, "fiadd_m32", CMP_CLASS_EXACT, 0, 0, 0, CC_C1,   1, 0, 1 },
-    { OP_FISTP_M16, "fistp_m16", CMP_CLASS_EXACT, 2, 0, 0, CC_C1,   0, 0, 0 },
-    { OP_FISTP_M32, "fistp_m32", CMP_CLASS_EXACT, 4, 0, 0, CC_C1,   0, 0, 0 },
-    { OP_FISTP_M64, "fistp_m64", CMP_CLASS_EXACT, 8, 0, 0, CC_C1,   0, 0, 0 },
-    { OP_FBLD,      "fbld",      CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
-    { OP_FBSTP,     "fbstp",     CMP_CLASS_EXACT, 10, 0, 0, CC_C1,  0, 0, 0 },
-    { OP_FLD_CONST, "fld_const", CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
+    { OP_FLD_M64,   "fld_m64",   CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 1, 0 },
+    { OP_FLD_M32,   "fld_m32",   CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 0, 1 },
+    { OP_FLD_M80,   "fld_m80",   CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 0, 0 },
+    { OP_FLD_ST1,   "fld_st1",   CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 1, 0, 0 },
+    { OP_FST_M64,   "fst_m64",   CMP_CLASS_EXACT, 8, 0, 0, X87_CC_C1,   1, 0, 0 },
+    { OP_FST_M32,   "fst_m32",   CMP_CLASS_EXACT, 4, 0, 0, X87_CC_C1,   1, 0, 0 },
+    { OP_FSTP_M80,  "fstp_m80",  CMP_CLASS_EXACT, 10, 0, 0, X87_CC_NONE, 0, 0, 0 },
+    { OP_FST_ST1,   "fst_st1",   CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 1, 0, 0 },
+    { OP_FILD_M16,  "fild_m16",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 0, 0 },
+    { OP_FILD_M32,  "fild_m32",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 0, 1 },
+    { OP_FILD_M64,  "fild_m64",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 1, 0 },
+    { OP_FIADD_M32, "fiadd_m32", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 1 },
+    { OP_FISTP_M16, "fistp_m16", CMP_CLASS_EXACT, 2, 0, 0, X87_CC_C1,   0, 0, 0 },
+    { OP_FISTP_M32, "fistp_m32", CMP_CLASS_EXACT, 4, 0, 0, X87_CC_C1,   0, 0, 0 },
+    { OP_FISTP_M64, "fistp_m64", CMP_CLASS_EXACT, 8, 0, 0, X87_CC_C1,   0, 0, 0 },
+    { OP_FBLD,      "fbld",      CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 0, 0 },
+    { OP_FBSTP,     "fbstp",     CMP_CLASS_EXACT, 10, 0, 0, X87_CC_C1,  0, 0, 0 },
+    { OP_FLD_CONST, "fld_const", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 0, 0, 0 },
 
     /* Comparisons, classification, stack operations */
-    { OP_FXAM,           "fxam",           CMP_CLASS_EXACT, 0, 0, 0, CC_ALL,  0, 0, 0 },
-    { OP_FCOM_ST1,       "fcom_st1",       CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 0 },
-    { OP_FUCOM_ST1,      "fucom_st1",      CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 0 },
-    { OP_FCOM_M64,       "fcom_m64",       CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 1, 0 },
-    { OP_FCOM_M32,       "fcom_m32",       CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 1 },
-    { OP_FTST,           "ftst",           CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 0 },
-    { OP_FCOMI_ST1,      "fcomi_st1",      CMP_CLASS_EXACT, 0, 1, 0, CC_NONE, 1, 0, 0 },
-    { OP_FUCOMI_ST1,     "fucomi_st1",     CMP_CLASS_EXACT, 0, 1, 0, CC_NONE, 1, 0, 0 },
-    { OP_FXCH_ST1,       "fxch_st1",       CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
-    { OP_STACK_WRAP,     "stack_wrap",     CMP_CLASS_EXACT, 0, 0, 0, CC_C1,   1, 0, 0 },
-    { OP_STACK_OVERFLOW, "stack_overflow", CMP_CLASS_EXACT, 0, 0, 0, CC_C1,   1, 0, 0 },
+    { OP_FXAM,           "fxam",           CMP_CLASS_EXACT, 0, 0, 0, X87_CC_ALL,  0, 0, 0 },
+    { OP_FCOM_ST1,       "fcom_st1",       CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 0, 0 },
+    { OP_FUCOM_ST1,      "fucom_st1",      CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 0, 0 },
+    { OP_FCOM_M64,       "fcom_m64",       CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 1, 0 },
+    { OP_FCOM_M32,       "fcom_m32",       CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 0, 1 },
+    { OP_FTST,           "ftst",           CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 0, 0 },
+    { OP_FCOMI_ST1,      "fcomi_st1",      CMP_CLASS_EXACT, 0, 1, 0, X87_CC_NONE, 1, 0, 0 },
+    { OP_FUCOMI_ST1,     "fucomi_st1",     CMP_CLASS_EXACT, 0, 1, 0, X87_CC_NONE, 1, 0, 0 },
+    { OP_FXCH_ST1,       "fxch_st1",       CMP_CLASS_EXACT, 0, 0, 0, X87_CC_NONE, 1, 0, 0 },
+    { OP_STACK_WRAP,     "stack_wrap",     CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0 },
+    { OP_STACK_OVERFLOW, "stack_overflow", CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0 },
 
     /* Multi-step sequences */
-    { OP_SEQ_LAZY_SW,       "seq_lazy_sw",       CMP_CLASS_EXACT, 0,  0, 1, CC_C1, 1, 1, 1 },
-    { OP_SEQ_CW_TRANSITION, "seq_cw_transition", CMP_CLASS_EXACT, 0,  0, 1, CC_C1, 1, 1, 1 },
-    { OP_SEQ_FLD_PC_ARITH,  "seq_fld_pc_arith",  CMP_CLASS_EXACT, 10, 0, 1, CC_C1, 0, 1, 1 },
-    { OP_SEQ_REPEAT_CHAIN,  "seq_repeat_chain",  CMP_CLASS_EXACT, 0,  0, 1, CC_C1, 1, 1, 1 },
+    { OP_SEQ_LAZY_SW,       "seq_lazy_sw",       CMP_CLASS_EXACT, 0,  0, 1, X87_CC_C1, 1, 1, 1 },
+    { OP_SEQ_CW_TRANSITION, "seq_cw_transition", CMP_CLASS_EXACT, 0,  0, 1, X87_CC_C1, 1, 1, 1 },
+    { OP_SEQ_FLD_PC_ARITH,  "seq_fld_pc_arith",  CMP_CLASS_EXACT, 10, 0, 1, X87_CC_C1, 0, 1, 1 },
+    { OP_SEQ_REPEAT_CHAIN,  "seq_repeat_chain",  CMP_CLASS_EXACT, 0,  0, 1, X87_CC_C1, 1, 1, 1 },
 };
 
 static const char *cmp_class_name(X87CompareClass c)
@@ -173,10 +173,20 @@ static const char *cmp_class_name(X87CompareClass c)
 static void do_cpuid(uint32_t leaf, uint32_t subleaf,
                      uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
 {
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(__x86_64__)
     __asm__ volatile("cpuid"
                      : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
                      : "a"(leaf), "c"(subleaf));
+#elif defined(__i386__)
+    /* Preserve EBX explicitly so 32-bit IA-32 builds work under both -fPIC and non-PIC */
+    uint32_t b_out = 0;
+    __asm__ volatile("pushl %%ebx\n\t"
+                     "cpuid\n\t"
+                     "movl %%ebx, %1\n\t"
+                     "popl %%ebx"
+                     : "=a"(*eax), "=r"(b_out), "=c"(*ecx), "=d"(*edx)
+                     : "a"(leaf), "c"(subleaf));
+    *ebx = b_out;
 #else
     (void)leaf; (void)subleaf;
     *eax = *ebx = *ecx = *edx = 0;
@@ -190,8 +200,12 @@ static void detect_cpu_info(X87CpuInfo *info)
 
     memset(info, 0, sizeof(*info));
     snprintf(info->microcode, sizeof(info->microcode), "unknown");
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(__i386__)
+    snprintf(info->platform, sizeof(info->platform), "windows-i386");
+#elif defined(_WIN32)
     snprintf(info->platform, sizeof(info->platform), "windows-x86_64");
+#elif defined(__linux__) && defined(__i386__)
+    snprintf(info->platform, sizeof(info->platform), "linux-i386");
 #elif defined(__linux__)
     snprintf(info->platform, sizeof(info->platform), "linux-x86_64");
 #else
