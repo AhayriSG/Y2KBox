@@ -37,8 +37,6 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
 5. If you know whether the same issue occurs in VMware, mention that too. This can help identify a potential guest SVGA driver issue.
 6. If the agent proposes a fix in a pull request, test that new build in the same scene and capture the logs again. The agent can compare the results and decide whether further fixes or optimizations are needed.
 
-Even a clear bug report with a matching Detailed log and screenshot can make a real difference. You don't have to know the cause—just help us reproduce it.
-
 [Full steps are explained here](https://github.com/AhayriSG/Y2KBox#how-do-i-capture-diagnostic-logs-and-performance-information).
 
 ### Contributors and coding agents
@@ -154,7 +152,7 @@ for lavapipe software fallback).
 
 ### How do I capture diagnostic logs and performance information?
 
-Y2KBox combines the former Simple and Full modes into one high-performance **Detailed** capture mode. The integrated frontend uses this mode when you press **Ctrl+Alt+L**; there is no separate Simple or Full capture workflow. CDVD-ATAPI remains an independent tracing option.
+Y2KBox uses **Detailed** capture mode by default. CDVD-ATAPI remains an independent tracing option.
 
 The command-line equivalent is `-y2kboxdebugmode on`. The legacy values `simple` and `detailed` are accepted as aliases. The internal mode identifier is `Y2KBOX_DIAGNOSTIC_DETAILED`. Older `preferences.ini` diagnostic values (`0`, `1`, and `2`) are migrated automatically.
 
