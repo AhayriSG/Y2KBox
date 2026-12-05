@@ -194,3 +194,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
   compresses the restored capture to `.log.gz` using zlib. Original text is
   retained if compression fails; simple-mode behavior is unchanged. Static
   source review only; no build/runtime/XP/CI verification.
+
+## Session 174
+- **Session 174 — Unified high-performance detailed diagnostic logging:** merged Simple and Full diagnostic modes into a single Detailed mode (5s auto-stop, CDVD-ATAPI separate) backed by an async chunk-buffered streaming gzip logger (`wb1`), calibrated TSC clock, lossless per-context delta state snapshots, SSE2 geometry bounds, restored BQL release / lockless `SVGA_REG_SYNC`, and `Y2KBOX-LOG-OVERHEAD*` self-impact reporting. Standalone compiler/ASan/UBSan/TSan/differential/microbenchmark harnesses passed; full QEMU build, Linux/Windows CI, and owner Windows XP runtime verification remain pending.

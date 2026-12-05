@@ -978,7 +978,11 @@ Shader and post-processing integration
   documented for context but are not repeated.
 
 
-### General SDL diagnostic logging capture (2026-11-22; T19)
+### General SDL diagnostic logging capture (2026-11-22; T19 — unified in Session 174, 2026-12-05)
+
+**Session 174 unified Detailed mode update:** Simple and Full logging modes are merged into a single high-performance **Detailed** mode (`Y2KBOX_DIAGNOSTIC_DETAILED`, CLI `-y2kboxdebugmode on`, with legacy `simple`/`detailed` accepted as aliases and legacy `preferences.ini` values `0/1/2` migrating automatically); **CDVD-ATAPI** (`3`, `-y2kboxdebugmode cdvd-atapi`) remains separate. Ctrl+Alt+L starts a 5-second auto-stop capture (also stoppable early via a second Ctrl+Alt+L after releasing keys) streaming directly to `y2kbox-log-YYYYMMDD-HHMMSS.log.gz` through an async 1 MiB chunk-buffered zlib `wb1` writer (`util/y2kbox-diag-log.c`), keeping BQL release and lockless `SVGA_REG_SYNC` active, emitting lossless per-context delta `VMVGA-D3D9-STATE-SNAPSHOT` lines (`mode=full|delta` / `unchanged=1`), saving one CPU-surface `.png`, folding incidental raw stderr into `Y2KBOX-STDERR-BEGIN/END`, and appending `Y2KBOX-LOG-OVERHEAD*` self-impact metrics on stop. Linux/Windows CI and owner Windows XP runtime verification are pending.
+
+Historical T19/T26 design notes retained below for context:
 
 Y2KBox has one supported renderer, VMVGA, so its local diagnostic hooks are
 always part of the product. The debug-mode setting is nevertheless separate

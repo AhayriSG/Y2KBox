@@ -489,6 +489,8 @@ interval across Y2KBox, without continuously generating diagnostic output.
   - Both full-buffer DISCARD uploads and range-based uploads are included. Renderer teardown/recreation reattaches surfaces to the profiling registry without losing the active capture interval. Counters update only after successful unlock, except explicit allocation/lock failure counts. No per-upload output, allocation, or lock was added; capture-off upload path only checks the profiling-active flag. Allocator decisions and Session 115 behavior are unchanged.
   - T19 remains IMPLEMENTED pending Linux/Windows CI and owner verification of simple and full capture contents, including repeated intervals in an XP guest. ScreenTarget/GART profiling remains deferred.
 
+* **Session 174 update (2026-12-05, branch `perf/unified-detailed-logging`):** Merged Simple and Full into a single high-performance **Detailed** mode (keeping **CDVD-ATAPI** separate), changed auto-stop from 2 s to 5 s, replaced unbuffered `stderr` + post-stop `wb9` compression with an async chunk-buffered streaming gzip (`wb1`) logger (`util/y2kbox-diag-log.c`), restored BQL release and lockless `SVGA_REG_SYNC` during capture, added lossless delta state snapshots and SSE2 geometry bounds decoding, and added `Y2KBOX-LOG-OVERHEAD*` capture self-impact reporting. Legacy CLI `simple` and INI values `0/1/2` map to Detailed. Standalone compiler/sanitizer/differential tests passed; full QEMU build, CI, and owner Windows XP runtime testing remain pending.
+
 ## T20 (P2) Full BIN/CUE CD-image parsing — 🟡 IMPLEMENTED
 **Status:** IMPLEMENTED (Session 158, PR branch `feat/bincue-cdrom-support`, commit `1bcf08a5`; pending Linux/Windows CI and owner Windows XP runtime verification)
 Implement full BIN/CUE parsing for Y2KBox's emulated CD-ROM, not merely a limited
@@ -718,6 +720,8 @@ Extend T19's opt-in full capture using the 2026-11-24 NFS Underground 2 capture 
   creation and preserves the original log on failure. Simple-mode duration and
   plain-text output are unchanged. Static source review only; no build/runtime/CI
   validation.
+
+* **Session 174 update (2026-12-05, branch `perf/unified-detailed-logging`):** Retained all T26 diagnostic signals (buffer defer/upload, resource updates, frame IDs, lossless per-context delta `VMVGA-D3D9-STATE-SNAPSHOT`, consolidated `VMVGA-D3D9-DRAW`/`GEOMETRY` with SSE2 CPU-shadow vertex/UV bounds, texgen/cubemap diagnostics, and stop-time CPU-surface PNG) inside the unified Detailed 5-second capture without the `fprintf(stderr)` syscall storm or BQL serialization penalty, plus `Y2KBOX-LOG-OVERHEAD*` reporting. Full QEMU build, Linux/Windows CI, and owner Windows XP runtime capture verification remain pending.
 
 ## T28 (P2) Guest graphics-driver-aware diagnostics — 🔴 TODO
 
