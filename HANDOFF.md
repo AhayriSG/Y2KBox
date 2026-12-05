@@ -923,6 +923,7 @@ CD-ROM, BIN/CUE parsing, and disc-drive behavior
 
 Copy-protection compatibility references
 * Copy protection overview: https://emulation.gametechwiki.com/index.php/Copy_protection - general overview of optical-disc copy-protection systems and their behavior.
+* Hypervisor and virtualization detection mechanisms: https://emulation.gametechwiki.com/index.php/Hypervisors#Virtualization_Detection_Mechanisms - broader compatibility research covering CPUID/hypervisor signatures, synthetic MSRs, timing discrepancies, descriptor-table and instruction-behavior checks, virtual-device artifacts, and related detection techniques. Relevant when investigating software that detects or rejects virtualized/emulated environments; this is not itself an optical-disc copy-protection implementation.
 * 86Box SafeDisc emulation change: https://github.com/86Box/86Box/commit/8944c920aee2ee631af530cab53f57b9753e1e3b - implementation reference reported to support SafeDisc protections through version 2.8; relevant research for T20 BIN/CUE compatibility, not evidence that Y2KBox already supports SafeDisc.
 * SafeDisc copy protection for CUE/BIN images: https://felsqualle.com/posts/2025/09/86box-safedisc-copy-protection-for-cue-bin-images/ - technical write-up on the 86Box SafeDisc work and CUE/BIN image handling.
 * SafeDiscShim: https://github.com/RibShark/SafeDiscShim - shim project relevant to researching SafeDisc behavior and compatibility.
