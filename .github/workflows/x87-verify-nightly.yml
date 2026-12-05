@@ -116,13 +116,16 @@ jobs:
 
   x87-northwood-physical-reference:
     name: Stage 1 Physical Pentium 4 Northwood Reference (self-hosted)
-    # Only executes when a dedicated physical 32-bit Intel Pentium 4 Northwood
-    # runner is registered (repository variable Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true')
-    # or explicitly requested via workflow_dispatch. Never fakes a green pass on
-    # modern x86-64 CPUs, QEMU TCG, or 32-bit compatibility environments.
+    # Only executes on trusted non-PR triggers (schedule or maintainer workflow_dispatch)
+    # when a dedicated physical 32-bit Intel Pentium 4 Northwood runner is registered
+    # (repository variable Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true') or explicitly
+    # requested via workflow_dispatch. NEVER runs on pull_request events so untrusted
+    # PR code cannot execute on the bare-metal self-hosted runner, and never fakes a
+    # green pass on modern x86-64 CPUs, QEMU TCG, or 32-bit compatibility environments.
     if: >-
-      vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true' ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.run_northwood == 'true')
+      github.event_name != 'pull_request' &&
+      (vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true' ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.run_northwood == 'true'))
     runs-on: [self-hosted, linux, x86, northwood]
     steps:
       - uses: actions/checkout@v4
@@ -189,13 +192,14 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror -c xp/x87verify/x87_hw_ops.S -o compare-work/x87_hw_ops.o
           gcc -std=c11 -O2 -Wall -Wextra -Werror xp/x87verify/x87_verify.c compare-work/x87_hw_ops.o -o compare-work/x87_verify
           compare-work/x87_verify --compare-stage1 \
-            compare-work/stress/cases.bin \
+            compare-work/stress/x87verify-work/cases.bin \
             compare-work/northwood/x87-hw-ref-northwood.bin \
-            compare-work/stress/soft.bin \
+            compare-work/stress/x87verify-work/soft.bin \
             --summary-md "$GITHUB_STEP_SUMMARY"
 
       - name: Publish honest hardware verification summary and enforce gate
         env:
+          EVENT_NAME: ${{ github.event_name }}
           STRESS_RESULT: ${{ needs.x87-stage1-and-stage2-stress.result }}
           NORTHWOOD_RESULT: ${{ needs.x87-northwood-physical-reference.result }}
           NORTHWOOD_CONFIGURED: ${{ vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE }}
@@ -206,13 +210,17 @@ jobs:
             echo "| Stage / Reference | Result | Provenance |"
             echo "|---|---|---|"
             echo "| Stage 1 (Modern x86 Silicon vs SoftFloat) + Stage 2 (Host-x87 vs SoftFloat) + 32-bit IA-32 Collector Audit | **${STRESS_RESULT}** | Hosted GitHub Actions x86-64 runner (modern Intel/AMD silicon; 32-bit build/ISA audit only) |"
-            if [ "$NORTHWOOD_RESULT" = "skipped" ]; then
+            if [ "$NORTHWOOD_RESULT" = "success" ]; then
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **success** | Self-hosted physical Pentium 4 Northwood runner (verified by \`--require-northwood\`, compared against QEMU SoftFloat above) |"
+            elif [ "$NORTHWOOD_RESULT" = "skipped" ] && [ "$EVENT_NAME" = "pull_request" ] && [ "$NORTHWOOD_CONFIGURED" = "true" ]; then
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **NOT EXECUTED ON PR** | Self-hosted physical Northwood runner is restricted to \`schedule\` and maintainer \`workflow_dispatch\` (never exposed to untrusted \`pull_request\` code) |"
+            elif [ "$NORTHWOOD_RESULT" = "skipped" ]; then
               echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **UNAVAILABLE / NOT EXECUTED** | No self-hosted Intel Pentium 4 Northwood (F15 M2) runner configured (\`vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE != 'true'\`) |"
             else
               echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **${NORTHWOOD_RESULT}** | Self-hosted physical Pentium 4 Northwood runner (verified by \`--require-northwood\`) |"
             fi
             echo ""
-            echo "**Policy:** Stage 1 (modern x86 silicon) and Stage 2 must both pass before merging any x87/FPU change. When a physical Northwood runner is configured, \`x87-northwood-physical-reference\` becomes a required gate for changes to \`target/i386/tcg/fpu_helper.c\`, \`fpu/**\`, and \`tcg/x86_64/**\`."
+            echo "**Policy:** Stage 1 (modern x86 silicon) and Stage 2 must both pass before merging any x87/FPU change. When a physical Northwood runner is configured, \`x87-northwood-physical-reference\` runs on scheduled nightly and maintainer \`workflow_dispatch\` runs (never on untrusted \`pull_request\` code)."
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$STRESS_RESULT" != "success" ]; then

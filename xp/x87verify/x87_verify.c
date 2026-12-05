@@ -1236,7 +1236,8 @@ static bool read_cases_file(const char *path, X87TestCase **out_cases, size_t *o
     return true;
 }
 
-static bool write_results_file(const char *path, const X87TestResult *res, size_t count)
+static bool write_results_file(const char *path, const X87TestResult *res, size_t count,
+                               const X87CpuInfo *cpu)
 {
     FILE *f = fopen(path, "wb");
     if (!f) {
@@ -1254,12 +1255,21 @@ static bool write_results_file(const char *path, const X87TestResult *res, size_
         fclose(f);
         return false;
     }
+    if (cpu &&
+        (fwrite(X87V_MAGIC_CPU, 8, 1, f) != 1 ||
+         fwrite(cpu, sizeof(*cpu), 1, f) != 1)) {
+        fprintf(stderr, "x87_verify: failed writing CPU provenance trailer for %s\n", path);
+        fclose(f);
+        return false;
+    }
     fclose(f);
     return true;
 }
 
-/* Reads framed results (tolerates any leading SeaBIOS text before X87RES01 magic) */
-static bool read_results_file(const char *path, X87TestResult **out_res, size_t *out_count)
+/* Reads framed results (tolerates any leading SeaBIOS text before X87RES01 magic
+ * and optionally parses trailing X87CPU01 hardware provenance block if present). */
+static bool read_results_file(const char *path, X87TestResult **out_res, size_t *out_count,
+                              X87CpuInfo *out_cpu, bool *out_has_cpu)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -1306,17 +1316,38 @@ static bool read_results_file(const char *path, X87TestResult **out_res, size_t 
     X87ResultFileHeader hdr;
     memcpy(&hdr, buf + start, sizeof(hdr));
     size_t body_off = start + sizeof(hdr);
-    size_t body_len = (size_t)hdr.count * sizeof(X87TestResult);
-    if (body_off + body_len + 8 > (size_t)fsz) {
+    size_t max_records = ((size_t)fsz - body_off - 8) / sizeof(X87TestResult);
+    if ((size_t)hdr.count > max_records) {
         fprintf(stderr, "x87_verify: truncated result stream in %s (expected %u records)\n",
                 path, hdr.count);
         free(buf);
         return false;
     }
+    size_t body_len = (size_t)hdr.count * sizeof(X87TestResult);
     if (memcmp(buf + body_off + body_len, X87V_MAGIC_END, 8) != 0) {
         fprintf(stderr, "x87_verify: missing end marker %s in %s\n", X87V_MAGIC_END, path);
         free(buf);
         return false;
+    }
+
+    if (out_has_cpu) {
+        *out_has_cpu = false;
+    }
+    size_t meta_off = body_off + body_len + 8;
+    if ((size_t)fsz - meta_off >= 8 + sizeof(X87CpuInfo) &&
+        memcmp(buf + meta_off, X87V_MAGIC_CPU, 8) == 0) {
+        if (out_cpu) {
+            memcpy(out_cpu, buf + meta_off + 8, sizeof(X87CpuInfo));
+            out_cpu->vendor[sizeof(out_cpu->vendor) - 1] = '\0';
+            out_cpu->brand[sizeof(out_cpu->brand) - 1] = '\0';
+            out_cpu->hypervisor_vendor[sizeof(out_cpu->hypervisor_vendor) - 1] = '\0';
+            out_cpu->microcode[sizeof(out_cpu->microcode) - 1] = '\0';
+            out_cpu->platform[sizeof(out_cpu->platform) - 1] = '\0';
+            out_cpu->hw_class[sizeof(out_cpu->hw_class) - 1] = '\0';
+        }
+        if (out_has_cpu) {
+            *out_has_cpu = true;
+        }
     }
 
     X87TestResult *arr = (X87TestResult *)malloc(body_len ? body_len : 1);
@@ -1426,9 +1457,8 @@ typedef enum KnownGapId {
     GAP_UNMASKED_EXCP_STATE = 7,      /* Unmasked exception ES/B or flag timing difference */
     GAP_STACK_OVERFLOW_C1_TAG = 8,    /* Stack overflow / FXAM empty-slot C1 or tag behavior */
     GAP_TRANS_EXCP_FLAGS = 9,         /* Transcendental (fpatan/f2xm1/fyl2x/fyl2xp1) PE/UE/DE flag edge */
-    GAP_SPECIAL_FLAG_EDGE = 10,       /* Known SoftFloat DE/PE/IE/C1 edge on specific non-arithmetic ops */
-    GAP_FPREM1_MISSING_QUOTIENT = 11, /* Upstream QEMU fpu/softfloat.c:2359 passes NULL quotient for FPREM1 */
-    GAP_COUNT = 12
+    GAP_FPREM1_MISSING_QUOTIENT = 10, /* Upstream QEMU fpu/softfloat.c:2359 passes NULL quotient for FPREM1 */
+    GAP_COUNT = 11
 } KnownGapId;
 
 static const char *GAP_NAMES[GAP_COUNT] = {
@@ -1442,9 +1472,22 @@ static const char *GAP_NAMES[GAP_COUNT] = {
     "GAP-007:unmasked_exception_state_edge",
     "GAP-008:stack_overflow_or_empty_fxam_edge",
     "GAP-009:transcendental_flags_or_ulp_edge",
-    "GAP-010:softfloat_auxiliary_flag_edge",
     "GAP-011:fprem1_softfloat_missing_quotient_bits"
 };
+
+static bool f64_is_subnormal_or_nan(uint64_t bits)
+{
+    uint64_t exp = (bits >> 52) & 0x7FFu;
+    uint64_t frac = bits & 0x000FFFFFFFFFFFFFULL;
+    return (exp == 0 && frac != 0) || (exp == 0x7FFu && frac != 0);
+}
+
+static bool f32_is_subnormal_or_nan(uint32_t bits)
+{
+    uint32_t exp = (bits >> 23) & 0xFFu;
+    uint32_t frac = bits & 0x007FFFFFu;
+    return (exp == 0 && frac != 0) || (exp == 0xFFu && frac != 0);
+}
 
 static uint16_t build_cc_sw_mask(uint8_t cc_mask)
 {
@@ -1627,12 +1670,14 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         return 1;
     }
 
-    /* GAP-006: Non-canonical 80-bit operands (unnormals, pseudo-denormals, pseudo-inf, pseudo-NaN, SNaN payload) */
+    /* GAP-006: Non-canonical 80-bit operands (unnormals, pseudo-denormals, pseudo-inf,
+     * pseudo-NaN, SNaN payload) and subnormal/NaN float32/float64 memory operands
+     * (never ordinary 0.0 or +/-Inf). */
     if (x80_is_unsupported(tc->op_a) || x80_is_unsupported(tc->op_b) ||
         x80_is_denorm_or_pseudo(tc->op_a) || x80_is_denorm_or_pseudo(tc->op_b) ||
         x80_is_nan(tc->op_a) || x80_is_nan(tc->op_b) ||
-        (m->uses_m64 && (((tc->mem64 >> 52) & 0x7FFu) == 0 || ((tc->mem64 >> 52) & 0x7FFu) == 0x7FFu)) ||
-        (m->uses_m32 && (((tc->mem32 >> 23) & 0xFFu) == 0 || ((tc->mem32 >> 23) & 0xFFu) == 0xFFu))) {
+        (m->uses_m64 && f64_is_subnormal_or_nan(tc->mem64)) ||
+        (m->uses_m32 && f32_is_subnormal_or_nan(tc->mem32))) {
         /* Only classify as GAP-006 if CW/TOP/TW match and it is a known non-canonical/flag nuance */
         if (cw_eq && top_eq && tw_eq) {
             *out_gap = GAP_UNSUPPORTED_ENCODING;
@@ -1656,17 +1701,6 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         return 1;
     }
 
-    /* GAP-010: Auxiliary flag-only differences on non-core ops (e.g. FBSTP/FISTP/FXTRACT/FSCALE/FLD_CONST) */
-    if (st0_eq && st1_eq && mem_eq && cw_eq && tw_eq && top_eq && efl_eq &&
-        (tc->op_id == OP_FBSTP || tc->op_id == OP_FISTP_M16 || tc->op_id == OP_FISTP_M32 ||
-         tc->op_id == OP_FISTP_M64 || tc->op_id == OP_FXTRACT || tc->op_id == OP_FSCALE ||
-         tc->op_id == OP_FLD_CONST || tc->op_id == OP_SEQ_LAZY_SW ||
-         tc->op_id == OP_SEQ_CW_TRANSITION || tc->op_id == OP_SEQ_REPEAT_CHAIN)) {
-        *out_gap = GAP_SPECIAL_FLAG_EDGE;
-        snprintf(reason, rsz, "exact numerical result; auxiliary SW/mid_sw flag difference");
-        return 1;
-    }
-
     /* Anything else is a genuine UNEXPECTED discrepancy -> HARD FAILURE! */
     snprintf(reason, rsz, "UNEXPECTED architectural discrepancy (st0=%d st1=%d mem=%d cw=%d sw=%d tw=%d top=%d efl=%d mid=%d)",
              st0_eq, st1_eq, mem_eq, cw_eq, sw_eq, tw_eq, top_eq, efl_eq, mid_eq);
@@ -1681,7 +1715,7 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
                               int max_diffs, const char *summary_md)
 {
     X87CpuInfo cpu;
-    detect_cpu_info(&cpu);
+    bool has_embedded_cpu = false;
 
     X87TestCase *cases = NULL;
     X87TestResult *hw = NULL, *soft = NULL;
@@ -1689,10 +1723,13 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
     uint64_t seed64 = 0;
 
     if (!read_cases_file(cases_path, &cases, &n_cases, &seed64) ||
-        !read_results_file(hw_path, &hw, &n_hw) ||
-        !read_results_file(soft_path, &soft, &n_soft)) {
+        !read_results_file(hw_path, &hw, &n_hw, &cpu, &has_embedded_cpu) ||
+        !read_results_file(soft_path, &soft, &n_soft, NULL, NULL)) {
         free(cases); free(hw); free(soft);
         return 2;
+    }
+    if (!has_embedded_cpu) {
+        detect_cpu_info(&cpu);
     }
     if (n_cases != n_hw || n_cases != n_soft) {
         fprintf(stderr, "x87_verify: record count mismatch (cases=%zu hw=%zu soft=%zu)\n",
@@ -1723,9 +1760,17 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         const X87TestResult *r_hw = &hw[i];
         const X87TestResult *r_sf = &soft[i];
 
-        if (r_hw->case_id != tc->case_id || r_sf->case_id != tc->case_id) {
-            fprintf(stderr, "x87_verify: case_id desync at index %zu (tc=%u hw=%u soft=%u)\n",
-                    i, tc->case_id, r_hw->case_id, r_sf->case_id);
+        if (tc->op_id >= OP_COUNT) {
+            fprintf(stderr, "x87_verify: invalid op_id %u at index %zu\n", tc->op_id, i);
+            free(cases); free(hw); free(soft);
+            return 2;
+        }
+        if (r_hw->case_id != tc->case_id || r_sf->case_id != tc->case_id ||
+            r_hw->op_id != tc->op_id || r_sf->op_id != tc->op_id) {
+            fprintf(stderr,
+                    "x87_verify: record desync at index %zu (tc=%u/%u hw=%u/%u soft=%u/%u)\n",
+                    i, tc->case_id, tc->op_id,
+                    r_hw->case_id, r_hw->op_id, r_sf->case_id, r_sf->op_id);
             free(cases); free(hw); free(soft);
             return 2;
         }
@@ -1764,8 +1809,9 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
     printf("\n====================================================================\n");
     printf("STAGE 1 SUMMARY: Physical x87 Hardware vs QEMU SoftFloat\n");
     printf("====================================================================\n");
-    printf("Hardware Reference : %s (Family %u, Model %u, Stepping %u)\n",
-           cpu.brand, cpu.family, cpu.model, cpu.stepping);
+    printf("Hardware Reference : %s (Family %u, Model %u, Stepping %u) [%s]\n",
+           cpu.brand, cpu.family, cpu.model, cpu.stepping,
+           has_embedded_cpu ? "embedded in hw capture" : "detected on comparison host");
     printf("Hardware Class     : %s (hypervisor=%s, northwood=%s)\n",
            cpu.hw_class, cpu.hypervisor ? cpu.hypervisor_vendor : "none",
            cpu.is_northwood ? "YES" : "NO");
@@ -1803,8 +1849,9 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
             fprintf(md, "## Stage 1: Physical x87 Hardware vs QEMU SoftFloat\n\n");
             fprintf(md, "- **Reference CPU:** `%s` (Vendor `%s`, Family `%u`, Model `%u`, Stepping `%u`, Microcode `%s`)\n",
                     cpu.brand, cpu.vendor, cpu.family, cpu.model, cpu.stepping, cpu.microcode);
-            fprintf(md, "- **Hardware Provenance:** `%s` (Hypervisor: `%s`, Pentium 4 Northwood: **%s**)\n",
+            fprintf(md, "- **Hardware Provenance:** `%s` (Hypervisor: `%s`, Source: `%s`, Pentium 4 Northwood: **%s**)\n",
                     cpu.hw_class, cpu.hypervisor ? cpu.hypervisor_vendor : "none",
+                    has_embedded_cpu ? "embedded in hw capture" : "comparison host",
                     cpu.is_northwood ? "YES" : "NO — modern x86 silicon only");
             fprintf(md, "- **Cases Executed:** `%zu` (`%zu` exact/ULP pass, `%zu` documented known SoftFloat gaps, `%zu` unexpected failures)\n\n",
                     n_cases, exact_pass, known_gap_total, unexpected_fail);
@@ -1849,8 +1896,8 @@ static int run_compare_stage2(const char *cases_path, const char *soft_path,
     uint64_t seed64 = 0;
 
     if (!read_cases_file(cases_path, &cases, &n_cases, &seed64) ||
-        !read_results_file(soft_path, &soft, &n_soft) ||
-        !read_results_file(fast_path, &fast, &n_fast)) {
+        !read_results_file(soft_path, &soft, &n_soft, NULL, NULL) ||
+        !read_results_file(fast_path, &fast, &n_fast, NULL, NULL)) {
         free(cases); free(soft); free(fast);
         return 2;
     }
@@ -1876,15 +1923,27 @@ static int run_compare_stage2(const char *cases_path, const char *soft_path,
         const X87TestCase *tc = &cases[i];
         const X87TestResult *r_sf = &soft[i];
         const X87TestResult *r_fa = &fast[i];
+        if (tc->op_id >= OP_COUNT) {
+            fprintf(stderr, "x87_verify: Stage 2 invalid op_id %u at index %zu\n",
+                    tc->op_id, i);
+            free(cases); free(soft); free(fast);
+            return 2;
+        }
+        if (r_sf->case_id != tc->case_id || r_fa->case_id != tc->case_id ||
+            r_sf->op_id != tc->op_id || r_fa->op_id != tc->op_id) {
+            fprintf(stderr,
+                    "x87_verify: Stage 2 record desync at index %zu (tc=%u/%u soft=%u/%u fast=%u/%u)\n",
+                    i, tc->case_id, tc->op_id,
+                    r_sf->case_id, r_sf->op_id, r_fa->case_id, r_fa->op_id);
+            free(cases); free(soft); free(fast);
+            return 2;
+        }
         uint16_t op = tc->op_id;
         op_total[op]++;
         soft_hash[op] = fnv1a_update(soft_hash[op], r_sf, sizeof(*r_sf));
         fast_hash[op] = fnv1a_update(fast_hash[op], r_fa, sizeof(*r_fa));
 
-        /* Stage 2 demands 100% bit-exact agreement across the entire 64-byte X87TestResult!
-         * Note: SW.C1 is masked ONLY when host-x87 fast path runs an arithmetic/store/sqrt
-         * instruction whose C1 round-up bit is not tracked by SoftFloat — wait: let's check
-         * empirically first! We compare the ENTIRE 64-byte struct bit-for-bit! */
+        /* Stage 2 requires 100% bit-exact agreement across the entire 64-byte X87TestResult. */
         if (memcmp(r_sf, r_fa, sizeof(X87TestResult)) == 0) {
             exact_pass++;
         } else {
@@ -1958,9 +2017,22 @@ static int run_compare_ref(const char *path_a, const char *path_b)
 {
     X87TestResult *ra = NULL, *rb = NULL;
     size_t na = 0, nb = 0;
-    if (!read_results_file(path_a, &ra, &na) || !read_results_file(path_b, &rb, &nb)) {
+    X87CpuInfo cpu_a, cpu_b;
+    bool has_a = false, has_b = false;
+    if (!read_results_file(path_a, &ra, &na, &cpu_a, &has_a) ||
+        !read_results_file(path_b, &rb, &nb, &cpu_b, &has_b)) {
         free(ra); free(rb);
         return 2;
+    }
+    if (has_a) {
+        printf("Reference A CPU : %s (F=%u M=%u S=%u, class=%s, northwood=%s)\n",
+               cpu_a.brand, cpu_a.family, cpu_a.model, cpu_a.stepping,
+               cpu_a.hw_class, cpu_a.is_northwood ? "YES" : "NO");
+    }
+    if (has_b) {
+        printf("Reference B CPU : %s (F=%u M=%u S=%u, class=%s, northwood=%s)\n",
+               cpu_b.brand, cpu_b.family, cpu_b.model, cpu_b.stepping,
+               cpu_b.hw_class, cpu_b.is_northwood ? "YES" : "NO");
     }
     if (na != nb) {
         fprintf(stderr, "x87_verify: reference record count mismatch (%zu vs %zu)\n", na, nb);
@@ -2151,7 +2223,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < n_cases; i++) {
             x87_hw_exec_case(&cases[i], &res[i]);
         }
-        bool ok = write_results_file(arg2, res, n_cases);
+        bool ok = write_results_file(arg2, res, n_cases, &cpu);
         if (ok && ref_out) {
             ok = write_hw_reference_json(ref_out, &cpu, seed64, res, n_cases);
         }

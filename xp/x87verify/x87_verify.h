@@ -17,6 +17,7 @@
 #define X87V_MAGIC_START "X87RES01"
 #define X87V_MAGIC_END   "X87END01"
 #define X87V_CASE_MAGIC  "X87CAS01"
+#define X87V_MAGIC_CPU   "X87CPU01"
 
 /* Case flags */
 #define X87_CASE_DIRECTED        (1u << 0)
@@ -194,11 +195,13 @@ typedef struct X87CpuInfo {
     uint32_t family;
     uint32_t model;
     uint32_t stepping;
-    int      has_fpu;
-    int      has_sse2;
-    int      hypervisor;
-    int      is_northwood;
+    int32_t  has_fpu;
+    int32_t  has_sse2;
+    int32_t  hypervisor;
+    int32_t  is_northwood;
 } X87CpuInfo;
+
+_Static_assert(sizeof(X87CpuInfo) == 256, "X87CpuInfo must be 256 bytes");
 
 #ifdef __cplusplus
 extern "C" {
