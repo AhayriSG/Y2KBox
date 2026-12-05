@@ -15,6 +15,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/perf-stats.h"
+#include "qemu/y2kbox-diag-log.h"
 #include "vcpu-profile.h"
 
 void vcpu_profile_symbol_anchor(void)
@@ -95,6 +96,7 @@ typedef struct VcpuProfState {
     uint64_t tcg_last_exec_work;
     uint32_t tcg_last_sec;
     bool tcg_snapshot_started;
+    uint64_t suspend_total_ticks;
     bool sample_cap_hit;
     bool timeline_cap_hit;
 } VcpuProfState;
@@ -255,7 +257,7 @@ static void vcpu_profile_print_tcg_sec(const VcpuProfState *st)
             d[4] == 0 && d[5] == 0 && d[6] == 0 && d[7] == 0) {
             continue;
         }
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-TCG-SEC sec=%" PRIu32
                 " tb_gen=%" PRIu64 " tb_exec_loops=%" PRIu64
                 " tb_exec_work=%" PRIu64 " cpu_exception=%" PRIu64
@@ -874,13 +876,13 @@ static void print_top_buckets(GHashTable *tbl, uint32_t total,
     for (i = 0; i < n; i++) {
         double pct = 100.0 * (double)arr[i].count / (double)total;
         if (phase_tag) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf_guaranteed(
                     "%s phase=%s rank=%zu samples=%" PRIu32 " pct=%.2f%% "
                     "sym=%s mod=%s rva=0x%" PRIx64 "\n",
                     prefix, phase_tag, i + 1, arr[i].count, pct,
                     arr[i].sym, arr[i].mod, arr[i].rva);
         } else {
-            fprintf(stderr,
+            y2kbox_diag_log_printf_guaranteed(
                     "%s rank=%zu samples=%" PRIu32 " pct=%.2f%% "
                     "sym=%s mod=%s rva=0x%" PRIx64 "\n",
                     prefix, i + 1, arr[i].count, pct,
@@ -940,7 +942,7 @@ static void print_top_os_callers(GHashTable *tbl, uint32_t total,
     for (i = 0; i < n; i++) {
         double pct = 100.0 * (double)arr[i].count / (double)total;
         double os_pct = 100.0 * (double)arr[i].count / (double)os_total;
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-OS-CALLER rank=%zu samples=%" PRIu32
                 " pct=%.2f%% os_pct=%.2f%% call=%s\n",
                 i + 1, arr[i].count, pct, os_pct, arr[i].call);
@@ -1002,7 +1004,7 @@ static void print_top_jit(GHashTable *tbl, uint32_t jit_total,
         n = limit;
     }
     for (i = 0; i < n; i++) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-JIT phase=%s rank=%zu samples=%" PRIu32
                 " pct_jit=%.2f%% pct_all=%.2f%% cpl=%u guest_pc=0x%08"
                 PRIx32 "\n",
@@ -1080,6 +1082,7 @@ static void *vcpu_profile_thread_fn(void *arg)
          * CRITICAL: Perform ZERO allocations, ZERO locks, and ZERO syscalls
          * other than GetThreadContext while the vCPU thread is suspended.
          */
+        uint64_t susp_t0 = y2kbox_diag_clock_now();
         susp = SuspendThread(st->vcpu_handle);
         if (susp != (DWORD)-1) {
             memset(&ctx, 0, sizeof(ctx));
@@ -1107,6 +1110,7 @@ static void *vcpu_profile_thread_fn(void *arg)
                 }
             }
             ResumeThread(st->vcpu_handle);
+            st->suspend_total_ticks += y2kbox_diag_clock_now() - susp_t0;
             if (ok) {
                 rip = (uint64_t)ctx.Rip;
             }
@@ -1216,7 +1220,7 @@ static void vcpu_profile_report(VcpuProfState *st)
     vcpu_profile_print_tcg_sec(st);
 
     if (n == 0) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-META samples=0 duration_ms=%" PRId64
                 " sample_cap=%u sample_cap_hit=%u timeline_cap_secs=%u"
                 " timeline_cap_hit=%u sampled_sec_max=none"
@@ -1408,7 +1412,7 @@ static void vcpu_profile_report(VcpuProfState *st)
         }
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf_guaranteed(
             "Y2KBOX-PROF-META samples=%" PRIu32 " duration_ms=%" PRId64
             " jit=%" PRIu32 "(%.1f%%) jit_cpl0=%" PRIu32 "(%.1f%%)"
             " jit_cpl3=%" PRIu32 "(%.1f%%) qemu_c=%" PRIu32 "(%.1f%%)"
@@ -1451,7 +1455,7 @@ static void vcpu_profile_report(VcpuProfState *st)
                 top2 = b;
             }
         }
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-SEC sec=%" PRIu32 " df=%" PRIu32
                 " samples=%" PRIu32 " jit=%.1f%% cpl0=%.1f%% qemu_c=%.1f%%"
                 " os=%.1f%% top1=%s(%.1f%%) top2=%s(%.1f%%)\n",
@@ -1474,7 +1478,7 @@ static void vcpu_profile_report(VcpuProfState *st)
 
     /* High-FPS vs Low-FPS phase comparison */
     if (hi_samples > 0) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-PHASE phase=high_fps secs=%" PRIu32
                 " frames=%" PRIu32 " samples=%" PRIu32 " jit=%.1f%%"
                 " cpl0=%.1f%% qemu_c=%.1f%% os=%.1f%%\n",
@@ -1487,7 +1491,7 @@ static void vcpu_profile_report(VcpuProfState *st)
                           "high_fps", 15);
     }
     if (lo_samples > 0) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-PHASE phase=low_fps secs=%" PRIu32
                 " frames=%" PRIu32 " samples=%" PRIu32 " jit=%.1f%%"
                 " cpl0=%.1f%% qemu_c=%.1f%% os=%.1f%%\n",
@@ -1531,19 +1535,19 @@ static void vcpu_profile_start(void)
         return;
     }
     if (!tcg_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-STATUS available=0 reason=not_tcg\n");
         return;
     }
     cpu = first_cpu;
     if (!cpu || !cpu->thread) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-STATUS available=0 reason=no_vcpu_thread\n");
         return;
     }
     tid = cpu->thread->tid ? (DWORD)cpu->thread->tid : (DWORD)cpu->thread_id;
     if (tid == 0) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-STATUS available=0 reason=no_thread_id\n");
         return;
     }
@@ -1551,7 +1555,7 @@ static void vcpu_profile_start(void)
     h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
                    THREAD_QUERY_INFORMATION, FALSE, tid);
     if (!h) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-STATUS available=0 reason=open_thread_failed"
                 " winerr=%lu\n", (unsigned long)GetLastError());
         return;
@@ -1571,7 +1575,7 @@ static void vcpu_profile_start(void)
     qemu_thread_create(&vcpu_prof.sampler_thread, "vcpu-prof",
                        vcpu_profile_thread_fn, &vcpu_prof,
                        QEMU_THREAD_JOINABLE);
-    fprintf(stderr,
+    y2kbox_diag_log_printf_guaranteed(
             "Y2KBOX-PROF-STATUS available=1 sampler=windows_x64_tcg\n");
 }
 
@@ -1599,6 +1603,9 @@ static void vcpu_profile_stop(void)
         vcpu_prof.vcpu_handle = NULL;
     }
 
+    y2kbox_diag_log_note_vcpu_prof(
+        vcpu_prof.sample_count,
+        y2kbox_diag_clock_ticks_to_ns(vcpu_prof.suspend_total_ticks));
     vcpu_profile_report(&vcpu_prof);
 
     g_free(vcpu_prof.samples);

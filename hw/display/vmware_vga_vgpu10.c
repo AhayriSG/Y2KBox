@@ -11431,7 +11431,7 @@ static bool vmsvga3d_d3d10_screen_target_bind_live(
      */
     if (s->screen_frontend_deferred) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=%s sid=%u old-sid=%u "
                     "content-valid=%u\n",
                     old_sid == SVGA3D_INVALID_ID ? "target-arm" : "target-flip",
@@ -11450,7 +11450,7 @@ static bool vmsvga3d_d3d10_screen_target_bind_live(
          */
         s->screen_frontend_hold_frames = VMSVGA_SCREEN_REBUILD_HOLD_FRAMES;
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-FRONTEND-HOLD phase=arm-target-rebind frames=%u "
                     "sid=%u old-sid=%u generation=%u\n",
                     s->screen_frontend_hold_frames, sid, old_sid,
@@ -12387,7 +12387,7 @@ static bool vmsvga3d_d3d10_update_subresource_live_impl(
     if (vmsvga_trace_detail_enabled(s)) {
         uint64_t update_bytes = (uint64_t)layout.row_bytes *
                                 layout.row_count * layout.depth_count;
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RESOURCE-UPDATE seq=%" PRIu64 " kind=%s sid=%u "
                 "subresource=%u format=%u box=%u,%u,%u/%ux%ux%u "
                 "row_bytes=%u rows=%u depth=%u pitch=%u plane=%u "

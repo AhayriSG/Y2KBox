@@ -48,6 +48,7 @@ static bool vmsvga3d_state_context_define(struct vmsvga_state_s *s,
 
     context->cid = cid;
     context->legacy_full_replay = true;
+    context->trace_snap_full = true;
     context->legacy_pipeline_dirty = VMSVGA3D_LEGACY_PIPELINE_DIRTY_ALL;
     for (i = 0; i < SVGA3D_RT_MAX; i++) {
         context->render_targets[i].sid = SVGA3D_INVALID_ID;
@@ -1011,6 +1012,8 @@ static bool vmsvga3d_state_set_render_state(
             context->render_state[states[i].state].valid = true;
             context->legacy_render_state_dirty[states[i].state / 64u] |=
                 UINT64_C(1) << (states[i].state % 64u);
+            context->trace_snap_rs_dirty[states[i].state / 64u] |=
+                UINT64_C(1) << (states[i].state % 64u);
             context->legacy_pipeline_dirty |=
                 VMSVGA3D_LEGACY_PIPELINE_DIRTY_FIXED;
 
@@ -1053,6 +1056,7 @@ static bool vmsvga3d_state_set_render_target(
         if (memcmp(&context->render_targets[type], target, sizeof(*target)) != 0) {
             context->render_targets[type] = *target;
             context->legacy_target_dirty |= UINT32_C(1) << type;
+            context->trace_snap_target_dirty |= UINT32_C(1) << type;
             context->legacy_pipeline_dirty |=
                 VMSVGA3D_LEGACY_PIPELINE_DIRTY_TARGETS;
             if (type >= SVGA3D_RT_COLOR0 && type <= SVGA3D_RT_COLOR3) {
@@ -1085,6 +1089,7 @@ static bool vmsvga3d_state_set_render_target(
     if (memcmp(&context->render_targets[type], target, sizeof(*target)) != 0) {
         context->render_targets[type] = *target;
         context->legacy_target_dirty |= UINT32_C(1) << type;
+        context->trace_snap_target_dirty |= UINT32_C(1) << type;
         context->legacy_pipeline_dirty |=
             VMSVGA3D_LEGACY_PIPELINE_DIRTY_TARGETS;
         if (type >= SVGA3D_RT_COLOR0 && type <= SVGA3D_RT_COLOR3) {
@@ -1132,6 +1137,10 @@ static bool vmsvga3d_state_set_texture_state(
             context->texture_state[states[i].stage][states[i].name].valid = true;
             context->legacy_texture_state_dirty[states[i].stage] |=
                 UINT64_C(1) << states[i].name;
+            context->trace_snap_ts_dirty[states[i].stage] |=
+                UINT64_C(1) << states[i].name;
+            context->trace_snap_ts_stage_dirty |=
+                UINT32_C(1) << states[i].stage;
             context->legacy_pipeline_dirty |=
                 VMSVGA3D_LEGACY_PIPELINE_DIRTY_TEXTURES;
         }
@@ -1223,6 +1232,7 @@ static bool vmsvga3d_state_set_viewport(struct vmsvga_state_s *s,
         context->viewport = *rect;
         context->viewport_valid = true;
         context->legacy_viewport_dirty = true;
+        context->trace_snap_viewport_dirty = true;
         context->legacy_pipeline_dirty |= VMSVGA3D_LEGACY_PIPELINE_DIRTY_FIXED;
     }
 
@@ -1332,22 +1342,22 @@ static void vmsvga3d_state_trace_matrix(
     const VMSVGA3DTransformState *transform)
 {
     if (transform == NULL || !transform->valid) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-TEXGEN-MATRIX frame=%" PRIu64
                 " seq=%" PRIu64 " cid=%u name=%s valid=0\n",
                 frame, seq, cid, name);
         return;
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-D3D9-TEXGEN-MATRIX frame=%" PRIu64
             " seq=%" PRIu64 " cid=%u name=%s valid=1 m=",
             frame, seq, cid, name);
     for (uint32_t i = 0; i < 16; i++) {
-        fprintf(stderr, "%s%.9g", i == 0 ? "" : ",",
+        y2kbox_diag_log_printf( "%s%.9g", i == 0 ? "" : ",",
                 (double)transform->matrix[i]);
     }
-    fprintf(stderr, "\n");
+    y2kbox_diag_log_printf( "\n");
 }
 
 static const char *vmsvga3d_state_trace_cube_avg_rgb(
@@ -1414,7 +1424,7 @@ static void vmsvga3d_state_trace_cube_shadow(
     }
 
     levels = surface->face[0].numMipLevels;
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-CUBEMAP-SHADOW frame=%" PRIu64 " seq=%" PRIu64
             " cid=%u stage=%u sid=%u levels=%u faces=%u source=cpu-shadow"
             " format=%u",
@@ -1431,9 +1441,9 @@ static void vmsvga3d_state_trace_cube_shadow(
         }
 
         if (image == NULL || image->data == NULL) {
-            fprintf(stderr, " f%u=missing", face);
+            y2kbox_diag_log_printf( " f%u=missing", face);
         } else if (image->data_size > budget) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     " f%u(%s)=%ux%u/p%u/b%u/hash=budget/avg=budget",
                     face, face_names[face], image->size.width,
                     image->size.height, image->pitch, image->data_size);
@@ -1447,14 +1457,14 @@ static void vmsvga3d_state_trace_cube_shadow(
 
             budget -= image->data_size;
             if (strcmp(avg_status, "ok") == 0) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         " f%u(%s)=%ux%u/p%u/b%u/avg_rgb=%u,%u,%u"
                         "/hash=%016" PRIx64,
                         face, face_names[face], image->size.width,
                         image->size.height, image->pitch, image->data_size,
                         red, green, blue, hash);
             } else {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         " f%u(%s)=%ux%u/p%u/b%u/avg=%s/hash=%016" PRIx64,
                         face, face_names[face], image->size.width,
                         image->size.height, image->pitch, image->data_size,
@@ -1462,7 +1472,7 @@ static void vmsvga3d_state_trace_cube_shadow(
             }
         }
     }
-    fprintf(stderr, "\n");
+    y2kbox_diag_log_printf( "\n");
 }
 
 /*
@@ -1501,7 +1511,7 @@ static void vmsvga3d_state_trace_cube_host(
     }
     emitted++;
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-CUBEMAP-HOST frame=%" PRIu64 " seq=%" PRIu64
             " cid=%u stage=%u sid=%u levels=%u source=dxvk-readback"
             " bytes012=B,G,R",
@@ -1518,31 +1528,31 @@ static void vmsvga3d_state_trace_cube_host(
         if (index >= surface->mip_count ||
             surface->mips[index].data_size == 0 ||
             surface->mips[index].data_size > UINT32_C(1024) * 1024) {
-            fprintf(stderr, " f%u=skipped", face);
+            y2kbox_diag_log_printf( " f%u=skipped", face);
             continue;
         }
         scratch = surface->mips[index];
         scratch.data = g_try_malloc0(scratch.data_size);
         if (scratch.data == NULL) {
-            fprintf(stderr, " f%u=alloc-failed", face);
+            y2kbox_diag_log_printf( " f%u=alloc-failed", face);
             continue;
         }
         if (!vmsvga3d_dxvk_readback_image(s->dxvk, surface->dxvk_surface,
                                           surface->format, index, &scratch)) {
-            fprintf(stderr, " f%u=readback-failed", face);
+            y2kbox_diag_log_printf( " f%u=readback-failed", face);
         } else {
             status = vmsvga3d_state_trace_cube_avg_rgb(&scratch,
                                                        surface->format,
                                                        &red, &green, &blue);
             if (strcmp(status, "ok") == 0) {
-                fprintf(stderr, " f%u=avg=%u,%u,%u", face, red, green, blue);
+                y2kbox_diag_log_printf( " f%u=avg=%u,%u,%u", face, red, green, blue);
             } else {
-                fprintf(stderr, " f%u=%s", face, status);
+                y2kbox_diag_log_printf( " f%u=%s", face, status);
             }
         }
         g_free(scratch.data);
     }
-    fprintf(stderr, "\n");
+    y2kbox_diag_log_printf( "\n");
 }
 
 static void vmsvga3d_state_trace_texgen(
@@ -1589,7 +1599,7 @@ static void vmsvga3d_state_trace_texgen(
         if (!material->valid) {
             continue;
         }
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-TEXGEN-MATERIAL frame=%" PRIu64
                 " seq=%" PRIu64 " cid=%u face=%u valid=1 "
                 "diffuse=%.7g,%.7g,%.7g,%.7g ambient=%.7g,%.7g,%.7g,%.7g "
@@ -1621,7 +1631,7 @@ static void vmsvga3d_state_trace_texgen(
         if (!state->enabled_valid || state->enabled == 0) {
             continue;
         }
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-TEXGEN-LIGHT frame=%" PRIu64
                 " seq=%" PRIu64 " cid=%u index=%u enabled=1 "
                 "data_valid=%u type=%u pos=%.7g,%.7g,%.7g "
@@ -1655,7 +1665,7 @@ static void vmsvga3d_state_trace_texgen(
               (gen->valid && gen->value != 0))) {
             continue;
         }
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-TEXGEN-STATE frame=%" PRIu64
                 " seq=%" PRIu64 " cid=%u stage=%u sid=%u "
                 "transformflags=%s%08x texcoordgen=%s%08x\n",
@@ -1674,124 +1684,447 @@ static void vmsvga3d_state_trace_texgen(
     }
 }
 
-static void vmsvga3d_state_trace_draw_snapshot(
-    struct vmsvga_state_s *s, const VMSVGA3DContext *context, uint32_t cid)
+static void vmsvga3d_state_snap_append_target(
+    Y2KBoxLogBuf *lb, struct vmsvga_state_s *s, uint32_t i,
+    const SVGA3dSurfaceImageId *target, bool *first, bool emit_unbound)
 {
+    VMSVGA3DSurface *surface = NULL;
+
+    if (target->sid == SVGA3D_INVALID_ID) {
+        if (!emit_unbound) {
+            return;
+        }
+        if (!*first) {
+            y2k_lb_ch(lb, ',');
+        }
+        y2k_lb_u32(lb, i);
+        y2k_lb_lit(lb, ":unbound");
+        *first = false;
+        return;
+    }
+    if (s->svga3d != NULL && target->sid < SVGA3D_MAX_SURFACE_IDS) {
+        surface = s->svga3d->surfaces[target->sid];
+    }
+    if (!*first) {
+        y2k_lb_ch(lb, ',');
+    }
+    y2k_lb_u32(lb, i);
+    y2k_lb_ch(lb, ':');
+    y2k_lb_u32(lb, target->sid);
+    y2k_lb_ch(lb, '/');
+    y2k_lb_u32(lb, target->face);
+    y2k_lb_ch(lb, '/');
+    y2k_lb_u32(lb, target->mipmap);
+    if (surface != NULL && surface->mip_count != 0 && surface->mips != NULL) {
+        y2k_lb_ch(lb, '@');
+        y2k_lb_u32(lb, surface->mips[0].size.width);
+        y2k_lb_ch(lb, 'x');
+        y2k_lb_u32(lb, surface->mips[0].size.height);
+        y2k_lb_lit(lb, "/f");
+        y2k_lb_u32(lb, (uint32_t)surface->format);
+    } else {
+        y2k_lb_lit(lb, "@missing");
+    }
+    *first = false;
+}
+
+static void vmsvga3d_state_snap_append_texture(
+    Y2KBoxLogBuf *lb, struct vmsvga_state_s *s, uint32_t stage,
+    const VMSVGA3DStateValue *binding, bool *first)
+{
+    VMSVGA3DSurface *surface = NULL;
+
+    if (!binding->valid) {
+        return;
+    }
+    if (!*first) {
+        y2k_lb_ch(lb, ',');
+    }
+    y2k_lb_u32(lb, stage);
+    y2k_lb_ch(lb, ':');
+    if (binding->value == SVGA3D_INVALID_ID) {
+        y2k_lb_lit(lb, "unbound");
+        *first = false;
+        return;
+    }
+    if (s->svga3d != NULL && binding->value < SVGA3D_MAX_SURFACE_IDS) {
+        surface = s->svga3d->surfaces[binding->value];
+    }
+    y2k_lb_u32(lb, binding->value);
+    if (surface != NULL && surface->mip_count != 0 && surface->mips != NULL) {
+        y2k_lb_ch(lb, '@');
+        y2k_lb_u32(lb, surface->mips[0].size.width);
+        y2k_lb_ch(lb, 'x');
+        y2k_lb_u32(lb, surface->mips[0].size.height);
+        y2k_lb_lit(lb, "/f");
+        y2k_lb_u32(lb, (uint32_t)surface->format);
+        y2k_lb_lit(lb, "/m");
+        y2k_lb_u32(lb, surface->mip_count);
+    } else {
+        y2k_lb_lit(lb, "@missing");
+    }
+    *first = false;
+}
+
+static void vmsvga3d_state_trace_draw_snapshot(
+    struct vmsvga_state_s *s, VMSVGA3DContext *context, uint32_t cid)
+{
+    uint64_t t0;
     uint32_t i;
     uint32_t stage;
     uint32_t name;
     bool first;
+    bool need_full;
+    uint64_t any_rs = 0;
 
     if (!vmsvga_trace_detail_enabled(s) || context == NULL) {
         return;
     }
 
-    fprintf(stderr,
-            "VMVGA-D3D9-STATE-SNAPSHOT frame=%" PRIu64
-            " seq=%" PRIu64 " cid=%u viewport_valid=%u "
-            "viewport=%u,%u/%ux%u scissor_valid=%u "
-            "scissor=%u,%u/%ux%u targets=",
-            vmsvga_trace_frame_id(s), vmsvga_trace_event_sequence(s), cid,
-            (unsigned)context->viewport_valid, context->viewport.x,
-            context->viewport.y, context->viewport.w, context->viewport.h,
-            (unsigned)context->scissor_valid,
-            context->scissor.x, context->scissor.y, context->scissor.w,
-            context->scissor.h);
+    t0 = y2kbox_diag_log_timer_begin();
+    need_full = context->trace_snap_full ||
+                context->trace_snap_capture_gen != s->trace_capture_gen;
 
-    first = true;
-    for (i = 0; i < SVGA3D_RT_MAX; i++) {
-        const SVGA3dSurfaceImageId *target = &context->render_targets[i];
-        VMSVGA3DSurface *surface = NULL;
+    if (!need_full) {
+        for (i = 0; i < VMSVGA3D_LEGACY_RS_DIRTY_WORDS; i++) {
+            any_rs |= context->trace_snap_rs_dirty[i];
+        }
+        if (any_rs == 0 && context->trace_snap_ts_stage_dirty == 0 &&
+            context->trace_snap_target_dirty == 0 &&
+            context->trace_snap_shader_dirty == 0 &&
+            !context->trace_snap_viewport_dirty &&
+            !context->trace_snap_scissor_dirty) {
+            char fast_line[128];
+            Y2KBoxLogBuf lb;
 
-        if (target->sid == SVGA3D_INVALID_ID) {
-            continue;
+            y2k_lb_init(&lb, fast_line, sizeof(fast_line), false);
+            y2k_lb_lit(&lb, "VMVGA-D3D9-STATE-SNAPSHOT frame=");
+            y2k_lb_u64(&lb, vmsvga_trace_frame_id(s));
+            y2k_lb_lit(&lb, " seq=");
+            y2k_lb_u64(&lb, vmsvga_trace_event_sequence(s));
+            y2k_lb_lit(&lb, " cid=");
+            y2k_lb_u32(&lb, cid);
+            y2k_lb_lit(&lb, " unchanged=1\n");
+            y2k_lb_flush(&lb);
+            y2kbox_diag_log_note_snapshot_kind(Y2KBOX_SNAP_UNCHANGED);
+            y2kbox_diag_log_timer_end(Y2KBOX_LOG_SEC_STATE_SNAPSHOT, t0);
+            return;
         }
-        if (s->svga3d != NULL && target->sid < SVGA3D_MAX_SURFACE_IDS) {
-            surface = s->svga3d->surfaces[target->sid];
-        }
-        if (surface != NULL && surface->mip_count != 0 &&
-            surface->mips != NULL) {
-            fprintf(stderr, "%s%u:%u/%u/%u@%ux%u/f%u",
-                    first ? "" : ",", i, target->sid, target->face,
-                    target->mipmap, surface->mips[0].size.width,
-                    surface->mips[0].size.height, (uint32_t)surface->format);
-        } else {
-            fprintf(stderr, "%s%u:%u/%u/%u@missing", first ? "" : ",", i,
-                    target->sid, target->face, target->mipmap);
-        }
-        first = false;
     }
 
-    fprintf(stderr, " shaders=");
-    first = true;
-    for (i = 0; i < SVGA3D_NUM_SHADERTYPE_PREDX; i++) {
-        if (context->bound_shader[i] == SVGA3D_INVALID_ID) {
-            continue;
-        }
-        fprintf(stderr, "%s%u:%u", first ? "" : ",", i,
-                context->bound_shader[i]);
-        first = false;
-    }
+    if (need_full) {
+        char full_buf[8192];
+        Y2KBoxLogBuf lb;
 
-    fprintf(stderr, " textures=");
-    first = true;
-    for (stage = 0; stage < VMSVGA3D_MAX_SAMPLERS; stage++) {
-        const VMSVGA3DStateValue *binding =
-            &context->texture_state[stage][SVGA3D_TS_BIND_TEXTURE];
-        VMSVGA3DSurface *surface = NULL;
+        y2k_lb_init(&lb, full_buf, sizeof(full_buf), true);
+        y2k_lb_lit(&lb, "VMVGA-D3D9-STATE-SNAPSHOT frame=");
+        y2k_lb_u64(&lb, vmsvga_trace_frame_id(s));
+        y2k_lb_lit(&lb, " seq=");
+        y2k_lb_u64(&lb, vmsvga_trace_event_sequence(s));
+        y2k_lb_lit(&lb, " cid=");
+        y2k_lb_u32(&lb, cid);
+        y2k_lb_lit(&lb, " mode=full viewport_valid=");
+        y2k_lb_u32(&lb, (unsigned)context->viewport_valid);
+        y2k_lb_lit(&lb, " viewport=");
+        y2k_lb_u32(&lb, context->viewport.x);
+        y2k_lb_ch(&lb, ',');
+        y2k_lb_u32(&lb, context->viewport.y);
+        y2k_lb_ch(&lb, '/');
+        y2k_lb_u32(&lb, context->viewport.w);
+        y2k_lb_ch(&lb, 'x');
+        y2k_lb_u32(&lb, context->viewport.h);
+        y2k_lb_lit(&lb, " scissor_valid=");
+        y2k_lb_u32(&lb, (unsigned)context->scissor_valid);
+        y2k_lb_lit(&lb, " scissor=");
+        y2k_lb_u32(&lb, context->scissor.x);
+        y2k_lb_ch(&lb, ',');
+        y2k_lb_u32(&lb, context->scissor.y);
+        y2k_lb_ch(&lb, '/');
+        y2k_lb_u32(&lb, context->scissor.w);
+        y2k_lb_ch(&lb, 'x');
+        y2k_lb_u32(&lb, context->scissor.h);
 
-        if (!binding->valid) {
-            continue;
+        y2k_lb_lit(&lb, " targets=");
+        first = true;
+        for (i = 0; i < SVGA3D_RT_MAX; i++) {
+            vmsvga3d_state_snap_append_target(
+                &lb, s, i, &context->render_targets[i], &first, false);
         }
-        if (binding->value == SVGA3D_INVALID_ID) {
-            fprintf(stderr, "%s%u:unbound", first ? "" : ",", stage);
-            first = false;
-            continue;
-        }
-        if (s->svga3d != NULL &&
-            binding->value < SVGA3D_MAX_SURFACE_IDS) {
-            surface = s->svga3d->surfaces[binding->value];
-        }
-        if (surface != NULL && surface->mip_count != 0 &&
-            surface->mips != NULL) {
-            fprintf(stderr, "%s%u:%u@%ux%u/f%u/m%u", first ? "" : ",",
-                    stage, binding->value, surface->mips[0].size.width,
-                    surface->mips[0].size.height, (uint32_t)surface->format,
-                    surface->mip_count);
-        } else {
-            fprintf(stderr, "%s%u:%u@missing", first ? "" : ",",
-                    stage, binding->value);
-        }
-        first = false;
-    }
 
-    fprintf(stderr, " texture_states=");
-    first = true;
-    for (stage = 0; stage < VMSVGA3D_MAX_SAMPLERS; stage++) {
-        for (name = SVGA3D_TS_MIN; name < SVGA3D_TS_MAX; name++) {
-            const VMSVGA3DStateValue *value =
-                &context->texture_state[stage][name];
-
-            if (!value->valid || name == SVGA3D_TS_BIND_TEXTURE) {
+        y2k_lb_lit(&lb, " shaders=");
+        first = true;
+        for (i = 0; i < SVGA3D_NUM_SHADERTYPE_PREDX; i++) {
+            if (context->bound_shader[i] == SVGA3D_INVALID_ID) {
                 continue;
             }
-            fprintf(stderr, "%s%u/%u=%08x", first ? "" : ",",
-                    stage, name, value->value);
+            if (!first) {
+                y2k_lb_ch(&lb, ',');
+            }
+            y2k_lb_u32(&lb, i);
+            y2k_lb_ch(&lb, ':');
+            y2k_lb_u32(&lb, context->bound_shader[i]);
             first = false;
         }
+
+        y2k_lb_lit(&lb, " textures=");
+        first = true;
+        for (stage = 0; stage < VMSVGA3D_MAX_SAMPLERS; stage++) {
+            vmsvga3d_state_snap_append_texture(
+                &lb, s, stage,
+                &context->texture_state[stage][SVGA3D_TS_BIND_TEXTURE],
+                &first);
+        }
+
+        y2k_lb_lit(&lb, " texture_states=");
+        first = true;
+        for (stage = 0; stage < VMSVGA3D_MAX_SAMPLERS; stage++) {
+            for (name = SVGA3D_TS_MIN; name < SVGA3D_TS_MAX; name++) {
+                const VMSVGA3DStateValue *value =
+                    &context->texture_state[stage][name];
+
+                if (!value->valid || name == SVGA3D_TS_BIND_TEXTURE) {
+                    continue;
+                }
+                if (!first) {
+                    y2k_lb_ch(&lb, ',');
+                }
+                y2k_lb_u32(&lb, stage);
+                y2k_lb_ch(&lb, '/');
+                y2k_lb_u32(&lb, name);
+                y2k_lb_ch(&lb, '=');
+                y2k_lb_hex8(&lb, value->value);
+                first = false;
+            }
+        }
+
+        y2k_lb_lit(&lb, " render_states=");
+        first = true;
+        for (i = 0; i < SVGA3D_RS_MAX; i++) {
+            if (!context->render_state[i].valid) {
+                continue;
+            }
+            if (!first) {
+                y2k_lb_ch(&lb, ',');
+            }
+            y2k_lb_u32(&lb, i);
+            y2k_lb_ch(&lb, '=');
+            y2k_lb_hex8(&lb, context->render_state[i].value);
+            first = false;
+        }
+        y2k_lb_ch(&lb, '\n');
+        y2k_lb_flush(&lb);
+
+        context->trace_snap_full = false;
+        context->trace_snap_capture_gen = s->trace_capture_gen;
+        context->trace_snap_target_dirty = 0;
+        context->trace_snap_shader_dirty = 0;
+        context->trace_snap_ts_stage_dirty = 0;
+        memset(context->trace_snap_rs_dirty, 0,
+               sizeof(context->trace_snap_rs_dirty));
+        memset(context->trace_snap_ts_dirty, 0,
+               sizeof(context->trace_snap_ts_dirty));
+        context->trace_snap_viewport_dirty = false;
+        context->trace_snap_scissor_dirty = false;
+        y2kbox_diag_log_note_snapshot_kind(Y2KBOX_SNAP_FULL);
+        y2kbox_diag_log_timer_end(Y2KBOX_LOG_SEC_STATE_SNAPSHOT, t0);
+        return;
     }
 
-    fprintf(stderr, " render_states=");
-    first = true;
-    for (i = 0; i < SVGA3D_RS_MAX; i++) {
-        if (!context->render_state[i].valid) {
-            continue;
+    {
+        char delta_buf[2048];
+        Y2KBoxLogBuf lb;
+
+        y2k_lb_init(&lb, delta_buf, sizeof(delta_buf), false);
+        y2k_lb_lit(&lb, "VMVGA-D3D9-STATE-SNAPSHOT frame=");
+        y2k_lb_u64(&lb, vmsvga_trace_frame_id(s));
+        y2k_lb_lit(&lb, " seq=");
+        y2k_lb_u64(&lb, vmsvga_trace_event_sequence(s));
+        y2k_lb_lit(&lb, " cid=");
+        y2k_lb_u32(&lb, cid);
+        y2k_lb_lit(&lb, " mode=delta");
+
+        if (context->trace_snap_viewport_dirty) {
+            y2k_lb_lit(&lb, " viewport_valid=");
+            y2k_lb_u32(&lb, (unsigned)context->viewport_valid);
+            y2k_lb_lit(&lb, " viewport=");
+            y2k_lb_u32(&lb, context->viewport.x);
+            y2k_lb_ch(&lb, ',');
+            y2k_lb_u32(&lb, context->viewport.y);
+            y2k_lb_ch(&lb, '/');
+            y2k_lb_u32(&lb, context->viewport.w);
+            y2k_lb_ch(&lb, 'x');
+            y2k_lb_u32(&lb, context->viewport.h);
+            context->trace_snap_viewport_dirty = false;
         }
-        fprintf(stderr, "%s%u=%08x", first ? "" : ",", i,
-                context->render_state[i].value);
-        first = false;
+
+        if (context->trace_snap_scissor_dirty) {
+            y2k_lb_lit(&lb, " scissor_valid=");
+            y2k_lb_u32(&lb, (unsigned)context->scissor_valid);
+            y2k_lb_lit(&lb, " scissor=");
+            y2k_lb_u32(&lb, context->scissor.x);
+            y2k_lb_ch(&lb, ',');
+            y2k_lb_u32(&lb, context->scissor.y);
+            y2k_lb_ch(&lb, '/');
+            y2k_lb_u32(&lb, context->scissor.w);
+            y2k_lb_ch(&lb, 'x');
+            y2k_lb_u32(&lb, context->scissor.h);
+            context->trace_snap_scissor_dirty = false;
+        }
+
+        if (context->trace_snap_target_dirty != 0) {
+            uint32_t mask = context->trace_snap_target_dirty;
+
+            y2k_lb_lit(&lb, " targets=");
+            first = true;
+            while (mask != 0) {
+                i = (uint32_t)ctz32(mask);
+                mask &= mask - 1u;
+                if (i < SVGA3D_RT_MAX) {
+                    vmsvga3d_state_snap_append_target(
+                        &lb, s, i, &context->render_targets[i], &first, true);
+                }
+            }
+            context->trace_snap_target_dirty = 0;
+        }
+
+        if (context->trace_snap_shader_dirty != 0) {
+            uint32_t mask = context->trace_snap_shader_dirty;
+
+            y2k_lb_lit(&lb, " shaders=");
+            first = true;
+            while (mask != 0) {
+                i = (uint32_t)ctz32(mask);
+                mask &= mask - 1u;
+                if (i < SVGA3D_NUM_SHADERTYPE_PREDX) {
+                    if (!first) {
+                        y2k_lb_ch(&lb, ',');
+                    }
+                    y2k_lb_u32(&lb, i);
+                    y2k_lb_ch(&lb, ':');
+                    if (context->bound_shader[i] == SVGA3D_INVALID_ID) {
+                        y2k_lb_lit(&lb, "unbound");
+                    } else {
+                        y2k_lb_u32(&lb, context->bound_shader[i]);
+                    }
+                    first = false;
+                }
+            }
+            context->trace_snap_shader_dirty = 0;
+        }
+
+        if (context->trace_snap_ts_stage_dirty != 0) {
+            uint32_t smask = context->trace_snap_ts_stage_dirty;
+            uint32_t bind_stages = 0;
+            uint32_t ts_stages = 0;
+            const uint64_t bind_bit = UINT64_C(1) << SVGA3D_TS_BIND_TEXTURE;
+
+            while (smask != 0) {
+                uint64_t tmask;
+                stage = (uint32_t)ctz32(smask);
+                smask &= smask - 1u;
+                if (stage >= VMSVGA3D_MAX_SAMPLERS) {
+                    continue;
+                }
+                tmask = context->trace_snap_ts_dirty[stage];
+                if ((tmask & bind_bit) != 0) {
+                    bind_stages |= UINT32_C(1) << stage;
+                }
+                if ((tmask & ~bind_bit) != 0) {
+                    ts_stages |= UINT32_C(1) << stage;
+                }
+            }
+
+            if (bind_stages != 0) {
+                uint32_t m = bind_stages;
+
+                y2k_lb_lit(&lb, " textures=");
+                first = true;
+                while (m != 0) {
+                    stage = (uint32_t)ctz32(m);
+                    m &= m - 1u;
+                    vmsvga3d_state_snap_append_texture(
+                        &lb, s, stage,
+                        &context->texture_state[stage][SVGA3D_TS_BIND_TEXTURE],
+                        &first);
+                }
+            }
+
+            if (ts_stages != 0) {
+                uint32_t m = ts_stages;
+
+                y2k_lb_lit(&lb, " texture_states=");
+                first = true;
+                while (m != 0) {
+                    uint64_t tmask;
+                    stage = (uint32_t)ctz32(m);
+                    m &= m - 1u;
+                    tmask = context->trace_snap_ts_dirty[stage] & ~bind_bit;
+                    while (tmask != 0) {
+                        const VMSVGA3DStateValue *value;
+                        name = (uint32_t)ctz64(tmask);
+                        tmask &= tmask - 1u;
+                        if (name < SVGA3D_TS_MIN || name >= SVGA3D_TS_MAX) {
+                            continue;
+                        }
+                        value = &context->texture_state[stage][name];
+                        if (!value->valid) {
+                            continue;
+                        }
+                        if (!first) {
+                            y2k_lb_ch(&lb, ',');
+                        }
+                        y2k_lb_u32(&lb, stage);
+                        y2k_lb_ch(&lb, '/');
+                        y2k_lb_u32(&lb, name);
+                        y2k_lb_ch(&lb, '=');
+                        y2k_lb_hex8(&lb, value->value);
+                        first = false;
+                    }
+                }
+            }
+
+            smask = context->trace_snap_ts_stage_dirty;
+            while (smask != 0) {
+                stage = (uint32_t)ctz32(smask);
+                smask &= smask - 1u;
+                if (stage < VMSVGA3D_MAX_SAMPLERS) {
+                    context->trace_snap_ts_dirty[stage] = 0;
+                }
+            }
+            context->trace_snap_ts_stage_dirty = 0;
+        }
+
+        if (any_rs != 0) {
+            y2k_lb_lit(&lb, " render_states=");
+            first = true;
+            for (i = 0; i < VMSVGA3D_LEGACY_RS_DIRTY_WORDS; i++) {
+                uint64_t rmask = context->trace_snap_rs_dirty[i];
+                uint32_t base = i * 64u;
+
+                context->trace_snap_rs_dirty[i] = 0;
+                while (rmask != 0) {
+                    uint32_t idx = base + (uint32_t)ctz64(rmask);
+                    rmask &= rmask - 1u;
+                    if (idx >= SVGA3D_RS_MAX ||
+                        !context->render_state[idx].valid) {
+                        continue;
+                    }
+                    if (!first) {
+                        y2k_lb_ch(&lb, ',');
+                    }
+                    y2k_lb_u32(&lb, idx);
+                    y2k_lb_ch(&lb, '=');
+                    y2k_lb_hex8(&lb, context->render_state[idx].value);
+                    first = false;
+                }
+            }
+        }
+
+        y2k_lb_ch(&lb, '\n');
+        y2k_lb_flush(&lb);
+        y2kbox_diag_log_note_snapshot_kind(Y2KBOX_SNAP_DELTA);
+        y2kbox_diag_log_timer_end(Y2KBOX_LOG_SEC_STATE_SNAPSHOT, t0);
     }
-    fprintf(stderr, "\n");
 }
 
 static bool vmsvga3d_state_draw_primitives(
@@ -1844,6 +2177,7 @@ static bool vmsvga3d_state_set_scissor(struct vmsvga_state_s *s,
         context->scissor = *rect;
         context->scissor_valid = true;
         context->legacy_scissor_dirty = true;
+        context->trace_snap_scissor_dirty = true;
         context->legacy_pipeline_dirty |= VMSVGA3D_LEGACY_PIPELINE_DIRTY_FIXED;
     }
 
@@ -2026,6 +2360,7 @@ static bool vmsvga3d_state_shader_define(
     state->shader_bytes = new_shader_bytes + bytecode_size;
     if (context->bound_shader[type_index] == shid) {
         context->legacy_shader_dirty |= UINT32_C(1) << type_index;
+        context->trace_snap_shader_dirty |= UINT32_C(1) << type_index;
         context->legacy_pipeline_dirty |=
             VMSVGA3D_LEGACY_PIPELINE_DIRTY_SHADERS;
     }
@@ -2063,6 +2398,7 @@ static bool vmsvga3d_state_shader_destroy(struct vmsvga_state_s *s,
     context->shader[type_index][shid] = NULL;
     if (context->bound_shader[type_index] == shid) {
         context->legacy_shader_dirty |= UINT32_C(1) << type_index;
+        context->trace_snap_shader_dirty |= UINT32_C(1) << type_index;
         context->legacy_pipeline_dirty |=
             VMSVGA3D_LEGACY_PIPELINE_DIRTY_SHADERS;
     }
@@ -2085,6 +2421,7 @@ static bool vmsvga3d_state_set_shader(struct vmsvga_state_s *s,
     if (context->bound_shader[type_index] != shid) {
         context->bound_shader[type_index] = shid;
         context->legacy_shader_dirty |= UINT32_C(1) << type_index;
+        context->trace_snap_shader_dirty |= UINT32_C(1) << type_index;
         context->legacy_pipeline_dirty |=
             VMSVGA3D_LEGACY_PIPELINE_DIRTY_SHADERS;
     }

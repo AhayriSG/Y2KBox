@@ -6,6 +6,7 @@
  */
 #include "qemu/osdep.h"
 #include "ui/y2kbox-preferences.h"
+#include "ui/y2kbox-diagnostics.h"
 #include <SDL.h>
 #include <gio/gio.h>
 
@@ -13,10 +14,24 @@ static int y2kbox_diagnostic_mode_override = -1;
 static bool y2kbox_start_fullscreen_override_set;
 static bool y2kbox_start_fullscreen_override;
 
+static int y2kbox_preferences_normalize_diagnostic_mode(int mode)
+{
+    if (mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) {
+        return Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
+    }
+    /*
+     * Legacy Off (0), Simple (1), Full (2), and invalid values migrate to the
+     * unified Detailed diagnostic mode.
+     */
+    return Y2KBOX_DIAGNOSTIC_DETAILED;
+}
+
 void y2kbox_preferences_set_diagnostic_mode_override(int mode)
 {
-    if (mode >= 1 && mode <= 3) {
-        y2kbox_diagnostic_mode_override = mode;
+    if (mode >= Y2KBOX_DIAGNOSTIC_DETAILED &&
+        mode <= Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) {
+        y2kbox_diagnostic_mode_override =
+            y2kbox_preferences_normalize_diagnostic_mode(mode);
     }
 }
 
@@ -263,11 +278,12 @@ int y2kbox_preferences_get_diagnostic_mode(void)
 {
     char *filename;
     GKeyFile *key_file;
-    int mode = 1;
+    int mode = Y2KBOX_DIAGNOSTIC_DETAILED;
 
-    if (y2kbox_diagnostic_mode_override >= 1 &&
-        y2kbox_diagnostic_mode_override <= 3) {
-        return y2kbox_diagnostic_mode_override;
+    if (y2kbox_diagnostic_mode_override >= Y2KBOX_DIAGNOSTIC_DETAILED &&
+        y2kbox_diagnostic_mode_override <= Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) {
+        return y2kbox_preferences_normalize_diagnostic_mode(
+            y2kbox_diagnostic_mode_override);
     }
     filename = y2kbox_preferences_filename();
     if (!filename) {
@@ -279,11 +295,7 @@ int y2kbox_preferences_get_diagnostic_mode(void)
     }
     g_key_file_unref(key_file);
     g_free(filename);
-    /* Legacy Off (0) and invalid values migrate to the Simple default. */
-    if (mode < 1 || mode > 3) {
-        mode = 1;
-    }
-    return mode;
+    return y2kbox_preferences_normalize_diagnostic_mode(mode);
 }
 
 bool y2kbox_preferences_set_diagnostic_mode(int mode)
@@ -293,7 +305,8 @@ bool y2kbox_preferences_set_diagnostic_mode(int mode)
     char *data;
     gsize length;
     bool success;
-    if (mode < 1 || mode > 3) {
+    if (mode != Y2KBOX_DIAGNOSTIC_DETAILED &&
+        mode != Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) {
         return false;
     }
     filename = y2kbox_preferences_filename();

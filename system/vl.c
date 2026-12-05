@@ -2999,18 +2999,16 @@ void qemu_init(int argc, char **argv)
                 y2kbox_start_fullscreen = true;
                 break;
             case QEMU_OPTION_y2kboxdebugmode:
-                if (g_str_equal(optarg, "simple")) {
-                    if (qemu_global_option("vmvga.debug=on") != 0 ||
-                        qemu_global_option("vmvga.debug-detail=off") != 0) {
-                        exit(1);
-                    }
-                } else if (g_str_equal(optarg, "on")) {
+                if (g_str_equal(optarg, "on") ||
+                    g_str_equal(optarg, "detailed") ||
+                    g_str_equal(optarg, "simple")) {
                     if (qemu_global_option("vmvga.debug=on") != 0 ||
                         qemu_global_option("vmvga.debug-detail=on") != 0) {
                         exit(1);
                     }
                 } else {
-                    error_report("Invalid value for -y2kboxdebugmode: %s (expected simple or on)",
+                    error_report("Invalid value for -y2kboxdebugmode: %s "
+                                 "(expected on; legacy 'simple' is also accepted)",
                                  optarg);
                     exit(1);
                 }

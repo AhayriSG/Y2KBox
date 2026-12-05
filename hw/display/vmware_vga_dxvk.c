@@ -3988,7 +3988,7 @@ void vmsvga3d_dxvk_vb_ring_profile_capture(VMSVGA3DDxvk *dxvk,
         } else {
             surface->vb_ring_profile_active = false;
             if (surface->vb_ring_profile_eligible) {
-                fprintf(stderr, "Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=%u capacity_bytes=%" PRIu64 " allocated_bytes=%" PRIu64 " reused_bytes=%" PRIu64 " discard_count=%" PRIu64 " wrap_count=%" PRIu64 " high_water_bytes=%" PRIu64 " overlap_discard_count=%" PRIu64 " allocation_failures=%" PRIu64 "\n",
+                y2kbox_diag_log_printf_guaranteed( "Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=%u capacity_bytes=%" PRIu64 " allocated_bytes=%" PRIu64 " reused_bytes=%" PRIu64 " discard_count=%" PRIu64 " wrap_count=%" PRIu64 " high_water_bytes=%" PRIu64 " overlap_discard_count=%" PRIu64 " allocation_failures=%" PRIu64 "\n",
                     surface->sid, surface->vb_ring_profile_capacity_bytes, surface->vb_ring_profile_allocated_bytes, surface->vb_ring_profile_reused_bytes, surface->vb_ring_profile_discard_count, surface->vb_ring_profile_wrap_count, surface->vb_ring_profile_high_water_bytes, surface->vb_ring_profile_overlap_discard_count, surface->vb_ring_profile_allocation_failures);
             }
         }
@@ -13188,7 +13188,7 @@ bool vmsvga3d_dxvk_surface_readback_rects(
                         QEMU_PERF_DXVK_READBACK_TRACE_BAND, perf_start_ns);
                 }
                 if (renderer_hash.valid) {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-D3D9-BAND phase=renderer-before-readback "
                             "sid=%u y=%u rows=%u row-bytes=%u hash=0x%08x "
                             "nonzero-rows=%u result=OK\n",
@@ -13196,7 +13196,7 @@ bool vmsvga3d_dxvk_surface_readback_rects(
                             renderer_hash.rows, trace_row_bytes,
                             renderer_hash.hash, renderer_hash.nonzero_rows);
                 } else {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-D3D9-BAND phase=renderer-before-readback "
                             "sid=%u y=%u rows=%u row-bytes=%u result=FAILED\n",
                             surface->sid,
@@ -13272,7 +13272,7 @@ bool vmsvga3d_dxvk_surface_readback_rects(
                 }
 
                 if (shadow_hash.valid) {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-D3D9-BAND phase=shadow-after-readback "
                             "sid=%u y=%u rows=%u row-bytes=%u hash=0x%08x "
                             "nonzero-rows=%u result=OK\n",
@@ -13281,7 +13281,7 @@ bool vmsvga3d_dxvk_surface_readback_rects(
                             shadow_hash.hash, shadow_hash.nonzero_rows);
                 }
                 if (secondary_data != NULL && mirror_hash.valid) {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-D3D9-BAND phase=mirror-after-readback "
                             "sid=%u y=%u rows=%u row-bytes=%u hash=0x%08x "
                             "nonzero-rows=%u result=OK\n",
@@ -13289,7 +13289,7 @@ bool vmsvga3d_dxvk_surface_readback_rects(
                             mirror_hash.rows, trace_row_bytes,
                             mirror_hash.hash, mirror_hash.nonzero_rows);
                 }
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-D3D9-BAND-COMPARE sid=%u "
                         "renderer-shadow=%s shadow-mirror=%s mirror=%s\n",
                         surface->sid,
@@ -14008,7 +14008,7 @@ vmsvga3d_dxvk_d3d9_screen_readback_submit(
         slot - surface->d3d9_screen_readback, submit_rect_count, rect_count,
         cumulative ? 1u : 0u, left, top, width, height);
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RENDER-CORRELATION event=readback-submit backend=d3d9 "
                 "last_fifo_seq=%" PRIu64 " sid=%u readback_seq=%" PRIu64 "\n",
                 dxvk->trace_sequence, surface->sid, slot->sequence);
@@ -14264,7 +14264,7 @@ vmsvga3d_dxvk_d3d9_screen_readback_poll(
         surface->sid, slot->sequence, slot->rect_count, wait ? 1u : 0u,
         dropped);
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RENDER-CORRELATION event=readback-ready backend=d3d9 "
                 "last_fifo_seq=%" PRIu64 " sid=%u readback_seq=%" PRIu64 "\n",
                 dxvk->trace_sequence, surface->sid, slot->sequence);
@@ -15108,7 +15108,7 @@ vmsvga3d_dxvk_d3d11_screen_readback_submit(
         slot - surface->d3d11_screen_readback, submit_rect_count, rect_count,
         cumulative ? 1u : 0u, left, top, width, height);
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RENDER-CORRELATION event=readback-submit backend=d3d11 "
                 "last_fifo_seq=%" PRIu64 " sid=%u readback_seq=%" PRIu64 "\n",
                 dxvk->trace_sequence, surface->sid, slot->sequence);
@@ -15345,7 +15345,7 @@ vmsvga3d_dxvk_d3d11_screen_readback_poll_internal(
         surface->sid, slot->sequence, slot->rect_count, wait ? 1u : 0u,
         dropped);
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RENDER-CORRELATION event=readback-ready backend=d3d11 "
                 "last_fifo_seq=%" PRIu64 " sid=%u readback_seq=%" PRIu64 "\n",
                 dxvk->trace_sequence, surface->sid, slot->sequence);
@@ -15536,7 +15536,7 @@ vmsvga3d_dxvk_d3d9_screen_readback_retire_latest(
         sid, retired->slots[selected_index].sequence, pending_count,
         retained_bytes);
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RENDER-CORRELATION event=readback-retire backend=d3d9 "
                 "last_fifo_seq=%" PRIu64 " sid=%u readback_seq=%" PRIu64 "\n",
                 dxvk->trace_sequence, sid,
@@ -15794,7 +15794,7 @@ vmsvga3d_dxvk_d3d9_retired_screen_readback_poll(
         retired->sid, slot->sequence, output_rect_count,
         wait ? 1u : 0u);
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-RENDER-CORRELATION event=retired-readback-ready backend=d3d9 "
                 "last_fifo_seq=%" PRIu64 " sid=%u readback_seq=%" PRIu64 "\n",
                 dxvk->trace_sequence, retired->sid, slot->sequence);
@@ -16429,7 +16429,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_impl(
 
     if (!vmsvga3d_dxvk_succeeded(result) || destination == NULL) {
         if (dxvk->vb_ring_profile_detail) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-D3D9-BUFFER-UPLOAD seq=%" PRIu64 " sid=%u type=%s guest_offset=0 "
                     "guest_size=%u lock_offset=0 lock_size=%u flags=0x%x "
                     "mode=DISCARD reason=full-buffer-upload stage=lock "
@@ -16484,7 +16484,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_impl(
         }
     }
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-BUFFER-UPLOAD seq=%" PRIu64 " sid=%u type=%s guest_offset=0 "
                 "guest_size=%u lock_offset=0 lock_size=%u flags=0x%x "
                 "mode=DISCARD reason=full-buffer-upload flush=direct "
@@ -17231,7 +17231,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             surface->vb_ring_profile_allocation_failures++;
         }
         if (dxvk->vb_ring_profile_detail) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-D3D9-BUFFER-UPLOAD seq=%" PRIu64 " sid=%u type=%s guest_offset=%u "
                     "guest_size=%u deferred_updates=%u lock_offset=%u lock_size=%u flags=0x%x "
                     "mode=%s reason=%s flush=%s stage=lock result=FAIL "
@@ -17294,7 +17294,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
         surface->vb_ring_profile_allocation_failures++;
     }
     if (dxvk->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-BUFFER-UPLOAD seq=%" PRIu64 " sid=%u type=%s guest_offset=%u "
                 "guest_size=%u deferred_updates=%u lock_offset=%u lock_size=%u flags=0x%x "
                 "mode=%s reason=%s flush=%s ring_base=%u ring_high=%u "
@@ -17364,7 +17364,7 @@ bool vmsvga3d_dxvk_surface_defer_buffer_range(
     qemu_perf_stats_add_work(QEMU_PERF_DXVK_UPLOAD_BUFFER_DEFERRED, size);
     qemu_perf_stats_end(QEMU_PERF_DXVK_UPLOAD_BUFFER_DEFERRED, perf_start);
     if (surface->vb_ring_profile_detail) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-BUFFER-DEFER seq=%" PRIu64 " sid=%u "
                 "guest_offset=%u guest_size=%u merged_offset=%u "
                 "merged_size=%u updates=%u\n",

@@ -25,6 +25,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/perf-stats.h"
+#include "qemu/y2kbox-diag-log.h"
 #include "qemu/module.h"
 #include "qemu/cutils.h"
 #include "ui/console.h"
@@ -40,12 +41,9 @@
 #include "qemu/log.h"
 #include "qemu/error-report.h"
 #include "qom/object.h"
-#include "trace/control.h"
 #include "qemu-main.h"
 #include "qemu/timer.h"
-#include "qemu/thread.h"
 
-#include <zlib.h>
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
 #include <png.h>
 #endif
@@ -74,7 +72,6 @@ static int gui_saved_grab;
 static int gui_fullscreen;
 static int gui_grab_code = KMOD_LALT | KMOD_LCTRL;
 static bool sdl_log_capture_enabled;
-static bool sdl_log_capture_full;
 static bool sdl_log_capture_hotkey_latched;
 static bool sdl_log_hotkey_lctrl_down;
 static bool sdl_log_hotkey_lalt_down;
@@ -83,15 +80,13 @@ static bool sdl_log_hotkey_rctrl_down;
 static bool sdl_log_hotkey_l_down;
 static int sdl_log_capture_saved_stderr = -1;
 static int sdl_log_capture_stderr_stream = -1;
+static bool sdl_log_capture_stderr_redirected;
 static char *sdl_log_capture_filename;
+static char *sdl_log_capture_stderr_filename;
 static struct sdl2_console *sdl_log_capture_console;
 static QEMUTimer *sdl_log_capture_timer;
-static QemuMutex sdl_log_compress_mutex;
-static QemuCond sdl_log_compress_cond;
-static bool sdl_log_compress_sync_initialized;
-static unsigned int sdl_log_compress_workers;
 
-#define SDL_LOG_CAPTURE_FULL_LIMIT_MS 2000
+#define SDL_LOG_CAPTURE_LIMIT_MS 5000
 static SDL_Cursor *sdl_cursor_normal;
 static SDL_Cursor *sdl_cursor_hidden;
 static int absolute_enabled;
@@ -309,22 +304,17 @@ bool y2kbox_sdl_set_diagnostic_mode(int mode)
 {
     Object *vmvga = object_resolve_path_type("", "vmvga", NULL);
     Error *err = NULL;
-    bool enabled;
-    bool detail;
 
-    if (mode < Y2KBOX_DIAGNOSTIC_SIMPLE || mode > Y2KBOX_DIAGNOSTIC_FULL ||
+    if (mode != Y2KBOX_DIAGNOSTIC_DETAILED ||
         sdl_log_capture_enabled || !vmvga) {
         return false;
     }
 
-    enabled = true;
-    detail = mode == Y2KBOX_DIAGNOSTIC_FULL;
-
-    if (!object_property_set_bool(vmvga, "debug-detail", detail, &err)) {
+    if (!object_property_set_bool(vmvga, "debug-detail", true, &err)) {
         error_report_err(err);
         return false;
     }
-    if (!object_property_set_bool(vmvga, "debug", enabled, &err)) {
+    if (!object_property_set_bool(vmvga, "debug", true, &err)) {
         error_report_err(err);
         return false;
     }
@@ -339,20 +329,20 @@ bool y2kbox_sdl_diagnostic_capture_active(void)
 void y2kbox_sdl_log_capture_message(const char *message)
 {
     if (sdl_log_capture_enabled && message) {
-        fprintf(stderr, "%s\n", message);
+        y2kbox_diag_log_printf_guaranteed("%s\n", message);
     }
 }
 
-/* SDL transition diagnostics are restricted to Full captures. */
+/* Unified detailed diagnostic capture always records SDL transitions. */
 bool y2kbox_sdl_full_capture_enabled(void)
 {
-    return sdl_log_capture_enabled && sdl_log_capture_full;
+    return sdl_log_capture_enabled;
 }
 
 void y2kbox_sdl_log_full_capture_message(char *message)
 {
-    if (sdl_log_capture_enabled && sdl_log_capture_full && message) {
-        fprintf(stderr, "%s\n", message);
+    if (sdl_log_capture_enabled && message) {
+        y2kbox_diag_log_printf_guaranteed("%s\n", message);
     }
     g_free(message);
 }
@@ -363,153 +353,10 @@ static bool sdl_debug_mode_enabled(Object **vmvga)
     return *vmvga && object_property_get_bool(*vmvga, "debug", NULL);
 }
 
-static void sdl_set_debug_trace(bool enabled)
-{
-    static const char *patterns[] = { "vmware_*", "vmport_*", "vdagent*" };
-    TraceEventIter iter;
-    TraceEvent *event;
-    size_t i;
-
-    for (i = 0; i < ARRAY_SIZE(patterns); i++) {
-        trace_event_iter_init_pattern(&iter, patterns[i]);
-        while ((event = trace_event_iter_next(&iter)) != NULL) {
-            trace_event_set_state_dynamic(event, enabled);
-        }
-    }
-}
-
-/*
- * This function runs on a worker thread. Do not use error_report() here:
- * stderr may already have been redirected for a newer capture interval.
- * On failure, the original .log is retained for manual recovery.
- */
-static bool sdl_compress_log_capture(const char *filename)
-{
-    char *compressed = g_strdup_printf("%s.gz", filename);
-    FILE *input = NULL;
-    gzFile output = NULL;
-    int fd = -1;
-    int flags = O_WRONLY | O_CREAT | O_EXCL;
-    uint8_t buffer[65536];
-    size_t count;
-    bool success = false;
-    bool compressed_created = false;
-
-#ifdef O_BINARY
-    flags |= O_BINARY;
-#endif
-    fd = g_open(compressed, flags, 0666);
-    if (fd < 0) {
-        goto out;
-    }
-    compressed_created = true;
-
-    output = gzdopen(fd, "wb9");
-    if (!output) {
-        g_close(fd, NULL);
-        fd = -1;
-        goto out;
-    }
-    fd = -1; /* owned by output */
-
-    input = g_fopen(filename, "rb");
-    if (!input) {
-        goto out;
-    }
-
-    while ((count = fread(buffer, 1, sizeof(buffer), input)) != 0) {
-        if (gzwrite(output, buffer, (unsigned int)count) != (int)count) {
-            goto out;
-        }
-    }
-    if (ferror(input)) {
-        goto out;
-    }
-    if (fclose(input) != 0) {
-        input = NULL;
-        goto out;
-    }
-    input = NULL;
-
-    if (gzclose(output) != Z_OK) {
-        output = NULL;
-        goto out;
-    }
-    output = NULL;
-    success = true;
-
-out:
-    if (input) {
-        fclose(input);
-    }
-    if (output && gzclose(output) != Z_OK) {
-        success = false;
-    }
-    if (fd >= 0) {
-        g_close(fd, NULL);
-    }
-    if (!success) {
-        if (compressed_created) {
-            g_unlink(compressed);
-        }
-    } else if (g_unlink(filename) != 0) {
-    } else {
-    }
-    g_free(compressed);
-    return success;
-}
-
-static void *sdl_log_compress_worker(void *opaque)
-{
-    char *filename = opaque;
-
-    sdl_compress_log_capture(filename);
-    g_free(filename);
-
-    qemu_mutex_lock(&sdl_log_compress_mutex);
-    assert(sdl_log_compress_workers > 0);
-    sdl_log_compress_workers--;
-    qemu_cond_broadcast(&sdl_log_compress_cond);
-    qemu_mutex_unlock(&sdl_log_compress_mutex);
-    return NULL;
-}
-
-static void sdl_start_log_compression(char *filename)
-{
-    QemuThread thread;
-
-    if (!sdl_log_compress_sync_initialized) {
-        qemu_mutex_init(&sdl_log_compress_mutex);
-        qemu_cond_init(&sdl_log_compress_cond);
-        sdl_log_compress_sync_initialized = true;
-    }
-
-    qemu_mutex_lock(&sdl_log_compress_mutex);
-    sdl_log_compress_workers++;
-    qemu_mutex_unlock(&sdl_log_compress_mutex);
-
-    qemu_thread_create(&thread, "sdl-log-compress",
-                       sdl_log_compress_worker, filename,
-                       QEMU_THREAD_DETACHED);
-}
-
-static void sdl_wait_for_log_compression(void)
-{
-    if (!sdl_log_compress_sync_initialized) {
-        return;
-    }
-
-    qemu_mutex_lock(&sdl_log_compress_mutex);
-    while (sdl_log_compress_workers != 0) {
-        qemu_cond_wait(&sdl_log_compress_cond, &sdl_log_compress_mutex);
-    }
-    qemu_mutex_unlock(&sdl_log_compress_mutex);
-}
-
 
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
 /*
- * Save one CPU-side guest display-surface snapshot after a Full capture.
+ * Save one CPU-side guest display-surface snapshot after a diagnostic capture.
  * This deliberately avoids SDL_RenderReadPixels/glReadPixels and therefore
  * does not force a host GPU readback.
  */
@@ -534,13 +381,13 @@ static bool sdl_save_log_capture_png(const char *log_filename,
 
     if (scon == NULL || scon->surface == NULL ||
         scon->surface->image == NULL) {
-        error_report("Full diagnostic PNG snapshot skipped: "
+        error_report("Diagnostic PNG snapshot skipped: "
                      "no CPU-backed display surface is available.");
         return false;
     }
 #ifdef CONFIG_OPENGL
     if (scon->opengl && scon->scanout_mode) {
-        error_report("Full diagnostic PNG snapshot skipped: "
+        error_report("Diagnostic PNG snapshot skipped: "
                      "the active display is using direct GPU scanout.");
         return false;
     }
@@ -550,20 +397,20 @@ static bool sdl_save_log_capture_png(const char *log_filename,
     height = surface_height(scon->surface);
     if (width <= 0 || height <= 0 ||
         (size_t)width > SIZE_MAX / 3u) {
-        error_report("Full diagnostic PNG snapshot skipped: "
+        error_report("Diagnostic PNG snapshot skipped: "
                      "invalid display-surface dimensions.");
         return false;
     }
 
     row_bytes = (size_t)width * 3u;
     if ((size_t)height > SIZE_MAX / row_bytes) {
-        error_report("Full diagnostic PNG snapshot skipped: "
+        error_report("Diagnostic PNG snapshot skipped: "
                      "display-surface size overflow.");
         return false;
     }
     image_bytes = row_bytes * (size_t)height;
     if (image_bytes > 64u * 1024u * 1024u) {
-        error_report("Full diagnostic PNG snapshot skipped: "
+        error_report("Diagnostic PNG snapshot skipped: "
                      "display surface exceeds the 64 MiB safety limit.");
         return false;
     }
@@ -571,7 +418,7 @@ static bool sdl_save_log_capture_png(const char *log_filename,
     linebuf = qemu_pixman_linebuf_create(PIXMAN_BE_r8g8b8, width);
     if (pixels == NULL || linebuf == NULL ||
         pixman_image_get_data(linebuf) == NULL) {
-        error_report("Full diagnostic PNG snapshot skipped: "
+        error_report("Diagnostic PNG snapshot skipped: "
                      "could not allocate the RGB conversion row.");
         if (linebuf != NULL) {
             qemu_pixman_image_unref(linebuf);
@@ -593,7 +440,9 @@ static bool sdl_save_log_capture_png(const char *log_filename,
     }
     qemu_pixman_image_unref(linebuf);
 
-    if (g_str_has_suffix(log_filename, ".log")) {
+    if (g_str_has_suffix(log_filename, ".log.gz")) {
+        base = g_strndup(log_filename, strlen(log_filename) - 7);
+    } else if (g_str_has_suffix(log_filename, ".log")) {
         base = g_strndup(log_filename, strlen(log_filename) - 4);
     } else {
         base = g_strdup(log_filename);
@@ -667,27 +516,15 @@ static bool sdl_save_log_capture_png(const char *log_filename,
     }
 
     g_free(pixels);
-    error_report("Saved Full-mode guest display snapshot: %s", png_filename);
+    error_report("Saved diagnostic guest display snapshot: %s", png_filename);
     return true;
 }
 #endif /* CONFIG_PNG && CONFIG_PIXMAN */
 
-static void sdl_log_capture_snapshot_result(const char *log_filename,
-                                            const char *status)
+static void sdl_log_capture_snapshot_result(const char *status)
 {
-    FILE *fp = g_fopen(log_filename, "a");
-
-    if (fp == NULL) {
-        error_report("Could not append PNG snapshot status to %s: %s",
-                     log_filename, strerror(errno));
-        return;
-    }
-
-    fprintf(fp, "Y2KBOX-DIAG pixel_snapshot_result=%s\n", status);
-    if (fclose(fp) != 0) {
-        error_report("Could not finish PNG snapshot status in %s: %s",
-                     log_filename, strerror(errno));
-    }
+    y2kbox_diag_log_printf_guaranteed(
+        "Y2KBOX-DIAG pixel_snapshot_result=%s\n", status);
 }
 
 static void sdl_toggle_log_capture(struct sdl2_console *scon);
@@ -729,10 +566,31 @@ static void sdl_log_capture_hotkey_update(SDL_KeyboardEvent *key, bool down)
 
 static void sdl_log_capture_hotkey_maybe_unlatch(void)
 {
-    if (sdl_log_capture_hotkey_latched && !sdl_log_capture_full &&
+    if (sdl_log_capture_hotkey_latched &&
         sdl_log_capture_hotkey_keys_released()) {
         sdl_log_capture_hotkey_latched = false;
     }
+}
+
+static void sdl_log_capture_restore_stderr(void)
+{
+    if (!sdl_log_capture_stderr_redirected) {
+        return;
+    }
+    fflush(stderr);
+    if (dup2(sdl_log_capture_saved_stderr,
+             sdl_log_capture_stderr_stream) < 0 ||
+        (sdl_log_capture_stderr_stream != STDERR_FILENO &&
+         dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0)) {
+        int saved_errno = errno;
+        if (sdl_log_capture_stderr_stream != STDERR_FILENO) {
+            dup2(STDERR_FILENO, sdl_log_capture_stderr_stream);
+        }
+        error_report("Could not restore stderr after diagnostic capture: %s",
+                     strerror(saved_errno));
+    }
+    clearerr(stderr);
+    sdl_log_capture_stderr_redirected = false;
 }
 
 static void sdl_log_capture_timeout(void *opaque)
@@ -740,8 +598,6 @@ static void sdl_log_capture_timeout(void *opaque)
     (void)opaque;
 
     if (sdl_log_capture_enabled && sdl_log_capture_console) {
-        error_report("Full diagnostic capture reached its 2-second limit; "
-                     "stopping and compressing the log.");
         sdl_toggle_log_capture(sdl_log_capture_console);
     }
 }
@@ -752,50 +608,40 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
     Error *err = NULL;
     GDateTime *now;
     gchar *timestamp;
+    gchar *base = NULL;
     gchar *filename = NULL;
+    gchar *stderr_filename = NULL;
     guint suffix = 0;
-    int fd;
+    int stderr_fd = -1;
     int flags = O_WRONLY | O_CREAT | O_EXCL;
     int saved_errno;
-    bool debug_detail;
 
     if (!sdl_debug_mode_enabled(&vmvga)) {
         return;
     }
-    debug_detail = object_property_get_bool(vmvga, "debug-detail", NULL);
 
     if (!sdl_log_capture_enabled) {
         if (sdl_log_capture_saved_stderr < 0) {
             sdl_log_capture_saved_stderr = dup(STDERR_FILENO);
-            if (sdl_log_capture_saved_stderr < 0) {
-                error_report("Could not save stderr for diagnostic capture: %s",
-                             strerror(errno));
-                return;
-            }
+            if (sdl_log_capture_saved_stderr >= 0) {
 #ifdef _WIN32
-            /*
-             * GUI-subsystem Windows processes start without an attached
-             * stderr stream. MinGW reports fileno(stderr) as -2 in that
-             * state, even when CRT descriptor 2 has a valid OS handle.
-             * Reopen stderr on the NUL device to give the FILE stream a real
-             * CRT descriptor before redirecting either destination.
-             */
-            if (fileno(stderr) < 0 && freopen("NUL", "w", stderr) == NULL) {
-                int saved_errno = errno;
-                close(sdl_log_capture_saved_stderr);
-                sdl_log_capture_saved_stderr = -1;
-                error_report("Could not initialize the Windows stderr stream: %s",
-                             strerror(saved_errno));
-                return;
-            }
+                /*
+                 * GUI-subsystem Windows processes start without an attached
+                 * stderr stream (fileno(stderr) == -2). Reopen stderr on NUL
+                 * so dup2() can capture incidental QEMU error_report() lines.
+                 */
+                if (fileno(stderr) < 0 && freopen("NUL", "w", stderr) == NULL) {
+                    close(sdl_log_capture_saved_stderr);
+                    sdl_log_capture_saved_stderr = -1;
+                }
 #endif
-            sdl_log_capture_stderr_stream = fileno(stderr);
-            if (sdl_log_capture_stderr_stream < 0) {
-                close(sdl_log_capture_saved_stderr);
-                sdl_log_capture_saved_stderr = -1;
-                error_report("Could not get the stderr stream descriptor: %s",
-                             strerror(errno));
-                return;
+                if (sdl_log_capture_saved_stderr >= 0) {
+                    sdl_log_capture_stderr_stream = fileno(stderr);
+                    if (sdl_log_capture_stderr_stream < 0) {
+                        close(sdl_log_capture_saved_stderr);
+                        sdl_log_capture_saved_stderr = -1;
+                    }
+                }
             }
         }
 
@@ -808,234 +654,137 @@ static void sdl_toggle_log_capture(struct sdl2_console *scon)
 
         do {
             if (suffix == 0) {
-                filename = g_strdup_printf("y2kbox-log-%s.log", timestamp);
+                base = g_strdup_printf("y2kbox-log-%s", timestamp);
             } else {
-                filename = g_strdup_printf("y2kbox-log-%s-%u.log",
-                                            timestamp, suffix);
+                base = g_strdup_printf("y2kbox-log-%s-%u",
+                                       timestamp, suffix);
             }
-            fd = g_open(filename, flags, 0666);
-            if (fd < 0 && errno == EEXIST) {
-                g_free(filename);
-                filename = NULL;
-                suffix++;
-            } else {
+            filename = g_strconcat(base, ".log.gz", NULL);
+            errno = 0;
+            if (y2kbox_diag_log_start(filename)) {
                 break;
             }
+            saved_errno = errno;
+            g_free(filename);
+            g_free(base);
+            filename = NULL;
+            base = NULL;
+            if (saved_errno == EEXIST) {
+                suffix++;
+                continue;
+            }
+            g_free(timestamp);
+            error_report("Could not create diagnostic capture file: %s",
+                         strerror(saved_errno));
+            return;
         } while (true);
         g_free(timestamp);
 
-        if (fd < 0) {
-            error_report("Could not create %s: %s",
-                         filename ? filename : "diagnostic log file",
-                         strerror(errno));
-            g_free(filename);
-            return;
-        }
-
-        fflush(stderr);
-        if (dup2(fd, sdl_log_capture_stderr_stream) < 0 ||
-            (sdl_log_capture_stderr_stream != STDERR_FILENO &&
-             dup2(fd, STDERR_FILENO) < 0)) {
-            saved_errno = errno;
-            dup2(sdl_log_capture_saved_stderr, sdl_log_capture_stderr_stream);
-            dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
-            g_close(fd, NULL);
-            error_report("Could not redirect stderr to %s: %s",
-                         filename, strerror(saved_errno));
-            g_free(filename);
-            return;
-        }
-        g_close(fd, NULL);
         /*
-         * Do not change stderr buffering here: setvbuf() is only valid before
-         * the stream has been used, and QEMU has already written to stderr.
-         * Keep the existing stderr mode while redirecting its file descriptor.
-         *
-         * A GUI-subsystem Windows build may have attempted earlier stderr
-         * writes without a valid console handle. Clear any resulting FILE
-         * error indicator after replacing descriptor 2, or later fprintf()
-         * calls can continue failing despite the successful dup2().
+         * Capture any incidental raw stderr / error_report() lines into a
+         * companion temp file during the interval so hot diagnostic streams
+         * never touch stderr syscalls, then fold it into the .log.gz on stop.
          */
-        clearerr(stderr);
-
-        /*
-         * Probe the redirected descriptor independently of stdio. If this
-         * marker is absent, the problem is below FILE *stderr (descriptor
-         * redirection or the Windows CRT descriptor table).
-         */
-        {
-            static const char marker[] =
-                "Y2KBOX-DIAG fd_probe=redirected\n";
-            ssize_t written = write(STDERR_FILENO, marker, sizeof(marker) - 1);
-            if (written != (ssize_t)(sizeof(marker) - 1)) {
-                fprintf(stderr,
-                        "Y2KBOX-DIAG fd_probe_write_failed bytes=%zd errno=%d\n",
-                        written, errno);
+        if (sdl_log_capture_saved_stderr >= 0 &&
+            sdl_log_capture_stderr_stream >= 0) {
+            stderr_filename = g_strconcat(base, ".stderr.tmp", NULL);
+            stderr_fd = g_open(stderr_filename, flags, 0666);
+            if (stderr_fd >= 0) {
                 fflush(stderr);
+                if (dup2(stderr_fd, sdl_log_capture_stderr_stream) == 0 &&
+                    (sdl_log_capture_stderr_stream == STDERR_FILENO ||
+                     dup2(stderr_fd, STDERR_FILENO) == 0)) {
+                    clearerr(stderr);
+                    sdl_log_capture_stderr_redirected = true;
+                } else {
+                    dup2(sdl_log_capture_saved_stderr,
+                         sdl_log_capture_stderr_stream);
+                    dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
+                    g_unlink(stderr_filename);
+                    g_clear_pointer(&stderr_filename, g_free);
+                }
+                g_close(stderr_fd, NULL);
+            } else {
+                g_clear_pointer(&stderr_filename, g_free);
             }
         }
-
-        /*
-         * Inspect the FILE stream and its CRT descriptor separately from
-         * descriptor 2. Capture errno/ferror immediately after each stdio
-         * operation so a later call cannot overwrite the evidence.
-         */
-        {
-            char report[320];
-            int stream_fd = fileno(stderr);
-            int error_before = ferror(stderr);
-            int fprintf_result;
-            int fprintf_errno;
-            int fprintf_error;
-            int fflush_result;
-            int fflush_errno;
-            int fflush_error;
-#ifdef _WIN32
-            intptr_t stream_handle = _get_osfhandle(stream_fd);
-            intptr_t stderr_handle = _get_osfhandle(STDERR_FILENO);
-#else
-            intptr_t stream_handle = -1;
-            intptr_t stderr_handle = -1;
-#endif
-            int report_len;
-
-            errno = 0;
-            fprintf_result = fprintf(stderr,
-                                     "Y2KBOX-DIAG stdio_probe=written\n");
-            fprintf_errno = errno;
-            fprintf_error = ferror(stderr);
-
-            errno = 0;
-            fflush_result = fflush(stderr);
-            fflush_errno = errno;
-            fflush_error = ferror(stderr);
-
-            report_len = g_snprintf(
-                report, sizeof(report),
-                "Y2KBOX-DIAG stdio_probe_result="
-                "fd:%d fd2_handle:%" PRIdPTR " stream_handle:%" PRIdPTR
-                " before:%d fprintf:%d/%d/%d fflush:%d/%d/%d\n",
-                stream_fd, stderr_handle, stream_handle, error_before,
-                fprintf_result, fprintf_errno, fprintf_error,
-                fflush_result, fflush_errno, fflush_error);
-            if (report_len > 0) {
-                size_t report_size = MIN((size_t)report_len,
-                                          sizeof(report) - 1);
-                (void)write(STDERR_FILENO, report, report_size);
-            }
-        }
+        g_free(base);
 
         if (!object_property_set_bool(vmvga, "debug-log", true, &err)) {
-            fflush(stderr);
-            dup2(sdl_log_capture_saved_stderr, sdl_log_capture_stderr_stream);
-            dup2(sdl_log_capture_saved_stderr, STDERR_FILENO);
-            clearerr(stderr);
+            sdl_log_capture_restore_stderr();
+            if (stderr_filename) {
+                g_unlink(stderr_filename);
+                g_free(stderr_filename);
+            }
+            y2kbox_diag_log_finish();
             error_report_err(err);
             g_free(filename);
             return;
         }
-        /* Per-register QEMU tracepoints are reserved for Full captures. */
-        sdl_set_debug_trace(debug_detail);
         qemu_perf_stats_start();
-        fprintf(stderr, "Y2KBOX-DIAG capture_mode=%s\n",
-                debug_detail ? "on" : "simple");
-        if (fflush(stderr) != 0) {
-            error_report("Could not flush diagnostic capture header: %s",
-                         strerror(errno));
-        }
+        y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-DIAG capture_mode=detailed format=stream_gz_v2 "
+            "auto_stop_ms=%u\n",
+            (unsigned)SDL_LOG_CAPTURE_LIMIT_MS);
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
-        if (debug_detail) {
-            fprintf(stderr, "Y2KBOX-DIAG pixel_snapshot=one_png_on_stop "
-                            "source=cpu-display-surface\n");
-        }
+        y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-DIAG pixel_snapshot=one_png_on_stop "
+            "source=cpu-display-surface\n");
 #else
-        if (debug_detail) {
-            fprintf(stderr, "Y2KBOX-DIAG pixel_snapshot=unavailable "
-                            "reason=PNG_or_PIXMAN_disabled\n");
-        }
+        y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-DIAG pixel_snapshot=unavailable "
+            "reason=PNG_or_PIXMAN_disabled\n");
 #endif
         sdl_log_capture_filename = filename;
+        sdl_log_capture_stderr_filename = stderr_filename;
         sdl_log_capture_console = scon;
         sdl_log_capture_enabled = true;
-        sdl_log_capture_full = debug_detail;
-        if (debug_detail) {
-            if (!sdl_log_capture_timer) {
-                sdl_log_capture_timer = timer_new_ms(QEMU_CLOCK_REALTIME,
-                                                     sdl_log_capture_timeout,
-                                                     NULL);
-            }
-            timer_mod(sdl_log_capture_timer,
-                      qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
-                      SDL_LOG_CAPTURE_FULL_LIMIT_MS);
+        if (!sdl_log_capture_timer) {
+            sdl_log_capture_timer = timer_new_ms(QEMU_CLOCK_REALTIME,
+                                                 sdl_log_capture_timeout,
+                                                 NULL);
         }
+        timer_mod(sdl_log_capture_timer,
+                  qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
+                  SDL_LOG_CAPTURE_LIMIT_MS);
     } else {
         if (sdl_log_capture_timer) {
             timer_del(sdl_log_capture_timer);
         }
-        fflush(stderr);
         if (!object_property_set_bool(vmvga, "debug-log", false, &err)) {
             error_report_err(err);
-            if (debug_detail && sdl_log_capture_timer) {
+            if (sdl_log_capture_timer) {
                 timer_mod(sdl_log_capture_timer,
                           qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
-                          SDL_LOG_CAPTURE_FULL_LIMIT_MS);
+                          SDL_LOG_CAPTURE_LIMIT_MS);
             }
             return;
         }
-        sdl_set_debug_trace(false);
         qemu_perf_stats_stop();
-        /*
-         * A second raw descriptor write distinguishes a broken stdio stream
-         * from a descriptor that stopped targeting the capture file.
-         */
-        {
-            static const char marker[] =
-                "Y2KBOX-DIAG fd_probe=before_restore\n";
-            (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
+        sdl_log_capture_restore_stderr();
+        if (sdl_log_capture_stderr_filename) {
+            y2kbox_diag_log_append_file(sdl_log_capture_stderr_filename,
+                                        "Y2KBOX-STDERR");
+            g_unlink(sdl_log_capture_stderr_filename);
+            g_clear_pointer(&sdl_log_capture_stderr_filename, g_free);
         }
-        fflush(stderr);
-        if (dup2(sdl_log_capture_saved_stderr,
-                 sdl_log_capture_stderr_stream) < 0 ||
-            (sdl_log_capture_stderr_stream != STDERR_FILENO &&
-             dup2(sdl_log_capture_saved_stderr, STDERR_FILENO) < 0)) {
-            saved_errno = errno;
-            if (sdl_log_capture_stderr_stream != STDERR_FILENO) {
-                dup2(STDERR_FILENO, sdl_log_capture_stderr_stream);
-            }
-            object_property_set_bool(vmvga, "debug-log", true, NULL);
-            sdl_set_debug_trace(debug_detail);
-            qemu_perf_stats_start();
-            if (debug_detail && sdl_log_capture_timer) {
-                timer_mod(sdl_log_capture_timer,
-                          qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
-                          SDL_LOG_CAPTURE_FULL_LIMIT_MS);
-            }
-            error_report("Could not restore stderr after diagnostic capture: %s",
-                         strerror(saved_errno));
-            return;
-        }
-        clearerr(stderr);
-        sdl_log_capture_enabled = false;
-        sdl_log_capture_full = false;
-        sdl_log_capture_hotkey_maybe_unlatch();
-        if (debug_detail && sdl_log_capture_filename) {
+        if (sdl_log_capture_filename) {
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
             sdl_log_capture_snapshot_result(
-                sdl_log_capture_filename,
                 sdl_save_log_capture_png(
                     sdl_log_capture_filename,
                     sdl_log_capture_console != NULL ? sdl_log_capture_console :
                                                        scon) ?
                 "saved" : "not-saved");
 #else
-            error_report("Full diagnostic PNG snapshot unavailable: "
+            error_report("Diagnostic PNG snapshot unavailable: "
                          "this build was configured without libpng or Pixman.");
-            sdl_log_capture_snapshot_result(sdl_log_capture_filename,
-                                            "unavailable");
+            sdl_log_capture_snapshot_result("unavailable");
 #endif
-            sdl_start_log_compression(sdl_log_capture_filename);
-            sdl_log_capture_filename = NULL;
         }
+        y2kbox_diag_log_finish();
+        sdl_log_capture_enabled = false;
+        sdl_log_capture_hotkey_maybe_unlatch();
         sdl_log_capture_console = NULL;
         g_clear_pointer(&sdl_log_capture_filename, g_free);
     }
@@ -1055,8 +804,6 @@ static void sdl_update_caption(struct sdl2_console *scon)
     const char *fullscreen_hotkey = sdl_fullscreen_hotkey();
     Object *vmvga;
     bool debug_available = sdl_debug_mode_enabled(&vmvga);
-    bool debug_detail = debug_available &&
-        object_property_get_bool(vmvga, "debug-detail", NULL);
 
     if (!runstate_is_running()) {
         pstrcpy(stopped_status, sizeof(stopped_status), " [Stopped]");
@@ -1102,17 +849,12 @@ static void sdl_update_caption(struct sdl2_console *scon)
         snprintf(log_status, sizeof(log_status),
                  " - CDVD-ATAPI tracing enabled (atapi.log)");
     } else if (debug_available && sdl_log_capture_enabled) {
-        if (debug_detail) {
-            snprintf(log_status, sizeof(log_status),
-                     " - Diagnostic logging (full; hotkey locked; auto-stops at 2s)");
-        } else {
-            snprintf(log_status, sizeof(log_status),
-                     " - Diagnostic logging (simple mode; %s to stop)", hotkey);
-        }
+        snprintf(log_status, sizeof(log_status),
+                 " - Diagnostic logging (auto-stops at 5s; %s to stop early)",
+                 hotkey);
     } else if (debug_available) {
         snprintf(log_status, sizeof(log_status),
-                 " - %s to start diagnostic logging (%s mode)", hotkey,
-                 debug_detail ? "full" : "simple");
+                 " - %s to start diagnostic logging (5s detailed)", hotkey);
     }
 
     if (qemu_name) {
@@ -1414,12 +1156,9 @@ static void handle_keydown(SDL_Event *ev)
             break;
         case SDL_SCANCODE_L:
             scon->gui_keysym = true;
-            if (!sdl_log_capture_hotkey_latched &&
-                (!sdl_log_capture_enabled || !sdl_log_capture_full)) {
+            if (!sdl_log_capture_hotkey_latched) {
                 sdl_toggle_log_capture(scon);
-                if (sdl_log_capture_full) {
-                    sdl_log_capture_hotkey_latched = true;
-                }
+                sdl_log_capture_hotkey_latched = true;
             }
             break;
         case SDL_SCANCODE_0:
@@ -1964,8 +1703,8 @@ static void sdl_cleanup(void)
         timer_free(sdl_log_capture_timer);
         sdl_log_capture_timer = NULL;
     }
-    /* Do not let detached compression workers outlive QEMU shutdown. */
-    sdl_wait_for_log_compression();
+    /* Wait for the async streaming gzip writer to finish before exit. */
+    y2kbox_diag_log_wait_idle();
 
     if (!sdl2_console) {
         return;

@@ -584,20 +584,21 @@ SRST
 ERST
 
 DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
-    "-y2kboxdebugmode simple|on\n"
-    "                enable compact logging or full logging\n",
+    "-y2kboxdebugmode on|cdvd-atapi\n"
+    "                enable unified detailed logging or CDVD-ATAPI tracing\n",
     QEMU_ARCH_ALL)
 SRST
-``-y2kboxdebugmode simple|on``
-    Select compact (Simple) or detailed (Full) Y2KBox diagnostic capture. The integrated frontend defaults to Simple.
-    The SDL **Ctrl+Alt+L** shortcut captures diagnostic output to a new
-    timestamped ``y2kbox-log-YYYYMMDD-HHMMSS.log`` file for each interval.
+``-y2kboxdebugmode on|cdvd-atapi``
+    Select unified detailed Y2KBox diagnostic capture (``on``, with legacy
+    ``simple`` and ``detailed`` accepted as aliases) or separate CDVD-ATAPI
+    tracing (``cdvd-atapi``). The integrated frontend defaults to Detailed.
+    The SDL **Ctrl+Alt+L** shortcut captures detailed diagnostic output to a
+    new timestamped ``y2kbox-log-YYYYMMDD-HHMMSS.log.gz`` file via an async
+    streaming gzip writer, alongside a CPU display-surface ``.png`` snapshot.
     Existing files are never overwritten. Each capture starts with reset
-    ``Y2KBOX-PERF`` counters and timing baselines, so its summary covers only
-    that interval; the VM is not restarted. Selecting a mode does not start
-    capture; use the shortcut to start and stop each capture interval.
-    Simple captures remain manual and uncompressed. Full captures automatically
-    stop after two seconds and use zlib level 9 gzip in a background worker.
+    ``Y2KBOX-PERF`` counters and timing baselines, auto-stops after five
+    seconds (or earlier on a second **Ctrl+Alt+L** press), and appends a
+    ``Y2KBOX-LOG-OVERHEAD*`` self-impact report to the capture.
 
 ERST
 SRST

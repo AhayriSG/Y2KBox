@@ -175,7 +175,7 @@ static bool vmsvga_gmr_parse(struct vmsvga_state_s *s, uint32_t descriptor_ppn,
 
 invalid:
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR-DIAG parse-fail id=%u root_ppn=0x%08x "
                 "reason=%s descriptor=%u page_gpa=0x%" PRIx64 " offset=%u "
                 "ppn=0x%08x pages=%u runs=%u total_pages=%" PRIu64 " "
@@ -409,7 +409,7 @@ static bool vmsvga_gmr_remap2(struct vmsvga_state_s *s, uint32_t gmr_id,
                 mapped++;
             }
         }
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR2-STATE remap id=%u flags=0x%08x offset=%u pages=%u "
                 "total-pages=%u mapped=%u invalid=%u via-gmr=%u "
                 "ppn-source=%u:0x%08x shared-namespace=1\n",
@@ -433,7 +433,7 @@ static bool vmsvga_gmr_descriptor_write(struct vmsvga_state_s *s,
 
     if (descriptor_ppn == 0) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr, "VMVGA-GMR-DIAG unmap id=%u\n", gmr_id);
+            y2kbox_diag_log_printf( "VMVGA-GMR-DIAG unmap id=%u\n", gmr_id);
         }
         vmsvga_gmr_destroy(s, gmr_id);
         return true;
@@ -452,7 +452,7 @@ static bool vmsvga_gmr_descriptor_write(struct vmsvga_state_s *s,
         uint32_t first_pages =
             new_gmr->num_runs != 0 ? new_gmr->runs[0].num_pages : 0;
 
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR-DIAG map id=%u descriptor_ppn=0x%08x runs=%u "
                 "pages=%" PRIu64 " first_gpa=0x%" PRIx64 " first_pages=%u\n",
                 gmr_id, descriptor_ppn, new_gmr->num_runs, new_gmr->num_pages,
@@ -668,7 +668,7 @@ static void vmsvga_gmr_reset(struct vmsvga_state_s *s)
 #define VMSVGA_SCREEN_REJECT(fmt, ...)                                    \
   do {                                                                     \
       if (vmsvga_trace_flight_enabled()) {                                   \
-          fprintf(stderr, "VMVGA-SCREEN-REJECT " fmt "\n", ##__VA_ARGS__); \
+          y2kbox_diag_log_printf_guaranteed( "VMVGA-SCREEN-REJECT " fmt "\n", ##__VA_ARGS__); \
       }                                                                      \
   } while (0)
 
@@ -816,7 +816,7 @@ static void vmsvga_screen_trace_present_snapshot(struct vmsvga_state_s *s,
             s->screen_height, &mirror_hash);
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-PRESENT seq=%" PRIu64 " reason=%s frontend=%p "
             "frontend-bar1-off=%" PRId64 " frontend-size=%ux%u/%u "
             "frontend-hash=0x%08x frontend-hash-valid=%u "
@@ -931,7 +931,7 @@ static bool vmsvga_screen_preseed_capture(struct vmsvga_state_s *s,
             s->screen_preseed_base, s->screen_preseed_stride,
             (size_t)s->screen_preseed_width * 4, s->screen_preseed_height,
             &hash);
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-PRESEED phase=capture reason=%s "
                 "source=%ux%u/32/%u hash=0x%08x hash-valid=%u snapshot=%p\n",
                 reason != NULL ? reason : "unknown",
@@ -1038,7 +1038,7 @@ static bool vmsvga_screen_direct_materialize(struct vmsvga_state_s *s,
     }
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-DIRECT-SCANOUT phase=materialize reason=%s sid=%u "
                 "source=%p mirror=%p size=%ux%u stride=%u\n",
                 reason != NULL ? reason : "unknown", s->screen_direct_sid,
@@ -1060,7 +1060,7 @@ static bool vmsvga_screen_direct_detach(struct vmsvga_state_s *s,
     }
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-DIRECT-SCANOUT phase=detach reason=%s sid=%u "
                 "source=%p\n",
                 reason != NULL ? reason : "unknown", s->screen_direct_sid,
@@ -1114,7 +1114,7 @@ static bool vmsvga_screen_direct_attach(struct vmsvga_state_s *s,
     s->svga_surface_bound = false;
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-DIRECT-SCANOUT phase=attach sid=%u source=%p "
                 "size=%ux%u stride=%u bytes=%zu\n",
                 sid, (void *)base, s->screen_width, s->screen_height, stride,
@@ -1306,12 +1306,12 @@ static bool vmsvga_screen_handoff_seed(struct vmsvga_state_s *s,
         s->screen_stride = stride;
 
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-LIFETIME phase=seed visible=%s frontend=%p "
                     "old-base=%p old-retired=%p new-base=%p\n",
                     visible, (void *)front, (void *)old_base,
                     (void *)old_retired, (void *)s->screen_base);
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=seed source=%ux%u/%u/%u "
                     "source-hash=0x%08x source-hash-valid=%u preseed=%u "
                     "dest=%ux%u/32/%u seeded=%u mirror=%p\n",
@@ -1502,7 +1502,7 @@ static void vmsvga_screen_handoff_complete(struct vmsvga_state_s *s,
     vmsvga_invalidate(s, reason);
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-HANDOFF phase=complete reason=%s "
                 "size=%ux%u pitch=%u backing=%u:0x%08x\n",
                 reason != NULL ? reason : "unknown",
@@ -1727,7 +1727,7 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
      */
     if (v2_noop) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-V2-NOOP id=%u flags=0x%08x size=%ux%u "
                     "root=%d,%d backing=%u:%08x pitch=%u clone=%u\n",
                     id, flags, width, height, root_x, root_y,
@@ -1791,7 +1791,7 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
          * ignore an unusable optional tuple and use the host-owned v1 base.
          */
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-BACKING-FALLBACK id=%u gmr=%u "
                     "offset=0x%08x pitch=%u size=%ux%u mode=v1-unbacked\n",
                     id, backing_gmr_id, backing_offset, backing_pitch, width,
@@ -1878,7 +1878,7 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
         s->damage_count = 0;
 
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=define reuse-destroyed=1 "
                     "size=%ux%u/32/%u backing=%u:0x%08x\n",
                     width, height, screen_stride, backing_gmr_id,
@@ -1926,7 +1926,7 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
 
     if (duplicate_active_define) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=define duplicate-active=1 "
                     "size=%ux%u/32/%u backing=%u:0x%08x\n",
                     width, height, screen_stride, backing_gmr_id,
@@ -1968,7 +1968,7 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
 
     if (duplicate_handoff_define) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=define duplicate=1 "
                     "size=%ux%u/32/%u mirror=%p backing=%u:0x%08x\n",
                     width, height, screen_stride, (void *)s->screen_base,
@@ -2083,7 +2083,7 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
     }
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-HANDOFF phase=define deferred=%u old=%dx%d/%d/%d "
                 "new=%ux%u/32/%u mirror=%p backing=%u:0x%08x "
                 "same-backing=%u\n",
@@ -2108,14 +2108,14 @@ static bool vmsvga_screen_define(struct vmsvga_state_s *s, uint32_t id,
     if (!s->screen_frontend_deferred) {
         vmsvga_check_size(s);
     } else if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-HANDOFF phase=frontend-defer size=%ux%u "
                 "mirror=%p\n",
                 width, height, (void *)s->screen_base);
     }
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-BACKING id=%u present=%u gmr=%u offset=0x%08x "
                 "pitch=%u clone=%u size=%ux%u handoff=%u\n",
                 id, s->screen_backing_valid,
@@ -2217,7 +2217,7 @@ static bool vmsvga_screen_update_from_legacy_gfb(
     vmsvga_damage_add(s, x, y, copy_width, copy_height);
 
     if (vmsvga_trace_flight_enabled() && s->trace_now.fifo_updates <= 16) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-UPDATE mode=v1-unbacked source=gfb "
                 "x=%u y=%u w=%u h=%u stride=%u\n",
                 x, y, copy_width, copy_height, screen_stride);
@@ -2270,7 +2270,7 @@ static bool vmsvga_screen_destroy(struct vmsvga_state_s *s,
     if (direct_bar1_frontend) {
         s->screen_frontend_hold_frames = VMSVGA_SCREEN_REBUILD_HOLD_FRAMES;
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-FRONTEND-HOLD phase=arm frames=%u "
                     "size=%ux%u backing=%u:0x%08x\n",
                     s->screen_frontend_hold_frames, s->screen_width,
@@ -2309,7 +2309,7 @@ static bool vmsvga_screen_destroy(struct vmsvga_state_s *s,
      * from freed memory.
      */
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-LIFETIME phase=destroy visible=%s frontend=%p "
                 "base=%p retired=%p\n",
                 screen_base_visible ? "base" :
@@ -2428,7 +2428,7 @@ static bool vmsvga_screen_define_gmrfb(struct vmsvga_state_s *s,
         s->trace_activity_seq++;
         if (s->trace_now.gmrfb_defines <= 24 || source_changed ||
             (s->trace_now.gmrfb_defines & 63) == 0) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-GMR-DIAG gmrfb seq=%" PRIu64 " source=%s gmr=%u "
                     "offset=0x%08x pitch=%u format=0x%08x bpp=%u depth=%u "
                     "format-valid=%u\n",
@@ -2894,7 +2894,7 @@ static bool vmsvga_screen_blit_one_from_gmrfb(
     }
 
     if (trace_blit) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-BLIT seq=%" PRIu64 " target=%s source=%s gmr=%u "
                 "rect=%" PRId64 ",%" PRId64 "-%" PRId64 ",%" PRId64 " "
                 "rows=%u width=%u before=0x%08x source-hash=0x%08x "
@@ -2943,7 +2943,7 @@ static bool vmsvga_screen_blit_one_from_gmrfb(
             s->trace_now.damage_rects++;
             s->trace_activity_seq++;
             if (seq <= 16 || (seq & 63) == 0) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-DAMAGE seq=%" PRIu64 " surface=%p data=%p "
                         "size=%dx%d stride=%d scanout=%p scanout-match=%u "
                         "rect=%" PRId64 ",%" PRId64 "-%" PRId64 ",%" PRId64
@@ -3038,7 +3038,7 @@ static bool vmsvga_screen_blit_gmrfb_to_screen(
     trace_flight = vmsvga_trace_flight_enabled();
 
     if (trace_flight && s->trace_now.gmrfb_to_screen < 12) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR-DIAG g2s seq=%" PRIu64 " source=%s gmr=%u "
                 "base=0x%08x pitch=%u format=0x%08x src=%d,%d "
                 "dst-id=%u dst=%d,%d-%d,%d local=%d,%d-%d,%d\n",
@@ -3135,7 +3135,7 @@ static bool vmsvga_screen_blit_screen_to_gmrfb(
      */
     if (vmsvga_screen_is_direct_self_readback(s, dest_origin, src_rect, bypp)) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-READBACK seq=%" PRIu64
                     " target=backing-self-copy action=noop rect=%d,%d-%d,%d\n",
                     s->trace_now.screen_to_gmrfb + 1, src_rect->left,

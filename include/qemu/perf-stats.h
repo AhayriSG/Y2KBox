@@ -167,17 +167,85 @@ typedef enum QemuPerfStat {
     QEMU_PERF_STAT__MAX
 } QemuPerfStat;
 
+extern bool qemu_perf_stats_enabled_flag;
+
+static inline bool qemu_perf_stats_is_enabled(void)
+{
+    return __atomic_load_n(&qemu_perf_stats_enabled_flag, __ATOMIC_RELAXED);
+}
+
 void qemu_perf_stats_start(void);
 void qemu_perf_stats_stop(void);
-uint64_t qemu_perf_stats_begin(QemuPerfStat stat);
-void qemu_perf_stats_end(QemuPerfStat stat, uint64_t start_ns);
-void qemu_perf_stats_pio_end(uint32_t port, bool is_write, uint64_t start_ns);
-void qemu_perf_stats_mark(QemuPerfStat stat);
-void qemu_perf_stats_add_work(QemuPerfStat stat, uint64_t amount);
-void qemu_perf_stats_record_work(QemuPerfStat stat, uint64_t amount);
-void qemu_perf_stats_command_end(uint32_t command_id,
-                                 const char *command_name,
-                                 uint64_t start_ns);
+uint64_t qemu_perf_stats_begin_slow(QemuPerfStat stat);
+void qemu_perf_stats_end_slow(QemuPerfStat stat, uint64_t start_ticks);
+void qemu_perf_stats_pio_end_slow(uint32_t port, bool is_write,
+                                  uint64_t start_ticks);
+void qemu_perf_stats_mark_slow(QemuPerfStat stat);
+void qemu_perf_stats_add_work_slow(QemuPerfStat stat, uint64_t amount);
+void qemu_perf_stats_record_work_slow(QemuPerfStat stat, uint64_t amount);
+void qemu_perf_stats_command_end_slow(uint32_t command_id,
+                                      const char *command_name,
+                                      uint64_t start_ticks);
+
+static inline uint64_t qemu_perf_stats_begin(QemuPerfStat stat)
+{
+    if (!qemu_perf_stats_is_enabled()) {
+        return 0;
+    }
+    return qemu_perf_stats_begin_slow(stat);
+}
+
+static inline void qemu_perf_stats_end(QemuPerfStat stat, uint64_t start_ticks)
+{
+    if (start_ticks == 0) {
+        return;
+    }
+    qemu_perf_stats_end_slow(stat, start_ticks);
+}
+
+static inline void qemu_perf_stats_pio_end(uint32_t port, bool is_write,
+                                           uint64_t start_ticks)
+{
+    if (start_ticks == 0) {
+        return;
+    }
+    qemu_perf_stats_pio_end_slow(port, is_write, start_ticks);
+}
+
+static inline void qemu_perf_stats_mark(QemuPerfStat stat)
+{
+    if (!qemu_perf_stats_is_enabled()) {
+        return;
+    }
+    qemu_perf_stats_mark_slow(stat);
+}
+
+static inline void qemu_perf_stats_add_work(QemuPerfStat stat, uint64_t amount)
+{
+    if (!qemu_perf_stats_is_enabled()) {
+        return;
+    }
+    qemu_perf_stats_add_work_slow(stat, amount);
+}
+
+static inline void qemu_perf_stats_record_work(QemuPerfStat stat,
+                                               uint64_t amount)
+{
+    if (!qemu_perf_stats_is_enabled()) {
+        return;
+    }
+    qemu_perf_stats_record_work_slow(stat, amount);
+}
+
+static inline void qemu_perf_stats_command_end(uint32_t command_id,
+                                               const char *command_name,
+                                               uint64_t start_ticks)
+{
+    if (start_ticks == 0) {
+        return;
+    }
+    qemu_perf_stats_command_end_slow(command_id, command_name, start_ticks);
+}
 uint64_t qemu_perf_stats_get_count(QemuPerfStat stat);
 uint64_t qemu_perf_stats_get_work_units(QemuPerfStat stat);
 void qemu_perf_stats_set_vcpu_profile_hooks(void (*on_start)(void),

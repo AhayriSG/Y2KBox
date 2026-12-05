@@ -31,6 +31,7 @@
 
 #include "qemu/osdep.h" /* Required to be the first #include */
 #include "qemu/perf-stats.h"
+#include "qemu/y2kbox-diag-log.h"
 #include "qapi/error.h"
 #include "system/system.h"
 #include "system/tcg.h"
@@ -293,7 +294,7 @@ struct vmsvga_cursor_source_s {
 #define VMVGA_BLIT_FAIL(fmt, ...)                                             \
   do {                                                                         \
       if (vmsvga_trace_flight_enabled()) {                                       \
-          fprintf(stderr, "VMVGA-BLIT-FAIL: " fmt "\n", ##__VA_ARGS__);          \
+          y2kbox_diag_log_printf_guaranteed( "VMVGA-BLIT-FAIL: " fmt "\n", ##__VA_ARGS__);          \
       }                                                                          \
   } while (0)
 #else
@@ -360,17 +361,22 @@ static unsigned int vmvga_trace_debug_capture_devices;
 
 #define VMVGA_TRACE_LOCAL_CACHED(enabled, fmt, ...)                      \
   do {                                                                   \
-      if (enabled) {                                                       \
-          fprintf(stderr, "VMVGA-" fmt "\n", ##__VA_ARGS__);                 \
-      };                                                                   \
+      if (enabled) {                                                     \
+          y2kbox_diag_log_printf("VMVGA-" fmt "\n", ##__VA_ARGS__);      \
+      }                                                                  \
   } while (0)
 
 #define VMVGA_TRACE_LOCAL(category, fmt, ...)                            \
   VMVGA_TRACE_LOCAL_CACHED(VMVGA_TRACE_LOCAL_ENABLED(category), fmt,     \
                             ##__VA_ARGS__)
 
-#define VMVGA_TRACE_WARNING(fmt, ...)                                      \
-  VMVGA_TRACE_LOCAL(VMVGA_TRACE_STATE, "WARN " fmt, ##__VA_ARGS__)
+#define VMVGA_TRACE_WARNING(fmt, ...)                                    \
+  do {                                                                   \
+      if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_STATE)) {                \
+          y2kbox_diag_log_printf_guaranteed("VMVGA-WARN " fmt "\n",      \
+                                            ##__VA_ARGS__);              \
+      }                                                                  \
+  } while (0)
 
 #if VMVGA_TRACE_QEMU
 #define VMVGA_QEMU_TRACE(event, call)                                         \
@@ -662,6 +668,7 @@ struct vmsvga_state_s {
     uint32_t trace_cmd_count;
     struct vmsvga_trace_devcap_s trace_devcap[VMVGA_TRACE_DEVCAP_MAX];
     uint32_t trace_devcap_count;
+    uint64_t trace_capture_gen;
     uint64_t trace_activity_seq;
     uint64_t trace_frame_id;
     uint64_t trace_last_report_seq;
@@ -881,11 +888,10 @@ uint64_t vmsvga_trace_event_sequence(const struct vmsvga_state_s *s);
 void vmsvga_trace_screen_readback_supersede(struct vmsvga_state_s *s,
                                              uint32_t old_sid);
 
-/* Full per-event VMVGA logging is opt-in; the default capture is summarized. */
+/* Unified detailed VMVGA capture: active whenever debug_log is enabled. */
 bool vmsvga_trace_detail_enabled(const struct vmsvga_state_s *s)
 {
-    return s != NULL && qatomic_read(&s->debug_log) &&
-           qatomic_read(&s->debug_detail);
+    return s != NULL && qatomic_read(&s->debug_log);
 }
 
 uint64_t vmsvga_trace_event_sequence(const struct vmsvga_state_s *s)
@@ -905,7 +911,7 @@ void vmsvga_trace_frame_boundary(struct vmsvga_state_s *s,
         return;
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf_guaranteed(
             "VMVGA-FRAME boundary=%s frame_id=%" PRIu64 " seq=%" PRIu64
             " sid=%u\n",
             kind, s->trace_frame_id, s->trace_activity_seq, sid);
@@ -958,7 +964,7 @@ void vmsvga_trace_screen_readback_supersede(struct vmsvga_state_s *s,
             old_sid);
         trace->screen_readback_supersede_event_lines++;
         if (vmsvga_trace_detail_enabled(s)) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-RENDER-CORRELATION event=screen-readback-supersede "
                     "last_fifo_seq=%" PRIu64 " sid=%u\n",
                     s->trace_activity_seq, old_sid);
@@ -983,6 +989,7 @@ static void vmsvga3d_trace_vgpu9_frame_state(struct vmsvga_state_s *s,
 static inline void vmsvga_trace_flight_reset(struct vmsvga_state_s *s)
 {
     vmsvga_trace_gmr2_clear(s);
+    s->trace_capture_gen++;
     s->trace_frame_id = 0;
 
     if (!vmsvga_trace_flight_enabled()) {
@@ -1187,21 +1194,21 @@ static inline void vmsvga_trace_key_reg_read(struct vmsvga_state_s *s,
         s->trace_key_reg_seen[word] |= bit;
         s->trace_key_reg_value[reg] = value;
         if (reg == SVGA_REG_CAPABILITIES) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-CAP capabilities=0x%08x 3d=%u gmr=%u gmr2=%u "
                     "extfifo=%u irqmask=%u traces=%u\n",
                     value, !!(value & SVGA_CAP_3D), !!(value & SVGA_CAP_GMR),
                     !!(value & SVGA_CAP_GMR2), !!(value & SVGA_CAP_EXTENDED_FIFO),
                     !!(value & SVGA_CAP_IRQMASK), !!(value & SVGA_CAP_TRACES));
         }
-        fprintf(stderr, "VMVGA-REG-FIRST read name=%s reg=%u value=0x%08x\n",
+        y2kbox_diag_log_printf_guaranteed( "VMVGA-REG-FIRST read name=%s reg=%u value=0x%08x\n",
                 name, reg, value);
         s->trace_activity_seq++;
         return;
     }
 
     if (s->trace_key_reg_value[reg] != value) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-REG-CHANGE read name=%s reg=%u old=0x%08x new=0x%08x\n",
                 name, reg, s->trace_key_reg_value[reg], value);
         s->trace_key_reg_value[reg] = value;
@@ -1231,14 +1238,14 @@ static inline void vmsvga_trace_key_reg_write(struct vmsvga_state_s *s,
     if (!(s->trace_key_reg_write_seen[word] & bit)) {
         s->trace_key_reg_write_seen[word] |= bit;
         s->trace_key_reg_write_value[reg] = value;
-        fprintf(stderr, "VMVGA-REG-FIRST write name=%s reg=%u value=0x%08x\n",
+        y2kbox_diag_log_printf_guaranteed( "VMVGA-REG-FIRST write name=%s reg=%u value=0x%08x\n",
                 name, reg, value);
         s->trace_activity_seq++;
         return;
     }
 
     if (s->trace_key_reg_write_value[reg] != value) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-REG-CHANGE write name=%s reg=%u old=0x%08x new=0x%08x\n",
                 name, reg, s->trace_key_reg_write_value[reg], value);
         s->trace_key_reg_write_value[reg] = value;
@@ -1256,14 +1263,14 @@ static inline void vmsvga_trace_devcap(struct vmsvga_state_s *s,
         return;
     }
 
-    fprintf(stderr, "VMVGA-DEVCAP index=%u name=%s value=0x%08x\n",
+    y2kbox_diag_log_printf_guaranteed( "VMVGA-DEVCAP index=%u name=%s value=0x%08x\n",
             index, name != NULL ? name : "UNKNOWN", value);
     s->trace_activity_seq++;
 
     for (i = 0; i < s->trace_devcap_count; i++) {
         if (s->trace_devcap[i].index == index) {
             if (s->trace_devcap[i].value != value) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf_guaranteed(
                         "VMVGA-DEVCAP-CHANGE index=%u old=0x%08x new=0x%08x\n",
                         index, s->trace_devcap[i].value, value);
                 s->trace_devcap[i].value = value;
@@ -1279,7 +1286,7 @@ static inline void vmsvga_trace_devcap(struct vmsvga_state_s *s,
         s->trace_devcap_count++;
     }
 
-    fprintf(stderr, "VMVGA-DEVCAP-FIRST index=%u value=0x%08x\n",
+    y2kbox_diag_log_printf_guaranteed( "VMVGA-DEVCAP-FIRST index=%u value=0x%08x\n",
             index, value);
     s->trace_activity_seq++;
 }
@@ -1353,7 +1360,7 @@ static inline void vmsvga_trace_fifo_record(struct vmsvga_state_s *s,
     }
 
     name = vmsvga_trace_fifo_cmd_name(cmd);
-    fprintf(stderr,
+    y2kbox_diag_log_printf_guaranteed(
             "VMVGA-FIFO-FIRST cmd=%u name=%s class=%s supported3d=%u "
             "stop=0x%08x next=0x%08x sync=%u\n",
             cmd, name != NULL ? name : (is_3d ? "SVGA3D" : "UNKNOWN"),
@@ -1403,7 +1410,7 @@ static inline void vmsvga_trace_fifo_stall(struct vmsvga_state_s *s,
     }
 
     name = vmsvga_trace_fifo_cmd_name(cmd);
-    fprintf(stderr,
+    y2kbox_diag_log_printf_guaranteed(
             "VMVGA-FIFO-STALL stage=%s cmd=%u name=%s class=%s supported3d=%u "
             "stop=0x%08x next=0x%08x words=%d sync=%u repeat=%" PRIu64
             " total=%" PRIu64 " sync_writes=%" PRIu64 " busy_reads=%" PRIu64
@@ -1471,7 +1478,7 @@ static inline void vmsvga_trace_flight_report(struct vmsvga_state_s *s,
     n = &s->trace_now;
     l = &s->trace_last;
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf_guaranteed(
             "VMVGA-FLIGHT reason=%s seq=%" PRIu64 " fifo=%" PRIu64 "(+%" PRIu64 ") "
             "2d=%" PRIu64 "(+%" PRIu64 ") 3d=%" PRIu64 "(+%" PRIu64 ") "
             "update=%" PRIu64 "(+%" PRIu64 ") surface2d=%" PRIu64
@@ -1502,7 +1509,7 @@ static inline void vmsvga_trace_flight_report(struct vmsvga_state_s *s,
             pending, fifo_busy, fifo_min, fifo_max, stop, next, fifo_caps,
             s->sync);
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-SYNC-STATS fifo_busy_before_sync: zero=%" PRIu64
             " one=%" PRIu64 " unavailable=%" PRIu64 "\n",
             n->sync_fifo_busy_zero, n->sync_fifo_busy_one,
@@ -1511,7 +1518,7 @@ static inline void vmsvga_trace_flight_report(struct vmsvga_state_s *s,
     if (n->screen_defines || n->screen_destroys || n->gmrfb_defines ||
         n->gmrfb_to_screen || n->screen_to_gmrfb || n->annotation_fills ||
         n->annotation_copies || n->surface_to_screen) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-STATS define=%" PRIu64 " destroy=%" PRIu64
                 " gmrfb=%" PRIu64 " g2s=%" PRIu64 " s2g=%" PRIu64
                 " annotation_fill=%" PRIu64 " annotation_copy=%" PRIu64
@@ -1542,7 +1549,7 @@ static inline void vmsvga_trace_flight_histogram(struct vmsvga_state_s *s,
     if (s->trace_now.screen_readback_supersede != 0) {
         const struct vmsvga_trace_counters_s *trace = &s->trace_now;
 
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-READBACK-STATS reason=%s supersede-flip=%" PRIu64
                 " first-sid=%u last-sid=%u event-lines=%u other-sid-events=%" PRIu64
                 "\n",
@@ -1552,7 +1559,7 @@ static inline void vmsvga_trace_flight_histogram(struct vmsvga_state_s *s,
                 trace->screen_readback_supersede_event_lines,
                 trace->screen_readback_supersede_other_sid);
         for (i = 0; i < trace->screen_readback_supersede_sid_count; i++) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-READBACK-STATS sid=%u count=%" PRIu64 "\n",
                     trace->screen_readback_supersede_sid[i],
                     trace->screen_readback_supersede_sid_hits[i]);
@@ -1561,7 +1568,7 @@ static inline void vmsvga_trace_flight_histogram(struct vmsvga_state_s *s,
 
     for (i = 0; i < s->trace_cmd_count; i++) {
         const char *name = vmsvga_trace_fifo_cmd_name(s->trace_cmd[i].cmd);
-        fprintf(stderr, "VMVGA-FIFO-COUNT cmd=%u name=%s count=%" PRIu64 "\n",
+        y2kbox_diag_log_printf_guaranteed( "VMVGA-FIFO-COUNT cmd=%u name=%s count=%" PRIu64 "\n",
                 s->trace_cmd[i].cmd, name != NULL ? name : "SVGA3D/UNKNOWN",
                 s->trace_cmd[i].count);
     }
@@ -1578,7 +1585,7 @@ static inline void vmsvga_invalidate(struct vmsvga_state_s *s,
     }
     s->invalidated = true;
     if (trace_flight) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf_guaranteed(
                 "VMVGA-INVALIDATE reason=%s already=%u active=%u "
                 "size=%ux%u/%u/%u screen=%u bound=%u deferred=%u\n",
                 reason, was_invalidated, s->active_valid, s->active_width,
@@ -5909,7 +5916,7 @@ static void vmsvga_trace_frontend_snapshot(struct vmsvga_state_s *s,
         }
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-FRONTEND-SNAPSHOT phase=%s data=%p size=%ux%u "
             "bpp=%u stride=%u hash=0x%08x hash-valid=%u "
             "nonzero-rows=%u invalidated=%u screen=%u bound=%u deferred=%u\n",
@@ -5978,7 +5985,7 @@ static void vmsvga_trace_vga_state(struct vmsvga_state_s *s,
         s->vga.get_params(&s->vga, &params);
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-VGA-STATE reason=%s enable=%u config=%u hidden=%u "
             "surface=%p surface-vram-off=%" PRId64
             " surface-mode=%ux%u/%u/%u vram-ptr=%p real-vram=%p "
@@ -6001,7 +6008,7 @@ static void vmsvga_trace_vga_state(struct vmsvga_state_s *s,
             s->vga.last_depth, s->vga.last_line_offset, s->vga.graphic_mode,
             s->vga.shift_control, s->vga.double_scan, s->vga.bank_offset);
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-VGA-VBE reason=%s index=0x%04x id=0x%04x "
             "xres=%u yres=%u bpp=%u enable=0x%04x bank=%u "
             "virt=%ux%u offset=%u,%u line=%u start=0x%08x "
@@ -6020,7 +6027,7 @@ static void vmsvga_trace_vga_state(struct vmsvga_state_s *s,
             s->vga.vbe_line_offset, s->vga.vbe_start_addr,
             s->vga.vbe_bank_mask);
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-VGA-REGS reason=%s msr=%02x fcr=%02x st00=%02x st01=%02x "
             "sr-idx=%02x sr=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x "
             "srvbe=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x "
@@ -6082,7 +6089,7 @@ static void vmsvga_trace_gmr2_define(struct vmsvga_state_s *s,
     tracked_pages = MIN(num_pages, (uint32_t)VMVGA_TRACE_GMR2_MAX_PAGES);
 
     if (tracked_pages == 0) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR2-MONITOR define id=%u pages=0 tracked=0\n",
                 gmr_id);
         return;
@@ -6094,7 +6101,7 @@ static void vmsvga_trace_gmr2_define(struct vmsvga_state_s *s,
 
     if (s->trace_gmr2_gpa == NULL || s->trace_gmr2_page_hash == NULL ||
         s->trace_gmr2_page_hash_valid == NULL) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR2-MONITOR define id=%u pages=%u allocation-failed=1\n",
                 gmr_id, num_pages);
         vmsvga_trace_gmr2_clear(s);
@@ -6107,7 +6114,7 @@ static void vmsvga_trace_gmr2_define(struct vmsvga_state_s *s,
 
     s->trace_gmr2_tracked_pages = tracked_pages;
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-GMR2-MONITOR define id=%u pages=%u tracked=%u truncated=%u\n",
             gmr_id, num_pages, tracked_pages, tracked_pages != num_pages);
 }
@@ -6179,7 +6186,7 @@ static void vmsvga_trace_gmr2_remap(struct vmsvga_state_s *s,
 
     if (s->trace_gmr2_gpa == NULL ||
         s->trace_gmr2_id != VMVGA_TRACE_GMR2_ID) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR2-MONITOR remap id=%u state=undefined offset=%u "
                 "pages=%u flags=0x%08x\n",
                 gmr_id, offset_pages, num_pages, flags);
@@ -6188,7 +6195,7 @@ static void vmsvga_trace_gmr2_remap(struct vmsvga_state_s *s,
 
     if (!vmsvga_trace_gmr2_read_ppns(s, flags, num_pages,
                                       &ppn_data, &ppn_bytes)) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-GMR2-MONITOR remap id=%u ppn-read-failed=1 offset=%u "
                 "pages=%u flags=0x%08x\n",
                 gmr_id, offset_pages, num_pages, flags);
@@ -6236,7 +6243,7 @@ static void vmsvga_trace_gmr2_remap(struct vmsvga_state_s *s,
     s->trace_gmr2_hash_valid = false;
     s->trace_gmr2_last_sample_us = 0;
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-GMR2-MONITOR remap id=%u flags=0x%08x offset=%u pages=%u "
             "tracked-remap=%u mapped=%u invalid=%u ppn-bytes=%zu "
             "first-gpa=0x%" PRIx64 "\n",
@@ -6332,7 +6339,7 @@ static void vmsvga_trace_gmr2_sample(struct vmsvga_state_s *s)
     frozen_candidate = aggregate_changed && scanout_comparable &&
                        s->trace_gmr2_scanout_hash_valid && !scanout_changed;
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-GMR2-ACTIVITY sample=%" PRIu64 " id=%u defined-pages=%u "
             "tracked-pages=%u mapped-pages=%u readable-pages=%u "
             "read-failures=%u changed-pages=%u gmr2-hash=0x%08x "
@@ -6431,7 +6438,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
         if (trace_flight &&
             (vmsvga_trace_detail_enabled(s) ||
              s->trace_now.fifo_runs <= 4)) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SYNC fifo-run-end reason=empty sync=%u pending=0 "
                     "busy=0 stop=0x%08x next=0x%08x mask=0x%08x "
                     "status=0x%08x fence=%u\n",
@@ -6450,9 +6457,11 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     can_release_bql =
         tcg_enabled() && s->device_lock_initialized && bql_locked() &&
         !qatomic_read(&s->device_lock_owned) && !s->cb_fifo_scratch_in_use &&
-        !vmsvga_trace_detail_enabled(s) &&
         !(trace_flight && VMVGA_TRACE_DEEP_FIFO) &&
         s->enable && s->config && s->svga3d_capable && s->svga3d != NULL;
+    if (unlikely(trace_flight)) {
+        y2kbox_diag_log_note_bql_release(can_release_bql);
+    }
 
     while ((len >= 1) && maxloop > 0) {
         uint32_t next_cmd;
@@ -6492,7 +6501,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                     }
                     s->irq_status |= irq_status;
                     if (trace_flight) {
-                        fprintf(stderr,
+                        y2kbox_diag_log_printf(
                                 "VMVGA-IRQ event=raise reason=fifo-upload "
                                 "flags=0x%08x mask=0x%08x "
                                 "status-before=0x%08x status-after=0x%08x "
@@ -6567,21 +6576,31 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
 
         if (trace_flight &&
             (VMVGA_TRACE_DEEP_FIFO || vmsvga_trace_detail_enabled(s))) {
+            uint64_t fifo_log_t0 = y2kbox_diag_log_timer_begin();
             const char *name = vmsvga_trace_fifo_cmd_name(cmd);
+            char fifo_line[256];
+            Y2KBoxLogBuf lb;
 
+            y2k_lb_init(&lb, fifo_line, sizeof(fifo_line), false);
+            y2k_lb_lit(&lb, "VMVGA-FIFO seq=");
+            y2k_lb_u64(&lb, s->trace_activity_seq);
             if (name != NULL) {
-                fprintf(stderr,
-                        "VMVGA-FIFO seq=%" PRIu64 " name=%s cmd=%u stop=0x%08x "
-                        "next=0x%08x words=%d sync=%u\n",
-                        s->trace_activity_seq, name, cmd, fifo_start,
-                        s->fifo_next, len, s->sync);
-            } else {
-                fprintf(stderr,
-                        "VMVGA-FIFO seq=%" PRIu64 " cmd=%u stop=0x%08x next=0x%08x "
-                        "words=%d sync=%u\n",
-                        s->trace_activity_seq, cmd, fifo_start, s->fifo_next,
-                        len, s->sync);
+                y2k_lb_lit(&lb, " name=");
+                y2k_lb_str(&lb, name);
             }
+            y2k_lb_lit(&lb, " cmd=");
+            y2k_lb_u32(&lb, cmd);
+            y2k_lb_lit(&lb, " stop=0x");
+            y2k_lb_hex8(&lb, fifo_start);
+            y2k_lb_lit(&lb, " next=0x");
+            y2k_lb_hex8(&lb, s->fifo_next);
+            y2k_lb_lit(&lb, " words=");
+            y2k_lb_i32(&lb, len);
+            y2k_lb_lit(&lb, " sync=");
+            y2k_lb_u32(&lb, s->sync);
+            y2k_lb_ch(&lb, '\n');
+            y2k_lb_flush(&lb);
+            y2kbox_diag_log_timer_end(Y2KBOX_LOG_SEC_FIFO, fifo_log_t0);
         }
 
         irq_status = 0;
@@ -7581,7 +7600,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                   (vmsvga_trace_detail_enabled(s) ||
                    s->trace_now.fifo_fences <= 4 ||
                    (irq_status & SVGA_IRQFLAG_FENCE_GOAL))) {
-                  fprintf(stderr,
+                  y2kbox_diag_log_printf(
                           "VMVGA-FENCE value=%u fifo-fence=%u "
                           "fifo-goal-present=%u fifo-goal=%u reg-goal=%u "
                           "goal-hit=%u generated=0x%08x mask=0x%08x "
@@ -7612,7 +7631,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               gmr2_pages = vmsvga_fifo_read(s);
               accepted = vmsvga_gmr_define2(s, gmr2_id, gmr2_pages);
               if (trace_flight) {
-                  fprintf(stderr,
+                  y2kbox_diag_log_printf(
                           "VMVGA-GMR2-DIAG define id=%u pages=%u max-ids=%u "
                           "max-pages=0x%x advertised=1 accepted=%u "
                           "shared-namespace=1\n",
@@ -7672,7 +7691,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               }
               len -= (int32_t)total_words;
               if (trace_flight) {
-                  fprintf(stderr,
+                  y2kbox_diag_log_printf(
                           "VMVGA-GMR2-DIAG remap id=%u flags=0x%08x offset-pages=%u "
                           "pages=%u payload-words=%" PRIu64 " advertised=1\n",
                           gmr_id, flags, offset_pages, num_pages, payload_words);
@@ -7686,7 +7705,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                       vmsvga_gmr_remap2(s, gmr_id, flags, offset_pages, num_pages);
 
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-GMR2-DIAG remap-result id=%u accepted=%u "
                               "via-gmr-supported=1 shared-namespace=1\n",
                               gmr_id, accepted);
@@ -7837,7 +7856,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                   struct_size > SVGA_CMD_MAX_DATASIZE || screen_words > UINT32_MAX ||
                   total_words > (uint64_t)len) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT define reason=fifo-size size=%u "
                               "remaining=%d\n",
                               struct_size, len);
@@ -7881,7 +7900,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t screen_id;
               if (len < (sizeof(SVGAFifoCmdDestroyScreen) / sizeof(uint32_t)) + 1) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT destroy reason=fifo-truncated remaining=%d\n",
                               len);
                   }
@@ -7899,7 +7918,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t gmr_id, offset, bytes_per_line, format;
               if (len < (sizeof(SVGAFifoCmdDefineGMRFB) / sizeof(uint32_t)) + 1) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT gmrfb reason=fifo-truncated remaining=%d\n",
                               len);
                   }
@@ -7926,7 +7945,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t dest_screen_id;
               if (len < (sizeof(SVGAFifoCmdBlitGMRFBToScreen) / sizeof(uint32_t)) + 1) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT blit-gmrfb-to-screen "
                               "reason=fifo-truncated remaining=%d\n",
                               len);
@@ -7954,7 +7973,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t src_screen_id;
               if (len < (sizeof(SVGAFifoCmdBlitScreenToGMRFB) / sizeof(uint32_t)) + 1) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT blit-screen-to-gmrfb "
                               "reason=fifo-truncated remaining=%d\n",
                               len);
@@ -7980,7 +7999,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t color;
               if (len < (sizeof(SVGAFifoCmdAnnotationFill) / sizeof(uint32_t)) + 1) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT annotation-fill "
                               "reason=fifo-truncated remaining=%d\n",
                               len);
@@ -8000,7 +8019,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t src_screen_id;
               if (len < (sizeof(SVGAFifoCmdAnnotationCopy) / sizeof(uint32_t)) + 1) {
                   if (trace_flight) {
-                      fprintf(stderr,
+                      y2kbox_diag_log_printf(
                               "VMVGA-SCREEN-REJECT annotation-copy "
                               "reason=fifo-truncated remaining=%d\n",
                               len);
@@ -8181,7 +8200,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                 }
                 s->irq_status |= irq_status;
                 if (trace_flight) {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-IRQ event=raise reason=fifo "
                             "flags=0x%08x mask=0x%08x status-before=0x%08x "
                             "status-after=0x%08x line=1 fence=%u\n",
@@ -8256,7 +8275,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
         if (vmsvga_trace_detail_enabled(s) ||
             s->trace_now.fifo_runs <= 4 ||
             vmsvga_fifo_pending(s) || fifo_busy) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SYNC fifo-run-end reason=processed sync=%u pending=%u "
                 "busy=%u stop=0x%08x next=0x%08x mask=0x%08x "
                 "status=0x%08x fence=%u fifo-goal=%u reg-goal=%u\n",
@@ -8675,7 +8694,7 @@ static inline void vmsvga_trace_mode_snapshot(struct vmsvga_state_s *s,
     pending_valid = vmsvga_pending_mode_valid(s);
     pending_stride = pending_valid ? vmsvga_pending_stride(s) : 0;
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-MODE reason=%s enable=%u config=%u pending=%ux%u/%u/%u "
             "pending-valid=%u active=%ux%u/%u/%u active-valid=%u "
             "fb-size=0x%08x pitchlock=%u screen=%u handoff=%u\n",
@@ -9002,7 +9021,7 @@ vmsvga_scan_vram_dirty(struct vmsvga_state_s *s,
             bool changed = valid && s->trace_bar1_probe_hash[slot] != probe_hash;
 
             if (!valid || changed || seq <= 4 || (seq & 63) == 0) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-BAR1-PROBE seq=%" PRIu64
                         " slot=%u offset=0x%zx size=0x%zx hash=0x%08x "
                         "previous=0x%08x valid=%u changed=%u\n",
@@ -9026,7 +9045,7 @@ vmsvga_scan_vram_dirty(struct vmsvga_state_s *s,
                 (hash_changed && !s->trace_bar1_change_seen);
 
             if (report) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-BAR1-DIRTY seq=%" PRIu64
                         " visible-pages=%u visible-first=0x%" PRIx64
                         " visible-last=0x%" PRIx64
@@ -9217,7 +9236,7 @@ static inline void vmsvga_trace_resource_snapshot(
         screen_bytes = (uint64_t)screen_pitch * s->screen_height;
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-RESOURCE reason=%s pci-command=0x%04x "
             "bar0=0x%" PRIx64 "/0x%" PRIx64 "/0x%x "
             "bar1=0x%" PRIx64 "/0x%" PRIx64 "/0x%x "
@@ -9314,7 +9333,7 @@ static inline void vmsvga_publish_fifo_registers(struct vmsvga_state_s *s)
                                  ? le32_to_cpu(s->fifo[SVGA_FIFO_3D_CAPS + 1])
                                  : 0;
 
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-NEGOTIATE capable=%u fifo_min=0x%08x fifo_max=0x%08x "
                 "fifo_caps=0x%08x guest3d=0x%08x host3d=0x%08x revised3d=0x%08x "
                 "caps_len=%u caps_type=%u fc=0x%08x ff=0x%08x\n",
@@ -9386,7 +9405,7 @@ static inline void vmsvga_trace_3d_versions(struct vmsvga_state_s *s)
         guest_hw != s->trace_last_guest_3d_hwversion ||
         host_hw != s->trace_last_host_3d_hwversion ||
         revised_hw != s->trace_last_revised_3d_hwversion) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-3D-VERSION guest=0x%08x host=0x%08x revised=0x%08x "
                 "capable=%u\n",
                 guest_hw, host_hw, revised_hw, s->svga3d_capable);
@@ -9725,7 +9744,7 @@ static inline void vmsvga_check_size(struct vmsvga_state_s *s)
                 s->screen_backing_gmr_id == SVGA_GMR_FRAMEBUFFER) {
                 backing = vmsvga_svga_vram_ptr(s) + s->screen_backing_offset;
             }
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCANOUT-DIAG source=%s surface=%p data=%p scanout=%p "
                     "backing=%p surface-scanout-match=%u "
                     "surface-backing-match=%u handoff=%u reg-handoff=%u "
@@ -9824,7 +9843,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
                 s->fifo != NULL && s->config &&
                 vmsvga_fifo_has_reg(s, SVGA_FIFO_FENCE_GOAL) ?
                 le32_to_cpu(s->fifo[SVGA_FIFO_FENCE_GOAL]) : 0;
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-FENCE-GOAL event=reg-read returned=%u stored=%u "
                     "fifo-goal=%u mask=0x%08x status=0x%08x\n",
                     ret, s->fence_goal, fifo_goal, s->irq_mask, s->irq_status);
@@ -10143,7 +10162,7 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
     case SVGA_REG_IRQMASK:
         ret = s->irq_mask;
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-IRQ event=mask-read mask=0x%08x "
                     "status=0x%08x line=%u\n",
                     ret, s->irq_status, !!(s->irq_status & ret));
@@ -10353,7 +10372,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
                 s->fifo != NULL && s->config &&
                 vmsvga_fifo_has_reg(s, SVGA_FIFO_FENCE_GOAL) ?
                 le32_to_cpu(s->fifo[SVGA_FIFO_FENCE_GOAL]) : 0;
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-FENCE-GOAL event=reg-write value=%u action=ignored "
                     "stored=%u fifo-goal=%u fence=%u mask=0x%08x "
                     "status=0x%08x\n",
@@ -10521,7 +10540,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           if (vmsvga_trace_detail_enabled(s) ||
               s->trace_now.sync_writes <= 4 || s->sync != 0 ||
               !s->enable || !s->config) {
-              fprintf(stderr,
+              y2kbox_diag_log_printf(
                       "VMVGA-SYNC value=%u enable=%u config=%u sync-before=%u "
                       "fifo-stop=0x%08x fifo-next=0x%08x busy=%u fence=%u "
                       "fifo-goal=%u reg-goal=%u mask=0x%08x status=0x%08x\n",
@@ -10560,7 +10579,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
            s->trace_now.sync_writes <= 4 ||
            (!sync_scheduled && s->enable && s->config &&
             vmsvga_fifo_pending(s)) || !s->enable || !s->config)) {
-          fprintf(stderr,
+          y2kbox_diag_log_printf(
                   "VMVGA-SYNC result sync-after=%u scheduled=%u "
                   "mask=0x%08x status=0x%08x\n",
                   s->sync, sync_scheduled, s->irq_mask, s->irq_status);
@@ -10636,7 +10655,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
         s->irq_mask = value;
         new_line = !!(s->irq_status & s->irq_mask);
         if (trace_flight) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-IRQ event=mask-write old=0x%08x new=0x%08x "
                     "status=0x%08x line-before=%u line-after=%u\n",
                     old_mask, s->irq_mask, s->irq_status, old_line, new_line);
@@ -10785,7 +10804,7 @@ static uint32_t vmsvga_irqstatus_read(void *opaque, uint32_t address)
     struct vmsvga_state_s *s = opaque;
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-IRQ event=status-read address=0x%x status=0x%08x "
                 "mask=0x%08x line=%u fence=%u\n",
                 address, s->irq_status, s->irq_mask,
@@ -10815,7 +10834,7 @@ static void vmsvga_irqstatus_write(void *opaque, uint32_t address,
     line_after = !!(s->irq_status & s->irq_mask);
 
     if (trace_flight) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-IRQ event=status-ack address=0x%x ack=0x%08x "
                 "mask=0x%08x status-before=0x%08x status-after=0x%08x "
                 "line-before=%u line-after=%u fence=%u\n",
@@ -11047,7 +11066,7 @@ static VMVGA_GFX_UPDATE_RET vmsvga_update_display_impl(void *opaque)
         vmsvga_update_dirty_log(s);
 
         if (trace_flight) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-FRONTEND-HOLD phase=skip remaining=%u "
                     "damage=%u active=%u size=%ux%u screen=%u\n",
                     s->screen_frontend_hold_frames, held_damage,
@@ -12478,8 +12497,7 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_write SVGA_VALUE_PORT\n");
         if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_SYNC &&
-            qatomic_load_acquire(&s->bql_released) &&
-            !vmsvga_trace_detail_enabled(s)) {
+            qatomic_load_acquire(&s->bql_released)) {
             /*
              * While the main thread holds s->device_lock without BQL, the
              * device is guaranteed enabled and configured, and s->fifo_bh
@@ -12488,6 +12506,9 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
              */
             qatomic_set(&s->sync, 1);
             qemu_bh_schedule(s->fifo_bh);
+            if (unlikely(y2kbox_diag_log_is_active())) {
+                y2kbox_diag_log_note_lockless_sync();
+            }
             break;
         }
         if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
@@ -12766,22 +12787,19 @@ static void vmsvga_set_debug(Object *obj, bool enabled, Error **errp)
 
 static bool vmsvga_get_debug_detail(Object *obj, Error **errp)
 {
-    struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
-
+    (void)obj;
     (void)errp;
-    return s->chip.debug_detail;
+    return true;
 }
 
 static void vmsvga_set_debug_detail(Object *obj, bool enabled, Error **errp)
 {
     struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
 
-    if (s->chip.debug_log && s->chip.debug_detail != enabled) {
-        error_setg(errp, "Cannot change Y2KBox diagnostic detail during an active capture");
-        return;
-    }
-
-    qatomic_set(&s->chip.debug_detail, enabled);
+    (void)enabled;
+    (void)errp;
+    /* Unified detailed logging mode: debug-detail is retained as a compat alias. */
+    qatomic_set(&s->chip.debug_detail, true);
 }
 
 static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
@@ -12789,7 +12807,7 @@ static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
     struct pci_vmsvga_state_s *s = VMVGA(PCI_DEVICE(obj));
 
     if (enabled && !s->chip.debug) {
-        error_setg(errp, "Y2KBox diagnostics are disabled; launch with -y2kboxdebugmode simple or on");
+        error_setg(errp, "Y2KBox diagnostics are disabled; launch with -y2kboxdebugmode on");
         return;
     }
     if (s->chip.debug_log == enabled) {
@@ -12800,8 +12818,7 @@ static void vmsvga_set_debug_log(Object *obj, bool enabled, Error **errp)
         qatomic_set(&s->chip.debug_log, true);
         qatomic_inc(&vmvga_trace_debug_capture_devices);
         vmsvga_trace_flight_reset(&s->chip);
-        vmsvga3d_dxvk_vb_ring_profile_capture(
-            s->chip.dxvk, true, s->chip.debug_detail);
+        vmsvga3d_dxvk_vb_ring_profile_capture(s->chip.dxvk, true, true);
     } else {
         vmsvga_trace_flight_histogram(&s->chip, "capture-stop");
         vmsvga3d_dxvk_vb_ring_profile_capture(

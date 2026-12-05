@@ -202,6 +202,15 @@ typedef struct vmsvga3d_context_s {
     bool legacy_viewport_dirty;
     bool legacy_scissor_dirty;
     bool legacy_full_replay;
+    uint64_t trace_snap_capture_gen;
+    uint32_t trace_snap_target_dirty;
+    uint32_t trace_snap_shader_dirty;
+    uint32_t trace_snap_ts_stage_dirty;
+    uint64_t trace_snap_rs_dirty[VMSVGA3D_LEGACY_RS_DIRTY_WORDS];
+    uint64_t trace_snap_ts_dirty[VMSVGA3D_MAX_SAMPLERS];
+    bool trace_snap_viewport_dirty;
+    bool trace_snap_scissor_dirty;
+    bool trace_snap_full;
     bool viewport_valid;
     bool scissor_valid;
     bool z_range_valid;
@@ -766,6 +775,9 @@ static void vmsvga3d_surface_clear_legacy_bindings(
                     UINT64_C(1) << SVGA3D_TS_BIND_TEXTURE;
                 context->legacy_pipeline_dirty |=
                     VMSVGA3D_LEGACY_PIPELINE_DIRTY_TEXTURES;
+                context->trace_snap_ts_dirty[i] |=
+                    UINT64_C(1) << SVGA3D_TS_BIND_TEXTURE;
+                context->trace_snap_ts_stage_dirty |= UINT32_C(1) << i;
             }
         }
 
@@ -775,6 +787,7 @@ static void vmsvga3d_surface_clear_legacy_bindings(
                 context->legacy_target_dirty |= UINT32_C(1) << i;
                 context->legacy_pipeline_dirty |=
                     VMSVGA3D_LEGACY_PIPELINE_DIRTY_TARGETS;
+                context->trace_snap_target_dirty |= UINT32_C(1) << i;
                 if (i >= SVGA3D_RT_COLOR0 && i <= SVGA3D_RT_COLOR3) {
                     context->legacy_viewport_dirty = true;
                     context->legacy_scissor_dirty = true;
@@ -3906,7 +3919,7 @@ static void vmsvga3d_surface_direct_scanout_commit(
      * Publication succeeded, so detach without another fallible allocation
      * and rebind the frontend before the old surface storage is freed. */
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-DIRECT-SCANOUT phase=detach reason=surface-redefine "
                 "sid=%u source=%p\n",
                 sid, (void *)s->screen_direct_base);
@@ -5106,7 +5119,7 @@ static void vmsvga3d_trace_vgpu9_present(struct vmsvga_state_s *s,
 
     state->trace_vgpu9_present_seq++;
     surface->trace_vgpu9_present_count++;
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-VGPU9-PRESENT-LINK seq=%" PRIu64 " kind=%s sid=%u "
             "full=%u active=%u writes=%" PRIu64 " pending=%" PRIu64
             " draws=%" PRIu64 " copies=%" PRIu64 " fullcopies=%" PRIu64
@@ -5188,7 +5201,7 @@ static void vmsvga3d_trace_vgpu9_frame_state(struct vmsvga_state_s *s,
                            ? 0
                            : s->trace_now.fifo_3d_cmds -
                                  state->trace_vgpu9_last_present_3d_cmd;
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-VGPU9-FRAMESTATE reason=%s 3d=%" PRIu64
             " presents=%" PRIu64 " last-sid=%u last-present-age-3d=%" PRIu64
             " tracked=%u full=%u pending-surfaces=%u\n",
@@ -5210,7 +5223,7 @@ static void vmsvga3d_trace_vgpu9_frame_state(struct vmsvga_state_s *s,
                               ? surface->mips[0].size.height
                               : 0;
 
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-VGPU9-SURFACE rank=%u sid=%u size=%ux%u full=%u "
                 "active=%u writes=%" PRIu64 " pending=%" PRIu64
                 " presents=%" PRIu64 " last=%s cid=%u age-3d=%" PRIu64
@@ -5707,7 +5720,7 @@ static bool vmsvga3d_handle_begin_query(struct vmsvga_state_s *s,
             }
         }
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-QUERY phase=begin cid=%u type=%u context=%u "
                     "defined=%u\n",
                     body->cid, body->type, context != NULL,
@@ -5749,7 +5762,7 @@ static bool vmsvga3d_handle_end_query(struct vmsvga_state_s *s,
             }
         }
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-QUERY phase=end cid=%u type=%u context=%u "
                     "defined=%u guest=%u:0x%08x\n",
                     body->cid, body->type, context != NULL,
@@ -5809,7 +5822,7 @@ static bool vmsvga3d_handle_wait_for_query(struct vmsvga_state_s *s,
         }
         if (vmsvga_trace_flight_enabled()) {
             VMSVGA3DContext *context = vmsvga3d_context(s, body->cid);
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-QUERY phase=wait cid=%u type=%u status=%u "
                     "result=%u defined=%u guest=%u:0x%08x\n",
                     body->cid, body->type, (uint32_t)status, result,
@@ -8204,7 +8217,7 @@ static bool vmsvga3d_handle_surface_copy(struct vmsvga_state_s *s,
     }
 
     if (trace_3d && valid && d3d11_copy) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-COPY src=%u:%u:%u dst=%u:%u:%u boxes=%u "
                 "src-active=%u dst-active=%u path=d3d11 "
                 "src-d3d11=%u dst-d3d11=%u\n",
@@ -8214,7 +8227,7 @@ static bool vmsvga3d_handle_surface_copy(struct vmsvga_state_s *s,
                 vmsvga3d_dxvk_d3d11_surface_resident(src_surface->dxvk_surface),
                 vmsvga3d_dxvk_d3d11_surface_resident(dst_surface->dxvk_surface));
     } else if (trace_3d && valid) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-D3D9-COPY src=%u:%u:%u dst=%u:%u:%u boxes=%u "
                 "src-active=%u dst-active=%u "
                 "src-resident=%u src-bounce=%u src-kind=%u src-usage=0x%08x "
@@ -8231,7 +8244,7 @@ static bool vmsvga3d_handle_surface_copy(struct vmsvga_state_s *s,
                 transfer_plan.lock_source_readonly,
                 transfer_plan.update_destination_texture);
         for (i = 0; i < box_count; i++) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-D3D9-COPY box[%u] src=%u,%u,%u dst=%u,%u,%u "
                     "size=%ux%ux%u\n",
                     i, boxes[i].srcx, boxes[i].srcy, boxes[i].srcz, boxes[i].x,
@@ -8243,7 +8256,7 @@ static bool vmsvga3d_handle_surface_copy(struct vmsvga_state_s *s,
         accel = vmsvga3d_d3d9_try_surface_copy(s, body, boxes, box_count,
                                                 &transfer_plan);
         if (trace_3d) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-D3D9-COPY result src=%u dst=%u accel=%s "
                     "fallback=%s\n",
                     body->src.sid, body->dest.sid,
@@ -9101,7 +9114,7 @@ static void vmsvga3d_screen_rgb_trace_log(
         return;
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-SCREEN-RGB stage=%s sid=%u format=%u "
             "rect=%u,%u/%ux%u readback=%u copy=%u "
             "samples=%u chromatic=%u nonzero=%u "
@@ -9533,7 +9546,7 @@ static bool vmsvga3d_legacy_present_flush_live(struct vmsvga_state_s *s)
     }
 
     if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_3D)) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-LEGACY-PRESENT phase=host-mirror-flush sid=%u rects=%u\n",
                 state->legacy_present_sid, state->legacy_present_rect_count);
     }
@@ -10185,7 +10198,7 @@ static void vmsvga3d_screen_blit_trace_report(
         s->screen_height != trace->height ||
         !vmsvga_screen_storage(s, &screen_base, &screen_size, &screen_stride) ||
         screen_stride < trace->row_bytes) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-BLIT3D-DIFF sid=%u capture=0 "
                 "source-hash=0x%08x source-valid=%u source-bytes=0x%zx "
                 "damage-before=%u damage-after=%u\n",
@@ -10198,7 +10211,7 @@ static void vmsvga3d_screen_blit_trace_report(
     required = (uint64_t)(trace->height - 1) * screen_stride +
                trace->row_bytes;
     if (required > screen_size) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-BLIT3D-DIFF sid=%u capture=0 reason=screen-range "
                 "source-hash=0x%08x source-valid=%u source-bytes=0x%zx "
                 "damage-before=%u damage-after=%u\n",
@@ -10270,7 +10283,7 @@ static void vmsvga3d_screen_blit_trace_report(
         }
     }
 
-    fprintf(stderr,
+    y2kbox_diag_log_printf(
             "VMVGA-SCREEN-BLIT3D-DIFF sid=%u capture=1 "
             "source-hash=0x%08x source-valid=%u source-bytes=0x%zx "
             "screen-before=0x%08x screen-after=0x%08x raw-pixels=%" PRIu64
@@ -10356,7 +10369,7 @@ static bool vmsvga3d_handle_blit_surface_to_screen(
             bool d3d11_resident =
                 vmsvga3d_dxvk_d3d11_surface_resident(surface->dxvk_surface);
 
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-BLIT3D sid=%u face=%u mip=%u "
                     "src=%d,%d-%d,%d dst-screen=%u dst=%d,%d-%d,%d clips=%u "
                     "screen-defined=%u surface-active=%u d3d9-info=%u "
@@ -10370,7 +10383,7 @@ static bool vmsvga3d_handle_blit_surface_to_screen(
                     d3d9_info ? surface_info.resident : 0,
                     d3d9_info ? surface_info.has_bounce : 0, d3d11_resident);
             for (i = 0; i < clip_count; i++) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-BLIT3D clip[%u]=%d,%d-%d,%d\n", i,
                         clips[i].left, clips[i].top, clips[i].right,
                         clips[i].bottom);
@@ -10379,7 +10392,7 @@ static bool vmsvga3d_handle_blit_surface_to_screen(
 
         accel = vmsvga3d_d3d9_try_screen_blit(s, body, clips, clip_count);
         if (trace_3d) {
-            fprintf(stderr, "VMVGA-SCREEN-BLIT3D accel=%s\n",
+            y2kbox_diag_log_printf( "VMVGA-SCREEN-BLIT3D accel=%s\n",
                     vmsvga3d_d3d9_accel_result_name(accel));
         }
         if (accel == VMSVGA3D_D3D9_ACCEL_FAILED) {
@@ -10417,7 +10430,7 @@ static bool vmsvga3d_handle_blit_surface_to_screen(
             valid = vmsvga3d_surface_readback_to_shadow(
                 s, surface, image, 0);
             if (trace_3d) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-BLIT3D readback sid=%u result=%s\n",
                         body->srcImage.sid, valid ? "complete" : "failed");
             }
@@ -10443,7 +10456,7 @@ static bool vmsvga3d_handle_blit_surface_to_screen(
                     copies[i].h = 0;
                 }
                 if (trace_3d && valid) {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-SCREEN-BLIT3D copy[%u] src=%u,%u "
                             "dst=%u,%u size=%ux%u empty=%u\n",
                             i, copies[i].srcx, copies[i].srcy, copies[i].x,
@@ -10484,7 +10497,7 @@ static bool vmsvga3d_handle_blit_surface_to_screen(
         vmsvga3d_screen_blit_trace_report(s, body->srcImage.sid, &trace_diff);
         vmsvga3d_screen_blit_trace_cleanup(&trace_diff);
 
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-BLIT3D result sid=%u valid=%u accel=%s copies=%u\n",
                 body->srcImage.sid, valid,
                 vmsvga3d_d3d9_accel_result_name(accel), copy_count);
@@ -11848,7 +11861,7 @@ static void vmsvga3d_command_buffer_raise_irq(struct vmsvga_state_s *s,
 
     trace_flight = vmsvga_trace_flight_enabled();
     if (trace_flight) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-IRQ event=cb-request flags=0x%08x mask=0x%08x "
                 "status=0x%08x enabled=%u\n",
                 flags, s->irq_mask, s->irq_status, !!(flags & s->irq_mask));
@@ -11859,7 +11872,7 @@ static void vmsvga3d_command_buffer_raise_irq(struct vmsvga_state_s *s,
 
     s->irq_status |= flags;
     if (trace_flight) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-IRQ event=raise reason=command-buffer "
                 "flags=0x%08x mask=0x%08x status=0x%08x line=1\n",
                 flags, s->irq_mask, s->irq_status);
@@ -13261,6 +13274,7 @@ static bool vmsvga3d_gb_context_restore(struct vmsvga_state_s *s,
         context->vertex_divisors[i] = in->divisors[i];
     }
 
+    context->trace_snap_full = true;
     if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_3D)) {
         vmsvga3d_trace_gb_context_render_states("restore", cid, context, in);
     }
@@ -15750,7 +15764,7 @@ static void vmsvga3d_screen_handoff_coverage_reset_live(
     }
 
     if (s->screen_frontend_deferred && vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-HANDOFF phase=coverage-%s sid=%u writes=%u\n",
                 valid && surface != NULL ? "arm" : "reset", sid,
                 surface != NULL ? surface->screen_handoff_write_count : 0u);
@@ -15793,7 +15807,7 @@ static void vmsvga3d_screen_handoff_coverage_add_live(
                sizeof(surface->screen_handoff_write_rects) -
                    sizeof(surface->screen_handoff_write_rects[0]));
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=coverage-write sid=%u "
                     "source=%s rect=%u,%u/%ux%u rects=1 full=1\n",
                     sid, source != NULL ? source : "unknown",
@@ -15828,7 +15842,7 @@ retry_containment:
         VMSVGA3D_SCREEN_TARGET_DAMAGE_RECTS) {
         surface->screen_handoff_write_overflow = true;
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=coverage-overflow sid=%u "
                     "rects=%u source=%s\n",
                     sid, surface->screen_handoff_write_count,
@@ -15841,7 +15855,7 @@ retry_containment:
         surface->screen_handoff_write_count++] = dirty;
     if (vmsvga_trace_flight_enabled() &&
         surface->screen_handoff_write_count <= 8) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-HANDOFF phase=coverage-write sid=%u "
                 "source=%s rect=%u,%u/%ux%u rects=%u full=0\n",
                 sid, source != NULL ? source : "unknown",
@@ -16350,7 +16364,7 @@ static bool vmsvga3d_screen_target_mark_dirty_live(
             dirty.w = width;
             dirty.h = height;
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-TARGET phase=flip-full-present "
                         "sid=%u trigger=%u,%u/%ux%u\n",
                         sid, rect->x, rect->y, rect->w, rect->h);
@@ -16361,7 +16375,7 @@ static bool vmsvga3d_screen_target_mark_dirty_live(
             state->screen_target_dirty_sid = sid;
         } else if (state->screen_target_dirty_sid != sid) {
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-TARGET phase=dirty-owner-mismatch "
                         "active-sid=%u dirty-sid=%u new-sid=%u rects=%u\n",
                         state->active_screen_target_sid,
@@ -16373,7 +16387,7 @@ static bool vmsvga3d_screen_target_mark_dirty_live(
 
         if (s->screen_frontend_deferred && presentation &&
             vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-HANDOFF phase=present-pending sid=%u "
                     "rect=%u,%u/%ux%u\n",
                     sid, dirty.x, dirty.y, dirty.w, dirty.h);
@@ -16708,7 +16722,7 @@ static bool vmsvga2d_screen_target_flush_live(struct vmsvga_state_s *s)
     if (sid == SVGA3D_INVALID_ID || sid != state->active_screen_target_sid ||
         sid >= SVGA3D_MAX_SURFACE_IDS) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-2D-SCREEN-TARGET phase=flush-owner-mismatch "
                     "active-sid=%u dirty-sid=%u rects=%u\n",
                     state->active_screen_target_sid, sid, rect_count);
@@ -16746,7 +16760,7 @@ static bool vmsvga2d_screen_target_flush_live(struct vmsvga_state_s *s)
                     (handoff_covered * 10000u) / handoff_total,
                     (uint64_t)10000u);
             }
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-2D-SCREEN-HANDOFF phase=coverage-check "
                     "sid=%u writes=%u overflow=%u covered=%" PRIu64
                     "/%" PRIu64 " pct=%u.%02u full=%u\n",
@@ -16765,7 +16779,7 @@ static bool vmsvga2d_screen_target_flush_live(struct vmsvga_state_s *s)
         if (!vmsvga2d_screen_target_present_live(s, sid, 0, &rects[i])) {
             if (s->screen_frontend_deferred &&
                 vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-2D-SCREEN-HANDOFF phase=frontend-wait sid=%u "
                         "reason=present-failed rect=%u,%u/%ux%u\n",
                         sid, rects[i].x, rects[i].y, rects[i].w,
@@ -16789,14 +16803,14 @@ static bool vmsvga2d_screen_target_flush_live(struct vmsvga_state_s *s)
     if (s->screen_frontend_deferred) {
         if (!full_refresh) {
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-2D-SCREEN-HANDOFF phase=frontend-wait sid=%u "
                         "reason=partial-presentation rects=%u\n",
                         sid, rect_count);
             }
         } else if (!handoff_coverage_full) {
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-2D-SCREEN-HANDOFF phase=frontend-wait sid=%u "
                         "reason=incomplete-content covered=%" PRIu64
                         "/%" PRIu64 " writes=%u overflow=%u\n",
@@ -16812,7 +16826,7 @@ static bool vmsvga2d_screen_target_flush_live(struct vmsvga_state_s *s)
             vmsvga3d_screen_handoff_coverage_reset_live(
                 s, SVGA3D_INVALID_ID, false);
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-2D-SCREEN-HANDOFF phase=frontend-ready sid=%u "
                         "size=%ux%u rects=%u coverage=%" PRIu64 "/%" PRIu64
                         "\n",
@@ -16857,7 +16871,7 @@ static bool vmsvga2d_screen_target_quiesce_live(struct vmsvga_state_s *s)
     if (state->screen_target_dirty_sid == SVGA3D_INVALID_ID ||
         state->screen_target_dirty_sid != state->active_screen_target_sid) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-2D-SCREEN-TARGET phase=quiesce-owner-mismatch "
                     "active-sid=%u dirty-sid=%u rects=%u\n",
                     state->active_screen_target_sid,
@@ -16928,7 +16942,7 @@ static bool vmsvga2d_screen_target_bind_live(
 
     if (s->screen_frontend_deferred) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-2D-SCREEN-HANDOFF phase=%s sid=%u old-sid=%u "
                     "content-valid=%u\n",
                     old_sid == SVGA3D_INVALID_ID ? "target-arm" : "target-flip",
@@ -16941,7 +16955,7 @@ static bool vmsvga2d_screen_target_bind_live(
                 s->vgpu_generation == VMSVGA_VGPU_11)) {
         s->screen_frontend_hold_frames = VMSVGA_SCREEN_REBUILD_HOLD_FRAMES;
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-FRONTEND-HOLD phase=arm-2d-target-rebind "
                     "frames=%u sid=%u old-sid=%u generation=%u\n",
                     s->screen_frontend_hold_frames, sid, old_sid,
@@ -17419,7 +17433,7 @@ static bool vmsvga3d_screen_target_flush_live_mode(
     sid = state->screen_target_dirty_sid;
     if (sid == SVGA3D_INVALID_ID || sid != state->active_screen_target_sid) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-TARGET phase=flush-owner-mismatch "
                     "active-sid=%u dirty-sid=%u rects=%u\n",
                     state->active_screen_target_sid, sid, rect_count);
@@ -17483,7 +17497,7 @@ static bool vmsvga3d_screen_target_flush_live_mode(
                             (handoff_covered * 10000u) / handoff_total,
                             (uint64_t)10000u);
                     }
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-SCREEN-HANDOFF phase=coverage-check "
                             "sid=%u writes=%u overflow=%u "
                             "covered=%" PRIu64 "/%" PRIu64 " pct=%u.%02u "
@@ -17504,7 +17518,7 @@ static bool vmsvga3d_screen_target_flush_live_mode(
                        rect_count * sizeof(rects[0]));
                 narrowed_by_write_damage = true;
                 if (vmsvga_trace_flight_enabled()) {
-                    fprintf(stderr,
+                    y2kbox_diag_log_printf(
                             "VMVGA-SCREEN-TARGET phase=damage-narrow sid=%u "
                             "full=%ux%u rects=%u\n",
                             sid, surface->mips[0].size.width,
@@ -17702,7 +17716,7 @@ static bool vmsvga3d_screen_target_flush_live_mode(
         if (!present_ok) {
             if (s->screen_frontend_deferred &&
                 vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-HANDOFF phase=frontend-wait sid=%u "
                         "reason=present-failed rect=%u,%u/%ux%u\n",
                         sid, rects[i].x, rects[i].y, rects[i].w,
@@ -17729,14 +17743,14 @@ static bool vmsvga3d_screen_target_flush_live_mode(
     if (s->screen_frontend_deferred) {
         if (!full_refresh) {
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-HANDOFF phase=frontend-wait sid=%u "
                         "reason=partial-presentation rects=%u\n",
                         sid, rect_count);
             }
         } else if (!handoff_coverage_full) {
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-HANDOFF phase=frontend-wait sid=%u "
                         "reason=incomplete-content covered=%" PRIu64
                         "/%" PRIu64 " writes=%u overflow=%u\n",
@@ -17748,7 +17762,7 @@ static bool vmsvga3d_screen_target_flush_live_mode(
             vmsvga3d_screen_handoff_coverage_reset_live(
                 s, SVGA3D_INVALID_ID, false);
             if (vmsvga_trace_flight_enabled()) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-HANDOFF phase=frontend-ready sid=%u "
                         "size=%ux%u rects=%u coverage=%" PRIu64 "/%" PRIu64
                         "\n",
@@ -18618,7 +18632,7 @@ static bool vmsvga3d_screen_target_quiesce_live(struct vmsvga_state_s *s)
     if (state->screen_target_dirty_sid == SVGA3D_INVALID_ID ||
         state->screen_target_dirty_sid != state->active_screen_target_sid) {
         if (vmsvga_trace_flight_enabled()) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SCREEN-TARGET phase=quiesce-owner-mismatch "
                     "active-sid=%u dirty-sid=%u rects=%u\n",
                     state->active_screen_target_sid,
@@ -18630,7 +18644,7 @@ static bool vmsvga3d_screen_target_quiesce_live(struct vmsvga_state_s *s)
     }
 
     if (vmsvga_trace_flight_enabled()) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SCREEN-TARGET phase=quiesce sid=%u rects=%u\n",
                 state->screen_target_dirty_sid,
                 state->screen_target_dirty_count);
@@ -20007,7 +20021,7 @@ static bool vmsvga3d_handle_surface_activation(
 
     if (size < sizeof(SVGA3dCmdActivateSurface)) {
         if (trace_3d) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SURFACE-ACTIVE cmd=%s result=short bytes=%u expected=%zu\n",
                     cmd == SVGA_3D_CMD_ACTIVATE_SURFACE ? "activate" : "deactivate",
                     size, sizeof(SVGA3dCmdActivateSurface));
@@ -20031,7 +20045,7 @@ static bool vmsvga3d_handle_surface_activation(
                 vmsvga3d_dxvk_d3d11_surface_resident(surface->dxvk_surface);
             bool previous = surface->legacy_active;
 
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-SURFACE-ACTIVE cmd=%s sid=%u present=1 old=%u new=%u "
                     "flags=0x%016" PRIx64 " d3d9-info=%u d3d9-resident=%u "
                     "d3d9-bounce=%u d3d11-resident=%u\n",
@@ -20042,7 +20056,7 @@ static bool vmsvga3d_handle_surface_activation(
         }
         surface->legacy_active = activate;
     } else if (trace_3d) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-SURFACE-ACTIVE cmd=%s sid=%u present=0 old=0 new=%u\n",
                 activate ? "activate" : "deactivate", sid, activate);
     }
@@ -20557,7 +20571,7 @@ static bool vmsvga3d_fifo_command_impl(struct vmsvga_state_s *s,
         if (cmd == SVGA_3D_CMD_SCREEN_DMA &&
             (s->fc & SVGA_FIFO_CAP_SCREEN_OBJECT_2)) {
             if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_3D)) {
-                fprintf(stderr,
+                y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-V2-NOOP command=SCREEN_DMA "
                         "fifo=0x%08x words=%d\n",
                         fifo_start, *len);
@@ -20608,8 +20622,7 @@ static bool vmsvga3d_fifo_command_impl(struct vmsvga_state_s *s,
             vmsvga_fifo_peek_raw_data(s, 0, &raw_size, sizeof(raw_size));
             payload_size = le32_to_cpu(raw_size);
         }
-        fprintf(
-            stderr,
+        y2kbox_diag_log_printf(
             "VMVGA-3D-RAW name=%s cmd=%u size=%s%u action=%s fifo=0x%08x "
             "words=%d\n",
             info != NULL ? info->name : "UNKNOWN", cmd,
@@ -20629,7 +20642,7 @@ static bool vmsvga3d_fifo_command_impl(struct vmsvga_state_s *s,
 
     if (trace_3d && vmsvga3d_trace_fifo_command(cmd) &&
         (trace_detail || s->trace_3d_cmd_sample_count < 8)) {
-        fprintf(stderr,
+        y2kbox_diag_log_printf(
                 "VMVGA-3D-CMD path=%s name=%s id=%u action=%s fifo=0x%08x\n",
                 vmsvga3d_trace_command_path(cmd), info->name, cmd,
                 vmsvga3d_trace_command_action(cmd, info), fifo_start);
@@ -20655,7 +20668,7 @@ static bool vmsvga3d_fifo_command_impl(struct vmsvga_state_s *s,
 
     if (info->action == VMSVGA3D_COMMAND_STALL) {
         if (trace_3d) {
-            fprintf(stderr,
+            y2kbox_diag_log_printf(
                     "VMVGA-3D-STALL path=%s name=%s id=%u fifo=0x%08x\n",
                     vmsvga3d_trace_command_path(cmd), info->name, cmd, fifo_start);
         }
