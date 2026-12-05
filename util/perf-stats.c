@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/atomic.h"
 #include "qemu/perf-stats.h"
+#include "qemu/y2kbox-diag-log.h"
 
 #define QEMU_PERF_COMMAND_MAX 4096
 #define QEMU_PERF_PIO_SLOTS 64
@@ -31,9 +32,27 @@ static QemuPerfStatCounter perf_stats[QEMU_PERF_STAT__MAX];
 static QemuPerfStatCounter perf_command_stats[QEMU_PERF_COMMAND_MAX];
 static const char *perf_command_names[QEMU_PERF_COMMAND_MAX];
 static QemuPerfPioCounter perf_pio_stats[QEMU_PERF_PIO_SLOTS];
-static bool perf_stats_enabled;
-static uint64_t perf_stats_start_ns;
-static uint64_t perf_stats_last_mark_ns[QEMU_PERF_STAT__MAX];
+bool qemu_perf_stats_enabled_flag;
+static bool perf_stats_use_tsc;
+static uint64_t perf_stats_start_wall_ns;
+static uint64_t perf_stats_start_ticks;
+static uint64_t perf_stats_thresh_1ms_ticks = 1000000u;
+static uint64_t perf_stats_thresh_10ms_ticks = 10000000u;
+static uint64_t perf_stats_thresh_100ms_ticks = 100000000u;
+static uint64_t perf_stats_per_call_ns = 30u;
+static uint64_t perf_stats_last_mark_ticks[QEMU_PERF_STAT__MAX];
+
+static inline uint64_t perf_muldiv64(uint64_t a, uint64_t b, uint64_t c)
+{
+    if (c == 0) {
+        return 0;
+    }
+#ifdef __SIZEOF_INT128__
+    return (uint64_t)(((__uint128_t)a * (__uint128_t)b) / c);
+#else
+    return (uint64_t)(((double)a * (double)b) / (double)c);
+#endif
+}
 
 static const char *const perf_stat_names[QEMU_PERF_STAT__MAX] = {
     [QEMU_PERF_CPU_EXEC] = "cpu.exec",
@@ -222,6 +241,37 @@ void qemu_perf_stats_start(void)
 {
     int i;
 
+    y2kbox_diag_clock_ensure_init();
+    perf_stats_use_tsc = y2kbox_diag_clock_uses_tsc();
+    perf_stats_thresh_1ms_ticks = y2kbox_diag_clock_ns_to_ticks(1000000u);
+    perf_stats_thresh_10ms_ticks = y2kbox_diag_clock_ns_to_ticks(10000000u);
+    perf_stats_thresh_100ms_ticks = y2kbox_diag_clock_ns_to_ticks(100000000u);
+    if (perf_stats_thresh_1ms_ticks == 0) {
+        perf_stats_thresh_1ms_ticks = 1u;
+    }
+    if (perf_stats_thresh_10ms_ticks == 0) {
+        perf_stats_thresh_10ms_ticks = 10u;
+    }
+    if (perf_stats_thresh_100ms_ticks == 0) {
+        perf_stats_thresh_100ms_ticks = 100u;
+    }
+
+    /* Quick 512-iteration calibration of per-pair clock overhead. */
+    {
+        uint64_t cal0 = y2kbox_diag_clock_now();
+        volatile uint64_t sink = 0;
+        for (i = 0; i < 512; i++) {
+            sink += y2kbox_diag_clock_now();
+            sink += y2kbox_diag_clock_now();
+        }
+        (void)sink;
+        {
+            uint64_t cal_ns =
+                y2kbox_diag_clock_ticks_to_ns(y2kbox_diag_clock_now() - cal0);
+            perf_stats_per_call_ns = MAX((uint64_t)1u, cal_ns / 512u);
+        }
+    }
+
     for (i = 0; i < QEMU_PERF_STAT__MAX; i++) {
         qatomic_set(&perf_stats[i].count, 0);
         qatomic_set(&perf_stats[i].work_units, 0);
@@ -231,7 +281,7 @@ void qemu_perf_stats_start(void)
         qatomic_set(&perf_stats[i].over_1ms, 0);
         qatomic_set(&perf_stats[i].over_10ms, 0);
         qatomic_set(&perf_stats[i].over_100ms, 0);
-        qatomic_set(&perf_stats_last_mark_ns[i], 0);
+        qatomic_set(&perf_stats_last_mark_ticks[i], 0);
     }
     for (i = 0; i < QEMU_PERF_COMMAND_MAX; i++) {
         qatomic_set(&perf_command_stats[i].count, 0);
@@ -249,43 +299,46 @@ void qemu_perf_stats_start(void)
         qatomic_set(&perf_pio_stats[i].max_ns, 0);
         qatomic_set(&perf_pio_stats[i].over_1ms, 0);
     }
-    perf_stats_start_ns = g_get_monotonic_time() * 1000;
-    qatomic_set(&perf_stats_enabled, true);
+    perf_stats_start_wall_ns = (uint64_t)g_get_monotonic_time() * 1000u;
+    perf_stats_start_ticks = y2kbox_diag_clock_now();
+    qatomic_store_release(&qemu_perf_stats_enabled_flag, true);
     if (perf_vcpu_profile_start_hook) {
         perf_vcpu_profile_start_hook();
     }
 }
 
-uint64_t qemu_perf_stats_begin(QemuPerfStat stat)
+uint64_t qemu_perf_stats_begin_slow(QemuPerfStat stat)
 {
-    if (stat >= QEMU_PERF_STAT__MAX || !qatomic_read(&perf_stats_enabled)) {
+    uint64_t t;
+    if (stat >= QEMU_PERF_STAT__MAX ||
+        !qatomic_read(&qemu_perf_stats_enabled_flag)) {
         return 0;
     }
-
-    return g_get_monotonic_time() * 1000;
+    t = y2kbox_diag_clock_now();
+    return t != 0 ? t : 1u;
 }
 
 static void qemu_perf_counter_record(QemuPerfStatCounter *counter,
-                                       uint64_t elapsed_ns)
+                                     uint64_t elapsed_ticks)
 {
     uint64_t previous;
 
     qatomic_inc(&counter->count);
-    qatomic_add(&counter->total_ns, elapsed_ns);
-    if (elapsed_ns >= 1000000) {
+    qatomic_add(&counter->total_ns, elapsed_ticks);
+    if (unlikely(elapsed_ticks >= perf_stats_thresh_1ms_ticks)) {
         qatomic_inc(&counter->over_1ms);
-    }
-    if (elapsed_ns >= 10000000) {
-        qatomic_inc(&counter->over_10ms);
-    }
-    if (elapsed_ns >= 100000000) {
-        qatomic_inc(&counter->over_100ms);
+        if (elapsed_ticks >= perf_stats_thresh_10ms_ticks) {
+            qatomic_inc(&counter->over_10ms);
+            if (elapsed_ticks >= perf_stats_thresh_100ms_ticks) {
+                qatomic_inc(&counter->over_100ms);
+            }
+        }
     }
 
     previous = qatomic_read(&counter->max_ns);
-    while (elapsed_ns > previous) {
+    while (elapsed_ticks > previous) {
         uint64_t observed = qatomic_cmpxchg(&counter->max_ns,
-                                             previous, elapsed_ns);
+                                            previous, elapsed_ticks);
         if (observed == previous) {
             break;
         }
@@ -293,43 +346,47 @@ static void qemu_perf_counter_record(QemuPerfStatCounter *counter,
     }
 }
 
-void qemu_perf_stats_add_work(QemuPerfStat stat, uint64_t amount)
+void qemu_perf_stats_add_work_slow(QemuPerfStat stat, uint64_t amount)
 {
-    if (stat >= QEMU_PERF_STAT__MAX || !qatomic_read(&perf_stats_enabled)) {
+    if (stat >= QEMU_PERF_STAT__MAX ||
+        !qatomic_read(&qemu_perf_stats_enabled_flag)) {
         return;
     }
 
     qatomic_add(&perf_stats[stat].work_units, amount);
 }
 
-static void qemu_perf_stats_record(QemuPerfStat stat, uint64_t elapsed_ns)
+static void qemu_perf_stats_record(QemuPerfStat stat, uint64_t elapsed_ticks)
 {
-    qemu_perf_counter_record(&perf_stats[stat], elapsed_ns);
+    qemu_perf_counter_record(&perf_stats[stat], elapsed_ticks);
 }
 
-void qemu_perf_stats_end(QemuPerfStat stat, uint64_t start_ns)
+void qemu_perf_stats_end_slow(QemuPerfStat stat, uint64_t start_ticks)
 {
-    if (!start_ns || stat >= QEMU_PERF_STAT__MAX) {
+    uint64_t now;
+    if (!start_ticks || stat >= QEMU_PERF_STAT__MAX) {
         return;
     }
-
-    qemu_perf_stats_record(stat, g_get_monotonic_time() * 1000 - start_ns);
+    now = y2kbox_diag_clock_now();
+    qemu_perf_stats_record(stat, now >= start_ticks ? (now - start_ticks) : 0);
 }
 
-void qemu_perf_stats_pio_end(uint32_t port, bool is_write, uint64_t start_ns)
+void qemu_perf_stats_pio_end_slow(uint32_t port, bool is_write,
+                                  uint64_t start_ticks)
 {
-    uint64_t elapsed_ns;
+    uint64_t now, elapsed_ticks;
     uint32_t key;
     unsigned idx, step;
 
-    if (!start_ns) {
+    if (!start_ticks) {
         return;
     }
 
-    elapsed_ns = g_get_monotonic_time() * 1000 - start_ns;
+    now = y2kbox_diag_clock_now();
+    elapsed_ticks = now >= start_ticks ? (now - start_ticks) : 0;
     qemu_perf_stats_record(is_write ? QEMU_PERF_TCG_PIO_OUT
                                     : QEMU_PERF_TCG_PIO_IN,
-                           elapsed_ns);
+                           elapsed_ticks);
 
     key = 0x80000000u | ((port & 0xffffu) << 1) | (is_write ? 1u : 0u);
     idx = ((port * 2654435761u) ^ (is_write ? 0x5au : 0u)) &
@@ -348,13 +405,14 @@ void qemu_perf_stats_pio_end(uint32_t port, bool is_write, uint64_t start_ns)
             uint64_t prev;
 
             qatomic_inc(&slot->count);
-            qatomic_add(&slot->total_ns, elapsed_ns);
-            if (elapsed_ns >= 1000000) {
+            qatomic_add(&slot->total_ns, elapsed_ticks);
+            if (unlikely(elapsed_ticks >= perf_stats_thresh_1ms_ticks)) {
                 qatomic_inc(&slot->over_1ms);
             }
             prev = qatomic_read(&slot->max_ns);
-            while (elapsed_ns > prev) {
-                uint64_t obs = qatomic_cmpxchg(&slot->max_ns, prev, elapsed_ns);
+            while (elapsed_ticks > prev) {
+                uint64_t obs = qatomic_cmpxchg(&slot->max_ns, prev,
+                                               elapsed_ticks);
                 if (obs == prev) {
                     break;
                 }
@@ -366,11 +424,12 @@ void qemu_perf_stats_pio_end(uint32_t port, bool is_write, uint64_t start_ns)
     }
 }
 
-void qemu_perf_stats_command_end(uint32_t command_id,
-                                 const char *command_name,
-                                 uint64_t start_ns)
+void qemu_perf_stats_command_end_slow(uint32_t command_id,
+                                      const char *command_name,
+                                      uint64_t start_ticks)
 {
-    if (!start_ns || command_id >= QEMU_PERF_COMMAND_MAX) {
+    uint64_t now;
+    if (!start_ticks || command_id >= QEMU_PERF_COMMAND_MAX) {
         return;
     }
 
@@ -379,15 +438,17 @@ void qemu_perf_stats_command_end(uint32_t command_id,
         qatomic_cmpxchg(&perf_command_names[command_id], NULL, command_name);
     }
 
+    now = y2kbox_diag_clock_now();
     qemu_perf_counter_record(&perf_command_stats[command_id],
-                             g_get_monotonic_time() * 1000 - start_ns);
+                             now >= start_ticks ? (now - start_ticks) : 0);
 }
 
-void qemu_perf_stats_record_work(QemuPerfStat stat, uint64_t amount)
+void qemu_perf_stats_record_work_slow(QemuPerfStat stat, uint64_t amount)
 {
     uint64_t previous;
 
-    if (stat >= QEMU_PERF_STAT__MAX || !qatomic_read(&perf_stats_enabled)) {
+    if (stat >= QEMU_PERF_STAT__MAX ||
+        !qatomic_read(&qemu_perf_stats_enabled_flag)) {
         return;
     }
 
@@ -396,7 +457,7 @@ void qemu_perf_stats_record_work(QemuPerfStat stat, uint64_t amount)
     previous = qatomic_read(&perf_stats[stat].max_work_units);
     while (amount > previous) {
         uint64_t observed = qatomic_cmpxchg(&perf_stats[stat].max_work_units,
-                                             previous, amount);
+                                            previous, amount);
         if (observed == previous) {
             break;
         }
@@ -404,88 +465,116 @@ void qemu_perf_stats_record_work(QemuPerfStat stat, uint64_t amount)
     }
 }
 
-void qemu_perf_stats_mark(QemuPerfStat stat)
+void qemu_perf_stats_mark_slow(QemuPerfStat stat)
 {
-    uint64_t now_ns, previous;
+    uint64_t now_ticks, previous;
 
-    if (stat >= QEMU_PERF_STAT__MAX || !qatomic_read(&perf_stats_enabled)) {
+    if (stat >= QEMU_PERF_STAT__MAX ||
+        !qatomic_read(&qemu_perf_stats_enabled_flag)) {
         return;
     }
 
-    now_ns = g_get_monotonic_time() * 1000;
-    previous = qatomic_read(&perf_stats_last_mark_ns[stat]);
+    now_ticks = y2kbox_diag_clock_now();
+    if (now_ticks == 0) {
+        now_ticks = 1u;
+    }
+    previous = qatomic_read(&perf_stats_last_mark_ticks[stat]);
     for (;;) {
-        uint64_t observed = qatomic_cmpxchg(&perf_stats_last_mark_ns[stat],
-                                             previous, now_ns);
+        uint64_t observed = qatomic_cmpxchg(&perf_stats_last_mark_ticks[stat],
+                                            previous, now_ticks);
         if (observed == previous) {
             break;
         }
         previous = observed;
     }
 
-    if (previous != 0) {
-        qemu_perf_stats_record(stat, now_ns - previous);
+    if (previous != 0 && now_ticks >= previous) {
+        qemu_perf_stats_record(stat, now_ticks - previous);
     }
+}
+
+static inline uint64_t perf_ticks_to_us(uint64_t ticks, uint64_t wall_ns,
+                                        uint64_t wall_ticks)
+{
+    if (!perf_stats_use_tsc) {
+        return ticks / 1000u;
+    }
+    if (wall_ticks > 0 && wall_ns > 0) {
+        return perf_muldiv64(ticks, wall_ns, wall_ticks) / 1000u;
+    }
+    return y2kbox_diag_clock_ticks_to_ns(ticks) / 1000u;
 }
 
 void qemu_perf_stats_stop(void)
 {
-    uint64_t elapsed_ns;
+    uint64_t elapsed_wall_ns, elapsed_ticks;
+    uint64_t total_timed_calls = 0;
     int i;
 
-    if (!qatomic_read(&perf_stats_enabled)) {
+    if (!qatomic_read(&qemu_perf_stats_enabled_flag)) {
         return;
     }
-    qatomic_set(&perf_stats_enabled, false);
-    elapsed_ns = g_get_monotonic_time() * 1000 - perf_stats_start_ns;
+    qatomic_store_release(&qemu_perf_stats_enabled_flag, false);
+    elapsed_ticks = y2kbox_diag_clock_now() - perf_stats_start_ticks;
+    elapsed_wall_ns = (uint64_t)g_get_monotonic_time() * 1000u -
+                      perf_stats_start_wall_ns;
 
-    fprintf(stderr, "Y2KBOX-PERF capture_ms=%" PRIu64 "\n",
-            elapsed_ns / 1000000);
+    y2kbox_diag_log_printf_guaranteed(
+        "Y2KBOX-PERF capture_ms=%" PRIu64 "\n",
+        elapsed_wall_ns / 1000000u);
+
     for (i = 0; i < QEMU_PERF_STAT__MAX; i++) {
         QemuPerfStatCounter *counter = &perf_stats[i];
         uint64_t count = qatomic_read(&counter->count);
-
-        fprintf(stderr,
-                "Y2KBOX-PERF stat=%s count=%" PRIu64
-                " work_units=%" PRIu64 " max_work_units=%" PRIu64
-                " total_us=%" PRIu64 " max_us=%" PRIu64
-                " over_1ms=%" PRIu64 " over_10ms=%" PRIu64
-                " over_100ms=%" PRIu64 "\n",
-                perf_stat_names[i], count,
-                qatomic_read(&counter->work_units),
-                qatomic_read(&counter->max_work_units),
-                qatomic_read(&counter->total_ns) / 1000,
-                qatomic_read(&counter->max_ns) / 1000,
-                qatomic_read(&counter->over_1ms),
-                qatomic_read(&counter->over_10ms),
-                qatomic_read(&counter->over_100ms));
+        uint64_t total_ticks = qatomic_read(&counter->total_ns);
+        uint64_t max_ticks = qatomic_read(&counter->max_ns);
+        if (total_ticks > 0 || max_ticks > 0) {
+            total_timed_calls += count;
+        }
+        y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-PERF stat=%s count=%" PRIu64
+            " work_units=%" PRIu64 " max_work_units=%" PRIu64
+            " total_us=%" PRIu64 " max_us=%" PRIu64
+            " over_1ms=%" PRIu64 " over_10ms=%" PRIu64
+            " over_100ms=%" PRIu64 "\n",
+            perf_stat_names[i], count,
+            qatomic_read(&counter->work_units),
+            qatomic_read(&counter->max_work_units),
+            perf_ticks_to_us(total_ticks, elapsed_wall_ns, elapsed_ticks),
+            perf_ticks_to_us(max_ticks, elapsed_wall_ns, elapsed_ticks),
+            qatomic_read(&counter->over_1ms),
+            qatomic_read(&counter->over_10ms),
+            qatomic_read(&counter->over_100ms));
     }
+
     for (i = 0; i < QEMU_PERF_COMMAND_MAX; i++) {
         QemuPerfStatCounter *counter = &perf_command_stats[i];
         uint64_t count = qatomic_read(&counter->count);
-
         if (count == 0) {
             continue;
         }
-        fprintf(stderr,
-                "Y2KBOX-PERF command_id=%d command=%s count=%" PRIu64
-                " total_us=%" PRIu64 " max_us=%" PRIu64
-                " over_1ms=%" PRIu64 " over_10ms=%" PRIu64
-                " over_100ms=%" PRIu64 "\n",
-                i,
-                qatomic_read(&perf_command_names[i]) != NULL
-                    ? qatomic_read(&perf_command_names[i]) : "UNKNOWN",
-                count,
-                qatomic_read(&counter->total_ns) / 1000,
-                qatomic_read(&counter->max_ns) / 1000,
-                qatomic_read(&counter->over_1ms),
-                qatomic_read(&counter->over_10ms),
-                qatomic_read(&counter->over_100ms));
+        total_timed_calls += count;
+        y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-PERF command_id=%d command=%s count=%" PRIu64
+            " total_us=%" PRIu64 " max_us=%" PRIu64
+            " over_1ms=%" PRIu64 " over_10ms=%" PRIu64
+            " over_100ms=%" PRIu64 "\n",
+            i,
+            qatomic_read(&perf_command_names[i]) != NULL
+                ? qatomic_read(&perf_command_names[i]) : "UNKNOWN",
+            count,
+            perf_ticks_to_us(qatomic_read(&counter->total_ns),
+                             elapsed_wall_ns, elapsed_ticks),
+            perf_ticks_to_us(qatomic_read(&counter->max_ns),
+                             elapsed_wall_ns, elapsed_ticks),
+            qatomic_read(&counter->over_1ms),
+            qatomic_read(&counter->over_10ms),
+            qatomic_read(&counter->over_100ms));
     }
+
     {
         QemuPerfPioCounter top[QEMU_PERF_PIO_SLOTS];
         int n = 0, j;
-
         for (i = 0; i < QEMU_PERF_PIO_SLOTS; i++) {
             uint32_t k = qatomic_read(&perf_pio_stats[i].key);
             uint64_t c = qatomic_read(&perf_pio_stats[i].count);
@@ -517,19 +606,27 @@ void qemu_perf_stats_stop(void)
         for (i = 0; i < n; i++) {
             uint32_t port = (top[i].key >> 1) & 0xffffu;
             bool is_write = (top[i].key & 1u) != 0;
-            fprintf(stderr,
-                    "Y2KBOX-PERF pio_port=0x%04x dir=%s count=%" PRIu64
-                    " total_us=%" PRIu64 " max_us=%" PRIu64
-                    " over_1ms=%" PRIu64 "\n",
-                    port, is_write ? "out" : "in",
-                    top[i].count,
-                    top[i].total_ns / 1000,
-                    top[i].max_ns / 1000,
-                    top[i].over_1ms);
+            y2kbox_diag_log_printf_guaranteed(
+                "Y2KBOX-PERF pio_port=0x%04x dir=%s count=%" PRIu64
+                " total_us=%" PRIu64 " max_us=%" PRIu64
+                " over_1ms=%" PRIu64 "\n",
+                port, is_write ? "out" : "in",
+                top[i].count,
+                perf_ticks_to_us(top[i].total_ns,
+                                 elapsed_wall_ns, elapsed_ticks),
+                perf_ticks_to_us(top[i].max_ns,
+                                 elapsed_wall_ns, elapsed_ticks),
+                top[i].over_1ms);
         }
     }
 
-    fprintf(stderr, "Y2KBOX-PERF note=category_times_overlap_do_not_sum\n");
+    y2kbox_diag_log_note_perf_stats(
+        total_timed_calls,
+        total_timed_calls * perf_stats_per_call_ns,
+        perf_stats_use_tsc);
+
+    y2kbox_diag_log_printf_guaranteed(
+        "Y2KBOX-PERF note=category_times_overlap_do_not_sum\n");
     if (perf_vcpu_profile_stop_hook) {
         perf_vcpu_profile_stop_hook();
     }

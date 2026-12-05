@@ -116,20 +116,20 @@ int main(int argc, char **argv)
             }
             if (!strcmp(argv[i], "-y2kboxdebugmode")) {
                 if (i + 1 >= argc) {
-                    fprintf(stderr, "Y2KBox: -y2kboxdebugmode requires simple, on, or cdvd-atapi.\n");
+                    fprintf(stderr, "Y2KBox: -y2kboxdebugmode requires on or cdvd-atapi.\n");
                     g_free(hdd_image);
                     g_free(floppy_image);
                     g_free(cdrom_image);
                     return 1;
                 }
-                if (!strcmp(argv[i + 1], "simple")) {
-                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_SIMPLE;
-                } else if (!strcmp(argv[i + 1], "on")) {
-                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_FULL;
+                if (!strcmp(argv[i + 1], "on") ||
+                    !strcmp(argv[i + 1], "detailed") ||
+                    !strcmp(argv[i + 1], "simple")) {
+                    diagnostic_mode = Y2KBOX_DIAGNOSTIC_DETAILED;
                 } else if (!strcmp(argv[i + 1], "cdvd-atapi")) {
                     diagnostic_mode = Y2KBOX_DIAGNOSTIC_CDVD_ATAPI;
                 } else {
-                    fprintf(stderr, "Y2KBox: invalid -y2kboxdebugmode value '%s'; expected simple, on, or cdvd-atapi.\n",
+                    fprintf(stderr, "Y2KBox: invalid -y2kboxdebugmode value '%s'; expected on or cdvd-atapi (legacy 'simple' is also accepted).\n",
                             argv[i + 1]);
                     g_free(hdd_image);
                     g_free(floppy_image);

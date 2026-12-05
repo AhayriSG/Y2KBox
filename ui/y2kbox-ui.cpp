@@ -596,16 +596,19 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::SameLine(160.0f);
             {
                 static const char *modes[] = {
-                    "Simple", "Full", "CDVD-ATAPI"
+                    "Detailed", "CDVD-ATAPI"
                 };
-                int selected_mode = y2kbox_ui_diagnostic_mode - Y2KBOX_DIAGNOSTIC_SIMPLE;
+                int selected_mode =
+                    (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI) ? 1 : 0;
                 bool capture_active = y2kbox_sdl_diagnostic_capture_active();
 
                 ImGui::BeginDisabled(capture_active);
                 if (ImGui::Combo("##DiagnosticLogging", &selected_mode,
                                  modes, IM_ARRAYSIZE(modes))) {
                     int previous_mode = y2kbox_ui_diagnostic_mode;
-                    int diagnostic_mode = selected_mode + Y2KBOX_DIAGNOSTIC_SIMPLE;
+                    int diagnostic_mode =
+                        (selected_mode == 1) ? Y2KBOX_DIAGNOSTIC_CDVD_ATAPI :
+                                               Y2KBOX_DIAGNOSTIC_DETAILED;
                     bool runtime_mode_applied =
                         diagnostic_mode == Y2KBOX_DIAGNOSTIC_CDVD_ATAPI ||
                         y2kbox_sdl_set_diagnostic_mode(diagnostic_mode);
@@ -630,10 +633,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 }
                 if (capture_active) {
                     ImGui::TextDisabled("Stop the active capture before changing this setting.");
-                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_SIMPLE) {
-                    ImGui::TextDisabled("Ctrl+Alt+L starts/stops a compact performance log.");
-                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_FULL) {
-                    ImGui::TextDisabled("Ctrl+Alt+L starts a full 2-second diagnostic capture.");
+                } else if (y2kbox_ui_diagnostic_mode == Y2KBOX_DIAGNOSTIC_DETAILED) {
+                    ImGui::TextDisabled(
+                        "Ctrl+Alt+L starts a 5-second detailed capture (.log.gz + PNG) with overhead report.");
                 } else {
                     ImGui::TextDisabled(
                         "Starts ATAPI tracing on next launch; saves atapi.log beside Y2KBox.exe.");
