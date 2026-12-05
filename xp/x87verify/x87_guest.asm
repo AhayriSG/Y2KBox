@@ -1,0 +1,481 @@
+; Y2KBox 32-bit Multiboot x87 verification guest runner.
+;
+; Reads an X87CaseFileHeader + X87TestCase[N] binary corpus passed via QEMU
+; -initrd, executes every test case using explicit x87 instructions matching
+; xp/x87verify/x87_hw_ops.S opcode-for-opcode, and streams framed 64-byte
+; X87TestResult records to isa-debugcon (port 0x402), then exits via port 0xf4.
+;
+; Build: nasm -fbin xp/x87verify/x87_guest.asm -o x87_guest.bin
+;
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+bits 32
+org 0x00100000
+
+MB_MAGIC    equ 0x1BADB002
+MB_FLAGS    equ 0x00010000       ; AOUT kludge
+MB_CHECKSUM equ -(MB_MAGIC + MB_FLAGS)
+
+; Multiboot header at offset 0 (0x00100000)
+align 4
+mb_header:
+    dd MB_MAGIC
+    dd MB_FLAGS
+    dd MB_CHECKSUM
+    dd mb_header                 ; header_addr
+    dd mb_header                 ; load_addr
+    dd 0                         ; load_end_addr (entire file)
+    dd 0                         ; bss_end_addr
+    dd _start                    ; entry_addr
+
+_start:
+    cli
+    mov esp, 0x00090000          ; safe 32-bit stack below EBDA
+
+    ; Enable x87 FPU (clear EM=bit2, TS=bit3; set MP=bit1, NE=bit5)
+    mov eax, cr0
+    and eax, 0xFFFFFFF3
+    or  eax, 0x00000022
+    mov cr0, eax
+
+    ; Check multiboot module list: [ebx+20] = mods_count, [ebx+24] = mods_addr
+    mov eax, [ebx + 20]
+    test eax, eax
+    jz .fatal
+    mov esi, [ebx + 24]          ; multiboot_module_t *
+    mov ebp, [esi + 0]           ; mod_start -> X87CaseFileHeader
+
+    ; Verify header magic "X87CAS01"
+    cmp dword [ebp + 0], 0x43373858  ; "X87C"
+    jne .fatal
+    cmp dword [ebp + 4], 0x31305341  ; "AS01"
+    jne .fatal
+
+    mov ecx, [ebp + 8]           ; case count
+    mov [case_count], ecx
+    lea esi, [ebp + 24]          ; first X87TestCase*
+    mov [case_ptr], esi
+
+    ; Emit framed result header: "X87RES01", count, 0
+    mov [res_hdr + 8], ecx
+    mov dword [res_hdr + 12], 0
+    mov esi, res_hdr
+    mov ecx, 16
+    mov dx, 0x402
+    rep outsb
+
+    mov ecx, [case_count]
+    test ecx, ecx
+    jz .done_all
+
+.loop_cases:
+    push ecx
+    mov esi, [case_ptr]          ; esi = const X87TestCase*
+    mov edi, res_buf             ; edi = X87TestResult*
+    call exec_one_case
+
+    ; Stream 64-byte X87TestResult to port 0x402
+    mov esi, res_buf
+    mov ecx, 64
+    mov dx, 0x402
+    rep outsb
+
+    add dword [case_ptr], 64
+    pop ecx
+    dec ecx
+    jnz .loop_cases
+
+.done_all:
+    mov esi, res_end_magic
+    mov ecx, 8
+    mov dx, 0x402
+    rep outsb
+
+    mov dx, 0xf4
+    xor al, al
+    out dx, al
+.halt:
+    hlt
+    jmp .halt
+
+.fatal:
+    mov dx, 0xf4
+    mov al, 1
+    out dx, al
+    jmp .halt
+
+; =============================================================================
+; exec_one_case:
+;   esi = const X87TestCase*
+;   edi = X87TestResult*
+; =============================================================================
+exec_one_case:
+    push ebx
+    push ebp
+
+    ; Zero 64-byte result buffer
+    push edi
+    xor eax, eax
+    mov ecx, 16
+    rep stosd
+    pop edi
+
+    ; Copy case_id and op_id
+    mov eax, [esi + 0]
+    mov [edi + 0], eax
+    movzx eax, word [esi + 4]
+    mov [edi + 4], ax
+
+    fninit
+    fldcw word [esi + 6]
+    fnstcw word [edi + 6]        ; cw_before
+
+    movzx eax, word [esi + 4]
+    cmp eax, 77
+    jae .invalid_op
+
+    ; Ops that start from an empty stack
+    cmp eax, 44
+    je .empty_setup
+    cmp eax, 45
+    je .empty_setup
+    cmp eax, 46
+    je .empty_setup
+    cmp eax, 52
+    je .empty_setup
+    cmp eax, 53
+    je .empty_setup
+    cmp eax, 54
+    je .empty_setup
+    cmp eax, 59
+    je .empty_setup
+    cmp eax, 61
+    je .empty_setup
+    cmp eax, 71
+    je .empty_setup
+    cmp eax, 72
+    je .empty_setup
+    cmp eax, 75
+    je .empty_setup
+    cmp eax, 62
+    jne .std_setup
+    test word [esi + 18], 8      ; X87_CASE_EMPTY_ST0
+    jnz .empty_setup
+
+.std_setup:
+    fld tword [esi + 20]         ; ST1 = op_b
+    fld tword [esi + 8]          ; ST0 = op_a
+
+.empty_setup:
+    fnstsw ax
+    shr ax, 11
+    and al, 7
+    mov [edi + 50], al           ; top_before
+
+    movzx eax, word [esi + 4]
+    jmp dword [.jt + eax*4]
+
+align 4
+.jt:
+    dd .op_0,  .op_1,  .op_2,  .op_3,  .op_4,  .op_5,  .op_6,  .op_7
+    dd .op_8,  .op_9,  .op_10, .op_11, .op_12, .op_13, .op_14, .op_15
+    dd .op_16, .op_17, .op_18, .op_19, .op_20, .op_21, .op_22, .op_23
+    dd .op_24, .op_25, .op_26, .op_27, .op_28, .op_29, .op_30, .op_31
+    dd .op_32, .op_33, .op_34, .op_35, .op_36, .op_37, .op_38, .op_39
+    dd .op_40, .op_41, .op_42, .op_43, .op_44, .op_45, .op_46, .op_47
+    dd .op_48, .op_49, .op_50, .op_51, .op_52, .op_53, .op_54, .op_55
+    dd .op_56, .op_57, .op_58, .op_59, .op_60, .op_61, .op_62, .op_63
+    dd .op_64, .op_65, .op_66, .op_67, .op_68, .op_69, .op_70, .op_71
+    dd .op_72, .op_73, .op_74, .op_75, .op_76
+
+; Core reg-reg arithmetic (0..15)
+.op_0:  fadd st0, st1
+    jmp .finish
+.op_1:  fadd st1, st0
+    jmp .finish
+.op_2:  faddp st1, st0
+    jmp .finish
+.op_3:  fsub st0, st1
+    jmp .finish
+.op_4:  fsub st1, st0
+    jmp .finish
+.op_5:  fsubr st0, st1
+    jmp .finish
+.op_6:  fsubr st1, st0
+    jmp .finish
+.op_7:  fsubp st1, st0
+    jmp .finish
+.op_8:  fmul st0, st1
+    jmp .finish
+.op_9:  fmul st1, st0
+    jmp .finish
+.op_10: fmulp st1, st0
+    jmp .finish
+.op_11: fdiv st0, st1
+    jmp .finish
+.op_12: fdiv st1, st0
+    jmp .finish
+.op_13: fdivr st0, st1
+    jmp .finish
+.op_14: fdivr st1, st0
+    jmp .finish
+.op_15: fdivp st1, st0
+    jmp .finish
+
+; Memory arithmetic m64 / m32 (16..27)
+.op_16: fadd qword [esi + 32]
+    jmp .finish
+.op_17: fsub qword [esi + 32]
+    jmp .finish
+.op_18: fsubr qword [esi + 32]
+    jmp .finish
+.op_19: fmul qword [esi + 32]
+    jmp .finish
+.op_20: fdiv qword [esi + 32]
+    jmp .finish
+.op_21: fdivr qword [esi + 32]
+    jmp .finish
+.op_22: fadd dword [esi + 40]
+    jmp .finish
+.op_23: fsub dword [esi + 40]
+    jmp .finish
+.op_24: fsubr dword [esi + 40]
+    jmp .finish
+.op_25: fmul dword [esi + 40]
+    jmp .finish
+.op_26: fdiv dword [esi + 40]
+    jmp .finish
+.op_27: fdivr dword [esi + 40]
+    jmp .finish
+
+; Sqrt & unary (28..30)
+.op_28: fsqrt
+    jmp .finish
+.op_29: fchs
+    jmp .finish
+.op_30: fabs
+    jmp .finish
+
+; Rounding & remainder (31..33)
+.op_31: frndint
+    jmp .finish
+.op_32: fprem
+    jmp .finish
+.op_33: fprem1
+    jmp .finish
+
+; Transcendentals & scaling (34..43)
+.op_34: fsin
+    jmp .finish
+.op_35: fcos
+    jmp .finish
+.op_36: fsincos
+    jmp .finish
+.op_37: fptan
+    jmp .finish
+.op_38: fpatan
+    jmp .finish
+.op_39: f2xm1
+    jmp .finish
+.op_40: fyl2x
+    jmp .finish
+.op_41: fyl2xp1
+    jmp .finish
+.op_42: fscale
+    jmp .finish
+.op_43: fxtract
+    jmp .finish
+
+; Loads, stores, integer & BCD conversions, constants (44..61)
+.op_44: fld qword [esi + 32]
+    jmp .finish
+.op_45: fld dword [esi + 40]
+    jmp .finish
+.op_46: fld tword [esi + 8]
+    jmp .finish
+.op_47: fld st1
+    jmp .finish
+.op_48: fst qword [edi + 36]
+    jmp .finish
+.op_49: fst dword [edi + 36]
+    jmp .finish
+.op_50: fstp tword [edi + 36]
+    jmp .finish
+.op_51: fst st1
+    jmp .finish
+.op_52: fild word [esi + 44]
+    jmp .finish
+.op_53: fild dword [esi + 40]
+    jmp .finish
+.op_54: fild qword [esi + 32]
+    jmp .finish
+.op_55: fiadd dword [esi + 40]
+    jmp .finish
+.op_56: fistp word [edi + 36]
+    jmp .finish
+.op_57: fistp dword [edi + 36]
+    jmp .finish
+.op_58: fistp qword [edi + 36]
+    jmp .finish
+.op_59: fbld tword [esi + 48]
+    jmp .finish
+.op_60: fbstp tword [edi + 36]
+    jmp .finish
+
+.op_61:
+    movzx eax, word [esi + 46]
+    cmp eax, 0
+    je .c0
+    cmp eax, 1
+    je .c1
+    cmp eax, 2
+    je .c2
+    cmp eax, 3
+    je .c3
+    cmp eax, 4
+    je .c4
+    cmp eax, 5
+    je .c5
+    fldln2
+    jmp .finish
+.c0: fld1
+    jmp .finish
+.c1: fldz
+    jmp .finish
+.c2: fldpi
+    jmp .finish
+.c3: fldl2t
+    jmp .finish
+.c4: fldl2e
+    jmp .finish
+.c5: fldlg2
+    jmp .finish
+
+; Comparisons, classification, stack ops (62..72)
+.op_62: fxam
+    jmp .finish
+.op_63: fcom st1
+    jmp .finish
+.op_64: fucom st1
+    jmp .finish
+.op_65: fcom qword [esi + 32]
+    jmp .finish
+.op_66: fcom dword [esi + 40]
+    jmp .finish
+.op_67: ftst
+    jmp .finish
+.op_68:
+    fcomi st0, st1
+    pushfd
+    pop eax
+    and eax, 0x45
+    mov [edi + 14], ax
+    jmp .finish
+.op_69:
+    fucomi st0, st1
+    pushfd
+    pop eax
+    and eax, 0x45
+    mov [edi + 14], ax
+    jmp .finish
+.op_70: fxch st1
+    jmp .finish
+
+.op_71:
+    fld tword [esi + 20]
+    fld tword [esi + 8]
+    fld1
+    fldpi
+    fxch st2
+    fincstp
+    fdecstp
+    ffree st3
+    faddp st1, st0
+    jmp .finish
+
+.op_72:
+    fld1
+    fld1
+    fld1
+    fld1
+    fld1
+    fld1
+    fld1
+    fld1
+    fld tword [esi + 8]
+    jmp .finish
+
+; Sequences (73..76)
+.op_73:
+    fmul st0, st1
+    fnstsw word [edi + 46]
+    fadd qword [esi + 32]
+    fnstsw word [edi + 48]
+    fnclex
+    fsub dword [esi + 40]
+    jmp .finish
+
+.op_74:
+    fadd qword [esi + 32]
+    fnstsw word [edi + 46]
+    fldcw word [esi + 30]
+    fmul dword [esi + 40]
+    fnstsw word [edi + 48]
+    jmp .finish
+
+.op_75:
+    fld qword [esi + 32]
+    fnstsw word [edi + 46]
+    fld st0
+    fstp tword [edi + 36]
+    fadd dword [esi + 40]
+    fnstsw word [edi + 48]
+    jmp .finish
+
+.op_76:
+    fmul st0, st1
+    fadd qword [esi + 32]
+    fnstsw word [edi + 46]
+    fsub dword [esi + 40]
+    fabs
+    fsqrt
+    fnstsw word [edi + 48]
+    fdiv st0, st1
+    jmp .finish
+
+.finish:
+    fnstenv [fenv_buf]
+    movzx eax, word [fenv_buf + 0]
+    mov [edi + 8], ax            ; cw_after
+    movzx eax, word [fenv_buf + 4]
+    mov [edi + 10], ax           ; sw_after
+    movzx ecx, word [fenv_buf + 8]
+    mov [edi + 12], cx           ; tw_after
+    mov edx, eax
+    shr edx, 11
+    and dl, 7
+    mov [edi + 51], dl           ; top_after
+
+    fstp tword [edi + 16]        ; st0
+    fstp tword [edi + 26]        ; st1
+    jmp .epilogue
+
+.invalid_op:
+    mov byte [edi + 52], 1
+
+.epilogue:
+    fninit
+    pop ebp
+    pop ebx
+    ret
+
+align 16
+res_hdr:       db "X87RES01", 0, 0, 0, 0, 0, 0, 0, 0
+res_end_magic: db "X87END01"
+align 16
+case_count:    dd 0
+case_ptr:      dd 0
+align 16
+fenv_buf:      times 32 db 0
+align 16
+res_buf:       times 64 db 0

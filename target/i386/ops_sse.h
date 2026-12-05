@@ -550,10 +550,12 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
                                BAD32V(_mm_castps_si128(b)));            \
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128 r = MM_PS(a, b);                                 \
+                fp_note_sse_fast();                                     \
                 memcpy(&d->ZMM_L(0), &r, sizeof(r));                    \
                 return;                                                 \
             }                                                           \
         }                                                               \
+        fp_note_sse_soft();                                             \
         glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s);            \
     }                                                                   \
                                                                         \
@@ -579,10 +581,12 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
                                BAD64V(_mm_castpd_si128(b)));            \
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128d r = MM_PD(a, b);                                \
+                fp_note_sse_fast();                                     \
                 memcpy(&d->ZMM_Q(0), &r, sizeof(r));                    \
                 return;                                                 \
             }                                                           \
         }                                                               \
+        fp_note_sse_soft();                                             \
         glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s);            \
     }
 #else
@@ -615,11 +619,13 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128 r0 = MM_PS(a0, b0);                              \
                 __m128 r1 = MM_PS(a1, b1);                              \
+                fp_note_sse_fast();                                     \
                 memcpy(&d->ZMM_L(0), &r0, sizeof(r0));                  \
                 memcpy(&d->ZMM_L(4), &r1, sizeof(r1));                  \
                 return;                                                 \
             }                                                           \
         }                                                               \
+        fp_note_sse_soft();                                             \
         glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s);            \
     }                                                                   \
                                                                         \
@@ -651,11 +657,13 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128d r0 = MM_PD(a0, b0);                             \
                 __m128d r1 = MM_PD(a1, b1);                             \
+                fp_note_sse_fast();                                     \
                 memcpy(&d->ZMM_Q(0), &r0, sizeof(r0));                  \
                 memcpy(&d->ZMM_Q(2), &r1, sizeof(r1));                  \
                 return;                                                 \
             }                                                           \
         }                                                               \
+        fp_note_sse_soft();                                             \
         glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s);            \
     }
 #endif
@@ -678,6 +686,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     {                                                                   \
         if (likely(sse_fast_ready(env) &&                               \
                    SAFE32(v->ZMM_L(0)) && SAFE32(s->ZMM_L(0)))) {       \
+            fp_note_sse_fast();                                         \
             if (likely(d == v)) {                                       \
                 float fa, fb, fr;                                       \
                 memcpy(&fa, &v->ZMM_L(0), sizeof(fa));                  \
@@ -695,6 +704,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             }                                                           \
             return;                                                     \
         }                                                               \
+        fp_note_sse_soft();                                             \
         sse_slow_ ## name ## ss(env, d, v, s);                          \
     }                                                                   \
                                                                         \
@@ -712,6 +722,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     {                                                                   \
         if (likely(sse_fast_ready(env) &&                               \
                    SAFE64(v->ZMM_Q(0)) && SAFE64(s->ZMM_Q(0)))) {       \
+            fp_note_sse_fast();                                         \
             if (likely(d == v)) {                                       \
                 double da, db, dr;                                      \
                 memcpy(&da, &v->ZMM_Q(0), sizeof(da));                  \
@@ -729,6 +740,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             }                                                           \
             return;                                                     \
         }                                                               \
+        fp_note_sse_soft();                                             \
         sse_slow_ ## name ## sd(env, d, v, s);                          \
     }
 #else
