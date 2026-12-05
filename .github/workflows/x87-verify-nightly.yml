@@ -1,0 +1,180 @@
+name: x87-fpu-verification
+
+on:
+  schedule:
+    # Nightly extensive x87/FPU stress verification (03:00 UTC)
+    - cron: '0 3 * * *'
+  pull_request:
+    paths:
+      - 'target/i386/tcg/fpu_helper.c'
+      - 'target/i386/ops_sse.h'
+      - 'target/i386/tcg/translate.c'
+      - 'fpu/**'
+      - 'tcg/x86_64/**'
+      - 'xp/x87verify/**'
+      - 'xp/bench/x87*'
+      - '.github/workflows/x87-verify-nightly.yml'
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'Verification corpus tier (fast, ci, nightly)'
+        required: false
+        default: 'nightly'
+        type: choice
+        options:
+          - fast
+          - ci
+          - nightly
+      seed:
+        description: 'Deterministic 64-bit PRNG seed (hex)'
+        required: false
+        default: '0x59324B4258383701'
+        type: string
+      strict_hw:
+        description: 'Fail Stage 1 on documented known SoftFloat baseline gaps'
+        required: false
+        default: false
+        type: boolean
+      run_northwood:
+        description: 'Require execution on dedicated self-hosted Pentium 4 Northwood runner'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  x87-stage1-and-stage2-stress:
+    name: x87 Stress Verification (Stage 1 Modern x86 Silicon -> Stage 2 Fast vs SoftFloat)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-pip libglib2.0-dev libpixman-1-dev \
+            libfdt-dev libslirp-dev nasm pkg-config binutils
+          pip install --break-system-packages meson tomli || pip install meson tomli
+
+      - name: Configure and build qemu-system-i386
+        run: |
+          mkdir -p build && cd build
+          ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror \
+            --disable-sdl --disable-vnc --disable-docs --disable-gtk
+          ninja qemu-system-i386
+
+      - name: Execute Isolation -> Stage 1 (Hardware vs SoftFloat) -> Stage 2 (Host-x87 vs SoftFloat)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TIER: ${{ github.event.inputs.tier }}
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          INPUT_STRICT: ${{ github.event.inputs.strict_hw }}
+        run: |
+          tier="nightly"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            tier="ci"
+          elif [ -n "$INPUT_TIER" ]; then
+            tier="$INPUT_TIER"
+          fi
+          seed="${INPUT_SEED:-0x59324B4258383701}"
+          extra_args=()
+          if [ "$INPUT_STRICT" = "true" ]; then
+            extra_args+=(--strict-hw)
+          fi
+          bash xp/x87verify/run_x87_verify.sh build \
+            --tier "$tier" \
+            --seed "$seed" \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/x87-hw-ref-stress-linux.json \
+            --ref-bin-out build/x87-hw-ref-stress-linux.bin \
+            "${extra_args[@]}"
+
+      - name: Upload versioned hardware reference artifacts
+        if: always() && hashFiles('build/x87-hw-ref-stress-linux.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: x87-hw-ref-stress-linux
+          path: |
+            build/x87-hw-ref-stress-linux.json
+            build/x87-hw-ref-stress-linux.bin
+          retention-days: 30
+
+  x87-northwood-physical-reference:
+    name: Stage 1 Physical Pentium 4 Northwood Reference (self-hosted)
+    # Only executes when a dedicated physical Pentium 4 Northwood runner is registered
+    # (repository variable Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true') or explicitly
+    # requested via workflow_dispatch. Never fakes a green pass on modern cloud CPUs.
+    if: >-
+      vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.run_northwood == 'true')
+    runs-on: [self-hosted, linux, x86, northwood]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure and build qemu-system-i386
+        run: |
+          mkdir -p build && cd build
+          ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror \
+            --disable-sdl --disable-vnc --disable-docs --disable-gtk
+          ninja qemu-system-i386
+
+      - name: Stage 1 Physical Pentium 4 Northwood Verification (strict CPUID guard)
+        run: |
+          seed="${{ github.event.inputs.seed || '0x59324B4258383701' }}"
+          tier="${{ github.event.inputs.tier || 'ci' }}"
+          bash xp/x87verify/run_x87_verify.sh build \
+            --stage all \
+            --tier "$tier" \
+            --seed "$seed" \
+            --require-northwood \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/x87-hw-ref-northwood.json \
+            --ref-bin-out build/x87-hw-ref-northwood.bin
+
+      - name: Upload Pentium 4 Northwood hardware reference corpus
+        if: always() && hashFiles('build/x87-hw-ref-northwood.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: x87-hw-ref-northwood
+          path: |
+            build/x87-hw-ref-northwood.json
+            build/x87-hw-ref-northwood.bin
+          retention-days: 90
+
+  verification-summary:
+    name: x87/FPU Verification Gate & Hardware Provenance Summary
+    needs: [x87-stage1-and-stage2-stress, x87-northwood-physical-reference]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish honest hardware verification summary and enforce gate
+        env:
+          STRESS_RESULT: ${{ needs.x87-stage1-and-stage2-stress.result }}
+          NORTHWOOD_RESULT: ${{ needs.x87-northwood-physical-reference.result }}
+          NORTHWOOD_CONFIGURED: ${{ vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE }}
+        run: |
+          {
+            echo "# Y2KBox x87/FPU Verification Summary"
+            echo ""
+            echo "| Stage / Reference | Result | Provenance |"
+            echo "|---|---|---|"
+            echo "| Stage 1 (Modern x86 Silicon vs SoftFloat) + Stage 2 (Host-x87 vs SoftFloat) | **${STRESS_RESULT}** | Hosted GitHub Actions x86-64 runner (modern Intel/AMD silicon) |"
+            if [ "$NORTHWOOD_RESULT" = "skipped" ]; then
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **UNAVAILABLE / NOT EXECUTED** | No self-hosted Intel Pentium 4 Northwood (F15 M2) runner configured (\`vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE != 'true'\`) |"
+            else
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **${NORTHWOOD_RESULT}** | Self-hosted physical Pentium 4 Northwood runner (verified by \`--require-northwood\`) |"
+            fi
+            echo ""
+            echo "**Policy:** Stage 1 (modern x86 silicon) and Stage 2 must both pass before merging any x87/FPU change. When a physical Northwood runner is configured, \`x87-northwood-physical-reference\` becomes a required gate for changes to \`target/i386/tcg/fpu_helper.c\`, \`fpu/**\`, and \`tcg/x86_64/**\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$STRESS_RESULT" != "success" ]; then
+            echo "FAIL: x87-stage1-and-stage2-stress result was '$STRESS_RESULT'" >&2
+            exit 1
+          fi
+          if [ "$NORTHWOOD_RESULT" != "success" ] && [ "$NORTHWOOD_RESULT" != "skipped" ]; then
+            echo "FAIL: x87-northwood-physical-reference result was '$NORTHWOOD_RESULT'" >&2
+            exit 1
+          fi

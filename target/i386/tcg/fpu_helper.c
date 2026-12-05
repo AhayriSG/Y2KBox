@@ -254,13 +254,117 @@ typedef struct HostX87 {
 
 static __thread HostX87 hx87 = { .cw = 0x37f };
 static uint32_t hx87_epoch_gen;
-static bool hx87_off;           /* XPQEMU_NO_HX87=1 disables the fast path (A/B tests, safety valve) */
+/*
+ * Independent floating-point fast-path controls:
+ *   Y2KBOX_NO_HX87=1      disables native host-x87 fast paths ONLY
+ *                         (legacy XPQEMU_NO_HX87=1 is honored as an x87-only
+ *                         fallback when Y2KBOX_NO_HX87 is unset).
+ *   Y2KBOX_NO_SSE_FAST=1  disables native host-SSE2 fast paths ONLY.
+ *   Y2KBOX_FP_PATH_STATS=1 enables opt-in execution-path counters printed on
+ *                         process exit (to Y2KBOX_FP_PATH_STATS_FILE or stderr)
+ *                         so tests can verify which path actually executed.
+ */
+static bool hx87_off;
+static bool sse_fast_off;
+static bool fp_path_stats_on;
+static uint64_t fp_hx87_fast_hits;
+static uint64_t fp_hx87_soft_hits;
+static uint64_t fp_sse_fast_hits;
+static uint64_t fp_sse_soft_hits;
+
+static bool fp_env_flag_enabled(const char *val)
+{
+    if (!val || val[0] == '\0') {
+        return false;
+    }
+    if (strcmp(val, "0") == 0 ||
+        g_ascii_strcasecmp(val, "false") == 0 ||
+        g_ascii_strcasecmp(val, "no") == 0 ||
+        g_ascii_strcasecmp(val, "off") == 0) {
+        return false;
+    }
+    return true;
+}
+
+static void fp_path_stats_report(void)
+{
+    const char *path;
+    FILE *fp = stderr;
+    bool close_fp = false;
+
+    if (!fp_path_stats_on) {
+        return;
+    }
+    path = getenv("Y2KBOX_FP_PATH_STATS_FILE");
+    if (path && path[0] != '\0') {
+        FILE *f = fopen(path, "w");
+        if (f) {
+            fp = f;
+            close_fp = true;
+        }
+    }
+    fprintf(fp,
+            "Y2KBOX_FP_PATH_STATS hx87_enabled=%d sse_fast_enabled=%d "
+            "hx87_fast=%" PRIu64 " hx87_soft=%" PRIu64 " "
+            "sse_fast=%" PRIu64 " sse_soft=%" PRIu64 "\n",
+            hx87_off ? 0 : 1,
+            sse_fast_off ? 0 : 1,
+            qatomic_read(&fp_hx87_fast_hits),
+            qatomic_read(&fp_hx87_soft_hits),
+            qatomic_read(&fp_sse_fast_hits),
+            qatomic_read(&fp_sse_soft_hits));
+    fflush(fp);
+    if (close_fp) {
+        fclose(fp);
+    }
+}
+
+static inline void fp_note_hx87_fast(void)
+{
+    if (unlikely(fp_path_stats_on)) {
+        qatomic_inc(&fp_hx87_fast_hits);
+    }
+}
+
+static inline void fp_note_hx87_soft(void)
+{
+    if (unlikely(fp_path_stats_on)) {
+        qatomic_inc(&fp_hx87_soft_hits);
+    }
+}
+
+static inline void fp_note_sse_fast(void)
+{
+    if (unlikely(fp_path_stats_on)) {
+        qatomic_inc(&fp_sse_fast_hits);
+    }
+}
+
+static inline void fp_note_sse_soft(void)
+{
+    if (unlikely(fp_path_stats_on)) {
+        qatomic_inc(&fp_sse_soft_hits);
+    }
+}
 
 static void __attribute__((constructor)) hx87_init(void)
 {
+    const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
+    const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
+    const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
+
     QEMU_BUILD_BUG_ON(offsetof(floatx80, low) != 0 ||
                       offsetof(floatx80, high) != 8);
-    hx87_off = getenv("XPQEMU_NO_HX87") != NULL;
+    if (no_hx87 != NULL) {
+        hx87_off = fp_env_flag_enabled(no_hx87);
+    } else {
+        hx87_off = fp_env_flag_enabled(getenv("XPQEMU_NO_HX87"));
+    }
+    sse_fast_off = fp_env_flag_enabled(no_sse);
+    fp_path_stats_on = fp_env_flag_enabled(stats);
+    if (fp_path_stats_on) {
+        atexit(fp_path_stats_report);
+    }
 }
 
 void x86_hx87_flags_changed(CPUX86State *env)
@@ -503,6 +607,7 @@ static inline void fx_arith_do(CPUX86State *env, int op, floatx80 *res,
         : (fx_normal_or_zero(*a) && fx_normal_or_zero(*b));
 
     if (likely(ok && hx87_prepare(env))) {
+        fp_note_hx87_fast();
         switch (op) {
         case HX_ADD:
             asm volatile("fldt %[b]\n\tfldt %[a]\n\tfaddp %%st, %%st(1)\n\tfstpt %[r]"
@@ -523,6 +628,7 @@ static inline void fx_arith_do(CPUX86State *env, int op, floatx80 *res,
         }
         return;
     }
+    fp_note_hx87_soft();
     fx_arith_slow(env, op, res, a, b);
 }
 
@@ -576,6 +682,7 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
     }
 
     if (likely(ok && hx87_prepare(env))) {
+        fp_note_hx87_fast();
         switch (op) {
         case HX_ADD:
             asm volatile("fldt %[a]\n\tfaddl %[b]\n\tfstpt %[a]"
@@ -604,6 +711,7 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
         }
         return;
     }
+    fp_note_hx87_soft();
     fx_arith_m64_slow(env, op, val);
 }
 
@@ -657,6 +765,7 @@ static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
     }
 
     if (likely(ok && hx87_prepare(env))) {
+        fp_note_hx87_fast();
         switch (op) {
         case HX_ADD:
             asm volatile("fldt %[a]\n\tfadds %[b]\n\tfstpt %[a]"
@@ -685,6 +794,7 @@ static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
         }
         return;
     }
+    fp_note_hx87_soft();
     fx_arith_m32_slow(env, op, val);
 }
 
@@ -908,6 +1018,7 @@ uint32_t HELPER(fsts_ST0)(CPUX86State *env)
         if (likely((uint32_t)(e - 16257) <= (16509 - 16257) &&
                    (p->low >> 63) && hx87_prepare(env))) {
             uint32_t r;
+            fp_note_hx87_fast();
             asm volatile("fldt %[a]\n\tfstps %[r]"
                          : [r] "=m"(r) : [a] "m"(*p) : "st");
             return r;
@@ -916,6 +1027,7 @@ uint32_t HELPER(fsts_ST0)(CPUX86State *env)
             return (uint32_t)(p->high & 0x8000) << 16;
         }
     }
+    fp_note_hx87_soft();
     return fx_store32_slow(env);
 }
 
@@ -943,6 +1055,7 @@ uint64_t HELPER(fstl_ST0)(CPUX86State *env)
         if (likely((uint32_t)(e - 15361) <= (17405 - 15361) &&
                    (p->low >> 63) && hx87_prepare(env))) {
             uint64_t r;
+            fp_note_hx87_fast();
             asm volatile("fldt %[a]\n\tfstpl %[r]"
                          : [r] "=m"(r) : [a] "m"(*p) : "st");
             return r;
@@ -951,6 +1064,7 @@ uint64_t HELPER(fstl_ST0)(CPUX86State *env)
             return (uint64_t)(p->high & 0x8000) << 48;
         }
     }
+    fp_note_hx87_soft();
     return fx_store64_slow(env);
 }
 
@@ -3185,6 +3299,7 @@ void HELPER(fsqrt)(CPUX86State *env)
 
     if (likely(!hx87_off)) {
         if (likely(fx_normal(*p) && !(p->high & 0x8000) && hx87_prepare(env))) {
+            fp_note_hx87_fast();
             asm volatile("fldt %[a]\n\tfsqrt\n\tfstpt %[a]"
                          : [a] "+m"(*p) : : "st");
             return;
@@ -3193,6 +3308,7 @@ void HELPER(fsqrt)(CPUX86State *env)
             return;
         }
     }
+    fp_note_hx87_soft();
     fx_sqrt_slow(env);
 }
 
@@ -4272,11 +4388,12 @@ void HELPER(emms)(CPUX86State *env)
  * normal-or-zero exponent ranges cannot raise IE/DE/ZE/OE/UE and cannot be
  * affected by DAZ/FTZ. Native SSE2 instructions therefore produce bit-exact
  * IEEE-754 results and preserve env->sse_status without stmxcsr/ldmxcsr.
- * Respects Y2KBOX_NO_HOST_X87 (hx87_off) for deterministic softfloat testing.
+ * Controlled independently via Y2KBOX_NO_SSE_FAST (sse_fast_off) so SSE2
+ * and host-x87 fast paths can be isolated independently in diagnostics and CI.
  */
 static inline bool sse_fast_ready(CPUX86State *env)
 {
-    return !hx87_off &&
+    return !sse_fast_off &&
            (env->mxcsr & 0x7f80) == 0x1f80 &&
            (env->sse_status.float_exception_flags & float_flag_inexact) != 0;
 }

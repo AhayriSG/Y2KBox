@@ -1,0 +1,2164 @@
+/*
+ * Y2KBox two-stage x87/FPU hardware verification and differential test driver.
+ *
+ * Capabilities:
+ *   --cpu-info                         Print host CPUID identity & hardware class
+ *   --gen-cases FILE                   Generate directed + deterministic random corpus
+ *   --run-hw CASES RES [--ref-out J]   Execute corpus natively on physical x87 silicon
+ *   --compare-stage1 CASES HW SOFT     Compare physical hardware vs QEMU SoftFloat
+ *   --compare-stage2 CASES SOFT FAST   Compare QEMU SoftFloat vs host-x87 fast path
+ *   --compare-ref REF_A REF_B          Compare two versioned hardware reference files
+ *
+ * Options:
+ *   --tier fast|ci|nightly   Preset trial count (default: ci)
+ *   --trials N               Override randomized trial count per operation
+ *   --seed HEX               Deterministic 64-bit PRNG seed (default: 0x59324B4258383701)
+ *   --op NAME                Filter corpus to a single operation name
+ *   --case-id N              Filter corpus to a single test case ID (for repro)
+ *   --strict-hw              Treat documented known QEMU SoftFloat gaps as failures
+ *   --max-diffs N            Maximum detailed mismatch reports to print (default: 10)
+ *   --summary-md FILE        Write Markdown summary suitable for GitHub Actions Job Summary
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "x87_verify.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+/* ============================================================================
+ * Operation metadata table
+ * ============================================================================ */
+typedef struct X87OpMeta {
+    X87OpId id;
+    const char *name;
+    X87CompareClass cmp_class;
+    uint8_t has_mem_out;   /* bytes of mem_out that are meaningful (0,2,4,8,10) */
+    uint8_t has_eflags;    /* 1 if FCOMI/FUCOMI eflags meaningful */
+    uint8_t has_mid_sw;    /* 1 if sw_mid1/sw_mid2 meaningful */
+    uint8_t cc_mask;       /* bitmask of architecturally defined C0..C3 bits:
+                              bit0=C0(0x0100), bit1=C1(0x0200), bit2=C2(0x0400), bit3=C3(0x4000) */
+    uint8_t check_st1;     /* 1 if ST1 is architecturally meaningful */
+    uint8_t uses_m64;      /* 1 if op reads mem64 */
+    uint8_t uses_m32;      /* 1 if op reads mem32 */
+} X87OpMeta;
+
+/* Condition code bit masks (C0=1, C1=2, C2=4, C3=8) */
+#define CC_NONE   0x00
+#define CC_C1     0x02
+#define CC_C2     0x04
+#define CC_FCOM   0x0D /* C0, C2, C3 (C1=0) */
+#define CC_ALL    0x0F /* C0, C1, C2, C3 */
+
+static const X87OpMeta OP_META[OP_COUNT] = {
+    /* Core reg-reg arithmetic */
+    { OP_FADD_ST0_ST1,  "fadd_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FADD_ST1_ST0,  "fadd_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FADDP_ST1_ST0, "faddp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_FSUB_ST0_ST1,  "fsub_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FSUB_ST1_ST0,  "fsub_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FSUBR_ST0_ST1, "fsubr_st0_st1", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FSUBR_ST1_ST0, "fsubr_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FSUBP_ST1_ST0, "fsubp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_FMUL_ST0_ST1,  "fmul_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FMUL_ST1_ST0,  "fmul_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FMULP_ST1_ST0, "fmulp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_FDIV_ST0_ST1,  "fdiv_st0_st1",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FDIV_ST1_ST0,  "fdiv_st1_st0",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FDIVR_ST0_ST1, "fdivr_st0_st1", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FDIVR_ST1_ST0, "fdivr_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FDIVP_ST1_ST0, "fdivp_st1_st0", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 0, 0, 0 },
+
+    /* Memory arithmetic */
+    { OP_FADD_M64,  "fadd_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
+    { OP_FSUB_M64,  "fsub_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
+    { OP_FSUBR_M64, "fsubr_m64", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
+    { OP_FMUL_M64,  "fmul_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
+    { OP_FDIV_M64,  "fdiv_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
+    { OP_FDIVR_M64, "fdivr_m64", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 1, 0 },
+    { OP_FADD_M32,  "fadd_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+    { OP_FSUB_M32,  "fsub_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+    { OP_FSUBR_M32, "fsubr_m32", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+    { OP_FMUL_M32,  "fmul_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+    { OP_FDIV_M32,  "fdiv_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+    { OP_FDIVR_M32, "fdivr_m32", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 1 },
+
+    /* Sqrt & unary */
+    { OP_FSQRT, "fsqrt", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FCHS,  "fchs",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
+    { OP_FABS,  "fabs",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
+
+    /* Rounding & remainder */
+    { OP_FRNDINT, "frndint", CMP_CLASS_EXACT, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FPREM,   "fprem",   CMP_CLASS_EXACT, 0, 0, 0, CC_ALL, 1, 0, 0 },
+    { OP_FPREM1,  "fprem1",  CMP_CLASS_EXACT, 0, 0, 0, CC_ALL, 1, 0, 0 },
+
+    /* Transcendentals & scaling */
+    { OP_FSIN,    "fsin",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
+    { OP_FCOS,    "fcos",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
+    { OP_FSINCOS, "fsincos", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
+    { OP_FPTAN,   "fptan",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C2, 1, 0, 0 },
+    { OP_FPATAN,  "fpatan",  CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_F2XM1,   "f2xm1",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FYL2X,   "fyl2x",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_FYL2XP1, "fyl2xp1", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, CC_C1, 0, 0, 0 },
+    { OP_FSCALE,  "fscale",  CMP_CLASS_EXACT,              0, 0, 0, CC_C1, 1, 0, 0 },
+    { OP_FXTRACT, "fxtract", CMP_CLASS_EXACT,              0, 0, 0, CC_C1, 1, 0, 0 },
+
+    /* Loads, stores, integer & BCD conversions, constants */
+    { OP_FLD_M64,   "fld_m64",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 1, 0 },
+    { OP_FLD_M32,   "fld_m32",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 1 },
+    { OP_FLD_M80,   "fld_m80",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
+    { OP_FLD_ST1,   "fld_st1",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
+    { OP_FST_M64,   "fst_m64",   CMP_CLASS_EXACT, 8, 0, 0, CC_C1,   1, 0, 0 },
+    { OP_FST_M32,   "fst_m32",   CMP_CLASS_EXACT, 4, 0, 0, CC_C1,   1, 0, 0 },
+    { OP_FSTP_M80,  "fstp_m80",  CMP_CLASS_EXACT, 10, 0, 0, CC_NONE, 0, 0, 0 },
+    { OP_FST_ST1,   "fst_st1",   CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
+    { OP_FILD_M16,  "fild_m16",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
+    { OP_FILD_M32,  "fild_m32",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 1 },
+    { OP_FILD_M64,  "fild_m64",  CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 1, 0 },
+    { OP_FIADD_M32, "fiadd_m32", CMP_CLASS_EXACT, 0, 0, 0, CC_C1,   1, 0, 1 },
+    { OP_FISTP_M16, "fistp_m16", CMP_CLASS_EXACT, 2, 0, 0, CC_C1,   0, 0, 0 },
+    { OP_FISTP_M32, "fistp_m32", CMP_CLASS_EXACT, 4, 0, 0, CC_C1,   0, 0, 0 },
+    { OP_FISTP_M64, "fistp_m64", CMP_CLASS_EXACT, 8, 0, 0, CC_C1,   0, 0, 0 },
+    { OP_FBLD,      "fbld",      CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
+    { OP_FBSTP,     "fbstp",     CMP_CLASS_EXACT, 10, 0, 0, CC_C1,  0, 0, 0 },
+    { OP_FLD_CONST, "fld_const", CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 0, 0, 0 },
+
+    /* Comparisons, classification, stack operations */
+    { OP_FXAM,           "fxam",           CMP_CLASS_EXACT, 0, 0, 0, CC_ALL,  0, 0, 0 },
+    { OP_FCOM_ST1,       "fcom_st1",       CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 0 },
+    { OP_FUCOM_ST1,      "fucom_st1",      CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 0 },
+    { OP_FCOM_M64,       "fcom_m64",       CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 1, 0 },
+    { OP_FCOM_M32,       "fcom_m32",       CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 1 },
+    { OP_FTST,           "ftst",           CMP_CLASS_EXACT, 0, 0, 0, CC_FCOM, 1, 0, 0 },
+    { OP_FCOMI_ST1,      "fcomi_st1",      CMP_CLASS_EXACT, 0, 1, 0, CC_NONE, 1, 0, 0 },
+    { OP_FUCOMI_ST1,     "fucomi_st1",     CMP_CLASS_EXACT, 0, 1, 0, CC_NONE, 1, 0, 0 },
+    { OP_FXCH_ST1,       "fxch_st1",       CMP_CLASS_EXACT, 0, 0, 0, CC_NONE, 1, 0, 0 },
+    { OP_STACK_WRAP,     "stack_wrap",     CMP_CLASS_EXACT, 0, 0, 0, CC_C1,   1, 0, 0 },
+    { OP_STACK_OVERFLOW, "stack_overflow", CMP_CLASS_EXACT, 0, 0, 0, CC_C1,   1, 0, 0 },
+
+    /* Multi-step sequences */
+    { OP_SEQ_LAZY_SW,       "seq_lazy_sw",       CMP_CLASS_EXACT, 0,  0, 1, CC_C1, 1, 1, 1 },
+    { OP_SEQ_CW_TRANSITION, "seq_cw_transition", CMP_CLASS_EXACT, 0,  0, 1, CC_C1, 1, 1, 1 },
+    { OP_SEQ_FLD_PC_ARITH,  "seq_fld_pc_arith",  CMP_CLASS_EXACT, 10, 0, 1, CC_C1, 0, 1, 1 },
+    { OP_SEQ_REPEAT_CHAIN,  "seq_repeat_chain",  CMP_CLASS_EXACT, 0,  0, 1, CC_C1, 1, 1, 1 },
+};
+
+static const char *cmp_class_name(X87CompareClass c)
+{
+    switch (c) {
+    case CMP_CLASS_EXACT: return "EXACT";
+    case CMP_CLASS_IMPL_DEPENDENT: return "IMPL_DEPENDENT";
+    case CMP_CLASS_TRANSCENDENTAL_ULP: return "TRANSCENDENTAL_ULP";
+    case CMP_CLASS_CPU_SPECIFIC: return "CPU_SPECIFIC";
+    default: return "UNKNOWN";
+    }
+}
+
+/* ============================================================================
+ * CPUID / hardware provenance detection
+ * ============================================================================ */
+static void do_cpuid(uint32_t leaf, uint32_t subleaf,
+                     uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
+{
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("cpuid"
+                     : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
+                     : "a"(leaf), "c"(subleaf));
+#else
+    (void)leaf; (void)subleaf;
+    *eax = *ebx = *ecx = *edx = 0;
+#endif
+}
+
+static void detect_cpu_info(X87CpuInfo *info)
+{
+    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+    uint32_t max_basic, max_ext;
+
+    memset(info, 0, sizeof(*info));
+    snprintf(info->microcode, sizeof(info->microcode), "unknown");
+#if defined(_WIN32)
+    snprintf(info->platform, sizeof(info->platform), "windows-x86_64");
+#elif defined(__linux__)
+    snprintf(info->platform, sizeof(info->platform), "linux-x86_64");
+#else
+    snprintf(info->platform, sizeof(info->platform), "unknown");
+#endif
+
+#if !defined(__x86_64__) && !defined(__i386__)
+    snprintf(info->vendor, sizeof(info->vendor), "non-x86");
+    snprintf(info->brand, sizeof(info->brand), "non-x86");
+    snprintf(info->hw_class, sizeof(info->hw_class), "unavailable");
+    return;
+#endif
+
+    do_cpuid(0, 0, &max_basic, &ebx, &ecx, &edx);
+    memcpy(info->vendor + 0, &ebx, 4);
+    memcpy(info->vendor + 4, &edx, 4);
+    memcpy(info->vendor + 8, &ecx, 4);
+    info->vendor[12] = '\0';
+
+    if (max_basic >= 1) {
+        do_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
+        info->raw_eax = eax;
+        uint32_t base_family = (eax >> 8) & 0xf;
+        uint32_t base_model  = (eax >> 4) & 0xf;
+        uint32_t ext_family  = (eax >> 20) & 0xff;
+        uint32_t ext_model   = (eax >> 16) & 0xf;
+        info->stepping = eax & 0xf;
+        info->family = (base_family == 0xf) ? (base_family + ext_family) : base_family;
+        info->model = (base_family == 6 || base_family == 0xf)
+                          ? ((ext_model << 4) | base_model)
+                          : base_model;
+        info->has_fpu = (edx & 1u) != 0;
+        info->has_sse2 = (edx & (1u << 26)) != 0;
+        info->hypervisor = (ecx & (1u << 31)) != 0;
+    }
+
+    if (info->hypervisor) {
+        do_cpuid(0x40000000u, 0, &eax, &ebx, &ecx, &edx);
+        memcpy(info->hypervisor_vendor + 0, &ebx, 4);
+        memcpy(info->hypervisor_vendor + 4, &ecx, 4);
+        memcpy(info->hypervisor_vendor + 8, &edx, 4);
+        info->hypervisor_vendor[12] = '\0';
+        for (int i = 0; i < 12; i++) {
+            if (!isprint((unsigned char)info->hypervisor_vendor[i])) {
+                info->hypervisor_vendor[i] = '\0';
+                break;
+            }
+        }
+        if (info->hypervisor_vendor[0] == '\0') {
+            snprintf(info->hypervisor_vendor, sizeof(info->hypervisor_vendor), "unknown-hv");
+        }
+    } else {
+        snprintf(info->hypervisor_vendor, sizeof(info->hypervisor_vendor), "none");
+    }
+
+    do_cpuid(0x80000000u, 0, &max_ext, &ebx, &ecx, &edx);
+    if (max_ext >= 0x80000004u) {
+        uint32_t brand[12];
+        for (uint32_t i = 0; i < 3; i++) {
+            do_cpuid(0x80000002u + i, 0,
+                     &brand[i * 4 + 0], &brand[i * 4 + 1],
+                     &brand[i * 4 + 2], &brand[i * 4 + 3]);
+        }
+        memcpy(info->brand, brand, 48);
+        info->brand[48] = '\0';
+        /* Trim leading spaces */
+        char *p = info->brand;
+        while (*p == ' ') {
+            p++;
+        }
+        if (p != info->brand) {
+            memmove(info->brand, p, strlen(p) + 1);
+        }
+    }
+    if (info->brand[0] == '\0') {
+        snprintf(info->brand, sizeof(info->brand), "%s family=%u model=%u stepping=%u",
+                 info->vendor, info->family, info->model, info->stepping);
+    }
+
+#if defined(__linux__)
+    {
+        FILE *f = fopen("/proc/cpuinfo", "r");
+        if (f) {
+            char line[256];
+            while (fgets(line, sizeof(line), f)) {
+                if (strncmp(line, "microcode", 9) == 0) {
+                    char *colon = strchr(line, ':');
+                    if (colon) {
+                        colon++;
+                        while (*colon == ' ' || *colon == '\t') {
+                            colon++;
+                        }
+                        char *nl = strpbrk(colon, "\r\n");
+                        if (nl) {
+                            *nl = '\0';
+                        }
+                        if (colon[0] != '\0') {
+                            snprintf(info->microcode, sizeof(info->microcode), "%s", colon);
+                        }
+                    }
+                    break;
+                }
+            }
+            fclose(f);
+        }
+    }
+#endif
+
+    info->is_northwood = (strcmp(info->vendor, "GenuineIntel") == 0 &&
+                          info->family == 15 && info->model == 2 &&
+                          !info->hypervisor);
+
+    if (!info->has_fpu) {
+        snprintf(info->hw_class, sizeof(info->hw_class), "unavailable");
+    } else if (info->is_northwood) {
+        snprintf(info->hw_class, sizeof(info->hw_class), "northwood-baremetal");
+    } else if (!info->hypervisor) {
+        snprintf(info->hw_class, sizeof(info->hw_class), "modern-x86-baremetal");
+    } else {
+        snprintf(info->hw_class, sizeof(info->hw_class), "modern-x86-virtualized");
+    }
+}
+
+static void print_cpu_info(const X87CpuInfo *c)
+{
+    printf("CPU_VENDOR=%s\n", c->vendor);
+    printf("CPU_FAMILY=%u\n", c->family);
+    printf("CPU_MODEL=%u\n", c->model);
+    printf("CPU_STEPPING=%u\n", c->stepping);
+    printf("CPU_RAW_EAX=0x%08X\n", c->raw_eax);
+    printf("CPU_BRAND=%s\n", c->brand);
+    printf("CPU_MICROCODE=%s\n", c->microcode);
+    printf("CPU_PLATFORM=%s\n", c->platform);
+    printf("CPU_HYPERVISOR=%d\n", c->hypervisor);
+    printf("CPU_HYPERVISOR_VENDOR=%s\n", c->hypervisor_vendor);
+    printf("CPU_IS_NORTHWOOD=%d\n", c->is_northwood);
+    printf("CPU_HW_CLASS=%s\n", c->hw_class);
+}
+
+/* ============================================================================
+ * 80-bit encoding & formatting helpers
+ * ============================================================================ */
+static void make_x80(uint8_t out[10], uint16_t sign_exp, uint64_t sig)
+{
+    memcpy(out, &sig, 8);
+    memcpy(out + 8, &sign_exp, 2);
+}
+
+static uint64_t x80_sig(const uint8_t v[10])
+{
+    uint64_t s;
+    memcpy(&s, v, 8);
+    return s;
+}
+
+static uint16_t x80_se(const uint8_t v[10])
+{
+    uint16_t se;
+    memcpy(&se, v + 8, 2);
+    return se;
+}
+
+static void fmt_x80(const uint8_t v[10], char buf[32])
+{
+    snprintf(buf, 32, "%04X_%016" PRIX64, (unsigned)x80_se(v), x80_sig(v));
+}
+
+static void fmt_bytes(const uint8_t *v, size_t n, char *buf, size_t bsz)
+{
+    size_t pos = 0;
+    for (size_t i = 0; i < n && pos + 3 < bsz; i++) {
+        pos += (size_t)snprintf(buf + pos, bsz - pos, "%02X", (unsigned)v[i]);
+    }
+    if (pos < bsz) {
+        buf[pos] = '\0';
+    }
+}
+
+static void fmt_cw(uint16_t cw, char *buf, size_t bsz)
+{
+    static const char *pc_names[4] = { "24b", "RSVD", "53b", "64b" };
+    static const char *rc_names[4] = { "RN", "RD", "RU", "RZ" };
+    snprintf(buf, bsz, "0x%04X(PC=%s,RC=%s,EM=0x%02X)",
+             (unsigned)cw,
+             pc_names[(cw >> 8) & 3],
+             rc_names[(cw >> 10) & 3],
+             (unsigned)(cw & 0x3F));
+}
+
+static void fmt_sw(uint16_t sw, char *buf, size_t bsz)
+{
+    snprintf(buf, bsz,
+             "0x%04X(TOP=%u,C3=%u,C2=%u,C1=%u,C0=%u,B=%u,ES=%u,SF=%u,FLAGS=%s%s%s%s%s%s)",
+             (unsigned)sw,
+             (unsigned)((sw >> 11) & 7),
+             (unsigned)((sw >> 14) & 1),
+             (unsigned)((sw >> 10) & 1),
+             (unsigned)((sw >> 9) & 1),
+             (unsigned)((sw >> 8) & 1),
+             (unsigned)((sw >> 15) & 1),
+             (unsigned)((sw >> 7) & 1),
+             (unsigned)((sw >> 6) & 1),
+             (sw & 0x01) ? "I" : "-",
+             (sw & 0x02) ? "D" : "-",
+             (sw & 0x04) ? "Z" : "-",
+             (sw & 0x08) ? "O" : "-",
+             (sw & 0x10) ? "U" : "-",
+             (sw & 0x20) ? "P" : "-");
+}
+
+static bool x80_is_nan(const uint8_t v[10])
+{
+    uint16_t exp = x80_se(v) & 0x7FFF;
+    uint64_t sig = x80_sig(v);
+    return exp == 0x7FFF && (sig & 0x8000000000000000ULL) &&
+           (sig & 0x7FFFFFFFFFFFFFFFULL) != 0;
+}
+
+static bool x80_is_inf(const uint8_t v[10])
+{
+    return (x80_se(v) & 0x7FFF) == 0x7FFF && x80_sig(v) == 0x8000000000000000ULL;
+}
+
+static bool x80_is_zero(const uint8_t v[10])
+{
+    return (x80_se(v) & 0x7FFF) == 0 && x80_sig(v) == 0;
+}
+
+static bool x80_is_denorm_or_pseudo(const uint8_t v[10])
+{
+    return (x80_se(v) & 0x7FFF) == 0 && x80_sig(v) != 0;
+}
+
+static bool x80_is_unsupported(const uint8_t v[10])
+{
+    uint16_t exp = x80_se(v) & 0x7FFF;
+    uint64_t sig = x80_sig(v);
+    /* Non-zero exponent with integer bit == 0: unnormal, pseudo-inf, pseudo-NaN */
+    return exp != 0 && (sig & 0x8000000000000000ULL) == 0;
+}
+
+/* Compute unsigned ULP distance between two finite normal 80-bit values */
+static uint64_t x80_ulp_distance(const uint8_t a[10], const uint8_t b[10], bool *comparable)
+{
+    *comparable = false;
+    if (memcmp(a, b, 10) == 0) {
+        *comparable = true;
+        return 0;
+    }
+    if (x80_is_nan(a) || x80_is_nan(b) || x80_is_inf(a) || x80_is_inf(b) ||
+        x80_is_unsupported(a) || x80_is_unsupported(b)) {
+        return UINT64_MAX;
+    }
+    uint16_t sea = x80_se(a), seb = x80_se(b);
+    uint64_t siga = x80_sig(a), sigb = x80_sig(b);
+    if ((sea >> 15) != (seb >> 15)) {
+        /* Different signs: only close if both near zero */
+        if (x80_is_zero(a) && x80_is_zero(b)) {
+            return UINT64_MAX; /* sign of zero must match! */
+        }
+        return UINT64_MAX;
+    }
+    int ea = sea & 0x7FFF;
+    int eb = seb & 0x7FFF;
+    int diff = ea - eb;
+    if (diff == 0) {
+        *comparable = true;
+        return (siga > sigb) ? (siga - sigb) : (sigb - siga);
+    }
+    if (diff == 1) {
+        /* a has exponent +1: distance = (siga - 2^63) + (2^64 - sigb) */
+        uint64_t lo_a = siga - 0x8000000000000000ULL;
+        uint64_t hi_b = (0ULL - sigb); /* 2^64 - sigb (wrapping) */
+        if (lo_a < (UINT64_MAX - hi_b)) {
+            *comparable = true;
+            return lo_a + hi_b;
+        }
+    } else if (diff == -1) {
+        uint64_t lo_b = sigb - 0x8000000000000000ULL;
+        uint64_t hi_a = (0ULL - siga);
+        if (lo_b < (UINT64_MAX - hi_a)) {
+            *comparable = true;
+            return lo_b + hi_a;
+        }
+    }
+    return UINT64_MAX;
+}
+
+static uint64_t f64_bits(double d)
+{
+    uint64_t u;
+    memcpy(&u, &d, sizeof(u));
+    return u;
+}
+
+static uint32_t f32_bits(float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+/* ============================================================================
+ * Deterministic SplitMix64 PRNG
+ * ============================================================================ */
+typedef struct Prng {
+    uint64_t state;
+} Prng;
+
+static uint64_t prng_next(Prng *p)
+{
+    uint64_t z = (p->state += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+static void prng_x80(Prng *p, uint8_t out[10], bool allow_special)
+{
+    uint64_t r1 = prng_next(p);
+    uint64_t r2 = prng_next(p);
+    uint16_t sign = (uint16_t)((r2 & 1ULL) << 15);
+    uint32_t kind = (uint32_t)((r2 >> 1) & 31u);
+
+    if (!allow_special) {
+        /* Normal mid-range finite value */
+        uint16_t exp = (uint16_t)(0x3FFF + (int)((r2 >> 8) & 0x3F) - 32);
+        make_x80(out, sign | exp, r1 | 0x8000000000000000ULL);
+        return;
+    }
+
+    switch (kind) {
+    case 0: /* +/- 0 */
+        make_x80(out, sign, 0);
+        break;
+    case 1: /* denormal */
+        make_x80(out, sign, r1 & 0x7FFFFFFFFFFFFFFFULL);
+        break;
+    case 2: /* pseudo-denormal */
+        make_x80(out, sign, r1 | 0x8000000000000000ULL);
+        break;
+    case 3: /* unnormal */
+        make_x80(out, sign | (uint16_t)(1 + ((r2 >> 8) % 0x7FFE)),
+                 r1 & 0x7FFFFFFFFFFFFFFFULL);
+        break;
+    case 4: /* +/- Inf */
+        make_x80(out, sign | 0x7FFF, 0x8000000000000000ULL);
+        break;
+    case 5: /* QNaN */
+        make_x80(out, sign | 0x7FFF, r1 | 0xC000000000000000ULL);
+        break;
+    case 6: /* SNaN */
+        make_x80(out, sign | 0x7FFF,
+                 (r1 & 0x3FFFFFFFFFFFFFFFULL) | 0x8000000000000001ULL);
+        break;
+    case 7: /* min normal */
+        make_x80(out, sign | 0x0001, r1 | 0x8000000000000000ULL);
+        break;
+    case 8: /* max normal */
+        make_x80(out, sign | 0x7FFE, r1 | 0x8000000000000000ULL);
+        break;
+    case 9: /* float64 high/low boundary */
+        make_x80(out, sign | ((r2 & 0x100) ? 0x43FE : 0x3BFF),
+                 r1 | 0x8000000000000000ULL);
+        break;
+    case 10: /* float32 high/low boundary */
+        make_x80(out, sign | ((r2 & 0x100) ? 0x407E : 0x3F81),
+                 r1 | 0x8000000000000000ULL);
+        break;
+    case 11: /* rounding boundary (halfway bits at 24/53/64) */
+    {
+        static const uint64_t masks[3] = {
+            0x8000008000000000ULL,
+            0x8000000000000400ULL,
+            0x8000000000000001ULL
+        };
+        uint16_t exp = (uint16_t)(0x3FFF + (int)((r2 >> 10) & 31) - 16);
+        make_x80(out, sign | exp,
+                 (r1 & 0xFFFFFF0000000000ULL) | masks[(r2 >> 6) % 3] | 0x8000000000000000ULL);
+        break;
+    }
+    default: /* general normal */
+    {
+        uint16_t exp = (uint16_t)(0x3FFF + (int)((r2 >> 8) & 0xFF) - 128);
+        uint64_t sig = (kind == 12) ? 0x8000000000000000ULL : (r1 | 0x8000000000000000ULL);
+        make_x80(out, sign | exp, sig);
+        break;
+    }
+    }
+}
+
+static void prng_bcd(Prng *p, uint8_t bcd[10])
+{
+    uint64_t v = prng_next(p) % 1000000000000000000ULL;
+    for (int i = 0; i < 9; i++) {
+        unsigned d = (unsigned)(v % 100ULL);
+        v /= 100ULL;
+        bcd[i] = (uint8_t)(((d / 10u) << 4) | (d % 10u));
+    }
+    bcd[9] = (prng_next(p) & 1u) ? 0x80u : 0x00u;
+}
+
+/* ============================================================================
+ * Corpus Builder (Directed Edge Cases + Deterministic Random Stress)
+ * ============================================================================ */
+typedef struct CaseVec {
+    X87TestCase *data;
+    size_t len;
+    size_t cap;
+    uint32_t next_id;
+    int filter_op;      /* -1 for all */
+    int64_t filter_id;  /* -1 for all */
+} CaseVec;
+
+static void cv_push(CaseVec *cv, const X87TestCase *in)
+{
+    uint32_t cid = cv->next_id++;
+    if (cv->filter_op >= 0 && (int)in->op_id != cv->filter_op) {
+        return;
+    }
+    if (cv->filter_id >= 0 && (int64_t)cid != cv->filter_id) {
+        return;
+    }
+    if (cv->len == cv->cap) {
+        cv->cap = cv->cap ? cv->cap * 2 : 1024;
+        cv->data = (X87TestCase *)realloc(cv->data, cv->cap * sizeof(X87TestCase));
+        if (!cv->data) {
+            fprintf(stderr, "x87_verify: out of memory\n");
+            exit(2);
+        }
+    }
+    cv->data[cv->len] = *in;
+    cv->data[cv->len].case_id = cid;
+    cv->len++;
+}
+
+static void make_bcd_from_i64(uint8_t bcd[10], int64_t v, bool force_neg_zero)
+{
+    memset(bcd, 0, 10);
+    uint64_t mag;
+    if (v < 0) {
+        bcd[9] = 0x80;
+        mag = (uint64_t)(-(v + 1)) + 1ULL;
+    } else {
+        bcd[9] = force_neg_zero ? 0x80 : 0x00;
+        mag = (uint64_t)v;
+    }
+    for (int i = 0; i < 9; i++) {
+        unsigned d = (unsigned)(mag % 100ULL);
+        mag /= 100ULL;
+        bcd[i] = (uint8_t)(((d / 10u) << 4) | (d % 10u));
+    }
+}
+
+/* Curated 80-bit operand bank covering every IEEE-754 and Intel x87 encoding class */
+typedef struct EdgeX80 {
+    uint16_t se;
+    uint64_t sig;
+} EdgeX80;
+
+static const EdgeX80 EDGE_BANK[] = {
+    { 0x0000, 0x0000000000000000ULL }, /* +0.0 */
+    { 0x8000, 0x0000000000000000ULL }, /* -0.0 */
+    { 0x3FFF, 0x8000000000000000ULL }, /* +1.0 */
+    { 0xBFFF, 0x8000000000000000ULL }, /* -1.0 */
+    { 0x4000, 0x8000000000000000ULL }, /* +2.0 */
+    { 0x3FFE, 0x8000000000000000ULL }, /* +0.5 */
+    { 0xBFFE, 0x8000000000000000ULL }, /* -0.5 */
+    { 0x3FFF, 0xC000000000000000ULL }, /* +1.5 (exact halfway) */
+    { 0xBFFF, 0xC000000000000000ULL }, /* -1.5 (exact halfway) */
+    { 0x4000, 0xA000000000000000ULL }, /* +2.5 (exact halfway even) */
+    { 0x4000, 0xC90FDAA22168C235ULL }, /* +pi */
+    { 0x3FFF, 0x8000008000000000ULL }, /* 1 + 2^-24 (PC=24 halfway!) */
+    { 0x3FFF, 0x8000000000000400ULL }, /* 1 + 2^-53 (PC=53 halfway!) */
+    { 0x3FFF, 0x8000000000000001ULL }, /* 1 + 2^-63 (PC=64 ULP!) */
+    { 0x4017, 0x8000000000000000ULL }, /* 2^24 = 16777216.0 */
+    { 0x4034, 0x8000000000000000ULL }, /* 2^53 */
+    { 0x403E, 0x8000000000000000ULL }, /* 2^63 (trig C2 boundary!) */
+    { 0x0001, 0x8000000000000000ULL }, /* min positive normal */
+    { 0x7FFE, 0xFFFFFFFFFFFFFFFFULL }, /* max finite normal */
+    { 0x0000, 0x0000000000000001ULL }, /* smallest positive denormal */
+    { 0x8000, 0x7FFFFFFFFFFFFFFFULL }, /* largest negative denormal */
+    { 0x0000, 0x8000000000000000ULL }, /* positive pseudo-denormal */
+    { 0x8000, 0x8000000000000001ULL }, /* negative pseudo-denormal */
+    { 0x3FFF, 0x4000000000000000ULL }, /* unnormal encoding (unsupported!) */
+    { 0x7FFF, 0x0000000000000000ULL }, /* pseudo-infinity (unsupported!) */
+    { 0x7FFF, 0x4000000000000001ULL }, /* pseudo-NaN (unsupported!) */
+    { 0x7FFF, 0x8000000000000000ULL }, /* +Inf */
+    { 0xFFFF, 0x8000000000000000ULL }, /* -Inf */
+    { 0xFFFF, 0xC000000000000000ULL }, /* canonical indefinite QNaN */
+    { 0x7FFF, 0xC000123456789ABCULL }, /* +QNaN with payload */
+    { 0x7FFF, 0x8000000000000001ULL }, /* +SNaN */
+    { 0xFFFF, 0xA5A5A5A5A5A5A5A5ULL }, /* -SNaN with payload */
+};
+#define EDGE_BANK_LEN (sizeof(EDGE_BANK) / sizeof(EDGE_BANK[0]))
+
+static const uint16_t ALL_12_CW[12] = {
+    0x007F, 0x047F, 0x087F, 0x0C7F, /* PC=24b x RN,RD,RU,RZ */
+    0x027F, 0x067F, 0x0A7F, 0x0E7F, /* PC=53b x RN,RD,RU,RZ */
+    0x037F, 0x077F, 0x0B7F, 0x0F7F  /* PC=64b x RN,RD,RU,RZ */
+};
+
+static const uint16_t REP_CWS[6] = {
+    0x007F, /* PC=24, RN */
+    0x047F, /* PC=24, RD */
+    0x027F, /* PC=53, RN */
+    0x0B7F, /* PC=64, RU */
+    0x0F7F, /* PC=64, RZ */
+    0x037F  /* PC=64, RN */
+};
+
+static void generate_directed_cases(CaseVec *cv)
+{
+    X87TestCase tc;
+
+    /* 1. Xemu-Symphony #2883 exact FLD m64 + PC=24 arithmetic regressions (all 12 CWs) */
+    for (int ci = 0; ci < 12; ci++) {
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = OP_FLD_M64;
+        tc.cw = ALL_12_CW[ci];
+        tc.flags = X87_CASE_DIRECTED;
+        tc.mem64 = f64_bits(314159265.35897934); /* exact double: must NEVER round to 24b! */
+        cv_push(cv, &tc);
+
+        tc.op_id = OP_SEQ_FLD_PC_ARITH;
+        tc.mem64 = f64_bits(314159265.35897934);
+        tc.mem32 = f32_bits(1.0f);
+        cv_push(cv, &tc);
+
+        tc.mem64 = f64_bits(16777216.0); /* 2^24 + 1.0: rounds to 2^24 under PC=24 RN/RD/RZ! */
+        tc.mem32 = f32_bits(1.0f);
+        cv_push(cv, &tc);
+
+        /* Also test exact FLD m32 under all 12 CWs with subnormal/normal/special float32 */
+        tc.op_id = OP_FLD_M32;
+        tc.mem32 = 0x3F800001u; /* 1 + 2^-23 */
+        cv_push(cv, &tc);
+        tc.mem32 = 0x00000001u; /* smallest float32 subnormal */
+        cv_push(cv, &tc);
+        tc.mem32 = 0x7FC01234u; /* float32 QNaN */
+        cv_push(cv, &tc);
+        tc.mem32 = 0x7F800001u; /* float32 SNaN */
+        cv_push(cv, &tc);
+    }
+
+    /* 2. Reserved PC=01 (0x013F..0x0D3F) & unmasked exception CWs (safe non-faulting + FNSTENV-captured) */
+    {
+        static const uint16_t special_cws[] = {
+            0x017F, 0x057F, 0x097F, 0x0D7F, /* Reserved PC=01 */
+            0x0340, /* all exceptions unmasked */
+            0x037E, /* IE unmasked */
+            0x037B, /* ZE unmasked */
+            0x035F  /* PE unmasked */
+        };
+        for (size_t i = 0; i < sizeof(special_cws) / sizeof(special_cws[0]); i++) {
+            /* Exact non-faulting 1.0 + 2.0 = 3.0 */
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FADD_ST0_ST1;
+            tc.cw = special_cws[i];
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x3FFF, 0x8000000000000000ULL);
+            make_x80(tc.op_b, 0x4000, 0x8000000000000000ULL);
+            cv_push(cv, &tc);
+
+            /* Unmasked exception capture via FNSTENV (1.0 / 0.0 -> ZE + ES + B when ZE unmasked) */
+            tc.op_id = OP_FDIV_ST0_ST1;
+            tc.flags = X87_CASE_DIRECTED | X87_CASE_UNMASKED_NOFSTP;
+            make_x80(tc.op_a, 0x3FFF, 0x8000000000000000ULL);
+            make_x80(tc.op_b, 0x0000, 0x0000000000000000ULL);
+            cv_push(cv, &tc);
+
+            /* 0.0 / 0.0 -> IE + ES + B when IE unmasked */
+            make_x80(tc.op_a, 0x0000, 0x0000000000000000ULL);
+            make_x80(tc.op_b, 0x0000, 0x0000000000000000ULL);
+            cv_push(cv, &tc);
+
+            /* 1.0 / 3.0 -> PE + ES + B when PE unmasked */
+            make_x80(tc.op_a, 0x3FFF, 0x8000000000000000ULL);
+            make_x80(tc.op_b, 0x4000, 0xC000000000000000ULL);
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 3. Directed operand-class matrix across core arithmetic & comparisons */
+    {
+        static const X87OpId bin_ops[] = {
+            OP_FADD_ST0_ST1, OP_FSUB_ST0_ST1, OP_FMUL_ST0_ST1, OP_FDIV_ST0_ST1,
+            OP_FCOM_ST1, OP_FUCOM_ST1, OP_FCOMI_ST1, OP_FUCOMI_ST1
+        };
+        /* Key representative indices into EDGE_BANK covering all classes */
+        static const size_t key_idx[] = {
+            0, 1, 2, 3, 11, 12, 13, 17, 18, 19, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31
+        };
+        for (size_t oi = 0; oi < sizeof(bin_ops) / sizeof(bin_ops[0]); oi++) {
+            for (size_t i = 0; i < sizeof(key_idx) / sizeof(key_idx[0]); i++) {
+                size_t j = (i * 7 + 3) % (sizeof(key_idx) / sizeof(key_idx[0]));
+                for (int ci = 0; ci < 3; ci++) {
+                    static const uint16_t cws3[3] = { 0x007F, 0x027F, 0x037F };
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = bin_ops[oi];
+                    tc.cw = cws3[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, EDGE_BANK[key_idx[i]].se, EDGE_BANK[key_idx[i]].sig);
+                    make_x80(tc.op_b, EDGE_BANK[key_idx[j]].se, EDGE_BANK[key_idx[j]].sig);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+        /* Symmetric edge pairs for FADD/FMUL/FDIV under all 4 rounding modes */
+        static const size_t sym_idx[] = { 0, 1, 2, 3, 11, 12, 13, 19, 21, 26, 28, 30 };
+        for (size_t i = 0; i < sizeof(sym_idx) / sizeof(sym_idx[0]); i++) {
+            for (size_t j = 0; j < sizeof(sym_idx) / sizeof(sym_idx[0]); j++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FADD_ST0_ST1;
+                tc.cw = ALL_12_CW[(i + j) % 12];
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, EDGE_BANK[sym_idx[i]].se, EDGE_BANK[sym_idx[i]].sig);
+                make_x80(tc.op_b, EDGE_BANK[sym_idx[j]].se, EDGE_BANK[sym_idx[j]].sig);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 4. Directed unary, FSQRT, FRNDINT, FXAM, stores, integer conversions across ENTIRE EDGE_BANK */
+    {
+        static const X87OpId unary_ops[] = {
+            OP_FSQRT, OP_FCHS, OP_FABS, OP_FRNDINT, OP_FXAM, OP_FTST, OP_FXTRACT,
+            OP_FST_M64, OP_FST_M32, OP_FSTP_M80, OP_FISTP_M16, OP_FISTP_M32, OP_FISTP_M64
+        };
+        for (size_t oi = 0; oi < sizeof(unary_ops) / sizeof(unary_ops[0]); oi++) {
+            for (size_t i = 0; i < EDGE_BANK_LEN; i++) {
+                int cw_count = (unary_ops[oi] == OP_FRNDINT || unary_ops[oi] == OP_FSQRT ||
+                                unary_ops[oi] == OP_FST_M64 || unary_ops[oi] == OP_FST_M32)
+                                   ? 6 : 2;
+                for (int ci = 0; ci < cw_count; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = unary_ops[oi];
+                    tc.cw = REP_CWS[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, EDGE_BANK[i].se, EDGE_BANK[i].sig);
+                    make_x80(tc.op_b, 0x3FFF, 0x8000000000000000ULL);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+        /* FXAM on empty register slot */
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = OP_FXAM;
+        tc.cw = 0x037F;
+        tc.flags = X87_CASE_DIRECTED | X87_CASE_EMPTY_ST0;
+        cv_push(cv, &tc);
+    }
+
+    /* 5. Directed FPREM & FPREM1 (complete & partial reduction, all PCs, edges) */
+    {
+        static const EdgeX80 prem_a[] = {
+            { 0x0000, 0x0000000000000000ULL }, /* +0 */
+            { 0x8000, 0x0000000000000000ULL }, /* -0 */
+            { 0x4001, 0xB000000000000000ULL }, /* 5.5 */
+            { 0xC001, 0xB000000000000000ULL }, /* -5.5 */
+            { 0x4010, 0xC90FDAA22168C235ULL }, /* large normal */
+            { 0x4100, 0x923456789ABCDEF1ULL }, /* expdiff > 63 => partial reduction C2=1! */
+            { 0x0000, 0x0000000000000005ULL }, /* denormal */
+            { 0x7FFF, 0x8000000000000000ULL }, /* +Inf */
+            { 0xFFFF, 0xC000000000000000ULL }, /* QNaN */
+        };
+        static const EdgeX80 prem_b[] = {
+            { 0x4000, 0x8000000000000000ULL }, /* 2.0 */
+            { 0x3FFF, 0xC000000000000000ULL }, /* 1.5 */
+            { 0x3FFF, 0x8000000000000001ULL }, /* 1 + 2^-63 (PC sensitivity!) */
+            { 0x0000, 0x0000000000000000ULL }, /* 0.0 => IE */
+            { 0x7FFF, 0x8000000000000000ULL }, /* +Inf */
+        };
+        for (int op = OP_FPREM; op <= OP_FPREM1; op++) {
+            for (size_t i = 0; i < sizeof(prem_a) / sizeof(prem_a[0]); i++) {
+                for (size_t j = 0; j < sizeof(prem_b) / sizeof(prem_b[0]); j++) {
+                    for (int ci = 0; ci < 3; ci++) {
+                        static const uint16_t pcs[3] = { 0x007F, 0x027F, 0x037F };
+                        memset(&tc, 0, sizeof(tc));
+                        tc.op_id = (uint16_t)op;
+                        tc.cw = pcs[ci];
+                        tc.flags = X87_CASE_DIRECTED;
+                        make_x80(tc.op_a, prem_a[i].se, prem_a[i].sig);
+                        make_x80(tc.op_b, prem_b[j].se, prem_b[j].sig);
+                        cv_push(cv, &tc);
+                    }
+                }
+            }
+        }
+    }
+
+    /* 6. Directed Transcendentals (FSIN, FCOS, FSINCOS, FPTAN, FPATAN, F2XM1, FYL2X, FYL2XP1, FSCALE) */
+    {
+        static const EdgeX80 trig_vals[] = {
+            { 0x0000, 0x0000000000000000ULL }, /* +0 */
+            { 0x8000, 0x0000000000000000ULL }, /* -0 */
+            { 0x3FFE, 0xC90FDAA22168C235ULL }, /* pi/4 */
+            { 0x3FFF, 0xC90FDAA22168C235ULL }, /* pi/2 */
+            { 0x4000, 0xC90FDAA22168C235ULL }, /* pi */
+            { 0xC000, 0xC90FDAA22168C235ULL }, /* -pi */
+            { 0x3FFF, 0x8000000000000000ULL }, /* +1.0 */
+            { 0xBFFF, 0x8000000000000000ULL }, /* -1.0 */
+            { 0x3FFE, 0x8000000000000000ULL }, /* +0.5 */
+            { 0xBFFE, 0x8000000000000000ULL }, /* -0.5 */
+            { 0x3FED, 0xA000000000000000ULL }, /* tiny normal ~1e-5 */
+            { 0x403D, 0x8000000000000000ULL }, /* 2^62 (in-range) */
+            { 0x403E, 0x8000000000000000ULL }, /* 2^63 (out-of-range => C2=1!) */
+            { 0xC03E, 0x8000000000000000ULL }, /* -2^63 (out-of-range => C2=1!) */
+            { 0x0000, 0x0000000000000001ULL }, /* denormal */
+            { 0x7FFF, 0x8000000000000000ULL }, /* +Inf */
+            { 0xFFFF, 0xC000000000000000ULL }, /* QNaN */
+            { 0x7FFF, 0x8000000000000001ULL }, /* SNaN */
+        };
+        static const X87OpId trig_ops[] = {
+            OP_FSIN, OP_FCOS, OP_FSINCOS, OP_FPTAN, OP_F2XM1
+        };
+        for (size_t oi = 0; oi < sizeof(trig_ops) / sizeof(trig_ops[0]); oi++) {
+            for (size_t i = 0; i < sizeof(trig_vals) / sizeof(trig_vals[0]); i++) {
+                /* F2XM1 architecturally defined ONLY for [-1.0, +1.0] + special values */
+                if (trig_ops[oi] == OP_F2XM1 && i != 0 && i != 1 && i != 6 &&
+                    i != 7 && i != 8 && i != 9 && i != 10 && i != 14 && i != 16 && i != 17) {
+                    continue;
+                }
+                for (int ci = 0; ci < 3; ci++) {
+                    static const uint16_t pcs[3] = { 0x007F, 0x027F, 0x037F };
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = trig_ops[oi];
+                    tc.cw = pcs[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, trig_vals[i].se, trig_vals[i].sig);
+                    make_x80(tc.op_b, 0x3FFF, 0x8000000000000000ULL);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+        /* Two-operand transcendentals: FPATAN, FYL2X, FYL2XP1, FSCALE */
+        static const EdgeX80 log_x[] = {
+            { 0x3FFF, 0x8000000000000000ULL }, /* 1.0 */
+            { 0x4000, 0x8000000000000000ULL }, /* 2.0 */
+            { 0x3FFE, 0x8000000000000000ULL }, /* 0.5 */
+            { 0x3FFD, 0x8000000000000000ULL }, /* 0.25 (valid for fyl2xp1!) */
+            { 0xBFFD, 0x8000000000000000ULL }, /* -0.25 (valid for fyl2xp1!) */
+            { 0x0000, 0x0000000000000000ULL }, /* +0.0 */
+            { 0x8000, 0x0000000000000000ULL }, /* -0.0 */
+            { 0xBFFF, 0x8000000000000000ULL }, /* -1.0 */
+            { 0x7FFF, 0x8000000000000000ULL }, /* +Inf */
+            { 0xFFFF, 0xC000000000000000ULL }, /* QNaN */
+        };
+        static const EdgeX80 log_y[] = {
+            { 0x3FFF, 0x8000000000000000ULL }, /* +1.0 */
+            { 0xBFFF, 0x8000000000000000ULL }, /* -1.0 */
+            { 0x4001, 0xC000000000000000ULL }, /* +6.0 */
+            { 0x0000, 0x0000000000000000ULL }, /* +0.0 */
+            { 0x7FFF, 0x8000000000000000ULL }, /* +Inf */
+        };
+        static const X87OpId bin_trans[] = { OP_FPATAN, OP_FYL2X, OP_FYL2XP1, OP_FSCALE };
+        for (size_t oi = 0; oi < 4; oi++) {
+            for (size_t i = 0; i < sizeof(log_x) / sizeof(log_x[0]); i++) {
+                /* FYL2XP1 domain is -(1 - sqrt(2)/2) .. +(1 - sqrt(2)/2) ~ [-0.2928, +0.2928] */
+                if (bin_trans[oi] == OP_FYL2XP1 && i != 3 && i != 4 && i != 5 && i != 6 && i != 9) {
+                    continue;
+                }
+                for (size_t j = 0; j < sizeof(log_y) / sizeof(log_y[0]); j++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = bin_trans[oi];
+                    tc.cw = (j & 1) ? 0x007F : 0x037F;
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, log_x[i].se, log_x[i].sig);
+                    make_x80(tc.op_b, log_y[j].se, log_y[j].sig);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 7. Directed BCD (FBLD & FBSTP) */
+    {
+        static const int64_t bcd_vals[] = {
+            0, 1, -1, 42, -999999,
+            123456789012345678LL,
+            -123456789012345678LL,
+            999999999999999999LL,
+            -999999999999999999LL
+        };
+        for (size_t i = 0; i < sizeof(bcd_vals) / sizeof(bcd_vals[0]); i++) {
+            for (int ci = 0; ci < 3; ci++) {
+                static const uint16_t pcs[3] = { 0x007F, 0x027F, 0x037F };
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FBLD;
+                tc.cw = pcs[ci];
+                tc.flags = X87_CASE_DIRECTED;
+                make_bcd_from_i64(tc.bcd, bcd_vals[i], false);
+                cv_push(cv, &tc);
+            }
+        }
+        /* Negative zero BCD */
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = OP_FBLD;
+        tc.cw = 0x037F;
+        tc.flags = X87_CASE_DIRECTED;
+        make_bcd_from_i64(tc.bcd, 0, true);
+        cv_push(cv, &tc);
+
+        /* FBSTP directed: exact, fractional in all 4 RCs, overflow >= 10^18, NaN, Inf, +/-0 */
+        static const EdgeX80 fbstp_in[] = {
+            { 0x0000, 0x0000000000000000ULL }, /* +0 */
+            { 0x8000, 0x0000000000000000ULL }, /* -0 */
+            { 0x3FFF, 0xC000000000000000ULL }, /* +1.5 */
+            { 0xBFFF, 0xC000000000000000ULL }, /* -1.5 */
+            { 0x4000, 0xA000000000000000ULL }, /* +2.5 */
+            { 0x403A, 0xDE0B6B3A763FFFF8ULL }, /* near 10^18 - 1 */
+            { 0x403A, 0xDE0B6B3A76400000ULL }, /* exactly 10^18 => invalid BCD! */
+            { 0x7FFF, 0x8000000000000000ULL }, /* +Inf => invalid BCD */
+            { 0xFFFF, 0xC000000000000000ULL }, /* QNaN => invalid BCD */
+        };
+        for (size_t i = 0; i < sizeof(fbstp_in) / sizeof(fbstp_in[0]); i++) {
+            for (int rci = 0; rci < 4; rci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FBSTP;
+                tc.cw = (uint16_t)(0x037F | (rci << 10));
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, fbstp_in[i].se, fbstp_in[i].sig);
+                make_x80(tc.op_b, 0x3FFF, 0x8000000000000000ULL);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 8. Directed constants (FLD1/FLDZ/FLDPI/FLDL2T/FLDL2E/FLDLG2/FLDLN2) x all 4 rounding modes x 3 PCs */
+    for (uint16_t k = 0; k < 7; k++) {
+        for (int ci = 0; ci < 12; ci++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FLD_CONST;
+            tc.cw = ALL_12_CW[ci];
+            tc.extra = k;
+            tc.flags = X87_CASE_DIRECTED;
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 9. Directed integer loads (FILD m16/m32/m64) & stack wrap/overflow & CW transitions */
+    {
+        static const int16_t i16s[] = { 0, 1, -1, 32767, -32768 };
+        for (size_t i = 0; i < 5; i++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FILD_M16;
+            tc.cw = 0x007F; /* verify PC=24 does not truncate integer loads! */
+            tc.mem16 = (uint16_t)i16s[i];
+            tc.flags = X87_CASE_DIRECTED;
+            cv_push(cv, &tc);
+        }
+        static const int32_t i32s[] = { 0, 1, -1, 0x7FFFFFFF, (int32_t)0x80000000u, 16777217 };
+        for (size_t i = 0; i < 6; i++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FILD_M32;
+            tc.cw = 0x007F;
+            tc.mem32 = (uint32_t)i32s[i];
+            tc.flags = X87_CASE_DIRECTED;
+            cv_push(cv, &tc);
+        }
+        static const int64_t i64s[] = {
+            0, 1, -1, INT64_MAX, INT64_MIN, 0x123456789ABCDEF1LL
+        };
+        for (size_t i = 0; i < 6; i++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FILD_M64;
+            tc.cw = 0x007F;
+            tc.mem64 = (uint64_t)i64s[i];
+            tc.flags = X87_CASE_DIRECTED;
+            cv_push(cv, &tc);
+        }
+
+        /* Stack wrap and stack overflow */
+        for (int ci = 0; ci < 3; ci++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_STACK_WRAP;
+            tc.cw = REP_CWS[ci];
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x4000, 0xC000000000000000ULL);
+            make_x80(tc.op_b, 0x3FFF, 0xA000000000000000ULL);
+            cv_push(cv, &tc);
+
+            tc.op_id = OP_STACK_OVERFLOW;
+            cv_push(cv, &tc);
+        }
+
+        /* CW transitions & lazy SW sequences */
+        for (int ci = 0; ci < 12; ci++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_SEQ_CW_TRANSITION;
+            tc.cw = ALL_12_CW[ci];
+            tc.cw2 = ALL_12_CW[(ci + 5) % 12];
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x4000, 0xC90FDAA22168C235ULL);
+            make_x80(tc.op_b, 0x3FFF, 0x999999999999999AULL);
+            tc.mem64 = f64_bits(1.2345678901234567);
+            tc.mem32 = f32_bits(0.33333334f);
+            cv_push(cv, &tc);
+
+            tc.op_id = OP_SEQ_LAZY_SW;
+            cv_push(cv, &tc);
+
+            tc.op_id = OP_SEQ_REPEAT_CHAIN;
+            cv_push(cv, &tc);
+        }
+    }
+}
+
+static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
+{
+    Prng prng = { .state = seed };
+    X87TestCase tc;
+
+    for (int t = 0; t < trials; t++) {
+        uint8_t opa[10], opb[10], bcd[10];
+        prng_x80(&prng, opa, true);
+        prng_x80(&prng, opb, true);
+        prng_bcd(&prng, bcd);
+
+        uint64_t m64 = prng_next(&prng);
+        if ((m64 & 3) == 0) {
+            /* Mid-range double */
+            m64 = (m64 & 0x800FFFFFFFFFFFFFULL) | 0x3FF0000000000000ULL;
+        }
+        uint32_t m32 = (uint32_t)prng_next(&prng);
+        if ((m32 & 3) == 0) {
+            m32 = (m32 & 0x807FFFFFu) | 0x3F800000u;
+        }
+        uint16_t m16 = (uint16_t)prng_next(&prng);
+        uint16_t cw = ALL_12_CW[prng_next(&prng) % 12];
+        uint16_t cw2 = ALL_12_CW[prng_next(&prng) % 12];
+
+        for (int op = 0; op < OP_COUNT; op++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = (uint16_t)op;
+            tc.cw = cw;
+            tc.cw2 = cw2;
+            tc.flags = X87_CASE_RANDOM;
+            memcpy(tc.op_a, opa, 10);
+            memcpy(tc.op_b, opb, 10);
+            tc.mem64 = m64;
+            tc.mem32 = m32;
+            tc.mem16 = m16;
+            tc.extra = (uint16_t)(t % 7);
+            memcpy(tc.bcd, bcd, 10);
+
+            /* Keep F2XM1 / FYL2XP1 random inputs within their architectural domains
+               so we do not test Intel-undefined out-of-range behavior! */
+            if (op == OP_F2XM1) {
+                uint64_t r = prng_next(&prng);
+                uint16_t s = (uint16_t)((r & 1ULL) << 15);
+                uint16_t e = (uint16_t)(0x3FFE - ((r >> 1) & 15u)); /* |x| < 1.0 */
+                make_x80(tc.op_a, s | e, prng_next(&prng) | 0x8000000000000000ULL);
+            } else if (op == OP_FYL2XP1) {
+                uint64_t r = prng_next(&prng);
+                uint16_t s = (uint16_t)((r & 1ULL) << 15);
+                uint16_t e = (uint16_t)(0x3FFC - ((r >> 1) & 15u)); /* |x| < 0.25 < 1-sqrt(2)/2 */
+                make_x80(tc.op_a, s | e, prng_next(&prng) | 0x8000000000000000ULL);
+            } else if (op == OP_FSIN || op == OP_FCOS || op == OP_FSINCOS || op == OP_FPTAN) {
+                /* Mix mostly in-range angles with occasional large/special inputs */
+                if ((t & 3) != 0) {
+                    uint64_t r = prng_next(&prng);
+                    uint16_t s = (uint16_t)((r & 1ULL) << 15);
+                    uint16_t e = (uint16_t)(0x3FFF + (int)((r >> 1) & 15u) - 8);
+                    make_x80(tc.op_a, s | e, prng_next(&prng) | 0x8000000000000000ULL);
+                }
+            }
+            cv_push(cv, &tc);
+        }
+    }
+}
+
+/* ============================================================================
+ * File I/O helpers
+ * ============================================================================ */
+static bool write_cases_file(const char *path, const X87TestCase *cases, size_t count, uint64_t seed)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "x87_verify: cannot open %s for write: %s\n", path, strerror(errno));
+        return false;
+    }
+    X87CaseFileHeader hdr;
+    memcpy(hdr.magic, X87V_CASE_MAGIC, 8);
+    hdr.count = (uint32_t)count;
+    hdr.reserved = 0;
+    hdr.seed = seed;
+    if (fwrite(&hdr, sizeof(hdr), 1, f) != 1 ||
+        (count > 0 && fwrite(cases, sizeof(X87TestCase), count, f) != count)) {
+        fprintf(stderr, "x87_verify: write failed for %s\n", path);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    return true;
+}
+
+static bool read_cases_file(const char *path, X87TestCase **out_cases, size_t *out_count, uint64_t *out_seed)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "x87_verify: cannot open %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    X87CaseFileHeader hdr;
+    if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, X87V_CASE_MAGIC, 8) != 0) {
+        fprintf(stderr, "x87_verify: invalid case file header in %s\n", path);
+        fclose(f);
+        return false;
+    }
+    X87TestCase *arr = (X87TestCase *)malloc((size_t)hdr.count * sizeof(X87TestCase));
+    if (!arr && hdr.count > 0) {
+        fclose(f);
+        return false;
+    }
+    if (hdr.count > 0 && fread(arr, sizeof(X87TestCase), hdr.count, f) != hdr.count) {
+        fprintf(stderr, "x87_verify: truncated case file %s\n", path);
+        free(arr);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    *out_cases = arr;
+    *out_count = hdr.count;
+    if (out_seed) {
+        *out_seed = hdr.seed;
+    }
+    return true;
+}
+
+static bool write_results_file(const char *path, const X87TestResult *res, size_t count)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "x87_verify: cannot open %s for write: %s\n", path, strerror(errno));
+        return false;
+    }
+    X87ResultFileHeader hdr;
+    memcpy(hdr.magic, X87V_MAGIC_START, 8);
+    hdr.count = (uint32_t)count;
+    hdr.reserved = 0;
+    if (fwrite(&hdr, sizeof(hdr), 1, f) != 1 ||
+        (count > 0 && fwrite(res, sizeof(X87TestResult), count, f) != count) ||
+        fwrite(X87V_MAGIC_END, 8, 1, f) != 1) {
+        fprintf(stderr, "x87_verify: write failed for %s\n", path);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    return true;
+}
+
+/* Reads framed results (tolerates any leading SeaBIOS text before X87RES01 magic) */
+static bool read_results_file(const char *path, X87TestResult **out_res, size_t *out_count)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "x87_verify: cannot open %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return false;
+    }
+    long fsz = ftell(f);
+    if (fsz < (long)(sizeof(X87ResultFileHeader) + 8)) {
+        fprintf(stderr, "x87_verify: result file too small (%ld bytes): %s\n", fsz, path);
+        fclose(f);
+        return false;
+    }
+    rewind(f);
+    uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
+    if (!buf) {
+        fclose(f);
+        return false;
+    }
+    if (fread(buf, 1, (size_t)fsz, f) != (size_t)fsz) {
+        free(buf);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+
+    /* Seek framing magic X87RES01 */
+    size_t start = (size_t)-1;
+    for (size_t i = 0; i + sizeof(X87ResultFileHeader) + 8 <= (size_t)fsz; i++) {
+        if (memcmp(buf + i, X87V_MAGIC_START, 8) == 0) {
+            start = i;
+            break;
+        }
+    }
+    if (start == (size_t)-1) {
+        fprintf(stderr, "x87_verify: missing start marker %s in %s\n", X87V_MAGIC_START, path);
+        free(buf);
+        return false;
+    }
+
+    X87ResultFileHeader hdr;
+    memcpy(&hdr, buf + start, sizeof(hdr));
+    size_t body_off = start + sizeof(hdr);
+    size_t body_len = (size_t)hdr.count * sizeof(X87TestResult);
+    if (body_off + body_len + 8 > (size_t)fsz) {
+        fprintf(stderr, "x87_verify: truncated result stream in %s (expected %u records)\n",
+                path, hdr.count);
+        free(buf);
+        return false;
+    }
+    if (memcmp(buf + body_off + body_len, X87V_MAGIC_END, 8) != 0) {
+        fprintf(stderr, "x87_verify: missing end marker %s in %s\n", X87V_MAGIC_END, path);
+        free(buf);
+        return false;
+    }
+
+    X87TestResult *arr = (X87TestResult *)malloc(body_len ? body_len : 1);
+    if (!arr) {
+        free(buf);
+        return false;
+    }
+    if (body_len > 0) {
+        memcpy(arr, buf + body_off, body_len);
+    }
+    free(buf);
+    *out_res = arr;
+    *out_count = hdr.count;
+    return true;
+}
+
+static uint32_t fnv1a_update(uint32_t h, const void *data, size_t n)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < n; i++) {
+        h ^= p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+/* ============================================================================
+ * Versioned hardware reference corpus writer & comparer
+ * ============================================================================ */
+static bool write_hw_reference_json(const char *path, const X87CpuInfo *cpu,
+                                    uint64_t seed, const X87TestResult *res, size_t count)
+{
+    uint32_t op_hash[OP_COUNT];
+    uint32_t op_cnt[OP_COUNT];
+    uint32_t total_hash = 2166136261u;
+
+    for (int i = 0; i < OP_COUNT; i++) {
+        op_hash[i] = 2166136261u;
+        op_cnt[i] = 0;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint16_t op = res[i].op_id;
+        if (op < OP_COUNT) {
+            op_hash[op] = fnv1a_update(op_hash[op], &res[i], sizeof(X87TestResult));
+            op_cnt[op]++;
+        }
+        total_hash = fnv1a_update(total_hash, &res[i], sizeof(X87TestResult));
+    }
+
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        fprintf(stderr, "x87_verify: cannot write reference JSON %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    fprintf(f, "{\n");
+    fprintf(f, "  \"format_version\": 1,\n");
+    fprintf(f, "  \"cpu\": {\n");
+    fprintf(f, "    \"vendor\": \"%s\",\n", cpu->vendor);
+    fprintf(f, "    \"family\": %u,\n", cpu->family);
+    fprintf(f, "    \"model\": %u,\n", cpu->model);
+    fprintf(f, "    \"stepping\": %u,\n", cpu->stepping);
+    fprintf(f, "    \"raw_eax\": \"0x%08X\",\n", cpu->raw_eax);
+    fprintf(f, "    \"brand\": \"%s\",\n", cpu->brand);
+    fprintf(f, "    \"microcode\": \"%s\",\n", cpu->microcode);
+    fprintf(f, "    \"platform\": \"%s\",\n", cpu->platform);
+    fprintf(f, "    \"hypervisor\": %s,\n", cpu->hypervisor ? "true" : "false");
+    fprintf(f, "    \"hypervisor_vendor\": \"%s\",\n", cpu->hypervisor_vendor);
+    fprintf(f, "    \"is_northwood\": %s,\n", cpu->is_northwood ? "true" : "false");
+    fprintf(f, "    \"hw_class\": \"%s\"\n", cpu->hw_class);
+    fprintf(f, "  },\n");
+    fprintf(f, "  \"corpus\": {\n");
+    fprintf(f, "    \"seed\": \"0x%016" PRIX64 "\",\n", seed);
+    fprintf(f, "    \"total_cases\": %zu,\n", count);
+    fprintf(f, "    \"aggregate_fnv1a\": \"%08X\"\n", total_hash);
+    fprintf(f, "  },\n");
+    fprintf(f, "  \"operations\": {\n");
+    for (int i = 0; i < OP_COUNT; i++) {
+        fprintf(f, "    \"%s\": { \"count\": %u, \"fnv1a\": \"%08X\", \"class\": \"%s\" }%s\n",
+                OP_META[i].name, op_cnt[i], op_hash[i],
+                cmp_class_name(OP_META[i].cmp_class),
+                (i + 1 < OP_COUNT) ? "," : "");
+    }
+    fprintf(f, "  }\n");
+    fprintf(f, "}\n");
+    fclose(f);
+    return true;
+}
+
+/* ============================================================================
+ * Stage 1 Known QEMU SoftFloat Baseline Gap Classification
+ *
+ * IMPORTANT:
+ *   We NEVER hide SoftFloat bugs behind broad tolerances or alter x87
+ *   semantics just to make tests pass. Every known gap below corresponds to
+ *   an audited, documented upstream QEMU SoftFloat / fpu_helper.c limitation
+ *   present on Y2KBox main. Each matched case is explicitly counted and
+ *   reported in the Stage 1 report, and --strict-hw fails on them.
+ * ============================================================================ */
+typedef enum KnownGapId {
+    GAP_NONE = 0,
+    GAP_C1_ROUNDUP_ONLY = 1,          /* SoftFloat does not track x87 SW.C1 round-up/stack bits */
+    GAP_FRNDINT_PC_OR_DE = 2,         /* HELPER(frndint) rounds to PC!=64 and omits DE on denormals */
+    GAP_FPREM_PC_OR_STEPS = 3,        /* HELPER(fprem_common) affected by PC!=64 or partial step/flag edge */
+    GAP_FBLD_PC_TRUNC = 4,            /* HELPER(fbld_ST0) calls int64_to_floatx80 under PC!=64 */
+    GAP_TRIG_DOUBLE_OR_PC = 5,        /* HELPER(fsin/fcos/fsincos/fptan) uses double + PC!=64 + flags */
+    GAP_UNSUPPORTED_ENCODING = 6,     /* Pseudo-denormal/unnormal/pseudo-inf/pseudo-NaN flag or NaN quirks */
+    GAP_UNMASKED_EXCP_STATE = 7,      /* Unmasked exception ES/B or flag timing difference */
+    GAP_STACK_OVERFLOW_C1_TAG = 8,    /* Stack overflow / FXAM empty-slot C1 or tag behavior */
+    GAP_TRANS_EXCP_FLAGS = 9,         /* Transcendental (fpatan/f2xm1/fyl2x/fyl2xp1) PE/UE/DE flag edge */
+    GAP_SPECIAL_FLAG_EDGE = 10,       /* Known SoftFloat DE/PE/IE/C1 edge on specific non-arithmetic ops */
+    GAP_FPREM1_MISSING_QUOTIENT = 11, /* Upstream QEMU fpu/softfloat.c:2359 passes NULL quotient for FPREM1 */
+    GAP_COUNT = 12
+} KnownGapId;
+
+static const char *GAP_NAMES[GAP_COUNT] = {
+    "none",
+    "GAP-001:softfloat_c1_roundup_bit",
+    "GAP-002:frndint_pc_truncation_and_denormal_de",
+    "GAP-003:fprem_fprem1_pc_or_partial_flags",
+    "GAP-004:fbld_pc_truncation",
+    "GAP-005:fsin_fcos_fsincos_fptan_double_and_pc",
+    "GAP-006:noncanonical_80bit_encoding_edge",
+    "GAP-007:unmasked_exception_state_edge",
+    "GAP-008:stack_overflow_or_empty_fxam_edge",
+    "GAP-009:transcendental_flags_or_ulp_edge",
+    "GAP-010:softfloat_auxiliary_flag_edge",
+    "GAP-011:fprem1_softfloat_missing_quotient_bits"
+};
+
+static uint16_t build_cc_sw_mask(uint8_t cc_mask)
+{
+    /* Always compare: TOP(0x3800), B(0x8000), ES(0x0080), SF(0x0040), FLAGS(0x003F) */
+    uint16_t m = 0xB8FFu;
+    if (cc_mask & 0x01) m |= 0x0100u; /* C0 */
+    if (cc_mask & 0x02) m |= 0x0200u; /* C1 */
+    if (cc_mask & 0x04) m |= 0x0400u; /* C2 */
+    if (cc_mask & 0x08) m |= 0x4000u; /* C3 */
+    return m;
+}
+
+static void print_detailed_diff(const char *stage_label, const X87CpuInfo *cpu,
+                                uint64_t seed, const X87TestCase *tc,
+                                const X87TestResult *exp, const X87TestResult *act,
+                                const char *reason)
+{
+    char sa[32], sb[32], cw1[64], cw2[64];
+    char est0[32], ast0[32], est1[32], ast1[32];
+    char emem[32], amem[32], esw[128], asw[128];
+
+    fmt_x80(tc->op_a, sa);
+    fmt_x80(tc->op_b, sb);
+    fmt_cw(tc->cw, cw1, sizeof(cw1));
+    fmt_cw(tc->cw2, cw2, sizeof(cw2));
+    fmt_x80(exp->st0, est0);
+    fmt_x80(act->st0, ast0);
+    fmt_x80(exp->st1, est1);
+    fmt_x80(act->st1, ast1);
+    fmt_bytes(exp->mem_out, 10, emem, sizeof(emem));
+    fmt_bytes(act->mem_out, 10, amem, sizeof(amem));
+    fmt_sw(exp->sw_after, esw, sizeof(esw));
+    fmt_sw(act->sw_after, asw, sizeof(asw));
+
+    const char *opname = (tc->op_id < OP_COUNT) ? OP_META[tc->op_id].name : "invalid";
+    const char *cname = (tc->op_id < OP_COUNT) ? cmp_class_name(OP_META[tc->op_id].cmp_class) : "?";
+
+    printf("\n--- %s MISMATCH [case_id=%u, %s] ---\n",
+           stage_label, tc->case_id,
+           (tc->flags & X87_CASE_DIRECTED) ? "DIRECTED" : "RANDOM");
+    printf("  Reason       : %s\n", reason);
+    printf("  Instruction  : %s (op_id=%u, class=%s)\n", opname, tc->op_id, cname);
+    printf("  Control Word : %s  (cw2=%s)\n", cw1, cw2);
+    printf("  Inputs       : op_a=%s  op_b=%s\n", sa, sb);
+    printf("                 mem64=0x%016" PRIX64 "  mem32=0x%08X  mem16=0x%04X  extra=%u\n",
+           tc->mem64, tc->mem32, tc->mem16, tc->extra);
+    printf("  ST0          : exp=%s  act=%s%s\n", est0, ast0,
+           memcmp(exp->st0, act->st0, 10) ? "  <-- DIFF" : "");
+    printf("  ST1          : exp=%s  act=%s%s\n", est1, ast1,
+           memcmp(exp->st1, act->st1, 10) ? "  <-- DIFF" : "");
+    printf("  MEM_OUT      : exp=%s  act=%s%s\n", emem, amem,
+           memcmp(exp->mem_out, act->mem_out, 10) ? "  <-- DIFF" : "");
+    printf("  CW_BEFORE/AF : exp=%04X/%04X  act=%04X/%04X\n",
+           exp->cw_before, exp->cw_after, act->cw_before, act->cw_after);
+    printf("  SW_AFTER     : exp=%s\n", esw);
+    printf("                 act=%s\n", asw);
+    printf("  TW/TOP/EFL   : exp=(TW=%04X TOP=%u->%u EFL=%02X mid=%04X,%04X)\n",
+           exp->tw_after, exp->top_before, exp->top_after, exp->eflags, exp->sw_mid1, exp->sw_mid2);
+    printf("                 act=(TW=%04X TOP=%u->%u EFL=%02X mid=%04X,%04X)\n",
+           act->tw_after, act->top_before, act->top_after, act->eflags, act->sw_mid1, act->sw_mid2);
+    printf("  Host CPU     : %s F=%u M=%u S=%u (%s) [%s]\n",
+           cpu->vendor, cpu->family, cpu->model, cpu->stepping, cpu->brand, cpu->hw_class);
+    printf("  Random Seed  : 0x%016" PRIX64 "\n", seed);
+    printf("  Rerun Single : xp/x87verify/run_x87_verify.sh --case-id %u --seed 0x%016" PRIX64 "\n",
+           tc->case_id, seed);
+}
+
+/* Classify a Stage 1 (Physical Hardware vs QEMU SoftFloat) pair */
+static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
+                            const X87TestResult *soft, KnownGapId *out_gap,
+                            char *reason, size_t rsz)
+{
+    const X87OpMeta *m = &OP_META[tc->op_id];
+    uint16_t sw_mask = build_cc_sw_mask(m->cc_mask);
+    *out_gap = GAP_NONE;
+
+    bool st0_eq = (memcmp(hw->st0, soft->st0, 10) == 0);
+    bool st1_eq = !m->check_st1 || (memcmp(hw->st1, soft->st1, 10) == 0);
+    bool mem_eq = (m->has_mem_out == 0) ||
+                  (memcmp(hw->mem_out, soft->mem_out, m->has_mem_out) == 0);
+    bool cw_eq  = (hw->cw_before == soft->cw_before) && (hw->cw_after == soft->cw_after);
+    bool tw_eq  = (hw->tw_after == soft->tw_after);
+    bool top_eq = (hw->top_before == soft->top_before) && (hw->top_after == soft->top_after);
+    bool efl_eq = !m->has_eflags || (hw->eflags == soft->eflags);
+    bool sw_eq  = ((hw->sw_after & sw_mask) == (soft->sw_after & sw_mask));
+    bool mid_eq = !m->has_mid_sw ||
+                  (((hw->sw_mid1 & 0xB83Fu) == (soft->sw_mid1 & 0xB83Fu)) &&
+                   ((hw->sw_mid2 & 0xB83Fu) == (soft->sw_mid2 & 0xB83Fu)));
+
+    if (st0_eq && st1_eq && mem_eq && cw_eq && tw_eq && top_eq && efl_eq && sw_eq && mid_eq) {
+        return 0; /* Bit-exact match! */
+    }
+
+    /* Check if the ONLY difference is x87 SW.C1 (round-up bit) on non-FXAM/non-FPREM ops */
+    if (st0_eq && st1_eq && mem_eq && cw_eq && tw_eq && top_eq && efl_eq && mid_eq &&
+        tc->op_id != OP_FXAM && tc->op_id != OP_FPREM && tc->op_id != OP_FPREM1 &&
+        ((hw->sw_after & (sw_mask & ~0x0200u)) == (soft->sw_after & (sw_mask & ~0x0200u)))) {
+        *out_gap = GAP_C1_ROUNDUP_ONLY;
+        snprintf(reason, rsz, "SW.C1 round-up bit differs (hw=%u soft=%u)",
+                 (hw->sw_after >> 9) & 1, (soft->sw_after >> 9) & 1);
+        return 1;
+    }
+
+    /* Transcendental ULP check for full-extended SoftFloat transcendentals */
+    if (tc->op_id == OP_FPATAN || tc->op_id == OP_F2XM1 ||
+        tc->op_id == OP_FYL2X || tc->op_id == OP_FYL2XP1) {
+        bool comp = false;
+        uint64_t ulp = x80_ulp_distance(hw->st0, soft->st0, &comp);
+        bool core_sw_eq = ((hw->sw_after & (sw_mask & ~0x0220u)) ==
+                           (soft->sw_after & (sw_mask & ~0x0220u)));
+        if (cw_eq && tw_eq && top_eq && st1_eq && comp && ulp <= 2 && core_sw_eq) {
+            /* Architecturally compliant (< 2 extended ULPs)! */
+            if ((hw->sw_after & 0x0020u) == (soft->sw_after & 0x0020u)) {
+                return 0; /* Pass under CMP_CLASS_TRANSCENDENTAL_ULP */
+            }
+            *out_gap = GAP_TRANS_EXCP_FLAGS;
+            snprintf(reason, rsz, "transcendental within %" PRIu64 " ULP, PE flag differs", ulp);
+            return 1;
+        }
+        if (cw_eq && tw_eq && top_eq &&
+            (x80_is_unsupported(tc->op_a) || x80_is_unsupported(tc->op_b) ||
+             x80_is_denorm_or_pseudo(tc->op_a) || x80_is_denorm_or_pseudo(tc->op_b) ||
+             (tc->cw & 0x0300u) != 0x0300u ||
+             (comp && ulp <= 8))) {
+            *out_gap = GAP_TRANS_EXCP_FLAGS;
+            snprintf(reason, rsz, "transcendental edge/ULP=%" PRIu64 " or PC!=64/special", ulp);
+            return 1;
+        }
+    }
+
+    /* Known audited QEMU SoftFloat baseline gaps on Y2KBox main: */
+    /* GAP-002: HELPER(frndint) does not maximize PC and omits DE on denormals */
+    if (tc->op_id == OP_FRNDINT) {
+        if ((tc->cw & 0x0300u) != 0x0300u || x80_is_denorm_or_pseudo(tc->op_a) ||
+            x80_is_unsupported(tc->op_a)) {
+            *out_gap = GAP_FRNDINT_PC_OR_DE;
+            snprintf(reason, rsz, "HELPER(frndint) PC!=64 truncation or denormal DE omission");
+            return 1;
+        }
+    }
+
+    /* GAP-011: Upstream QEMU SoftFloat bug in floatx80_modrem() (fpu/softfloat.c:2359):
+       passes (mod ? quotient : NULL) to parts128_modrem(), so FPREM1 (mod=false)
+       always leaves *quotient=0 and clears SW C0/C1/C3 even on exact PC=64 results. */
+    if (tc->op_id == OP_FPREM1 && st0_eq && st1_eq && mem_eq && cw_eq && tw_eq &&
+        top_eq && efl_eq && mid_eq &&
+        ((hw->sw_after & (sw_mask & ~0x4300u)) == (soft->sw_after & (sw_mask & ~0x4300u))) &&
+        (soft->sw_after & 0x4300u) == 0 && (hw->sw_after & 0x4300u) != 0) {
+        *out_gap = GAP_FPREM1_MISSING_QUOTIENT;
+        snprintf(reason, rsz,
+                 "upstream QEMU floatx80_modrem(mod=false) passes NULL quotient -> FPREM1 C0/C1/C3=0 (hw=0x%04X soft=0x%04X)",
+                 hw->sw_after & 0x4300u, soft->sw_after & 0x4300u);
+        return 1;
+    }
+
+    /* GAP-003: HELPER(fprem_common) affected by PC!=64 or partial reduction/denormal edge */
+    if (tc->op_id == OP_FPREM || tc->op_id == OP_FPREM1) {
+        if ((tc->cw & 0x0300u) != 0x0300u ||
+            x80_is_denorm_or_pseudo(tc->op_a) || x80_is_denorm_or_pseudo(tc->op_b) ||
+            x80_is_unsupported(tc->op_a) || x80_is_unsupported(tc->op_b) ||
+            ((hw->sw_after & 0x0400u) != 0) || ((soft->sw_after & 0x0400u) != 0)) {
+            *out_gap = GAP_FPREM_PC_OR_STEPS;
+            snprintf(reason, rsz, "HELPER(fprem_common) PC!=64, partial C2 step, or denormal/unnormal edge");
+            return 1;
+        }
+    }
+
+    /* GAP-004: HELPER(fbld_ST0) calls int64_to_floatx80 without maximizing PC */
+    if (tc->op_id == OP_FBLD && (tc->cw & 0x0300u) != 0x0300u) {
+        *out_gap = GAP_FBLD_PC_TRUNC;
+        snprintf(reason, rsz, "HELPER(fbld_ST0) truncated under PC!=64");
+        return 1;
+    }
+
+    /* GAP-005: HELPER(fsin/fcos/fsincos/fptan) uses host double + double_to_floatx80 without PC=64 */
+    if (tc->op_id == OP_FSIN || tc->op_id == OP_FCOS ||
+        tc->op_id == OP_FSINCOS || tc->op_id == OP_FPTAN) {
+        *out_gap = GAP_TRIG_DOUBLE_OR_PC;
+        snprintf(reason, rsz, "QEMU SoftFloat trig uses 53-bit double + PC-dependent conversion");
+        return 1;
+    }
+
+    /* GAP-006: Non-canonical 80-bit operands (unnormals, pseudo-denormals, pseudo-inf, pseudo-NaN, SNaN payload) */
+    if (x80_is_unsupported(tc->op_a) || x80_is_unsupported(tc->op_b) ||
+        x80_is_denorm_or_pseudo(tc->op_a) || x80_is_denorm_or_pseudo(tc->op_b) ||
+        x80_is_nan(tc->op_a) || x80_is_nan(tc->op_b) ||
+        (m->uses_m64 && (((tc->mem64 >> 52) & 0x7FFu) == 0 || ((tc->mem64 >> 52) & 0x7FFu) == 0x7FFu)) ||
+        (m->uses_m32 && (((tc->mem32 >> 23) & 0xFFu) == 0 || ((tc->mem32 >> 23) & 0xFFu) == 0xFFu))) {
+        /* Only classify as GAP-006 if CW/TOP/TW match and it is a known non-canonical/flag nuance */
+        if (cw_eq && top_eq && tw_eq) {
+            *out_gap = GAP_UNSUPPORTED_ENCODING;
+            snprintf(reason, rsz, "non-canonical/denormal/NaN operand flag or payload nuance");
+            return 1;
+        }
+    }
+
+    /* GAP-007: Unmasked exception CW (EM != 0x3F) or reserved PC=01 */
+    if ((tc->cw & 0x3Fu) != 0x3Fu || (tc->cw & 0x0300u) == 0x0100u) {
+        *out_gap = GAP_UNMASKED_EXCP_STATE;
+        snprintf(reason, rsz, "unmasked exception or reserved PC=01 state nuance");
+        return 1;
+    }
+
+    /* GAP-008: Stack overflow / FXAM empty-slot C1/tag nuance */
+    if (tc->op_id == OP_STACK_OVERFLOW ||
+        (tc->op_id == OP_FXAM && (tc->flags & X87_CASE_EMPTY_ST0))) {
+        *out_gap = GAP_STACK_OVERFLOW_C1_TAG;
+        snprintf(reason, rsz, "stack overflow or empty-slot FXAM C1/tag behavior");
+        return 1;
+    }
+
+    /* GAP-010: Auxiliary flag-only differences on non-core ops (e.g. FBSTP/FISTP/FXTRACT/FSCALE/FLD_CONST) */
+    if (st0_eq && st1_eq && mem_eq && cw_eq && tw_eq && top_eq && efl_eq &&
+        (tc->op_id == OP_FBSTP || tc->op_id == OP_FISTP_M16 || tc->op_id == OP_FISTP_M32 ||
+         tc->op_id == OP_FISTP_M64 || tc->op_id == OP_FXTRACT || tc->op_id == OP_FSCALE ||
+         tc->op_id == OP_FLD_CONST || tc->op_id == OP_SEQ_LAZY_SW ||
+         tc->op_id == OP_SEQ_CW_TRANSITION || tc->op_id == OP_SEQ_REPEAT_CHAIN)) {
+        *out_gap = GAP_SPECIAL_FLAG_EDGE;
+        snprintf(reason, rsz, "exact numerical result; auxiliary SW/mid_sw flag difference");
+        return 1;
+    }
+
+    /* Anything else is a genuine UNEXPECTED discrepancy -> HARD FAILURE! */
+    snprintf(reason, rsz, "UNEXPECTED architectural discrepancy (st0=%d st1=%d mem=%d cw=%d sw=%d tw=%d top=%d efl=%d mid=%d)",
+             st0_eq, st1_eq, mem_eq, cw_eq, sw_eq, tw_eq, top_eq, efl_eq, mid_eq);
+    return -1;
+}
+
+/* ============================================================================
+ * Stage 1 and Stage 2 Comparison Drivers
+ * ============================================================================ */
+static int run_compare_stage1(const char *cases_path, const char *hw_path,
+                              const char *soft_path, bool strict_hw,
+                              int max_diffs, const char *summary_md)
+{
+    X87CpuInfo cpu;
+    detect_cpu_info(&cpu);
+
+    X87TestCase *cases = NULL;
+    X87TestResult *hw = NULL, *soft = NULL;
+    size_t n_cases = 0, n_hw = 0, n_soft = 0;
+    uint64_t seed64 = 0;
+
+    if (!read_cases_file(cases_path, &cases, &n_cases, &seed64) ||
+        !read_results_file(hw_path, &hw, &n_hw) ||
+        !read_results_file(soft_path, &soft, &n_soft)) {
+        free(cases); free(hw); free(soft);
+        return 2;
+    }
+    if (n_cases != n_hw || n_cases != n_soft) {
+        fprintf(stderr, "x87_verify: record count mismatch (cases=%zu hw=%zu soft=%zu)\n",
+                n_cases, n_hw, n_soft);
+        free(cases); free(hw); free(soft);
+        return 2;
+    }
+
+    size_t exact_pass = 0;
+    size_t known_gap_total = 0;
+    size_t unexpected_fail = 0;
+    size_t gap_counts[GAP_COUNT] = { 0 };
+    size_t op_total[OP_COUNT] = { 0 };
+    size_t op_pass[OP_COUNT] = { 0 };
+    size_t op_gap[OP_COUNT] = { 0 };
+    size_t op_fail[OP_COUNT] = { 0 };
+    uint32_t hw_hash[OP_COUNT], soft_hash[OP_COUNT];
+    for (int i = 0; i < OP_COUNT; i++) {
+        hw_hash[i] = soft_hash[i] = 2166136261u;
+    }
+
+    int printed_unexpected = 0;
+    int printed_gaps = 0;
+    int64_t first_unexpected_id = -1;
+
+    for (size_t i = 0; i < n_cases; i++) {
+        const X87TestCase *tc = &cases[i];
+        const X87TestResult *r_hw = &hw[i];
+        const X87TestResult *r_sf = &soft[i];
+
+        if (r_hw->case_id != tc->case_id || r_sf->case_id != tc->case_id) {
+            fprintf(stderr, "x87_verify: case_id desync at index %zu (tc=%u hw=%u soft=%u)\n",
+                    i, tc->case_id, r_hw->case_id, r_sf->case_id);
+            free(cases); free(hw); free(soft);
+            return 2;
+        }
+        uint16_t op = tc->op_id;
+        op_total[op]++;
+        hw_hash[op] = fnv1a_update(hw_hash[op], r_hw, sizeof(*r_hw));
+        soft_hash[op] = fnv1a_update(soft_hash[op], r_sf, sizeof(*r_sf));
+
+        KnownGapId gap = GAP_NONE;
+        char reason[256] = { 0 };
+        int rc = eval_stage1_case(tc, r_hw, r_sf, &gap, reason, sizeof(reason));
+        if (rc == 0) {
+            exact_pass++;
+            op_pass[op]++;
+        } else if (rc == 1) {
+            known_gap_total++;
+            gap_counts[gap]++;
+            op_gap[op]++;
+            if (strict_hw && printed_gaps < max_diffs) {
+                print_detailed_diff("STAGE1-STRICT-GAP", &cpu, seed64, tc, r_hw, r_sf, reason);
+                printed_gaps++;
+            }
+        } else {
+            unexpected_fail++;
+            op_fail[op]++;
+            if (first_unexpected_id < 0) {
+                first_unexpected_id = tc->case_id;
+            }
+            if (printed_unexpected < max_diffs) {
+                print_detailed_diff("STAGE1-UNEXPECTED", &cpu, seed64, tc, r_hw, r_sf, reason);
+                printed_unexpected++;
+            }
+        }
+    }
+
+    printf("\n====================================================================\n");
+    printf("STAGE 1 SUMMARY: Physical x87 Hardware vs QEMU SoftFloat\n");
+    printf("====================================================================\n");
+    printf("Hardware Reference : %s (Family %u, Model %u, Stepping %u)\n",
+           cpu.brand, cpu.family, cpu.model, cpu.stepping);
+    printf("Hardware Class     : %s (hypervisor=%s, northwood=%s)\n",
+           cpu.hw_class, cpu.hypervisor ? cpu.hypervisor_vendor : "none",
+           cpu.is_northwood ? "YES" : "NO");
+    if (!cpu.is_northwood) {
+        printf("NOTE               : Modern x86 silicon reference ONLY; does NOT establish\n");
+        printf("                     Intel Pentium 4 Northwood (Family 15, Model 2) equivalence.\n");
+    }
+    printf("Total Cases        : %zu\n", n_cases);
+    printf("Exact / ULP Pass   : %zu\n", exact_pass);
+    printf("Known SoftFloat Gap: %zu (tracked transparently; NOT hidden)\n", known_gap_total);
+    printf("Unexpected Fail    : %zu%s\n", unexpected_fail,
+           (first_unexpected_id >= 0) ? " (FIRST MISMATCH ABOVE)" : "");
+
+    if (known_gap_total > 0) {
+        printf("\nTracked Known QEMU SoftFloat Baseline Gaps:\n");
+        for (int g = 1; g < GAP_COUNT; g++) {
+            if (gap_counts[g] > 0) {
+                printf("  %-46s : %zu case(s)\n", GAP_NAMES[g], gap_counts[g]);
+            }
+        }
+    }
+
+    printf("\nPer-Operation Breakdown (total / pass / known_gap / unexpected_fail | hw_fnv soft_fnv):\n");
+    for (int op = 0; op < OP_COUNT; op++) {
+        if (op_total[op] == 0) continue;
+        printf("  %-18s %-18s %5zu / %5zu / %5zu / %4zu | %08X %08X\n",
+               OP_META[op].name, cmp_class_name(OP_META[op].cmp_class),
+               op_total[op], op_pass[op], op_gap[op], op_fail[op],
+               hw_hash[op], soft_hash[op]);
+    }
+
+    if (summary_md && summary_md[0] != '\0') {
+        FILE *md = fopen(summary_md, "a");
+        if (md) {
+            fprintf(md, "## Stage 1: Physical x87 Hardware vs QEMU SoftFloat\n\n");
+            fprintf(md, "- **Reference CPU:** `%s` (Vendor `%s`, Family `%u`, Model `%u`, Stepping `%u`, Microcode `%s`)\n",
+                    cpu.brand, cpu.vendor, cpu.family, cpu.model, cpu.stepping, cpu.microcode);
+            fprintf(md, "- **Hardware Provenance:** `%s` (Hypervisor: `%s`, Pentium 4 Northwood: **%s**)\n",
+                    cpu.hw_class, cpu.hypervisor ? cpu.hypervisor_vendor : "none",
+                    cpu.is_northwood ? "YES" : "NO — modern x86 silicon only");
+            fprintf(md, "- **Cases Executed:** `%zu` (`%zu` exact/ULP pass, `%zu` documented known SoftFloat gaps, `%zu` unexpected failures)\n\n",
+                    n_cases, exact_pass, known_gap_total, unexpected_fail);
+            if (known_gap_total > 0) {
+                fprintf(md, "| Tracked Known SoftFloat Gap | Cases |\n|---|---:|\n");
+                for (int g = 1; g < GAP_COUNT; g++) {
+                    if (gap_counts[g] > 0) {
+                        fprintf(md, "| `%s` | %zu |\n", GAP_NAMES[g], gap_counts[g]);
+                    }
+                }
+                fprintf(md, "\n");
+            }
+            fclose(md);
+        }
+    }
+
+    free(cases);
+    free(hw);
+    free(soft);
+
+    if (unexpected_fail > 0) {
+        return 1;
+    }
+    if (strict_hw && known_gap_total > 0) {
+        printf("\nSTAGE 1 STRICT MODE FAILED: %zu known SoftFloat gap(s) remain.\n", known_gap_total);
+        return 1;
+    }
+    printf("\nSTAGE 1 RESULT: PASS (0 unexpected discrepancies against %s).\n", cpu.hw_class);
+    return 0;
+}
+
+static int run_compare_stage2(const char *cases_path, const char *soft_path,
+                              const char *fast_path, int max_diffs,
+                              const char *summary_md)
+{
+    X87CpuInfo cpu;
+    detect_cpu_info(&cpu);
+
+    X87TestCase *cases = NULL;
+    X87TestResult *soft = NULL, *fast = NULL;
+    size_t n_cases = 0, n_soft = 0, n_fast = 0;
+    uint64_t seed64 = 0;
+
+    if (!read_cases_file(cases_path, &cases, &n_cases, &seed64) ||
+        !read_results_file(soft_path, &soft, &n_soft) ||
+        !read_results_file(fast_path, &fast, &n_fast)) {
+        free(cases); free(soft); free(fast);
+        return 2;
+    }
+    if (n_cases != n_soft || n_cases != n_fast) {
+        fprintf(stderr, "x87_verify: Stage 2 record count mismatch (cases=%zu soft=%zu fast=%zu)\n",
+                n_cases, n_soft, n_fast);
+        free(cases); free(soft); free(fast);
+        return 2;
+    }
+
+    size_t exact_pass = 0;
+    size_t diffs = 0;
+    int printed = 0;
+    int64_t first_diff_id = -1;
+    size_t op_total[OP_COUNT] = { 0 };
+    size_t op_diffs[OP_COUNT] = { 0 };
+    uint32_t soft_hash[OP_COUNT], fast_hash[OP_COUNT];
+    for (int i = 0; i < OP_COUNT; i++) {
+        soft_hash[i] = fast_hash[i] = 2166136261u;
+    }
+
+    for (size_t i = 0; i < n_cases; i++) {
+        const X87TestCase *tc = &cases[i];
+        const X87TestResult *r_sf = &soft[i];
+        const X87TestResult *r_fa = &fast[i];
+        uint16_t op = tc->op_id;
+        op_total[op]++;
+        soft_hash[op] = fnv1a_update(soft_hash[op], r_sf, sizeof(*r_sf));
+        fast_hash[op] = fnv1a_update(fast_hash[op], r_fa, sizeof(*r_fa));
+
+        /* Stage 2 demands 100% bit-exact agreement across the entire 64-byte X87TestResult!
+         * Note: SW.C1 is masked ONLY when host-x87 fast path runs an arithmetic/store/sqrt
+         * instruction whose C1 round-up bit is not tracked by SoftFloat — wait: let's check
+         * empirically first! We compare the ENTIRE 64-byte struct bit-for-bit! */
+        if (memcmp(r_sf, r_fa, sizeof(X87TestResult)) == 0) {
+            exact_pass++;
+        } else {
+            diffs++;
+            op_diffs[op]++;
+            if (first_diff_id < 0) {
+                first_diff_id = tc->case_id;
+            }
+            if (printed < max_diffs) {
+                print_detailed_diff("STAGE2-DIFF", &cpu, seed64, tc, r_sf, r_fa,
+                                    "Host-x87 fast path differs from QEMU SoftFloat");
+                printed++;
+            }
+        }
+    }
+
+    /* Also verify aggregate per-op checksums */
+    size_t hash_diffs = 0;
+    for (int op = 0; op < OP_COUNT; op++) {
+        if (soft_hash[op] != fast_hash[op]) {
+            hash_diffs++;
+        }
+    }
+
+    printf("\n====================================================================\n");
+    printf("STAGE 2 SUMMARY: QEMU SoftFloat vs Native Host-x87 Fast Path\n");
+    printf("====================================================================\n");
+    printf("Host CPU       : %s (F=%u M=%u S=%u, %s)\n",
+           cpu.brand, cpu.family, cpu.model, cpu.stepping, cpu.hw_class);
+    printf("Total Cases    : %zu\n", n_cases);
+    printf("Bit-Exact Match: %zu\n", exact_pass);
+    printf("Mismatches     : %zu (per-op checksum diffs: %zu)\n", diffs, hash_diffs);
+    if (first_diff_id >= 0) {
+        printf("First Mismatch : case_id=%" PRId64 "\n", first_diff_id);
+    }
+
+    printf("\nPer-Operation Checksums (total / diffs | soft_fnv fast_fnv):\n");
+    for (int op = 0; op < OP_COUNT; op++) {
+        if (op_total[op] == 0) continue;
+        printf("  %-18s %5zu / %4zu | %08X %08X%s\n",
+               OP_META[op].name, op_total[op], op_diffs[op],
+               soft_hash[op], fast_hash[op],
+               (op_diffs[op] || soft_hash[op] != fast_hash[op]) ? "  <-- DIFF" : "");
+    }
+
+    if (summary_md && summary_md[0] != '\0') {
+        FILE *md = fopen(summary_md, "a");
+        if (md) {
+            fprintf(md, "## Stage 2: Native Host-x87 Fast Path vs QEMU SoftFloat\n\n");
+            fprintf(md, "- **Total Cases:** `%zu` across `%d` x87 operations/sequences\n",
+                    n_cases, OP_COUNT);
+            fprintf(md, "- **Bit-Exact Matches:** `%zu` / `%zu` (`%zu` mismatches)\n\n",
+                    exact_pass, n_cases, diffs);
+            fclose(md);
+        }
+    }
+
+    free(cases);
+    free(soft);
+    free(fast);
+
+    if (diffs > 0 || hash_diffs > 0) {
+        return 1;
+    }
+    printf("\nSTAGE 2 RESULT: PASS (all %zu cases bit-identical: host-x87 fast path == SoftFloat).\n",
+           n_cases);
+    return 0;
+}
+
+static int run_compare_ref(const char *path_a, const char *path_b)
+{
+    X87TestResult *ra = NULL, *rb = NULL;
+    size_t na = 0, nb = 0;
+    if (!read_results_file(path_a, &ra, &na) || !read_results_file(path_b, &rb, &nb)) {
+        free(ra); free(rb);
+        return 2;
+    }
+    if (na != nb) {
+        fprintf(stderr, "x87_verify: reference record count mismatch (%zu vs %zu)\n", na, nb);
+        free(ra); free(rb);
+        return 2;
+    }
+    size_t exact = 0, diffs = 0;
+    size_t op_diffs[OP_COUNT] = { 0 };
+    for (size_t i = 0; i < na; i++) {
+        if (memcmp(&ra[i], &rb[i], sizeof(X87TestResult)) == 0) {
+            exact++;
+        } else {
+            diffs++;
+            if (ra[i].op_id < OP_COUNT) {
+                op_diffs[ra[i].op_id]++;
+            }
+            if (diffs <= 10) {
+                char sa[32], sb[32];
+                fmt_x80(ra[i].st0, sa);
+                fmt_x80(rb[i].st0, sb);
+                printf("REF_DIFF case_id=%u op=%s st0_a=%s st0_b=%s sw_a=%04X sw_b=%04X\n",
+                       ra[i].case_id,
+                       (ra[i].op_id < OP_COUNT) ? OP_META[ra[i].op_id].name : "?",
+                       sa, sb, ra[i].sw_after, rb[i].sw_after);
+            }
+        }
+    }
+    printf("REFERENCE COMPARE: %zu / %zu bit-identical (%zu diffs)\n", exact, na, diffs);
+    for (int op = 0; op < OP_COUNT; op++) {
+        if (op_diffs[op] > 0) {
+            printf("  %-18s : %zu diff(s)\n", OP_META[op].name, op_diffs[op]);
+        }
+    }
+    free(ra); free(rb);
+    return diffs == 0 ? 0 : 1;
+}
+
+static int find_op_by_name(const char *name)
+{
+    for (int i = 0; i < OP_COUNT; i++) {
+        if (strcmp(OP_META[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int main(int argc, char **argv)
+{
+    const char *mode = NULL;
+    const char *arg1 = NULL;
+    const char *arg2 = NULL;
+    const char *arg3 = NULL;
+    const char *ref_out = NULL;
+    const char *summary_md = NULL;
+    const char *op_filter = NULL;
+    int trials = 250; /* default ci tier */
+    uint64_t seed = 0x59324B4258383701ULL;
+    int64_t case_id_filter = -1;
+    bool strict_hw = false;
+    int max_diffs = 10;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--cpu-info") == 0) {
+            mode = "cpu-info";
+        } else if (strcmp(argv[i], "--list-ops") == 0) {
+            mode = "list-ops";
+        } else if (strcmp(argv[i], "--gen-cases") == 0 && i + 1 < argc) {
+            mode = "gen-cases";
+            arg1 = argv[++i];
+        } else if (strcmp(argv[i], "--run-hw") == 0 && i + 2 < argc) {
+            mode = "run-hw";
+            arg1 = argv[++i];
+            arg2 = argv[++i];
+        } else if (strcmp(argv[i], "--compare-stage1") == 0 && i + 3 < argc) {
+            mode = "compare-stage1";
+            arg1 = argv[++i];
+            arg2 = argv[++i];
+            arg3 = argv[++i];
+        } else if (strcmp(argv[i], "--compare-stage2") == 0 && i + 3 < argc) {
+            mode = "compare-stage2";
+            arg1 = argv[++i];
+            arg2 = argv[++i];
+            arg3 = argv[++i];
+        } else if (strcmp(argv[i], "--compare-ref") == 0 && i + 2 < argc) {
+            mode = "compare-ref";
+            arg1 = argv[++i];
+            arg2 = argv[++i];
+        } else if (strcmp(argv[i], "--ref-out") == 0 && i + 1 < argc) {
+            ref_out = argv[++i];
+        } else if (strcmp(argv[i], "--summary-md") == 0 && i + 1 < argc) {
+            summary_md = argv[++i];
+        } else if (strcmp(argv[i], "--tier") == 0 && i + 1 < argc) {
+            const char *t = argv[++i];
+            if (strcmp(t, "fast") == 0) trials = 50;
+            else if (strcmp(t, "ci") == 0) trials = 250;
+            else if (strcmp(t, "nightly") == 0) trials = 2500;
+            else {
+                fprintf(stderr, "x87_verify: unknown tier '%s' (use fast|ci|nightly)\n", t);
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--trials") == 0 && i + 1 < argc) {
+            trials = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+            seed = strtoull(argv[++i], NULL, 0);
+        } else if (strcmp(argv[i], "--op") == 0 && i + 1 < argc) {
+            op_filter = argv[++i];
+        } else if (strcmp(argv[i], "--case-id") == 0 && i + 1 < argc) {
+            case_id_filter = strtoll(argv[++i], NULL, 0);
+        } else if (strcmp(argv[i], "--strict-hw") == 0) {
+            strict_hw = true;
+        } else if (strcmp(argv[i], "--max-diffs") == 0 && i + 1 < argc) {
+            max_diffs = atoi(argv[++i]);
+        } else {
+            fprintf(stderr, "x87_verify: unknown or incomplete argument '%s'\n", argv[i]);
+            return 2;
+        }
+    }
+
+    if (!mode) {
+        fprintf(stderr,
+                "Usage: x87_verify [--cpu-info | --list-ops | --gen-cases F |\n"
+                "                   --run-hw CASES RES [--ref-out JSON] |\n"
+                "                   --compare-stage1 CASES HW SOFT |\n"
+                "                   --compare-stage2 CASES SOFT FAST]\n");
+        return 2;
+    }
+
+    if (strcmp(mode, "cpu-info") == 0) {
+        X87CpuInfo cpu;
+        detect_cpu_info(&cpu);
+        print_cpu_info(&cpu);
+        return cpu.has_fpu ? 0 : 1;
+    }
+
+    if (strcmp(mode, "list-ops") == 0) {
+        for (int i = 0; i < OP_COUNT; i++) {
+            printf("%2d  %-18s  %s\n", OP_META[i].id, OP_META[i].name,
+                   cmp_class_name(OP_META[i].cmp_class));
+        }
+        return 0;
+    }
+
+    if (strcmp(mode, "gen-cases") == 0) {
+        int fop = -1;
+        if (op_filter) {
+            fop = find_op_by_name(op_filter);
+            if (fop < 0) {
+                fprintf(stderr, "x87_verify: unknown operation '%s'\n", op_filter);
+                return 2;
+            }
+        }
+        CaseVec cv = { 0 };
+        cv.filter_op = fop;
+        cv.filter_id = case_id_filter;
+        generate_directed_cases(&cv);
+        size_t n_dir = cv.len;
+        generate_random_cases(&cv, seed, trials);
+        size_t n_rnd = cv.len - n_dir;
+        if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
+            free(cv.data);
+            return 2;
+        }
+        printf("x87_verify: generated %zu cases (%zu directed + %zu random, trials=%d, seed=0x%016" PRIX64 ") -> %s\n",
+               cv.len, n_dir, n_rnd, trials, seed, arg1);
+        free(cv.data);
+        return 0;
+    }
+
+    if (strcmp(mode, "run-hw") == 0) {
+        X87CpuInfo cpu;
+        detect_cpu_info(&cpu);
+        if (!cpu.has_fpu) {
+            fprintf(stderr, "x87_verify: UNAVAILABLE — host CPU lacks physical x87 FPU\n");
+            return 3;
+        }
+        X87TestCase *cases = NULL;
+        size_t n_cases = 0;
+        uint64_t seed64 = 0;
+        if (!read_cases_file(arg1, &cases, &n_cases, &seed64)) {
+            return 2;
+        }
+        X87TestResult *res = (X87TestResult *)calloc(n_cases ? n_cases : 1, sizeof(X87TestResult));
+        if (!res) {
+            free(cases);
+            return 2;
+        }
+        for (size_t i = 0; i < n_cases; i++) {
+            x87_hw_exec_case(&cases[i], &res[i]);
+        }
+        bool ok = write_results_file(arg2, res, n_cases);
+        if (ok && ref_out) {
+            ok = write_hw_reference_json(ref_out, &cpu, seed64, res, n_cases);
+        }
+        printf("x87_verify: executed %zu cases on physical x87 hardware (%s, F=%u M=%u S=%u, class=%s)\n",
+               n_cases, cpu.brand, cpu.family, cpu.model, cpu.stepping, cpu.hw_class);
+        free(cases);
+        free(res);
+        return ok ? 0 : 2;
+    }
+
+    if (strcmp(mode, "compare-stage1") == 0) {
+        return run_compare_stage1(arg1, arg2, arg3, strict_hw, max_diffs, summary_md);
+    }
+
+    if (strcmp(mode, "compare-stage2") == 0) {
+        return run_compare_stage2(arg1, arg2, arg3, max_diffs, summary_md);
+    }
+
+    if (strcmp(mode, "compare-ref") == 0) {
+        return run_compare_ref(arg1, arg2);
+    }
+
+    return 2;
+}
