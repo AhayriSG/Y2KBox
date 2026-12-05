@@ -71,7 +71,7 @@ jobs:
             echo "## 32-bit IA-32 Northwood Collector Build & Assembly Audit"
             echo ""
             echo "- Compiled & linked \`x87_verify.c\` + \`x87_hw_ops.S\` with \`-m32 -march=pentium4 -Wall -Wextra -Werror\` (both non-PIC and \`-fPIC\`, 0 relocations)."
-            echo "- \`check_hw_asm.sh\` verified 57 real x87 mnemonics, 0 SSE/SSE2 FP substitutions, 0 64-bit registers, and 0 post-Northwood instructions."
+            echo "- \`check_hw_asm.sh\` verified 70 real x87 mnemonics, 0 SSE/SSE2 FP substitutions, 0 64-bit registers, and 0 post-Northwood instructions."
             echo "- **NOTE:** This verifies 32-bit IA-32 compilation and ISA compliance ONLY; it does **not** substitute for physical Pentium 4 Northwood execution."
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"

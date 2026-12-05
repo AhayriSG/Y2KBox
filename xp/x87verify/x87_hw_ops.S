@@ -10,38 +10,15 @@
  *   - IA-32 32-bit cdecl    (Linux ELF32 & Windows PE32 — compatible with
  *                            physical Intel Pentium 4 Northwood, Family 15 Model 2)
  *
- * Prototype: void x87_hw_exec_case(const X87TestCase *tc, X87TestResult *res);
+ * Prototypes:
+ *   void x87_hw_exec_case(const X87TestCase *tc, X87TestResult *res);
+ *   void x87_hw_get_trap_addrs(uintptr_t *fwait_begin, uintptr_t *fwait_end,
+ *                              uintptr_t *trap_recover);
  *
- * X87TestCase offsets (64 bytes, identical across i386 and x86-64):
- *   0:  case_id (u32)
- *   4:  op_id   (u16)
- *   6:  cw      (u16)
- *   8:  op_a    (10 bytes, tbyte)
- *   18: flags   (u16)
- *   20: op_b    (10 bytes, tbyte)
- *   30: cw2     (u16)
- *   32: mem64   (u64)
- *   40: mem32   (u32)
- *   44: mem16   (u16)
- *   46: extra   (u16)
- *   48: bcd     (10 bytes, tbyte)
- *
- * X87TestResult offsets (64 bytes, identical across i386 and x86-64):
- *   0:  case_id    (u32)
- *   4:  op_id      (u16)
- *   6:  cw_before  (u16)
- *   8:  cw_after   (u16)
- *   10: sw_after   (u16)
- *   12: tw_after   (u16)
- *   14: eflags     (u16)
- *   16: st0        (10 bytes)
- *   26: st1        (10 bytes)
- *   36: mem_out    (10 bytes)
- *   46: sw_mid1    (u16)
- *   48: sw_mid2    (u16)
- *   50: top_before (u8)
- *   51: top_after  (u8)
- *   52: faulted    (u8)
+ * Stack buffer layout (16-byte aligned, identical across x86-64 and IA-32):
+ *   [SP_REG + 0  .. 27]  : 28-byte 32-bit protected-mode FNSTENV / FLDENV buffer
+ *   [SP_REG + 32 .. 139] : 108-byte 32-bit protected-mode FNSAVE / FRSTOR buffer
+ *   [SP_REG + 144.. 145] : saved caller host x87 control word
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -54,26 +31,25 @@
 .text
 
 #if defined(__x86_64__)
-#  define TC_REG   r12
-#  define RES_REG  r13
-#  define SP_REG   rsp
-#  define PUSHF_OP pushfq
-#  define POP_AX   pop rax
-#  if defined(_WIN32) || defined(__CYGWIN__)
-#    define X87_SYM x87_hw_exec_case
-#  else
-#    define X87_SYM x87_hw_exec_case
-#  endif
+#  define TC_REG        r12
+#  define RES_REG       r13
+#  define SP_REG        rsp
+#  define PUSHF_OP      pushfq
+#  define POP_AX        pop rax
+#  define X87_SYM       x87_hw_exec_case
+#  define X87_TRAP_SYM  x87_hw_get_trap_addrs
 #elif defined(__i386__)
-#  define TC_REG   esi
-#  define RES_REG  edi
-#  define SP_REG   esp
-#  define PUSHF_OP pushfd
-#  define POP_AX   pop eax
+#  define TC_REG        esi
+#  define RES_REG       edi
+#  define SP_REG        esp
+#  define PUSHF_OP      pushfd
+#  define POP_AX        pop eax
 #  if defined(_WIN32) || defined(__CYGWIN__)
-#    define X87_SYM _x87_hw_exec_case
+#    define X87_SYM      _x87_hw_exec_case
+#    define X87_TRAP_SYM _x87_hw_get_trap_addrs
 #  else
-#    define X87_SYM x87_hw_exec_case
+#    define X87_SYM      x87_hw_exec_case
+#    define X87_TRAP_SYM x87_hw_get_trap_addrs
 #  endif
 #endif
 
@@ -91,7 +67,7 @@ X87_SYM:
     push rsi
     push r12
     push r13
-    sub rsp, 72                /* [rsp+0..27]: fnstenv buf, [rsp+32]: saved host cw */
+    sub rsp, 168               /* 16B-aligned: [0..27]=env, [32..139]=save, [144]=host cw */
 
 #  if defined(_WIN32) || defined(__CYGWIN__)
     mov r12, rcx               /* tc */
@@ -118,7 +94,7 @@ X87_SYM:
      *   [ebp + 8]  = const X87TestCase *tc
      *   [ebp + 12] = X87TestResult *res
      * Preserves all callee-saved registers (ebp, ebx, esi, edi) and enforces
-     * 16-byte stack alignment for the 28-byte 32-bit FNSTENV buffer.
+     * 16-byte stack alignment for the 28-byte FNSTENV and 108-byte FNSAVE areas.
      * Strictly uses IA-32 instructions supported by Intel Pentium 4 Northwood.
      */
     push ebp
@@ -127,7 +103,7 @@ X87_SYM:
     push esi
     push edi
     and esp, -16
-    sub esp, 64                /* [esp+0..27]: fnstenv buf, [esp+32]: saved host cw */
+    sub esp, 160               /* 16B-aligned: [0..27]=env, [32..139]=save, [144]=host cw */
 
     mov esi, dword ptr [ebp + 8]   /* tc */
     mov edi, dword ptr [ebp + 12]  /* res */
@@ -159,7 +135,7 @@ X87_SYM:
     mov word ptr [RES_REG + 4], ax
 
     /* Save caller's host x87 CW */
-    fnstcw word ptr [SP_REG + 32]
+    fnstcw word ptr [SP_REG + 144]
 
     /* Clean x87 initialization and load requested CW */
     fninit
@@ -170,14 +146,16 @@ X87_SYM:
     fldcw word ptr [TC_REG + 6]
     fnstcw word ptr [RES_REG + 6]  /* cw_before */
 
-    /* Bounds check op_id (< 77) */
+    /* Bounds check op_id (< 110) */
     movzx eax, word ptr [TC_REG + 4]
-    cmp eax, 77
+    cmp eax, 110
     jae .L_invalid_op
 
-    /* Ops that start from an empty stack: FBLD(59), FLD_CONST(61), FILD*(52..54),
-       FLD_M64(44), FLD_M32(45), FLD_M80(46), STACK_WRAP(71), STACK_OVERFLOW(72),
-       SEQ_FLD_PC_ARITH(75), or FXAM with X87_CASE_EMPTY_ST0 */
+    /* Explicit empty-stack flag (X87_CASE_EMPTY_ST0 = 1 << 3) */
+    test word ptr [TC_REG + 18], 8
+    jnz .L_empty_setup
+
+    /* Ops that start from an empty stack */
     cmp eax, 44
     je .L_empty_setup
     cmp eax, 45
@@ -200,10 +178,20 @@ X87_SYM:
     je .L_empty_setup
     cmp eax, 75
     je .L_empty_setup
-    cmp eax, 62
-    jne .L_std_setup
-    test word ptr [TC_REG + 18], 8  /* X87_CASE_EMPTY_ST0 */
-    jnz .L_empty_setup
+    cmp eax, 82
+    je .L_empty_setup
+    cmp eax, 83
+    je .L_empty_setup
+    cmp eax, 84
+    je .L_empty_setup
+    cmp eax, 88
+    je .L_empty_setup
+    cmp eax, 99
+    je .L_empty_setup
+    cmp eax, 100
+    je .L_empty_setup
+    cmp eax, 104
+    je .L_empty_setup
 
 .L_std_setup:
     /* Standard 2-operand stack setup: ST1 = op_b, ST0 = op_a */
@@ -234,7 +222,7 @@ X87_SYM:
     jmp ebx
 #endif
 
-/* Core reg-reg arithmetic (0..15) */
+/* Core register-register arithmetic (0..15) */
 .L_op_0:  fadd st(0), st(1);   jmp .L_finish
 .L_op_1:  fadd st(1), st(0);   jmp .L_finish
 .L_op_2:  faddp st(1), st(0);  jmp .L_finish
@@ -267,9 +255,9 @@ X87_SYM:
 .L_op_27: fdivr dword ptr [TC_REG + 40]; jmp .L_finish
 
 /* Sqrt & unary (28..30) */
-.L_op_28: fsqrt; jmp .L_finish
-.L_op_29: fchs;  jmp .L_finish
-.L_op_30: fabs;  jmp .L_finish
+.L_op_28: fsqrt;   jmp .L_finish
+.L_op_29: fchs;    jmp .L_finish
+.L_op_30: fabs;    jmp .L_finish
 
 /* Rounding & remainder (31..33) */
 .L_op_31: frndint; jmp .L_finish
@@ -289,22 +277,22 @@ X87_SYM:
 .L_op_43: fxtract; jmp .L_finish
 
 /* Loads, stores, integer & BCD conversions, constants (44..61) */
-.L_op_44: fld qword ptr [TC_REG + 32];  jmp .L_finish
-.L_op_45: fld dword ptr [TC_REG + 40];  jmp .L_finish
-.L_op_46: fld tbyte ptr [TC_REG + 8];   jmp .L_finish
-.L_op_47: fld st(1);                    jmp .L_finish
-.L_op_48: fst qword ptr [RES_REG + 36]; jmp .L_finish
-.L_op_49: fst dword ptr [RES_REG + 36]; jmp .L_finish
+.L_op_44: fld qword ptr [TC_REG + 32];   jmp .L_finish
+.L_op_45: fld dword ptr [TC_REG + 40];   jmp .L_finish
+.L_op_46: fld tbyte ptr [TC_REG + 8];    jmp .L_finish
+.L_op_47: fld st(1);                     jmp .L_finish
+.L_op_48: fst qword ptr [RES_REG + 36];  jmp .L_finish
+.L_op_49: fst dword ptr [RES_REG + 36];  jmp .L_finish
 .L_op_50: fstp tbyte ptr [RES_REG + 36]; jmp .L_finish
-.L_op_51: fst st(1);                    jmp .L_finish
-.L_op_52: fild word ptr [TC_REG + 44];  jmp .L_finish
-.L_op_53: fild dword ptr [TC_REG + 40]; jmp .L_finish
-.L_op_54: fild qword ptr [TC_REG + 32]; jmp .L_finish
+.L_op_51: fst st(1);                     jmp .L_finish
+.L_op_52: fild word ptr [TC_REG + 44];   jmp .L_finish
+.L_op_53: fild dword ptr [TC_REG + 40];  jmp .L_finish
+.L_op_54: fild qword ptr [TC_REG + 32];  jmp .L_finish
 .L_op_55: fiadd dword ptr [TC_REG + 40]; jmp .L_finish
 .L_op_56: fistp word ptr [RES_REG + 36]; jmp .L_finish
 .L_op_57: fistp dword ptr [RES_REG + 36]; jmp .L_finish
 .L_op_58: fistp qword ptr [RES_REG + 36]; jmp .L_finish
-.L_op_59: fbld tbyte ptr [TC_REG + 48]; jmp .L_finish
+.L_op_59: fbld tbyte ptr [TC_REG + 48];  jmp .L_finish
 .L_op_60: fbstp tbyte ptr [RES_REG + 36]; jmp .L_finish
 
 .L_op_61:
@@ -381,7 +369,6 @@ X87_SYM:
 
 /* Sequences (73..76) */
 .L_op_73:
-    /* OP_SEQ_LAZY_SW: fmul -> fnstsw -> fadd m64 -> fnstsw -> fnclex -> fsub m32 */
     fmul st(0), st(1)
     fnstsw word ptr [RES_REG + 46]
     fadd qword ptr [TC_REG + 32]
@@ -391,7 +378,6 @@ X87_SYM:
     jmp .L_finish
 
 .L_op_74:
-    /* OP_SEQ_CW_TRANSITION: fadd m64 under cw -> fnstsw -> fldcw cw2 -> fmul m32 */
     fadd qword ptr [TC_REG + 32]
     fnstsw word ptr [RES_REG + 46]
     fldcw word ptr [TC_REG + 30]
@@ -400,11 +386,6 @@ X87_SYM:
     jmp .L_finish
 
 .L_op_75:
-    /* OP_SEQ_FLD_PC_ARITH (Xemu-Symphony #2883 exact-load + PC-arithmetic):
-       Starts from empty stack with cw loaded (e.g. PC=24).
-       1. fld qword [mem64] -> fstp tbyte [mem_out] via fld st(0)
-          (proves FLD m64 did NOT round to PC=24!)
-       2. fadd dword [mem32] (proves arithmetic DOES round to PC!) */
     fld qword ptr [TC_REG + 32]
     fnstsw word ptr [RES_REG + 46]
     fld st(0)
@@ -414,7 +395,6 @@ X87_SYM:
     jmp .L_finish
 
 .L_op_76:
-    /* OP_SEQ_REPEAT_CHAIN: dependent sequence testing sticky flags and register updates */
     fmul st(0), st(1)
     fadd qword ptr [TC_REG + 32]
     fnstsw word ptr [RES_REG + 46]
@@ -425,13 +405,236 @@ X87_SYM:
     fdiv st(0), st(1)
     jmp .L_finish
 
+/* Extended arithmetic pop variants (77..78) */
+.L_op_77: fsubrp st(1), st(0); jmp .L_finish
+.L_op_78: fdivrp st(1), st(0); jmp .L_finish
+
+/* Extended data movement, store-pop, stack-relative & stack control (79..88) */
+.L_op_79: fstp qword ptr [RES_REG + 36]; jmp .L_finish
+.L_op_80: fstp dword ptr [RES_REG + 36]; jmp .L_finish
+.L_op_81: fstp st(1);                    jmp .L_finish
+
+.L_op_82:
+    /* OP_FLD_ST2: starts empty; push op_b, op_a, 1.0 -> fld st(2) copies op_b to ST0 */
+    fld tbyte ptr [TC_REG + 20]
+    fld tbyte ptr [TC_REG + 8]
+    fld1
+    fld st(2)
+    jmp .L_finish
+
+.L_op_83:
+    /* OP_FST_ST2: starts empty; push 1.0, op_b, op_a -> fst st(2) -> fxch st(2) exposes ST2 */
+    fld1
+    fld tbyte ptr [TC_REG + 20]
+    fld tbyte ptr [TC_REG + 8]
+    fst st(2)
+    fxch st(2)
+    jmp .L_finish
+
+.L_op_84:
+    /* OP_FXCH_ST2: starts empty; push op_b, 1.0, op_a -> fxch st(2) swaps ST0 and ST2 */
+    fld tbyte ptr [TC_REG + 20]
+    fld1
+    fld tbyte ptr [TC_REG + 8]
+    fxch st(2)
+    jmp .L_finish
+
+.L_op_85: ffree st(0); jmp .L_finish
+.L_op_86: fincstp;     jmp .L_finish
+.L_op_87: fdecstp;     jmp .L_finish
+
+.L_op_88:
+    /* OP_STACK_UNDERFLOW: starts empty; extra selects underflowing instruction */
+    movzx eax, word ptr [TC_REG + 46]
+    cmp eax, 0
+    je .L_uf0
+    cmp eax, 1
+    je .L_uf1
+    cmp eax, 2
+    je .L_uf2
+    fcom st(1)
+    jmp .L_finish
+.L_uf0: fadd st(0), st(1);              jmp .L_finish
+.L_uf1: fst qword ptr [RES_REG + 36];   jmp .L_finish
+.L_uf2: fstp tbyte ptr [RES_REG + 36];  jmp .L_finish
+
+/* Extended comparison & pop-comparison variants (89..96) */
+.L_op_89: fcomp st(1);                  jmp .L_finish
+.L_op_90: fcompp;                       jmp .L_finish
+.L_op_91: fcomp qword ptr [TC_REG + 32]; jmp .L_finish
+.L_op_92: fcomp dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_93: fucomp st(1);                 jmp .L_finish
+.L_op_94: fucompp;                      jmp .L_finish
+.L_op_95:
+    fcomip st(0), st(1)
+    PUSHF_OP
+    POP_AX
+    and eax, 0x45
+    mov word ptr [RES_REG + 14], ax
+    jmp .L_finish
+.L_op_96:
+    fucomip st(0), st(1)
+    PUSHF_OP
+    POP_AX
+    and eax, 0x45
+    mov word ptr [RES_REG + 14], ax
+    jmp .L_finish
+
+/* Non-popping integer stores (97..98) */
+.L_op_97: fist word ptr [RES_REG + 36];  jmp .L_finish
+.L_op_98: fist dword ptr [RES_REG + 36]; jmp .L_finish
+
+/* Raw 80-bit load/store round-trip vs PC-affected arithmetic (99..100) */
+.L_op_99:
+    /* OP_FLD_FSTP_M80_RT: starts empty; raw 80-bit load + store round-trip */
+    fld tbyte ptr [TC_REG + 8]
+    fstp tbyte ptr [RES_REG + 36]
+    jmp .L_finish
+
+.L_op_100:
+    /* OP_FLD_M80_ARITH: starts empty; load op_b, op_a raw then add (PC + exception test) */
+    fld tbyte ptr [TC_REG + 20]
+    fld tbyte ptr [TC_REG + 8]
+    fadd st(0), st(1)
+    jmp .L_finish
+
+/* Exception lifecycle, environment save/restore, FINIT/FNINIT, FWAIT (101..109) */
+.L_op_101:
+    /* OP_SEQ_STICKY_FNCLEX: raise exception -> sticky survives exact op -> fnclex -> post-op */
+    fdiv st(0), st(1)
+    fnstsw word ptr [RES_REG + 46]
+    fld1
+    faddp st(1), st(0)
+    fnstsw word ptr [RES_REG + 48]
+    fnclex
+    fadd qword ptr [TC_REG + 32]
+    jmp .L_finish
+
+.L_op_102:
+    /* OP_SEQ_FNSTENV_FLDENV: create flags -> fnstenv (masks CW) -> mutate -> fldenv restore */
+    fdiv st(0), st(1)
+    fnstenv [SP_REG + 0]
+    fnstcw word ptr [RES_REG + 54]   /* cw_mid1: post-FNSTENV CW (HW masks bits 0..5) */
+    fnstsw word ptr [RES_REG + 46]   /* sw_mid1: post-FNSTENV SW */
+    fnclex
+    fldcw word ptr [TC_REG + 30]     /* mutate CW to cw2 */
+    fnstsw word ptr [RES_REG + 48]   /* sw_mid2: cleared SW before FLDENV */
+    fldenv [SP_REG + 0]              /* restore exact CW, SW, TW, TOP */
+    jmp .L_finish
+
+.L_op_103:
+    /* OP_SEQ_FNSAVE_FRSTOR: arithmetic -> fnsave (108B + reset) -> mutate -> frstor restore */
+    fadd st(0), st(1)
+    fnsave [SP_REG + 32]
+    fnstcw word ptr [RES_REG + 54]   /* cw_mid1: must be 0x037F after FNSAVE */
+    fnstsw word ptr [RES_REG + 46]   /* sw_mid1: must be 0x0000 after FNSAVE */
+    fnstenv [SP_REG + 0]
+    movzx eax, word ptr [SP_REG + 8]
+    mov word ptr [RES_REG + 56], ax  /* tw_mid1: must be 0xFFFF after FNSAVE */
+    fldcw word ptr [TC_REG + 30]     /* mutate CW */
+    fldpi
+    fldl2e                           /* mutate stack & TOP */
+    fnstsw word ptr [RES_REG + 48]   /* sw_mid2 */
+    frstor [SP_REG + 32]             /* restore full CW, SW, TW, TOP, ST0..ST7 */
+    jmp .L_finish
+
+.L_op_104:
+    /* OP_SEQ_STACK_FNSAVE_FRSTOR: starts empty; non-trivial TOP/TW -> fnsave -> mutate -> frstor */
+    fld tbyte ptr [TC_REG + 20]
+    fld tbyte ptr [TC_REG + 8]
+    fld1
+    fldpi
+    fxch st(2)
+    ffree st(3)
+    fnsave [SP_REG + 32]
+    fnstcw word ptr [RES_REG + 54]   /* cw_mid1 = 0x037F */
+    fnstsw word ptr [RES_REG + 46]   /* sw_mid1 = 0x0000 */
+    fnstenv [SP_REG + 0]
+    movzx eax, word ptr [SP_REG + 8]
+    mov word ptr [RES_REG + 56], ax  /* tw_mid1 = 0xFFFF */
+    fldz
+    fdecstp
+    fdecstp
+    fnstsw word ptr [RES_REG + 48]   /* sw_mid2 */
+    frstor [SP_REG + 32]
+    jmp .L_finish
+
+.L_op_105:
+    /* OP_SEQ_FNINIT_RESET: non-waiting FNINIT resets FPU even with pending unmasked exception */
+    fdiv st(0), st(1)
+    fnstsw word ptr [RES_REG + 46]   /* sw_mid1: pre-FNINIT exception flags / ES / B */
+    fninit
+    fnstsw word ptr [RES_REG + 48]   /* sw_mid2: 0x0000 after FNINIT */
+    jmp .L_finish
+
+.L_op_106:
+    /* OP_SEQ_FINIT_CLEAN: masked exception -> waiting FINIT (fwait + fninit) succeeds cleanly */
+    fdiv st(0), st(1)
+    fnstsw word ptr [RES_REG + 46]
+    jmp .L_fwait_then_fninit
+
+.L_op_107:
+    /* OP_SEQ_FWAIT_NO_PENDING: unmasked CW + exact op (ES=0) -> fwait must NOT fault */
+    fadd st(0), st(1)
+    fnstsw word ptr [RES_REG + 46]
+    jmp .L_fwait_only
+
+.L_op_108:
+    /* OP_SEQ_FWAIT_PENDING_TRAP: unmasked CW + faulting op -> guarded fwait traps #MF */
+    movzx eax, word ptr [TC_REG + 46]
+    cmp eax, 0
+    je .L_t8_0
+    cmp eax, 1
+    je .L_t8_1
+    cmp eax, 2
+    je .L_t8_2
+    fsqrt
+    jmp .L_t8_wait
+.L_t8_0: fdiv st(0), st(1); jmp .L_t8_wait
+.L_t8_1: fmul st(0), st(1); jmp .L_t8_wait
+.L_t8_2: fadd st(0), st(1)
+.L_t8_wait:
+    fnstsw word ptr [RES_REG + 46]
+    jmp .L_fwait_only
+
+.L_op_109:
+    /* OP_SEQ_FINIT_PENDING_TRAP: unmasked CW + faulting op -> guarded FINIT traps #MF before reset */
+    movzx eax, word ptr [TC_REG + 46]
+    cmp eax, 0
+    je .L_t9_0
+    cmp eax, 1
+    je .L_t9_1
+    cmp eax, 2
+    je .L_t9_2
+    fsqrt
+    jmp .L_t9_wait
+.L_t9_0: fdiv st(0), st(1); jmp .L_t9_wait
+.L_t9_1: fmul st(0), st(1); jmp .L_t9_wait
+.L_t9_2: fadd st(0), st(1)
+.L_t9_wait:
+    fnstsw word ptr [RES_REG + 46]
+    jmp .L_fwait_then_fninit
+
+/* Guarded waiting instructions: signal/VEH handler redirects IP in [begin, end) to recover */
+.L_fwait_begin:
+.L_fwait_only:
+    fwait
+    jmp .L_finish
+.L_fwait_then_fninit:
+    fwait
+    fninit
+    jmp .L_finish
+.L_fwait_end:
+.L_trap_recover:
+    mov byte ptr [RES_REG + 52], 1   /* faulted = 1 (#MF delivered on FWAIT/FINIT) */
+
 .L_finish:
     /*
      * 32-bit protected-mode FNSTENV saves exact CW/SW/TW at offsets 0/4/8
      * without waiting for pending unmasked exceptions AND masks all 6 hardware
      * exceptions in CW so subsequent FSTP extraction never raises SIGFPE/#MF.
      */
-    fnstenv [SP_REG]
+    fnstenv [SP_REG + 0]
     movzx eax, word ptr [SP_REG + 0]
     mov word ptr [RES_REG + 8], ax   /* cw_after */
     movzx eax, word ptr [SP_REG + 4]
@@ -453,9 +656,9 @@ X87_SYM:
 
 .L_epilogue:
     fninit
-    fldcw word ptr [SP_REG + 32]    /* restore caller host x87 CW */
+    fldcw word ptr [SP_REG + 144]    /* restore caller host x87 CW */
 #if defined(__x86_64__)
-    add rsp, 72
+    add rsp, 168
     pop r13
     pop r12
     pop rsi
@@ -481,84 +684,161 @@ X87_SYM:
 x87_hw_exec_case_jt:
     .align 4
 .L_jt:
-    .long .L_op_0  - .L_jt
-    .long .L_op_1  - .L_jt
-    .long .L_op_2  - .L_jt
-    .long .L_op_3  - .L_jt
-    .long .L_op_4  - .L_jt
-    .long .L_op_5  - .L_jt
-    .long .L_op_6  - .L_jt
-    .long .L_op_7  - .L_jt
-    .long .L_op_8  - .L_jt
-    .long .L_op_9  - .L_jt
-    .long .L_op_10 - .L_jt
-    .long .L_op_11 - .L_jt
-    .long .L_op_12 - .L_jt
-    .long .L_op_13 - .L_jt
-    .long .L_op_14 - .L_jt
-    .long .L_op_15 - .L_jt
-    .long .L_op_16 - .L_jt
-    .long .L_op_17 - .L_jt
-    .long .L_op_18 - .L_jt
-    .long .L_op_19 - .L_jt
-    .long .L_op_20 - .L_jt
-    .long .L_op_21 - .L_jt
-    .long .L_op_22 - .L_jt
-    .long .L_op_23 - .L_jt
-    .long .L_op_24 - .L_jt
-    .long .L_op_25 - .L_jt
-    .long .L_op_26 - .L_jt
-    .long .L_op_27 - .L_jt
-    .long .L_op_28 - .L_jt
-    .long .L_op_29 - .L_jt
-    .long .L_op_30 - .L_jt
-    .long .L_op_31 - .L_jt
-    .long .L_op_32 - .L_jt
-    .long .L_op_33 - .L_jt
-    .long .L_op_34 - .L_jt
-    .long .L_op_35 - .L_jt
-    .long .L_op_36 - .L_jt
-    .long .L_op_37 - .L_jt
-    .long .L_op_38 - .L_jt
-    .long .L_op_39 - .L_jt
-    .long .L_op_40 - .L_jt
-    .long .L_op_41 - .L_jt
-    .long .L_op_42 - .L_jt
-    .long .L_op_43 - .L_jt
-    .long .L_op_44 - .L_jt
-    .long .L_op_45 - .L_jt
-    .long .L_op_46 - .L_jt
-    .long .L_op_47 - .L_jt
-    .long .L_op_48 - .L_jt
-    .long .L_op_49 - .L_jt
-    .long .L_op_50 - .L_jt
-    .long .L_op_51 - .L_jt
-    .long .L_op_52 - .L_jt
-    .long .L_op_53 - .L_jt
-    .long .L_op_54 - .L_jt
-    .long .L_op_55 - .L_jt
-    .long .L_op_56 - .L_jt
-    .long .L_op_57 - .L_jt
-    .long .L_op_58 - .L_jt
-    .long .L_op_59 - .L_jt
-    .long .L_op_60 - .L_jt
-    .long .L_op_61 - .L_jt
-    .long .L_op_62 - .L_jt
-    .long .L_op_63 - .L_jt
-    .long .L_op_64 - .L_jt
-    .long .L_op_65 - .L_jt
-    .long .L_op_66 - .L_jt
-    .long .L_op_67 - .L_jt
-    .long .L_op_68 - .L_jt
-    .long .L_op_69 - .L_jt
-    .long .L_op_70 - .L_jt
-    .long .L_op_71 - .L_jt
-    .long .L_op_72 - .L_jt
-    .long .L_op_73 - .L_jt
-    .long .L_op_74 - .L_jt
-    .long .L_op_75 - .L_jt
-    .long .L_op_76 - .L_jt
+    .long .L_op_0   - .L_jt
+    .long .L_op_1   - .L_jt
+    .long .L_op_2   - .L_jt
+    .long .L_op_3   - .L_jt
+    .long .L_op_4   - .L_jt
+    .long .L_op_5   - .L_jt
+    .long .L_op_6   - .L_jt
+    .long .L_op_7   - .L_jt
+    .long .L_op_8   - .L_jt
+    .long .L_op_9   - .L_jt
+    .long .L_op_10  - .L_jt
+    .long .L_op_11  - .L_jt
+    .long .L_op_12  - .L_jt
+    .long .L_op_13  - .L_jt
+    .long .L_op_14  - .L_jt
+    .long .L_op_15  - .L_jt
+    .long .L_op_16  - .L_jt
+    .long .L_op_17  - .L_jt
+    .long .L_op_18  - .L_jt
+    .long .L_op_19  - .L_jt
+    .long .L_op_20  - .L_jt
+    .long .L_op_21  - .L_jt
+    .long .L_op_22  - .L_jt
+    .long .L_op_23  - .L_jt
+    .long .L_op_24  - .L_jt
+    .long .L_op_25  - .L_jt
+    .long .L_op_26  - .L_jt
+    .long .L_op_27  - .L_jt
+    .long .L_op_28  - .L_jt
+    .long .L_op_29  - .L_jt
+    .long .L_op_30  - .L_jt
+    .long .L_op_31  - .L_jt
+    .long .L_op_32  - .L_jt
+    .long .L_op_33  - .L_jt
+    .long .L_op_34  - .L_jt
+    .long .L_op_35  - .L_jt
+    .long .L_op_36  - .L_jt
+    .long .L_op_37  - .L_jt
+    .long .L_op_38  - .L_jt
+    .long .L_op_39  - .L_jt
+    .long .L_op_40  - .L_jt
+    .long .L_op_41  - .L_jt
+    .long .L_op_42  - .L_jt
+    .long .L_op_43  - .L_jt
+    .long .L_op_44  - .L_jt
+    .long .L_op_45  - .L_jt
+    .long .L_op_46  - .L_jt
+    .long .L_op_47  - .L_jt
+    .long .L_op_48  - .L_jt
+    .long .L_op_49  - .L_jt
+    .long .L_op_50  - .L_jt
+    .long .L_op_51  - .L_jt
+    .long .L_op_52  - .L_jt
+    .long .L_op_53  - .L_jt
+    .long .L_op_54  - .L_jt
+    .long .L_op_55  - .L_jt
+    .long .L_op_56  - .L_jt
+    .long .L_op_57  - .L_jt
+    .long .L_op_58  - .L_jt
+    .long .L_op_59  - .L_jt
+    .long .L_op_60  - .L_jt
+    .long .L_op_61  - .L_jt
+    .long .L_op_62  - .L_jt
+    .long .L_op_63  - .L_jt
+    .long .L_op_64  - .L_jt
+    .long .L_op_65  - .L_jt
+    .long .L_op_66  - .L_jt
+    .long .L_op_67  - .L_jt
+    .long .L_op_68  - .L_jt
+    .long .L_op_69  - .L_jt
+    .long .L_op_70  - .L_jt
+    .long .L_op_71  - .L_jt
+    .long .L_op_72  - .L_jt
+    .long .L_op_73  - .L_jt
+    .long .L_op_74  - .L_jt
+    .long .L_op_75  - .L_jt
+    .long .L_op_76  - .L_jt
+    .long .L_op_77  - .L_jt
+    .long .L_op_78  - .L_jt
+    .long .L_op_79  - .L_jt
+    .long .L_op_80  - .L_jt
+    .long .L_op_81  - .L_jt
+    .long .L_op_82  - .L_jt
+    .long .L_op_83  - .L_jt
+    .long .L_op_84  - .L_jt
+    .long .L_op_85  - .L_jt
+    .long .L_op_86  - .L_jt
+    .long .L_op_87  - .L_jt
+    .long .L_op_88  - .L_jt
+    .long .L_op_89  - .L_jt
+    .long .L_op_90  - .L_jt
+    .long .L_op_91  - .L_jt
+    .long .L_op_92  - .L_jt
+    .long .L_op_93  - .L_jt
+    .long .L_op_94  - .L_jt
+    .long .L_op_95  - .L_jt
+    .long .L_op_96  - .L_jt
+    .long .L_op_97  - .L_jt
+    .long .L_op_98  - .L_jt
+    .long .L_op_99  - .L_jt
+    .long .L_op_100 - .L_jt
+    .long .L_op_101 - .L_jt
+    .long .L_op_102 - .L_jt
+    .long .L_op_103 - .L_jt
+    .long .L_op_104 - .L_jt
+    .long .L_op_105 - .L_jt
+    .long .L_op_106 - .L_jt
+    .long .L_op_107 - .L_jt
+    .long .L_op_108 - .L_jt
+    .long .L_op_109 - .L_jt
 
+/*
+ * PIC-safe (0-relocation) accessor returning the guarded FWAIT code range and
+ * recovery address so the C signal/VEH handler only catches #MF at FWAIT/FINIT.
+ */
+.globl X87_TRAP_SYM
+#if !defined(_WIN32) && !defined(__CYGWIN__)
+.type X87_TRAP_SYM, @function
+#endif
+X87_TRAP_SYM:
+#if defined(__x86_64__)
+#  if defined(_WIN32) || defined(__CYGWIN__)
+    lea rax, [rip + .L_fwait_begin]
+    mov [rcx], rax
+    lea rax, [rip + .L_fwait_end]
+    mov [rdx], rax
+    lea rax, [rip + .L_trap_recover]
+    mov [r8], rax
+#  else
+    lea rax, [rip + .L_fwait_begin]
+    mov [rdi], rax
+    lea rax, [rip + .L_fwait_end]
+    mov [rsi], rax
+    lea rax, [rip + .L_trap_recover]
+    mov [rdx], rax
+#  endif
+    ret
+#elif defined(__i386__)
+    call .L_trap_pc
+.L_trap_pc:
+    pop eax
+    mov ecx, dword ptr [esp + 4]
+    lea edx, [eax + (.L_fwait_begin - .L_trap_pc)]
+    mov dword ptr [ecx], edx
+    mov ecx, dword ptr [esp + 8]
+    lea edx, [eax + (.L_fwait_end - .L_trap_pc)]
+    mov dword ptr [ecx], edx
+    mov ecx, dword ptr [esp + 12]
+    lea edx, [eax + (.L_trap_recover - .L_trap_pc)]
+    mov dword ptr [ecx], edx
+    ret
+#endif
+#if !defined(_WIN32) && !defined(__CYGWIN__)
+.size X87_TRAP_SYM, .-X87_TRAP_SYM
+#endif
 
 #if !defined(_WIN32) && !defined(__CYGWIN__)
 .section .note.GNU-stack,"",@progbits

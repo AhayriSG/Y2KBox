@@ -23,7 +23,7 @@
 #define X87_CASE_DIRECTED        (1u << 0)
 #define X87_CASE_RANDOM          (1u << 1)
 #define X87_CASE_UNMASKED_NOFSTP (1u << 2) /* Do not execute waiting FSTP before FNSTENV */
-#define X87_CASE_EMPTY_ST0       (1u << 3) /* Leave ST0 empty (e.g. FXAM on empty slot) */
+#define X87_CASE_EMPTY_ST0       (1u << 3) /* Leave x87 stack empty before executing op */
 
 /* Operation IDs — MUST stay synchronized with x87_hw_ops.S and x87_guest.asm */
 typedef enum X87OpId {
@@ -81,7 +81,7 @@ typedef enum X87OpId {
     OP_FSCALE = 42,
     OP_FXTRACT = 43,
 
-    /* Loads, stores, integer & BCD conversions, constants (44..60) */
+    /* Loads, stores, integer & BCD conversions, constants (44..61) */
     OP_FLD_M64 = 44,
     OP_FLD_M32 = 45,
     OP_FLD_M80 = 46,
@@ -101,7 +101,7 @@ typedef enum X87OpId {
     OP_FBSTP = 60,
     OP_FLD_CONST = 61, /* extra: 0=1, 1=0, 2=pi, 3=l2t, 4=l2e, 5=lg2, 6=ln2 */
 
-    /* Comparisons, classification, stack operations (62..71) */
+    /* Comparisons, classification, stack operations (62..72) */
     OP_FXAM = 62,
     OP_FCOM_ST1 = 63,
     OP_FUCOM_ST1 = 64,
@@ -120,7 +120,52 @@ typedef enum X87OpId {
     OP_SEQ_FLD_PC_ARITH = 75,
     OP_SEQ_REPEAT_CHAIN = 76,
 
-    OP_COUNT = 77
+    /* Extended arithmetic pop variants (77..78) */
+    OP_FSUBRP_ST1_ST0 = 77,
+    OP_FDIVRP_ST1_ST0 = 78,
+
+    /* Extended data movement, store-pop, stack-relative & stack control (79..88) */
+    OP_FSTP_M64 = 79,
+    OP_FSTP_M32 = 80,
+    OP_FSTP_ST1 = 81,
+    OP_FLD_ST2 = 82,
+    OP_FST_ST2 = 83,
+    OP_FXCH_ST2 = 84,
+    OP_FFREE_ST0 = 85,
+    OP_FINCSTP = 86,
+    OP_FDECSTP = 87,
+    OP_STACK_UNDERFLOW = 88, /* extra: 0=fadd, 1=fst m64, 2=fstp m80, 3=fcom st1 */
+
+    /* Extended comparison & pop-comparison variants (89..96) */
+    OP_FCOMP_ST1 = 89,
+    OP_FCOMPP = 90,
+    OP_FCOMP_M64 = 91,
+    OP_FCOMP_M32 = 92,
+    OP_FUCOMP_ST1 = 93,
+    OP_FUCOMPP = 94,
+    OP_FCOMIP_ST1 = 95,
+    OP_FUCOMIP_ST1 = 96,
+
+    /* Non-popping integer stores (97..98) */
+    OP_FIST_M16 = 97,
+    OP_FIST_M32 = 98,
+
+    /* Raw 80-bit load/store round-trip vs PC-affected arithmetic (99..100) */
+    OP_FLD_FSTP_M80_RT = 99,
+    OP_FLD_M80_ARITH = 100,
+
+    /* Exception lifecycle, sticky flags, FNCLEX, environment save/restore, FINIT/FWAIT (101..109) */
+    OP_SEQ_STICKY_FNCLEX = 101,
+    OP_SEQ_FNSTENV_FLDENV = 102,
+    OP_SEQ_FNSAVE_FRSTOR = 103,
+    OP_SEQ_STACK_FNSAVE_FRSTOR = 104,
+    OP_SEQ_FNINIT_RESET = 105,
+    OP_SEQ_FINIT_CLEAN = 106,
+    OP_SEQ_FWAIT_NO_PENDING = 107,
+    OP_SEQ_FWAIT_PENDING_TRAP = 108, /* extra: 0=fdiv, 1=fmul, 2=fadd, 3=fsqrt */
+    OP_SEQ_FINIT_PENDING_TRAP = 109, /* extra: 0=fdiv, 1=fmul, 2=fadd, 3=fsqrt */
+
+    OP_COUNT = 110
 } X87OpId;
 
 /* Comparison policy classes */
@@ -148,22 +193,25 @@ typedef struct __attribute__((packed)) X87TestCase {
 } X87TestCase;
 
 typedef struct __attribute__((packed)) X87TestResult {
-    uint32_t case_id;   /* offset 0  */
-    uint16_t op_id;     /* offset 4  */
-    uint16_t cw_before; /* offset 6  */
-    uint16_t cw_after;  /* offset 8  */
-    uint16_t sw_after;  /* offset 10 */
-    uint16_t tw_after;  /* offset 12 */
-    uint16_t eflags;    /* offset 14 */
-    uint8_t  st0[10];   /* offset 16 */
-    uint8_t  st1[10];   /* offset 26 */
-    uint8_t  mem_out[10]; /* offset 36 */
-    uint16_t sw_mid1;   /* offset 46 */
-    uint16_t sw_mid2;   /* offset 48 */
-    uint8_t  top_before;/* offset 50 */
-    uint8_t  top_after; /* offset 51 */
-    uint8_t  faulted;   /* offset 52 */
-    uint8_t  pad[11];   /* offset 53..63 */
+    uint32_t case_id;    /* offset 0  */
+    uint16_t op_id;      /* offset 4  */
+    uint16_t cw_before;  /* offset 6  */
+    uint16_t cw_after;   /* offset 8  */
+    uint16_t sw_after;   /* offset 10 */
+    uint16_t tw_after;   /* offset 12 */
+    uint16_t eflags;     /* offset 14 */
+    uint8_t  st0[10];    /* offset 16 */
+    uint8_t  st1[10];    /* offset 26 */
+    uint8_t  mem_out[10];/* offset 36 */
+    uint16_t sw_mid1;    /* offset 46 */
+    uint16_t sw_mid2;    /* offset 48 */
+    uint8_t  top_before; /* offset 50 */
+    uint8_t  top_after;  /* offset 51 */
+    uint8_t  faulted;    /* offset 52 */
+    uint8_t  pad0;       /* offset 53 */
+    uint16_t cw_mid1;    /* offset 54: intermediate CW (e.g. post-FNSTENV / post-FNSAVE) */
+    uint16_t tw_mid1;    /* offset 56: intermediate TW (e.g. post-FNSAVE) */
+    uint8_t  pad[6];     /* offset 58..63 */
 } X87TestResult;
 
 typedef struct __attribute__((packed)) X87CaseFileHeader {
@@ -209,6 +257,10 @@ extern "C" {
 
 /* Pure assembly hardware x87 execution kernel (x87_hw_ops.S) */
 void x87_hw_exec_case(const X87TestCase *tc, X87TestResult *res);
+
+/* Returns guarded FWAIT instruction range and recovery address for safe #MF handling */
+void x87_hw_get_trap_addrs(uintptr_t *fwait_begin, uintptr_t *fwait_end,
+                           uintptr_t *trap_recover);
 
 #ifdef __cplusplus
 }

@@ -5,6 +5,10 @@
 ; xp/x87verify/x87_hw_ops.S opcode-for-opcode, and streams framed 64-byte
 ; X87TestResult records to isa-debugcon (port 0x402), then exits via port 0xf4.
 ;
+; Installs a minimal 32-bit Protected Mode IDT vector 16 (#MF) handler so
+; guarded FWAIT/FINIT tests with pending unmasked x87 exceptions trap safely
+; and deterministically without hanging or triple-faulting the guest.
+;
 ; Build: nasm -fbin xp/x87verify/x87_guest.asm -o x87_guest.bin
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -37,6 +41,18 @@ _start:
     and eax, 0xFFFFFFF3
     or  eax, 0x00000022
     mov cr0, eax
+
+    ; Install 32-bit Protected Mode IDT with vector 16 (#MF) -> isr_mf
+    ; (preserve ebx which holds the Multiboot info pointer)
+    mov ax, cs
+    mov ecx, isr_mf
+    mov word [idt_table + 16*8 + 0], cx
+    mov word [idt_table + 16*8 + 2], ax
+    mov byte [idt_table + 16*8 + 4], 0
+    mov byte [idt_table + 16*8 + 5], 0x8E   ; Present, DPL=0, 32-bit Interrupt Gate
+    shr ecx, 16
+    mov word [idt_table + 16*8 + 6], cx
+    lidt [idt_desc]
 
     ; Check multiboot module list: [ebx+20] = mods_count, [ebx+24] = mods_addr
     mov eax, [ebx + 20]
@@ -105,6 +121,29 @@ _start:
     jmp .halt
 
 ; =============================================================================
+; Vector 16 (#MF, x87 Floating-Point Error) Interrupt Service Routine
+; Only catches #MF raised within [mf_fwait_begin, mf_fwait_end).
+; =============================================================================
+isr_mf:
+    push eax
+    mov eax, [esp + 4]           ; faulting EIP (no error code for #MF)
+    cmp eax, exec_one_case.mf_fwait_begin
+    jb .unexpected_mf
+    cmp eax, exec_one_case.mf_fwait_end
+    jae .unexpected_mf
+    mov dword [esp + 4], exec_one_case.mf_trap_recover
+    pop eax
+    iret
+.unexpected_mf:
+    pop eax
+    mov dx, 0xf4
+    mov al, 2
+    out dx, al
+.mf_halt:
+    hlt
+    jmp .mf_halt
+
+; =============================================================================
 ; exec_one_case:
 ;   esi = const X87TestCase*
 ;   edi = X87TestResult*
@@ -131,8 +170,12 @@ exec_one_case:
     fnstcw word [edi + 6]        ; cw_before
 
     movzx eax, word [esi + 4]
-    cmp eax, 77
+    cmp eax, 110
     jae .invalid_op
+
+    ; Explicit empty-stack flag (X87_CASE_EMPTY_ST0 = 1 << 3)
+    test word [esi + 18], 8
+    jnz .empty_setup
 
     ; Ops that start from an empty stack
     cmp eax, 44
@@ -157,10 +200,20 @@ exec_one_case:
     je .empty_setup
     cmp eax, 75
     je .empty_setup
-    cmp eax, 62
-    jne .std_setup
-    test word [esi + 18], 8      ; X87_CASE_EMPTY_ST0
-    jnz .empty_setup
+    cmp eax, 82
+    je .empty_setup
+    cmp eax, 83
+    je .empty_setup
+    cmp eax, 84
+    je .empty_setup
+    cmp eax, 88
+    je .empty_setup
+    cmp eax, 99
+    je .empty_setup
+    cmp eax, 100
+    je .empty_setup
+    cmp eax, 104
+    je .empty_setup
 
 .std_setup:
     fld tword [esi + 20]         ; ST1 = op_b
@@ -177,16 +230,20 @@ exec_one_case:
 
 align 4
 .jt:
-    dd .op_0,  .op_1,  .op_2,  .op_3,  .op_4,  .op_5,  .op_6,  .op_7
-    dd .op_8,  .op_9,  .op_10, .op_11, .op_12, .op_13, .op_14, .op_15
-    dd .op_16, .op_17, .op_18, .op_19, .op_20, .op_21, .op_22, .op_23
-    dd .op_24, .op_25, .op_26, .op_27, .op_28, .op_29, .op_30, .op_31
-    dd .op_32, .op_33, .op_34, .op_35, .op_36, .op_37, .op_38, .op_39
-    dd .op_40, .op_41, .op_42, .op_43, .op_44, .op_45, .op_46, .op_47
-    dd .op_48, .op_49, .op_50, .op_51, .op_52, .op_53, .op_54, .op_55
-    dd .op_56, .op_57, .op_58, .op_59, .op_60, .op_61, .op_62, .op_63
-    dd .op_64, .op_65, .op_66, .op_67, .op_68, .op_69, .op_70, .op_71
-    dd .op_72, .op_73, .op_74, .op_75, .op_76
+    dd .op_0,   .op_1,   .op_2,   .op_3,   .op_4,   .op_5,   .op_6,   .op_7
+    dd .op_8,   .op_9,   .op_10,  .op_11,  .op_12,  .op_13,  .op_14,  .op_15
+    dd .op_16,  .op_17,  .op_18,  .op_19,  .op_20,  .op_21,  .op_22,  .op_23
+    dd .op_24,  .op_25,  .op_26,  .op_27,  .op_28,  .op_29,  .op_30,  .op_31
+    dd .op_32,  .op_33,  .op_34,  .op_35,  .op_36,  .op_37,  .op_38,  .op_39
+    dd .op_40,  .op_41,  .op_42,  .op_43,  .op_44,  .op_45,  .op_46,  .op_47
+    dd .op_48,  .op_49,  .op_50,  .op_51,  .op_52,  .op_53,  .op_54,  .op_55
+    dd .op_56,  .op_57,  .op_58,  .op_59,  .op_60,  .op_61,  .op_62,  .op_63
+    dd .op_64,  .op_65,  .op_66,  .op_67,  .op_68,  .op_69,  .op_70,  .op_71
+    dd .op_72,  .op_73,  .op_74,  .op_75,  .op_76,  .op_77,  .op_78,  .op_79
+    dd .op_80,  .op_81,  .op_82,  .op_83,  .op_84,  .op_85,  .op_86,  .op_87
+    dd .op_88,  .op_89,  .op_90,  .op_91,  .op_92,  .op_93,  .op_94,  .op_95
+    dd .op_96,  .op_97,  .op_98,  .op_99,  .op_100, .op_101, .op_102, .op_103
+    dd .op_104, .op_105, .op_106, .op_107, .op_108, .op_109
 
 ; Core reg-reg arithmetic (0..15)
 .op_0:  fadd st0, st1
@@ -443,6 +500,237 @@ align 4
     fdiv st0, st1
     jmp .finish
 
+; Extended arithmetic pop variants (77..78)
+.op_77: fsubrp st1, st0
+    jmp .finish
+.op_78: fdivrp st1, st0
+    jmp .finish
+
+; Extended data movement, store-pop, stack-relative & stack control (79..88)
+.op_79: fstp qword [edi + 36]
+    jmp .finish
+.op_80: fstp dword [edi + 36]
+    jmp .finish
+.op_81: fstp st1
+    jmp .finish
+
+.op_82:
+    fld tword [esi + 20]
+    fld tword [esi + 8]
+    fld1
+    fld st2
+    jmp .finish
+
+.op_83:
+    fld1
+    fld tword [esi + 20]
+    fld tword [esi + 8]
+    fst st2
+    fxch st2
+    jmp .finish
+
+.op_84:
+    fld tword [esi + 20]
+    fld1
+    fld tword [esi + 8]
+    fxch st2
+    jmp .finish
+
+.op_85: ffree st0
+    jmp .finish
+.op_86: fincstp
+    jmp .finish
+.op_87: fdecstp
+    jmp .finish
+
+.op_88:
+    movzx eax, word [esi + 46]
+    cmp eax, 0
+    je .uf0
+    cmp eax, 1
+    je .uf1
+    cmp eax, 2
+    je .uf2
+    fcom st1
+    jmp .finish
+.uf0: fadd st0, st1
+    jmp .finish
+.uf1: fst qword [edi + 36]
+    jmp .finish
+.uf2: fstp tword [edi + 36]
+    jmp .finish
+
+; Extended comparison & pop-comparison variants (89..96)
+.op_89: fcomp st1
+    jmp .finish
+.op_90: fcompp
+    jmp .finish
+.op_91: fcomp qword [esi + 32]
+    jmp .finish
+.op_92: fcomp dword [esi + 40]
+    jmp .finish
+.op_93: fucomp st1
+    jmp .finish
+.op_94: fucompp
+    jmp .finish
+.op_95:
+    fcomip st0, st1
+    pushfd
+    pop eax
+    and eax, 0x45
+    mov [edi + 14], ax
+    jmp .finish
+.op_96:
+    fucomip st0, st1
+    pushfd
+    pop eax
+    and eax, 0x45
+    mov [edi + 14], ax
+    jmp .finish
+
+; Non-popping integer stores (97..98)
+.op_97: fist word [edi + 36]
+    jmp .finish
+.op_98: fist dword [edi + 36]
+    jmp .finish
+
+; Raw 80-bit load/store round-trip vs PC-affected arithmetic (99..100)
+.op_99:
+    fld tword [esi + 8]
+    fstp tword [edi + 36]
+    jmp .finish
+
+.op_100:
+    fld tword [esi + 20]
+    fld tword [esi + 8]
+    fadd st0, st1
+    jmp .finish
+
+; Exception lifecycle, environment save/restore, FINIT/FNINIT, FWAIT (101..109)
+.op_101:
+    fdiv st0, st1
+    fnstsw word [edi + 46]
+    fld1
+    faddp st1, st0
+    fnstsw word [edi + 48]
+    fnclex
+    fadd qword [esi + 32]
+    jmp .finish
+
+.op_102:
+    fdiv st0, st1
+    fnstenv [fenv_buf]
+    fnstcw word [edi + 54]       ; cw_mid1
+    fnstsw word [edi + 46]       ; sw_mid1
+    fnclex
+    fldcw word [esi + 30]        ; cw2
+    fnstsw word [edi + 48]       ; sw_mid2
+    fldenv [fenv_buf]
+    jmp .finish
+
+.op_103:
+    fadd st0, st1
+    fnsave [fsave_buf]
+    fnstcw word [edi + 54]       ; cw_mid1
+    fnstsw word [edi + 46]       ; sw_mid1
+    fnstenv [fenv_buf]
+    movzx eax, word [fenv_buf + 8]
+    mov [edi + 56], ax           ; tw_mid1
+    fldcw word [esi + 30]
+    fldpi
+    fldl2e
+    fnstsw word [edi + 48]       ; sw_mid2
+    frstor [fsave_buf]
+    jmp .finish
+
+.op_104:
+    fld tword [esi + 20]
+    fld tword [esi + 8]
+    fld1
+    fldpi
+    fxch st2
+    ffree st3
+    fnsave [fsave_buf]
+    fnstcw word [edi + 54]       ; cw_mid1
+    fnstsw word [edi + 46]       ; sw_mid1
+    fnstenv [fenv_buf]
+    movzx eax, word [fenv_buf + 8]
+    mov [edi + 56], ax           ; tw_mid1
+    fldz
+    fdecstp
+    fdecstp
+    fnstsw word [edi + 48]       ; sw_mid2
+    frstor [fsave_buf]
+    jmp .finish
+
+.op_105:
+    fdiv st0, st1
+    fnstsw word [edi + 46]
+    fninit
+    fnstsw word [edi + 48]
+    jmp .finish
+
+.op_106:
+    fdiv st0, st1
+    fnstsw word [edi + 46]
+    jmp .mf_fwait_then_fninit
+
+.op_107:
+    fadd st0, st1
+    fnstsw word [edi + 46]
+    jmp .mf_fwait_only
+
+.op_108:
+    movzx eax, word [esi + 46]
+    cmp eax, 0
+    je .t8_0
+    cmp eax, 1
+    je .t8_1
+    cmp eax, 2
+    je .t8_2
+    fsqrt
+    jmp .t8_wait
+.t8_0: fdiv st0, st1
+    jmp .t8_wait
+.t8_1: fmul st0, st1
+    jmp .t8_wait
+.t8_2: fadd st0, st1
+.t8_wait:
+    fnstsw word [edi + 46]
+    jmp .mf_fwait_only
+
+.op_109:
+    movzx eax, word [esi + 46]
+    cmp eax, 0
+    je .t9_0
+    cmp eax, 1
+    je .t9_1
+    cmp eax, 2
+    je .t9_2
+    fsqrt
+    jmp .t9_wait
+.t9_0: fdiv st0, st1
+    jmp .t9_wait
+.t9_1: fmul st0, st1
+    jmp .t9_wait
+.t9_2: fadd st0, st1
+.t9_wait:
+    fnstsw word [edi + 46]
+    jmp .mf_fwait_then_fninit
+
+; Guarded waiting instructions: isr_mf redirects EIP in [begin, end) to mf_trap_recover
+.mf_fwait_begin:
+.mf_fwait_only:
+    fwait
+    jmp .finish
+.mf_fwait_then_fninit:
+    fwait
+    fninit
+    jmp .finish
+.mf_fwait_end:
+.mf_trap_recover:
+    mov byte [edi + 52], 1       ; faulted = 1 (#MF trapped)
+
 .finish:
     fnstenv [fenv_buf]
     movzx eax, word [fenv_buf + 0]
@@ -472,10 +760,17 @@ align 4
 align 16
 res_hdr:       db "X87RES01", 0, 0, 0, 0, 0, 0, 0, 0
 res_end_magic: db "X87END01"
-align 16
+align 4
 case_count:    dd 0
 case_ptr:      dd 0
 align 16
 fenv_buf:      times 32 db 0
 align 16
+fsave_buf:     times 112 db 0
+align 16
 res_buf:       times 64 db 0
+align 16
+idt_table:     times 32*8 db 0
+idt_desc:
+    dw 32*8 - 1
+    dd idt_table
