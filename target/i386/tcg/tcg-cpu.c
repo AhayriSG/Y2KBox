@@ -34,6 +34,8 @@ static void x86_cpu_exec_enter(CPUState *cs)
     X86CPU *cpu = X86_CPU(cs);
     CPUX86State *env = &cpu->env;
 
+    /* Host code outside cpu_exec() may have altered host FPUCW (e.g. Win64 UCRT). */
+    x86_hx87_invalidate_cw();
     CC_SRC = env->eflags & (CC_O | CC_S | CC_Z | CC_A | CC_P | CC_C);
     env->df = 1 - (2 * ((env->eflags >> 10) & 1));
     CC_OP = CC_OP_EFLAGS;
@@ -47,8 +49,24 @@ static void x86_cpu_exec_exit(CPUState *cs)
     CPUX86State *env = &cpu->env;
 
     x86_hx87_sync_sw(env);
+    x86_hx87_invalidate_cw();
     env->eflags = cpu_compute_eflags(env);
     cpu->eflags_in_tcg = false;
+}
+
+static void x86_cpu_exec_longjmp_cleanup(CPUState *cs)
+{
+    X86CPU *cpu = X86_CPU(cs);
+    CPUX86State *env = &cpu->env;
+
+    /*
+     * On Windows x64, siglongjmp() maps to longjmp(), which restores FpCsr
+     * from cpu->jmp_env without exiting cpu_exec(). Clear env->hx87_sw_dirty,
+     * merge any pending host SW bits, and invalidate the cached host CW so the
+     * next fast-path x87 operation reloads fldcw.
+     */
+    x86_hx87_sync_sw(env);
+    x86_hx87_invalidate_cw();
 }
 
 static TCGTBCPUState x86_get_tb_cpu_state(CPUState *cs)
@@ -175,6 +193,7 @@ const TCGCPUOps x86_tcg_ops = {
     .mmu_index = x86_cpu_mmu_index,
     .cpu_exec_enter = x86_cpu_exec_enter,
     .cpu_exec_exit = x86_cpu_exec_exit,
+    .cpu_exec_longjmp_cleanup = x86_cpu_exec_longjmp_cleanup,
 #ifdef CONFIG_USER_ONLY
     .fake_user_interrupt = x86_cpu_do_interrupt,
     .record_sigsegv = x86_cpu_record_sigsegv,

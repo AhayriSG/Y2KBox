@@ -248,11 +248,12 @@ static void merge_exception_flags(CPUX86State *env, int old_flags)
 typedef struct HostX87 {
     CPUX86State *owner;     /* guest CPU whose flags the host SW currently tracks */
     uint32_t epoch;
-    uint16_t cw;            /* host control word currently loaded */
+    uint16_t cw;            /* host control word currently loaded (when cw_valid) */
     bool sw_dirty;          /* host SW has exception bits not yet merged into owner->fpus */
+    bool cw_valid;          /* false until fldcw loads cw in the current exec epoch */
 } HostX87;
 
-static __thread HostX87 hx87 = { .cw = 0x37f };
+static __thread HostX87 hx87;
 static uint32_t hx87_epoch_gen;
 /*
  * Independent floating-point fast-path controls:
@@ -376,6 +377,11 @@ void x86_hx87_flags_changed(CPUX86State *env)
     }
 }
 
+void x86_hx87_invalidate_cw(void)
+{
+    hx87.cw_valid = false;
+}
+
 void x86_hx87_sync_sw(CPUX86State *env)
 {
     env->hx87_sw_dirty = 0;
@@ -406,12 +412,18 @@ static inline void x86_hx87_peek_sw(CPUX86State *env)
 /*
  * Invariant: env->hx87_sw_dirty == 1 iff on the current host thread:
  *   !hx87_off, hx87.owner == env, hx87.epoch == env->hx87_epoch,
- *   hx87.sw_dirty == true, (env->fpuc & 0x3f) == 0x3f,
+ *   hx87.sw_dirty == true, hx87.cw_valid == true, (env->fpuc & 0x3f) == 0x3f,
  *   (env->fpuc & 0x300) != 0x100, and hx87.cw == ((env->fpuc & 0xf00) | 0x3f).
  *
  * Cleared whenever env->fpuc changes (cpu_set_fpuc), exception flags are
  * cleared/loaded (x86_hx87_flags_changed), host SW is synced (x86_hx87_sync_sw
- * / cpu_exec_exit), or another vCPU claims this host thread's x87 unit.
+ * / cpu_exec_exit / cpu_exec_longjmp_cleanup), or another vCPU claims this host
+ * thread's x87 unit.
+ *
+ * hx87.cw_valid starts false on every thread (Windows x64 UCRT threads start
+ * with FPUCW 0x027F rather than 0x037F) and is invalidated on cpu_exec_enter,
+ * cpu_exec_exit, and cpu_exec_longjmp_cleanup because Windows x64 longjmp
+ * restores _JUMP_BUFFER.FpCsr and external host code may alter host FPUCW.
  */
 static __attribute__((noinline, cold)) bool
 hx87_prepare_cold(CPUX86State *env)
@@ -438,9 +450,10 @@ hx87_prepare_cold(CPUX86State *env)
         hx87.owner = env;
         hx87.epoch = ep;
     }
-    if (hx87.cw != want) {
+    if (!hx87.cw_valid || hx87.cw != want) {
         asm volatile("fldcw %0" : : "m"(want));
         hx87.cw = want;
+        hx87.cw_valid = true;
     }
     hx87.sw_dirty = true;
     env->hx87_sw_dirty = 1;
