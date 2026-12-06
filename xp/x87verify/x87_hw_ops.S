@@ -155,6 +155,10 @@ X87_SYM:
     test word ptr [TC_REG + 18], 8
     jnz .L_empty_setup
 
+    /* Explicit non-empty-stack flag (X87_CASE_NONEMPTY_STACK = 1 << 4) */
+    test word ptr [TC_REG + 18], 16
+    jnz .L_std_setup
+
     /* Ops that start from an empty stack */
     cmp eax, 44
     je .L_empty_setup

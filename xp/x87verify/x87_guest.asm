@@ -177,6 +177,10 @@ exec_one_case:
     test word [esi + 18], 8
     jnz .empty_setup
 
+    ; Explicit non-empty-stack flag (X87_CASE_NONEMPTY_STACK = 1 << 4)
+    test word [esi + 18], 16
+    jnz .std_setup
+
     ; Ops that start from an empty stack
     cmp eax, 44
     je .empty_setup

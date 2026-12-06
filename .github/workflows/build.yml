@@ -149,8 +149,6 @@ jobs:
           name: x87-hw-ref-linux-x86_64
           path: build/x87-hw-ref-linux.json
           retention-days: 30
-      - name: x87 legacy 46-op differential test (isolated host-x87 vs softfloat)
-        run: bash xp/bench/x87cmp.sh build 2000
       - name: SSE/SSE2 two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
         run: |
           bash xp/sseverify/check_i386_collector.sh build/sse-i386-audit
@@ -320,8 +318,6 @@ jobs:
           name: x87-hw-ref-windows-x86_64
           path: build/x87-hw-ref-windows.json
           retention-days: 30
-      - name: x87 legacy 46-op differential test (isolated host-x87 vs softfloat)
-        run: bash xp/bench/x87cmp.sh build 2000
       - name: SSE/SSE2 two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
         run: |
           bash xp/sseverify/run_sse_verify.sh build \

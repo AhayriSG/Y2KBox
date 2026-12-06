@@ -11,7 +11,6 @@ on:
       - 'fpu/**'
       - 'tcg/x86_64/**'
       - 'xp/x87verify/**'
-      - 'xp/bench/x87*'
       - '.github/workflows/x87-verify-nightly.yml'
   workflow_dispatch:
     inputs:
