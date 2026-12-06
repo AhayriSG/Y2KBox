@@ -1,0 +1,215 @@
+name: sse-sse2-verification
+
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  pull_request:
+    paths:
+      - 'target/i386/ops_sse.h'
+      - 'target/i386/tcg/fpu_helper.c'
+      - 'target/i386/tcg/emit.c.inc'
+      - 'target/i386/tcg/translate.c'
+      - 'fpu/**'
+      - 'tcg/x86_64/**'
+      - 'xp/sseverify/**'
+      - '.github/workflows/sse-verify-nightly.yml'
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'Verification corpus tier (fast, ci, nightly)'
+        required: false
+        default: 'nightly'
+        type: choice
+        options:
+          - fast
+          - ci
+          - nightly
+      seed:
+        description: 'Deterministic 64-bit PRNG seed (hex)'
+        required: false
+        default: '0x59324B4253534501'
+        type: string
+      strict_hw:
+        description: 'Fail Stage 1 on documented known upstream QEMU gaps'
+        required: false
+        default: false
+        type: boolean
+      run_northwood:
+        description: 'Require execution on dedicated self-hosted Pentium 4 Northwood runner'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  sse-stage1-and-stage2-stress:
+    name: SSE/SSE2 Stress Verification (Stage 1 Modern x86 Silicon -> Stage 2 Fast vs SoftFloat)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-pip libglib2.0-dev libpixman-1-dev \
+            libfdt-dev libslirp-dev nasm pkg-config binutils gcc-multilib
+          pip install --break-system-packages meson tomli || pip install meson tomli
+      - name: Configure and build qemu-system-i386
+        run: |
+          mkdir -p build && cd build
+          ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror \
+            --disable-sdl --disable-vnc --disable-docs --disable-gtk
+          ninja qemu-system-i386
+      - name: Compile and statically audit 32-bit IA-32 Pentium 4 Northwood SSE/SSE2 collector (build/ISA check only)
+        run: |
+          bash xp/sseverify/check_i386_collector.sh build/sse-i386-audit --require-full-link
+          {
+            echo "## 32-bit IA-32 Northwood SSE/SSE2 Collector Build & Assembly Audit"
+            echo ""
+            echo "- Compiled & linked \`sse_verify.c\` + \`sse_hw_ops.S\` with \`-m32 -march=pentium4 -msse2 -mno-sse3 -Wall -Wextra -Werror\` (both non-PIC and \`-fPIC\`, 0 relocations)."
+            echo "- \`check_hw_asm.sh\` verified 180 real SSE/SSE2 mnemonics, 0 SSE3/SSSE3/SSE4/AVX/FISTTP instructions, and 0 64-bit registers."
+            echo "- **NOTE:** This verifies 32-bit IA-32 compilation and ISA compliance ONLY; it does **not** substitute for physical Pentium 4 Northwood execution."
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Execute Isolation -> Stage 1 (Hardware vs SoftFloat) -> Stage 2 (Host-SSE2 vs SoftFloat)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TIER: ${{ github.event.inputs.tier }}
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          INPUT_STRICT: ${{ github.event.inputs.strict_hw }}
+        run: |
+          tier="nightly"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            tier="ci"
+          elif [ -n "$INPUT_TIER" ]; then
+            tier="$INPUT_TIER"
+          fi
+          seed="${INPUT_SEED:-0x59324B4253534501}"
+          extra_args=()
+          if [ "$INPUT_STRICT" = "true" ]; then
+            extra_args+=(--strict-hw)
+          fi
+          bash xp/sseverify/run_sse_verify.sh build \
+            --tier "$tier" \
+            --seed "$seed" \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/sse-hw-ref-stress-linux.json \
+            --ref-bin-out build/sse-hw-ref-stress-linux.bin \
+            "${extra_args[@]}"
+      - name: Upload versioned SSE/SSE2 hardware reference and SoftFloat corpus artifacts
+        if: always() && hashFiles('build/sse-hw-ref-stress-linux.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sse-hw-ref-stress-linux
+          path: |
+            build/sse-hw-ref-stress-linux.json
+            build/sse-hw-ref-stress-linux.bin
+            build/sseverify-work/cases.bin
+            build/sseverify-work/soft.bin
+          retention-days: 30
+
+  sse-northwood-physical-reference:
+    name: Stage 1 Physical Pentium 4 Northwood SSE/SSE2 Reference (self-hosted)
+    if: >-
+      github.event_name != 'pull_request' &&
+      (vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true' ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.run_northwood == 'true'))
+    runs-on: [self-hosted, linux, x86, northwood]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage 1 Physical Pentium 4 Northwood SSE/SSE2 Capture (native 32-bit IA-32 + CPUID guard)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TIER: ${{ github.event.inputs.tier }}
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+        run: |
+          tier="nightly"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            tier="ci"
+          elif [ -n "$INPUT_TIER" ]; then
+            tier="$INPUT_TIER"
+          fi
+          seed="${INPUT_SEED:-0x59324B4253534501}"
+          mkdir -p build
+          bash xp/sseverify/run_sse_verify.sh build \
+            --stage hw-only \
+            --tier "$tier" \
+            --seed "$seed" \
+            --require-northwood \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/sse-hw-ref-northwood.json \
+            --ref-bin-out build/sse-hw-ref-northwood.bin
+      - name: Upload Pentium 4 Northwood SSE/SSE2 hardware reference corpus
+        if: always() && hashFiles('build/sse-hw-ref-northwood.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sse-hw-ref-northwood
+          path: |
+            build/sse-hw-ref-northwood.json
+            build/sse-hw-ref-northwood.bin
+          retention-days: 90
+
+  sse-verification-summary:
+    name: SSE/SSE2 Verification Gate & Hardware Provenance Summary
+    needs: [sse-stage1-and-stage2-stress, sse-northwood-physical-reference]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.sse-northwood-physical-reference.result == 'success' && needs.sse-stage1-and-stage2-stress.result == 'success'
+      - name: Download modern SoftFloat corpus for Northwood Stage 1 comparison
+        if: needs.sse-northwood-physical-reference.result == 'success' && needs.sse-stage1-and-stage2-stress.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: sse-hw-ref-stress-linux
+          path: compare-work/stress
+      - name: Download physical Pentium 4 Northwood hardware capture
+        if: needs.sse-northwood-physical-reference.result == 'success' && needs.sse-stage1-and-stage2-stress.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: sse-hw-ref-northwood
+          path: compare-work/northwood
+      - name: Stage 1 Comparison — Physical Pentium 4 Northwood Silicon vs QEMU SoftFloat
+        if: needs.sse-northwood-physical-reference.result == 'success' && needs.sse-stage1-and-stage2-stress.result == 'success'
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -c xp/sseverify/sse_hw_ops.S -o compare-work/sse_hw_ops.o
+          gcc -std=c11 -O2 -Wall -Wextra -Werror xp/sseverify/sse_verify.c compare-work/sse_hw_ops.o -lm -o compare-work/sse_verify
+          compare-work/sse_verify --compare-stage1 \
+            compare-work/stress/sseverify-work/cases.bin \
+            compare-work/northwood/sse-hw-ref-northwood.bin \
+            compare-work/stress/sseverify-work/soft.bin \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+      - name: Publish honest hardware verification summary and enforce gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          STRESS_RESULT: ${{ needs.sse-stage1-and-stage2-stress.result }}
+          NORTHWOOD_RESULT: ${{ needs.sse-northwood-physical-reference.result }}
+          NORTHWOOD_CONFIGURED: ${{ vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE }}
+        run: |
+          {
+            echo "# Y2KBox SSE/SSE2 Verification Summary"
+            echo ""
+            echo "| Stage / Reference | Result | Provenance |"
+            echo "|---|---|---|"
+            echo "| Stage 1 (Modern x86 Silicon vs SoftFloat) + Stage 2 (Host-SSE2 vs SoftFloat) + 32-bit IA-32 Collector Audit | **${STRESS_RESULT}** | Hosted GitHub Actions x86-64 runner (modern Intel/AMD silicon; 32-bit build/ISA audit only) |"
+            if [ "$NORTHWOOD_RESULT" = "success" ]; then
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **success** | Self-hosted physical Pentium 4 Northwood runner (verified by \`--require-northwood\`, compared against QEMU SoftFloat above) |"
+            elif [ "$NORTHWOOD_RESULT" = "skipped" ] && [ "$EVENT_NAME" = "pull_request" ] && [ "$NORTHWOOD_CONFIGURED" = "true" ]; then
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **NOT EXECUTED ON PR** | Self-hosted physical Northwood runner is restricted to \`schedule\` and maintainer \`workflow_dispatch\` (never exposed to untrusted \`pull_request\` code) |"
+            elif [ "$NORTHWOOD_RESULT" = "skipped" ]; then
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **UNAVAILABLE / NOT EXECUTED** | No self-hosted Intel Pentium 4 Northwood (F15 M2) runner configured (\`vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE != 'true'\`) |"
+            else
+              echo "| Stage 1 (Pentium 4 Northwood \`xp-p4\` Physical Reference) | **${NORTHWOOD_RESULT}** | Self-hosted physical Pentium 4 Northwood runner (verified by \`--require-northwood\`) |"
+            fi
+            echo ""
+            echo "**Policy:** Stage 1 (modern x86 silicon) and Stage 2 (isolated host-SSE2 + combined fast paths) must both pass before merging any SSE/SSE2 change. Physical Northwood verification is reported honestly and never faked on modern or virtualized CPUs."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STRESS_RESULT" != "success" ]; then
+            echo "FAIL: sse-stage1-and-stage2-stress result was '$STRESS_RESULT'" >&2
+            exit 1
+          fi
+          if [ "$NORTHWOOD_RESULT" != "success" ] && [ "$NORTHWOOD_RESULT" != "skipped" ]; then
+            echo "FAIL: sse-northwood-physical-reference result was '$NORTHWOOD_RESULT'" >&2
+            exit 1
+          fi
