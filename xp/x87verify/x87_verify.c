@@ -1766,6 +1766,125 @@ static void generate_directed_cases(CaseVec *cv)
     }
 }
 
+/*
+ * Regression suite: host x87 control-word persistence across guest #MF /
+ * non-local cpu_loop_exit() -> siglongjmp() (Windows x64 UCRT longjmp restores
+ * _JUMP_BUFFER.FpCsr, e.g. 0x027F, without exiting cpu_exec()).
+ *
+ * Appended after generate_random_cases() so all pre-existing directed and
+ * random case IDs (including the original failing case_id=6803) remain
+ * unchanged while still executing in every tier (--tier fast, ci, nightly).
+ */
+static void generate_mf_cw_regression_cases(CaseVec *cv)
+{
+    X87TestCase tc;
+    const uint16_t probe_se  = 0xC055u; /* exact case_id=6803 operand A */
+    const uint64_t probe_sig = 0x8F4DED61287C0508ULL;
+    const uint16_t neg0_se   = 0x8000u; /* exact case_id=6803 operand B (-0.0) */
+    const uint64_t neg0_sig  = 0x0000000000000000ULL;
+
+    /* Helper macros local to this regression builder */
+#define PUSH_OP(op, cw_val, ase, asig, bse, bsig, ext) do {         memset(&tc, 0, sizeof(tc));         tc.op_id = (op);         tc.cw = (cw_val);         tc.extra = (ext);         tc.flags = X87_CASE_DIRECTED;         make_x80(tc.op_a, (ase), (asig));         make_x80(tc.op_b, (bse), (bsig));         cv_push(cv, &tc);     } while (0)
+
+    /* A. Exact case_id=6803 failure sequence:
+     *    prime CW=0x007F (24-bit) -> single #MF trap via FWAIT ->
+     *    resume at CW=0x007F with fadd/fmul/fdiv/fsqrt host fast-path ops. */
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+    PUSH_OP(OP_FMUL_ST0_ST1, 0x007Fu, probe_se, probe_sig,
+            0x3FFFu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_FDIV_ST0_ST1, 0x007Fu, probe_se, probe_sig,
+            0x3FFFu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_FSQRT, 0x007Fu, 0x4055u, probe_sig, 0x0000u, 0x0000000000000000ULL, 0);
+
+    /* B. Repeated #MF exits (FWAIT + FINIT traps back-to-back) -> same CW=0x007F */
+    PUSH_OP(OP_FMUL_ST0_ST1, 0x007Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x4000u, 0xA000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FINIT_PENDING_TRAP, 0x037Eu, 0x0000u, 0x0000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+
+    /* C. Precision-control persistence & transitions across #MF:
+     *    C1: 0x037F (64-bit) -> #MF -> 0x037F (catches Win64 0x027F 53-bit restore!)
+     *    C2: 0x007F (24-bit) -> #MF -> 0x027F (53-bit)
+     *    C3: 0x027F (53-bit) -> #MF -> 0x037F (64-bit)
+     *    C4: 0x037F (64-bit) -> #MF -> 0x007F (24-bit) */
+    PUSH_OP(OP_FADD_ST0_ST1, 0x037Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x037Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+    PUSH_OP(OP_FDIV_ST0_ST1, 0x037Fu, 0x3FFFu, 0x8000000000000000ULL,
+            0x4000u, 0xC000000000000000ULL, 0); /* 1.0 / 3.0 */
+
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x027Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+
+    PUSH_OP(OP_FADD_ST0_ST1, 0x027Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FINIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x037Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+
+    PUSH_OP(OP_FADD_ST0_ST1, 0x037Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+
+    /* D. Rounding-control persistence across #MF (floor/ceil/trunc at 24-bit & 64-bit) */
+    PUSH_OP(OP_FADD_ST0_ST1, 0x047Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x047Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+
+    PUSH_OP(OP_FADD_ST0_ST1, 0x087Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    /* Positive operand so CEIL rounds up to 8F4DEE (distinct from RN 8F4DED and 53-bit) */
+    PUSH_OP(OP_FADD_ST0_ST1, 0x087Fu, 0x4055u, probe_sig, 0x0000u, 0x0000000000000000ULL, 0);
+
+    PUSH_OP(OP_FADD_ST0_ST1, 0x0C7Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    /* Tail > 0.5 ULP so TRUNC keeps 8F4DED (distinct from RN 8F4DEE and 53-bit) */
+    PUSH_OP(OP_FADD_ST0_ST1, 0x0C7Fu, probe_se, 0x8F4DED91287C0508ULL, neg0_se, neg0_sig, 0);
+
+    PUSH_OP(OP_FDIV_ST0_ST1, 0x077Fu, 0x3FFFu, 0x8000000000000000ULL,
+            0x4000u, 0xC000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FDIV_ST0_ST1, 0x077Fu, 0x3FFFu, 0x8000000000000000ULL,
+            0x4000u, 0xC000000000000000ULL, 0);
+
+    PUSH_OP(OP_FDIV_ST0_ST1, 0x0B7Fu, 0xBFFFu, 0x8000000000000000ULL,
+            0x4000u, 0xC000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_PENDING_TRAP, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x0000u, 0x0000000000000000ULL, 0);
+    PUSH_OP(OP_FDIV_ST0_ST1, 0x0B7Fu, 0xBFFFu, 0x8000000000000000ULL,
+            0x4000u, 0xC000000000000000ULL, 0);
+
+    /* E. No-exception control sequence: unmasked CW with exact op (no #MF) */
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, 0x3FFFu, 0xC000000000000000ULL,
+            0x3FFDu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_SEQ_FWAIT_NO_PENDING, 0x037Bu, 0x3FFFu, 0x8000000000000000ULL,
+            0x3FFFu, 0x8000000000000000ULL, 0);
+    PUSH_OP(OP_FADD_ST0_ST1, 0x007Fu, probe_se, probe_sig, neg0_se, neg0_sig, 0);
+
+#undef PUSH_OP
+}
+
 static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
 {
     Prng prng = { .state = seed };
@@ -2973,6 +3092,8 @@ int main(int argc, char **argv)
         size_t n_dir = cv.len;
         generate_random_cases(&cv, seed, trials);
         size_t n_rnd = cv.len - n_dir;
+        generate_mf_cw_regression_cases(&cv);
+        n_dir += cv.len - (n_dir + n_rnd);
         if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
             free(cv.data);
             return 2;

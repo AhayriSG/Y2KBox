@@ -16,11 +16,11 @@
   },
   "corpus": {
     "seed": "0x59324B4258383701",
-    "total_cases": 32543,
-    "aggregate_fnv1a": "886CD8E7"
+    "total_cases": 32584,
+    "aggregate_fnv1a": "AE82FA89"
   },
   "operations": {
-    "fadd_st0_st1": { "count": 466, "fnv1a": "29B654B6", "class": "EXACT" },
+    "fadd_st0_st1": { "count": 485, "fnv1a": "3A0E05D6", "class": "EXACT" },
     "fadd_st1_st0": { "count": 250, "fnv1a": "DA7E4B51", "class": "EXACT" },
     "faddp_st1_st0": { "count": 250, "fnv1a": "8A844128", "class": "EXACT" },
     "fsub_st0_st1": { "count": 312, "fnv1a": "E7966F16", "class": "EXACT" },
@@ -28,10 +28,10 @@
     "fsubr_st0_st1": { "count": 250, "fnv1a": "A55AC26F", "class": "EXACT" },
     "fsubr_st1_st0": { "count": 250, "fnv1a": "50D98A46", "class": "EXACT" },
     "fsubp_st1_st0": { "count": 250, "fnv1a": "C019A235", "class": "EXACT" },
-    "fmul_st0_st1": { "count": 316, "fnv1a": "DD969A77", "class": "EXACT" },
+    "fmul_st0_st1": { "count": 318, "fnv1a": "A5603E68", "class": "EXACT" },
     "fmul_st1_st0": { "count": 250, "fnv1a": "590B9025", "class": "EXACT" },
     "fmulp_st1_st0": { "count": 250, "fnv1a": "32D0F978", "class": "EXACT" },
-    "fdiv_st0_st1": { "count": 344, "fnv1a": "BF1B9F0C", "class": "EXACT" },
+    "fdiv_st0_st1": { "count": 350, "fnv1a": "1F883024", "class": "EXACT" },
     "fdiv_st1_st0": { "count": 250, "fnv1a": "55131044", "class": "EXACT" },
     "fdivr_st0_st1": { "count": 250, "fnv1a": "806E159B", "class": "EXACT" },
     "fdivr_st1_st0": { "count": 250, "fnv1a": "87B0D868", "class": "EXACT" },
@@ -48,7 +48,7 @@
     "fmul_m32": { "count": 250, "fnv1a": "021FF140", "class": "EXACT" },
     "fdiv_m32": { "count": 250, "fnv1a": "A5C8DD7D", "class": "EXACT" },
     "fdivr_m32": { "count": 250, "fnv1a": "5A663093", "class": "EXACT" },
-    "fsqrt": { "count": 540, "fnv1a": "FA316F92", "class": "EXACT" },
+    "fsqrt": { "count": 541, "fnv1a": "D381697E", "class": "EXACT" },
     "fchs": { "count": 350, "fnv1a": "89922C2B", "class": "EXACT" },
     "fabs": { "count": 350, "fnv1a": "F68DCC5B", "class": "EXACT" },
     "frndint": { "count": 538, "fnv1a": "306033B6", "class": "EXACT" },
@@ -127,8 +127,8 @@
     "seq_stack_fnsave_frstor": { "count": 262, "fnv1a": "C4EB6A6E", "class": "EXACT" },
     "seq_fninit_reset": { "count": 254, "fnv1a": "1B23EFA9", "class": "EXACT" },
     "seq_finit_clean": { "count": 256, "fnv1a": "A206A3B3", "class": "EXACT" },
-    "seq_fwait_no_pending": { "count": 254, "fnv1a": "7C536185", "class": "EXACT" },
-    "seq_fwait_pending_trap": { "count": 259, "fnv1a": "1FD7770F", "class": "EXACT" },
-    "seq_finit_pending_trap": { "count": 259, "fnv1a": "BA53CFA7", "class": "EXACT" }
+    "seq_fwait_no_pending": { "count": 255, "fnv1a": "4156C1E9", "class": "EXACT" },
+    "seq_fwait_pending_trap": { "count": 269, "fnv1a": "F9C718E6", "class": "EXACT" },
+    "seq_finit_pending_trap": { "count": 261, "fnv1a": "18741637", "class": "EXACT" }
   }
 }
