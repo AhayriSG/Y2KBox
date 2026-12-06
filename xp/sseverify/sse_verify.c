@@ -204,7 +204,7 @@ static void uninstall_hw_traps(void) {}
 #endif
 
 /* ============================================================================
- * Operation metadata table (108 ops, 1:1 with SseOpId in sse_verify.h)
+ * Operation metadata table (117 ops, 1:1 with SseOpId in sse_verify.h)
  * ============================================================================ */
 
 typedef struct SseOpMeta {
@@ -283,8 +283,8 @@ static const SseOpMeta OP_META[SSE_OP_COUNT] = {
     { SSE_OP_CVTTPD2DQ,         "CVTTPD2DQ",         "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
     { SSE_OP_CVTTSS2SI,         "CVTTSS2SI",         "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 1 },
     { SSE_OP_CVTTSD2SI,         "CVTTSD2SI",         "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 2 },
-    { SSE_OP_CVTPI2PS,          "CVTPI2PS",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
-    { SSE_OP_CVTPS2PI,          "CVTPS2PI",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTPI2PS,          "CVTPI2PS",          "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 0 },
+    { SSE_OP_CVTPS2PI,          "CVTPS2PI",          "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 0 },
     /* E. Logical, Shuffles, Unpacks, Loads/Stores & Sign Masks (58..77) */
     { SSE_OP_ANDPS,             "ANDPS",             "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
     { SSE_OP_ANDNPS,            "ANDNPS",            "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
@@ -347,6 +347,16 @@ static const SseOpMeta OP_META[SSE_OP_COUNT] = {
       CHK_FP | SSE_CHK_MXCSR_MID | SSE_CHK_X87, 0, 0 },
     { SSE_OP_SEQ_FXSAVE_XMM,    "SEQ_FXSAVE_XMM",    "seq",  SSE_CMP_EXACT,
       CHK_FP | SSE_CHK_MXCSR_MID, 0, 0 },
+    /* H. Additional MMX/XMM Conversions, Non-Temporal/Masked Stores, Fences & Prefetch (108..116) */
+    { SSE_OP_CVTTPS2PI,         "CVTTPS2PI",         "cvt",  SSE_CMP_EXACT,       CHK_GPR,   0, 0 },
+    { SSE_OP_CVTPI2PD,          "CVTPI2PD",          "cvt",  SSE_CMP_EXACT,       CHK_GPR,   0, 0 },
+    { SSE_OP_CVTPD2PI,          "CVTPD2PI",          "cvt",  SSE_CMP_EXACT,       CHK_GPR,   0, 0 },
+    { SSE_OP_CVTTPD2PI,         "CVTTPD2PI",         "cvt",  SSE_CMP_EXACT,       CHK_GPR,   0, 0 },
+    { SSE_OP_MOVNT,             "MOVNT",             "mov",  SSE_CMP_EXACT,       CHK_GPR,   0, 0 },
+    { SSE_OP_MASKMOVDQU,        "MASKMOVDQU",        "mov",  SSE_CMP_EXACT,       CHK_INT,   0, 0 },
+    { SSE_OP_MASKMOVQ,          "MASKMOVQ",          "mov",  SSE_CMP_EXACT,       CHK_GPR,   0, 0 },
+    { SSE_OP_FENCE,             "FENCE",             "seq",  SSE_CMP_EXACT,       CHK_COMIS, 0, 0 },
+    { SSE_OP_PREFETCH,          "PREFETCH",          "seq",  SSE_CMP_EXACT,       CHK_COMIS, 0, 0 },
 };
 
 static int find_op_by_name(const char *name)
@@ -823,6 +833,45 @@ static void fill_rand_f64x2(uint8_t dst[16], uint64_t *rng, bool bias_fast)
     put_u64x2(dst, rand_f64(rng, bias_fast), rand_f64(rng, bias_fast));
 }
 
+static uint32_t rand_f32_safe_fast(uint64_t *rng, bool is_mul)
+{
+    uint64_t r = splitmix64(rng);
+    if ((r & 31u) == 0u) {
+        return (uint32_t)((r >> 63) << 31); /* +/-0.0 is also safe-band eligible */
+    }
+    uint32_t lo = is_mul ? 65u : 25u;
+    uint32_t hi = is_mul ? 189u : 253u;
+    uint32_t sign = (uint32_t)((r >> 63) << 31);
+    uint32_t exp  = lo + (uint32_t)((r >> 32) % (hi - lo + 1u));
+    uint32_t frac = (uint32_t)((r >> 8) & 0x7FFFFFu);
+    return sign | (exp << 23) | frac;
+}
+
+static uint64_t rand_f64_safe_fast(uint64_t *rng, bool is_mul)
+{
+    uint64_t r = splitmix64(rng);
+    if ((r & 31u) == 0u) {
+        return (r & (1ULL << 63)); /* +/-0.0 is also safe-band eligible */
+    }
+    uint64_t lo = is_mul ? 514ULL : 54ULL;
+    uint64_t hi = is_mul ? 1533ULL : 2044ULL;
+    uint64_t sign = (r & (1ULL << 63));
+    uint64_t exp  = lo + ((r >> 32) % (hi - lo + 1ULL));
+    uint64_t frac = splitmix64(rng) & 0x000FFFFFFFFFFFFFULL;
+    return sign | (exp << 52) | frac;
+}
+
+static void fill_rand_f32x4_safe_fast(uint8_t dst[16], uint64_t *rng, bool is_mul)
+{
+    put_u32x4(dst, rand_f32_safe_fast(rng, is_mul), rand_f32_safe_fast(rng, is_mul),
+              rand_f32_safe_fast(rng, is_mul), rand_f32_safe_fast(rng, is_mul));
+}
+
+static void fill_rand_f64x2_safe_fast(uint8_t dst[16], uint64_t *rng, bool is_mul)
+{
+    put_u64x2(dst, rand_f64_safe_fast(rng, is_mul), rand_f64_safe_fast(rng, is_mul));
+}
+
 static void fill_rand_bytes16(uint8_t dst[16], uint64_t *rng)
 {
     uint64_t lo = splitmix64(rng);
@@ -972,6 +1021,120 @@ static void generate_directed(CaseVec *cv)
                 }
                 cv_push(cv, &tc);
             }
+        }
+    }
+
+    /* Dedicated directed native-fast-path batch: every lane of both operands is
+     * strictly inside Y2KBox's sse_fast safe band with MXCSR = 0x1F80 | PE so all
+     * 12 native host-SSE2 fast-path ops are heavily exercised on exact boundaries,
+     * signed zeros, rounding ties, and opposite-sign cancellation. */
+    const uint32_t f32_safe_add[][2] = {
+        { 0x00000000u, 0x00000000u },
+        { 0x00000000u, 0x80000000u },
+        { 0x80000000u, 0x80000000u },
+        { 0x3F800000u, 0xBF800000u },
+        { 0x3F800000u, 0x33800000u },
+        { 0x3F800001u, 0x33800000u },
+        { 0xBF800000u, 0xB3800000u },
+        { 0x3EAAAAABu, 0x40400000u },
+        { 0x42F6E979u, 0xC1480000u },
+        { 0x3F3504F3u, 0x3F3504F3u },
+        { (25u << 23) | 0x000000u, (25u << 23) | 0x000001u },
+        { (25u << 23) | 0x355555u, (25u << 23) | 0x1AAAAAu },
+        { (65u << 23) | 0x654321u, (65u << 23) | 0x123456u },
+        { (189u << 23) | 0x7FFFFFu, (189u << 23) | 0x7FFFFFu },
+        { (253u << 23) | 0x7FFFFFu, (253u << 23) | 0x000001u },
+        { (253u << 23) | 0x7FFFFFu, 0x80000000u | (253u << 23) | 0x7FFFFFu },
+    };
+    const uint32_t f32_safe_mul[][2] = {
+        { 0x00000000u, 0x3F800000u },
+        { 0x80000000u, 0xBF800000u },
+        { 0x3F800000u, 0xBF800000u },
+        { 0x3F800001u, 0x3F800001u },
+        { 0x3EAAAAABu, 0x40400000u },
+        { 0x42F6E979u, 0xC1480000u },
+        { 0x3F3504F3u, 0xBF3504F3u },
+        { 0x40490FDBu, 0x3E800000u },
+        { (65u << 23) | 0x000000u, (65u << 23) | 0x000001u },
+        { (65u << 23) | 0x654321u, (65u << 23) | 0x123456u },
+        { (100u << 23) | 0x2AAAAA, (150u << 23) | 0x555555 },
+        { (127u << 23) | 0x7FFFFF, (127u << 23) | 0x7FFFFF },
+        { (189u << 23) | 0x000001, (65u << 23) | 0x7FFFFF },
+        { (189u << 23) | 0x7FFFFF, (189u << 23) | 0x7FFFFF },
+        { 0x80000000u | (189u << 23) | 0x7FFFFF, (189u << 23) | 0x555555 },
+        { 0x80000000u | (65u << 23) | 0x123456, 0x80000000u | (189u << 23) | 0x654321 },
+    };
+    const size_t n_f32s = sizeof(f32_safe_add) / sizeof(f32_safe_add[0]);
+    for (SseOpId op = SSE_OP_ADDPS; op <= SSE_OP_MULSS; op++) {
+        bool is_mul = (op == SSE_OP_MULPS || op == SSE_OP_MULSS);
+        const uint32_t (*tbl)[2] = is_mul ? f32_safe_mul : f32_safe_add;
+        for (size_t i = 0; i < n_f32s; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (OP_META[op].is_scalar == 1) {
+                put_u32x4(tc.op_a, tbl[i][0], 0xDEADBEEFu, 0xCAFEBABEu, 0x13579BDFu);
+                put_u32x4(tc.op_b, tbl[i][1], 0xA5A5A5A5u, 0x5A5A5A5Au, 0x0F0F0F0Fu);
+            } else {
+                put_u32x4(tc.op_a, tbl[i][0], tbl[(i + 3) % n_f32s][0],
+                          tbl[(i + 7) % n_f32s][0], tbl[(i + 11) % n_f32s][0]);
+                put_u32x4(tc.op_b, tbl[i][1], tbl[(i + 3) % n_f32s][1],
+                          tbl[(i + 7) % n_f32s][1], tbl[(i + 11) % n_f32s][1]);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    const uint64_t f64_safe_add[][2] = {
+        { 0x0000000000000000ULL, 0x0000000000000000ULL },
+        { 0x0000000000000000ULL, 0x8000000000000000ULL },
+        { 0x8000000000000000ULL, 0x8000000000000000ULL },
+        { 0x3FF0000000000000ULL, 0xBFF0000000000000ULL },
+        { 0x3FF0000000000000ULL, 0x3CA0000000000000ULL },
+        { 0x3FF0000000000001ULL, 0x3CA0000000000000ULL },
+        { 0xBFF0000000000000ULL, 0xBCA0000000000000ULL },
+        { 0x3FD5555555555555ULL, 0x4008000000000000ULL },
+        { 0x405EDD2F1A9FBE77ULL, 0xC029000000000000ULL },
+        { 0x3FE6A09E667F3BCDULL, 0x3FE6A09E667F3BCDULL },
+        { (54ULL << 52) | 0x0000000000000ULL, (54ULL << 52) | 0x0000000000001ULL },
+        { (54ULL << 52) | 0xAAAAAAAAAAAAAULL, (54ULL << 52) | 0x5555555555555ULL },
+        { (514ULL << 52) | 0xFEDCBA9876543ULL, (514ULL << 52) | 0x123456789ABCDULL },
+        { (1533ULL << 52) | 0xFFFFFFFFFFFFFULL, (1533ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { (2044ULL << 52) | 0xFFFFFFFFFFFFFULL, (2044ULL << 52) | 0x0000000000001ULL },
+        { (2044ULL << 52) | 0xFFFFFFFFFFFFFULL, 0x8000000000000000ULL | (2044ULL << 52) | 0xFFFFFFFFFFFFFULL },
+    };
+    const uint64_t f64_safe_mul[][2] = {
+        { 0x0000000000000000ULL, 0x3FF0000000000000ULL },
+        { 0x8000000000000000ULL, 0xBFF0000000000000ULL },
+        { 0x3FF0000000000000ULL, 0xBFF0000000000000ULL },
+        { 0x3FF0000000000001ULL, 0x3FF0000000000001ULL },
+        { 0x3FD5555555555555ULL, 0x4008000000000000ULL },
+        { 0x405EDD2F1A9FBE77ULL, 0xC029000000000000ULL },
+        { 0x3FE6A09E667F3BCDULL, 0xBFE6A09E667F3BCDULL },
+        { 0x400921FB54442D18ULL, 0x3FD0000000000000ULL },
+        { (514ULL << 52) | 0x0000000000000ULL, (514ULL << 52) | 0x0000000000001ULL },
+        { (514ULL << 52) | 0xFEDCBA9876543ULL, (514ULL << 52) | 0x123456789ABCDULL },
+        { (800ULL << 52) | 0x5555555555555ULL, (1200ULL << 52) | 0xAAAAAAAAAAAAAULL },
+        { (1023ULL << 52) | 0xFFFFFFFFFFFFFULL, (1023ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { (1533ULL << 52) | 0x0000000000001ULL, (514ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { (1533ULL << 52) | 0xFFFFFFFFFFFFFULL, (1533ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { 0x8000000000000000ULL | (1533ULL << 52) | 0xFFFFFFFFFFFFFULL, (1533ULL << 52) | 0x5555555555555ULL },
+        { 0x8000000000000000ULL | (514ULL << 52) | 0x123456789ABCDULL, 0x8000000000000000ULL | (1533ULL << 52) | 0xFEDCBA9876543ULL },
+    };
+    const size_t n_f64s = sizeof(f64_safe_add) / sizeof(f64_safe_add[0]);
+    for (SseOpId op = SSE_OP_ADDPD; op <= SSE_OP_MULSD; op++) {
+        bool is_mul = (op == SSE_OP_MULPD || op == SSE_OP_MULSD);
+        const uint64_t (*tbl)[2] = is_mul ? f64_safe_mul : f64_safe_add;
+        for (size_t i = 0; i < n_f64s; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (OP_META[op].is_scalar == 2) {
+                put_u64x2(tc.op_a, tbl[i][0], 0xDEADBEEFCAFEBABEULL);
+                put_u64x2(tc.op_b, tbl[i][1], 0xA5A5A5A55A5A5A5AULL);
+            } else {
+                put_u64x2(tc.op_a, tbl[i][0], tbl[(i + 5) % n_f64s][0]);
+                put_u64x2(tc.op_b, tbl[i][1], tbl[(i + 5) % n_f64s][1]);
+            }
+            cv_push(cv, &tc);
         }
     }
 
@@ -1130,7 +1293,7 @@ static void generate_directed(CaseVec *cv)
     }
 
     /* --------------------------------------------------------------------
-     * D. All 18 Conversions (40..57)
+     * D. All 22 IA-32 SSE/SSE2 Conversions (40..57, 108..111)
      * -------------------------------------------------------------------- */
     const int32_t i32_bank[] = {
         0, 1, -1, 2, -2, 42, -42, 16777215, 16777216, 16777217,
@@ -1148,7 +1311,7 @@ static void generate_directed(CaseVec *cv)
             SseOpId f32_cvts[] = {
                 SSE_OP_CVTPS2PD, SSE_OP_CVTSS2SD, SSE_OP_CVTPS2DQ,
                 SSE_OP_CVTSS2SI, SSE_OP_CVTTPS2DQ, SSE_OP_CVTTSS2SI,
-                SSE_OP_CVTPS2PI
+                SSE_OP_CVTPS2PI, SSE_OP_CVTTPS2PI
             };
             for (size_t k = 0; k < sizeof(f32_cvts) / sizeof(f32_cvts[0]); k++) {
                 SseTestCase tc = make_base_case(f32_cvts[k], SSE_CASE_DIRECTED, mx, 0);
@@ -1166,7 +1329,8 @@ static void generate_directed(CaseVec *cv)
             uint64_t v1 = F64_BANK[(i + 7) % F64_BANK_N];
             SseOpId f64_cvts[] = {
                 SSE_OP_CVTPD2PS, SSE_OP_CVTSD2SS, SSE_OP_CVTPD2DQ,
-                SSE_OP_CVTSD2SI, SSE_OP_CVTTPD2DQ, SSE_OP_CVTTSD2SI
+                SSE_OP_CVTSD2SI, SSE_OP_CVTTPD2DQ, SSE_OP_CVTTSD2SI,
+                SSE_OP_CVTPD2PI, SSE_OP_CVTTPD2PI
             };
             for (size_t k = 0; k < sizeof(f64_cvts) / sizeof(f64_cvts[0]); k++) {
                 SseTestCase tc = make_base_case(f64_cvts[k], SSE_CASE_DIRECTED, mx, 0);
@@ -1201,6 +1365,34 @@ static void generate_directed(CaseVec *cv)
             tc = make_base_case(SSE_OP_CVTPI2PS, SSE_CASE_DIRECTED, mx, 0);
             put_u32x4(tc.op_a, 0x11111111u, 0x22222222u, 0xDEADBEEFu, 0xCAFEBABEu);
             put_u32x4(tc.op_b, (uint32_t)i32_bank[i], (uint32_t)i32_bank[(i + 5) % n_i32], 0, 0);
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CVTPI2PD, SSE_CASE_DIRECTED, mx, 0);
+            put_u64x2(tc.op_a, 0x1111111122222222ULL, 0xDEADBEEFCAFEBABEULL);
+            put_u32x4(tc.op_b, (uint32_t)i32_bank[i], (uint32_t)i32_bank[(i + 5) % n_i32],
+                      0xAAAAAAAAu, 0xBBBBBBBBu);
+            cv_push(cv, &tc);
+        }
+        /* Targeted INT32_MAX / INT32_MIN / tie / out-of-range / NaN probes for CVTPD2PI & CVTTPD2PI */
+        const uint64_t f64_int_edges[][2] = {
+            { 0x41DFFFFFFFC00000ULL, 0xC1E0000000000000ULL }, /* +2147483647.0, -2147483648.0 (exact bounds) */
+            { 0x41DFFFFFFFE00000ULL, 0xC1E0000000100000ULL }, /* +2147483647.5, -2147483648.5 (RN overflow vs trunc) */
+            { 0x41DFFFFFFFFFFFFFULL, 0xC1E00000001FFFFFULL }, /* +2147483647.9999998, -2147483648.9999998 */
+            { 0x41E0000000000000ULL, 0xC1E0000000200000ULL }, /* +2147483648.0, -2147483649.0 (indefinite 0x80000000) */
+            { 0x3FE0000000000000ULL, 0xBFE0000000000000ULL }, /* +0.5, -0.5 (ties to even -> 0) */
+            { 0x3FF8000000000000ULL, 0xBFF8000000000000ULL }, /* +1.5, -1.5 (ties to even -> +-2) */
+            { 0x4004000000000000ULL, 0xC004000000000000ULL }, /* +2.5, -2.5 (ties to even -> +-2) */
+            { 0x3FEFFFFFFFFFFFFFULL, 0xBFEFFFFFFFFFFFFFULL }, /* +1-eps, -1+eps (trunc -> 0) */
+            { 0x7FF0000000000000ULL, 0xFFF0000000000000ULL }, /* +Inf, -Inf -> 0x80000000 + IE */
+            { 0x7FF8123456789ABCULL, 0x7FF0000000000001ULL }, /* QNaN, SNaN -> 0x80000000 + IE */
+            { 0x0000000000000000ULL, 0x8000000000000000ULL }, /* +0.0, -0.0 */
+            { 0x0000000000000001ULL, 0x8000000000000001ULL }, /* +min_sub, -min_sub */
+        };
+        for (size_t i = 0; i < sizeof(f64_int_edges) / sizeof(f64_int_edges[0]); i++) {
+            SseTestCase tc = make_base_case(SSE_OP_CVTPD2PI, SSE_CASE_DIRECTED, mx, 0);
+            put_u64x2(tc.op_a, f64_int_edges[i][0], f64_int_edges[i][1]);
+            cv_push(cv, &tc);
+            tc.op_id = SSE_OP_CVTTPD2PI;
             cv_push(cv, &tc);
         }
     }
@@ -1270,7 +1462,7 @@ static void generate_directed(CaseVec *cv)
         case SSE_OP_PCMP_INT:    max_e = 6; break;
         case SSE_OP_PSHIFT_INT:  max_e = 10; break;
         case SSE_OP_PACK_UNPCK:  max_e = 11; break;
-        case SSE_OP_INT_XFER:    max_e = 5; break;
+        case SSE_OP_INT_XFER:    max_e = 7; break;
         default: break;
         }
         for (uint16_t e = 0; e < max_e; e++) {
@@ -1386,8 +1578,8 @@ static void generate_directed(CaseVec *cv)
         }
     }
 
-    /* 103: SEQ_ALIGN_GP — all 6 unaligned aligned-move instructions -> #GP(13) */
-    for (uint16_t e = 0; e < 6; e++) {
+    /* 103: SEQ_ALIGN_GP — all 9 unaligned aligned/non-temporal moves -> #GP(13) */
+    for (uint16_t e = 0; e < 9; e++) {
         SseTestCase tc = make_base_case(SSE_OP_SEQ_ALIGN_GP, SSE_CASE_DIRECTED,
                                         SSE_MXCSR_DEFAULT, e);
         put_u64x2(tc.op_a, 0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL);
@@ -1469,6 +1661,65 @@ static void generate_directed(CaseVec *cv)
         put_u64x2(tc.op_b, pat_b[i][0], pat_b[i][1]);
         cv_push(cv, &tc);
     }
+
+    /* --------------------------------------------------------------------
+     * H. Non-Temporal Stores, Masked Stores, Memory Fences & Prefetch (112..116)
+     * -------------------------------------------------------------------- */
+    for (uint16_t e = 0; e < 6; e++) {
+        for (size_t i = 0; i < 4; i++) {
+            SseTestCase tc = make_base_case(SSE_OP_MOVNT, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT, e);
+            put_u64x2(tc.op_a, pat_a[i][0], pat_a[i][1]);
+            put_u64x2(tc.op_b, pat_b[i][0], pat_b[i][1]);
+            tc.gpr_in = (int32_t)(0xDEADBEEFu ^ (uint32_t)(i * 0x13579BDFu));
+            cv_push(cv, &tc);
+        }
+    }
+
+    const uint64_t mask_pats[][2] = {
+        { 0x0000000000000000ULL, 0x0000000000000000ULL },
+        { 0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL },
+        { 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL },
+        { 0x8080808080808080ULL, 0x8080808080808080ULL },
+        { 0x807F807F807F807FULL, 0x7F807F807F807F80ULL },
+        { 0x0000000000000080ULL, 0x8000000000000000ULL },
+        { 0x0080000000000000ULL, 0x0000000000000080ULL },
+        { 0x8100FF7E807F01FEULL, 0xFE017F807EFF0081ULL },
+    };
+    for (size_t m = 0; m < sizeof(mask_pats) / sizeof(mask_pats[0]); m++) {
+        for (uint16_t aln = 0; aln < 4; aln++) {
+            SseTestCase tc = make_base_case(SSE_OP_MASKMOVDQU, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT, aln);
+            put_u64x2(tc.op_a, pat_a[m & 3u][0], pat_a[m & 3u][1]);
+            put_u64x2(tc.op_b, mask_pats[m][0], mask_pats[m][1]);
+            tc.extra2 = 0xA55A1234u ^ (uint32_t)(m * 0x01010101u + aln * 0x11111111u);
+            cv_push(cv, &tc);
+
+            tc.op_id = SSE_OP_MASKMOVQ;
+            cv_push(cv, &tc);
+        }
+    }
+
+    for (uint16_t e = 0; e < 3; e++) {
+        for (size_t i = 0; i < 4; i++) {
+            SseTestCase tc = make_base_case(SSE_OP_FENCE, SSE_CASE_DIRECTED,
+                                            RC_MODES[i], e);
+            put_u64x2(tc.op_a, pat_a[i][0], pat_a[i][1]);
+            put_u64x2(tc.op_b, pat_b[i][0], pat_b[i][1]);
+            cv_push(cv, &tc);
+        }
+    }
+
+    for (uint16_t e = 0; e < 4; e++) {
+        for (uint32_t addr_kind = 0; addr_kind < 3; addr_kind++) {
+            SseTestCase tc = make_base_case(SSE_OP_PREFETCH, SSE_CASE_DIRECTED,
+                                            RC_MODES[(e + addr_kind) & 3u], e);
+            put_u64x2(tc.op_a, pat_a[addr_kind & 3u][0], pat_a[addr_kind & 3u][1]);
+            put_u64x2(tc.op_b, pat_b[addr_kind & 3u][0], pat_b[addr_kind & 3u][1]);
+            tc.extra2 = addr_kind;
+            cv_push(cv, &tc);
+        }
+    }
 }
 
 /* Deterministic randomized trial generator */
@@ -1482,7 +1733,8 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
             continue;
         }
         uint32_t n = trials_per_op;
-        if (op >= SSE_OP_SEQ_MXCSR_RT) {
+        if ((op >= SSE_OP_SEQ_MXCSR_RT && op <= SSE_OP_SEQ_FXSAVE_XMM) ||
+            op == SSE_OP_FENCE || op == SSE_OP_PREFETCH) {
             n = (trials_per_op < 20u) ? trials_per_op : 20u;
         }
         for (uint32_t t = 0; t < n; t++) {
@@ -1519,7 +1771,14 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
             } else if (op == SSE_OP_PACK_UNPCK) {
                 extra = (uint16_t)((r >> 10) % 11u);
             } else if (op == SSE_OP_INT_XFER) {
-                extra = (uint16_t)((r >> 10) % 5u);
+                extra = (uint16_t)((r >> 10) % 7u);
+            } else if (op == SSE_OP_MOVNT) {
+                extra = (uint16_t)((r >> 10) % 6u);
+            } else if (op == SSE_OP_MASKMOVDQU || op == SSE_OP_MASKMOVQ ||
+                       op == SSE_OP_PREFETCH) {
+                extra = (uint16_t)((r >> 10) & 3u);
+            } else if (op == SSE_OP_FENCE) {
+                extra = (uint16_t)((r >> 10) % 3u);
             } else if (op == SSE_OP_SEQ_DAZ_FTZ) {
                 extra = (uint16_t)((r >> 10) & 7u);
                 mx = DAZ_FTZ_MODES[(r >> 14) & 3u] | (RC_MODES[(r >> 16) & 3u] & 0x6000u);
@@ -1537,7 +1796,13 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
                 tc.x87_cw = cws[(r >> 20) & 3u];
             }
 
+            if (op == SSE_OP_PREFETCH) {
+                tc.extra2 = (uint32_t)((r >> 22) % 3u);
+            }
             bool bias_fast = OP_META[op].is_fast_path != 0;
+            bool force_safe_fast = bias_fast && (mx == (SSE_MXCSR_DEFAULT | SSE_MXCSR_PE));
+            bool is_mul_op = (op == SSE_OP_MULPS || op == SSE_OP_MULSS ||
+                              op == SSE_OP_MULPD || op == SSE_OP_MULSD);
             bool is_f64 = (op >= SSE_OP_ADDPD && op <= SSE_OP_MULSD) ||
                           op == SSE_OP_DIVPD || op == SSE_OP_DIVSD ||
                           op == SSE_OP_SQRTPD || op == SSE_OP_SQRTSD ||
@@ -1548,11 +1813,16 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
                           op == SSE_OP_CVTPD2PS || op == SSE_OP_CVTSD2SS ||
                           op == SSE_OP_CVTPD2DQ || op == SSE_OP_CVTSD2SI ||
                           op == SSE_OP_CVTTPD2DQ || op == SSE_OP_CVTTSD2SI ||
+                          op == SSE_OP_CVTPD2PI || op == SSE_OP_CVTTPD2PI ||
                           op == SSE_OP_SEQ_X87_MF_SSE2 ||
                           (op == SSE_OP_SEQ_FAST_TRANS && (extra & 1u));
             bool is_int = (op >= SSE_OP_ANDPS && op <= SSE_OP_ANDPD_XORPD) ||
                           op == SSE_OP_CVTDQ2PS || op == SSE_OP_CVTDQ2PD ||
-                          op == SSE_OP_SEQ_FXSAVE_XMM;
+                          op == SSE_OP_CVTPI2PS || op == SSE_OP_CVTPI2PD ||
+                          op == SSE_OP_SEQ_FXSAVE_XMM ||
+                          op == SSE_OP_MOVNT || op == SSE_OP_MASKMOVDQU ||
+                          op == SSE_OP_MASKMOVQ || op == SSE_OP_FENCE ||
+                          op == SSE_OP_PREFETCH;
 
             if (is_int) {
                 fill_rand_bytes16(tc.op_a, &rng);
@@ -1561,11 +1831,21 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
                     put_u64x2(tc.op_b, (splitmix64(&rng) % 70ULL), 0);
                 }
             } else if (is_f64) {
-                fill_rand_f64x2(tc.op_a, &rng, bias_fast);
-                fill_rand_f64x2(tc.op_b, &rng, bias_fast);
+                if (force_safe_fast) {
+                    fill_rand_f64x2_safe_fast(tc.op_a, &rng, is_mul_op);
+                    fill_rand_f64x2_safe_fast(tc.op_b, &rng, is_mul_op);
+                } else {
+                    fill_rand_f64x2(tc.op_a, &rng, bias_fast);
+                    fill_rand_f64x2(tc.op_b, &rng, bias_fast);
+                }
             } else {
-                fill_rand_f32x4(tc.op_a, &rng, bias_fast);
-                fill_rand_f32x4(tc.op_b, &rng, bias_fast);
+                if (force_safe_fast) {
+                    fill_rand_f32x4_safe_fast(tc.op_a, &rng, is_mul_op);
+                    fill_rand_f32x4_safe_fast(tc.op_b, &rng, is_mul_op);
+                } else {
+                    fill_rand_f32x4(tc.op_a, &rng, bias_fast);
+                    fill_rand_f32x4(tc.op_b, &rng, bias_fast);
+                }
             }
             cv_push(cv, &tc);
         }
@@ -2439,6 +2719,99 @@ static int cmd_run_hw(const char *cases_path, const char *out_bin,
  * CLI Entry Point
  * ============================================================================ */
 
+static bool write_results_bin(const char *path, const SseTestResult *res, uint32_t count)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "sse_verify: cannot open %s for write: %s\n", path, strerror(errno));
+        return false;
+    }
+    SseResultFileHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    memcpy(hdr.magic, SSEV_RES_MAGIC, 8);
+    hdr.count = count;
+    bool ok = (fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
+              (count == 0 || fwrite(res, sizeof(SseTestResult), count, f) == count) &&
+              (fwrite(SSEV_END_MAGIC, 1, 8, f) == 8);
+    fclose(f);
+    return ok;
+}
+
+static int cmd_extract_op(const char *in_cases_path, const char *in_res_path,
+                          const char *op_name, const char *out_cases_path,
+                          const char *out_res_path)
+{
+    int target_op = find_op_by_name(op_name);
+    if (target_op < 0) {
+        fprintf(stderr, "sse_verify: unknown op '%s'\n", op_name);
+        return 2;
+    }
+    SseTestCase *cases = NULL;
+    SseTestResult *res = NULL;
+    uint32_t n_cases = 0, n_res = 0;
+    uint64_t seed = 0;
+    if (!read_cases_file(in_cases_path, &cases, &n_cases, &seed)) {
+        return 1;
+    }
+    if (!read_results_file(in_res_path, &res, &n_res, NULL, NULL)) {
+        free(cases);
+        return 1;
+    }
+    if (n_cases != n_res) {
+        fprintf(stderr, "sse_verify: extract-op count mismatch (cases=%u res=%u)\n",
+                n_cases, n_res);
+        free(cases);
+        free(res);
+        return 1;
+    }
+    CaseVec out_cv;
+    cv_init(&out_cv, -1, -1);
+    SseTestResult *out_res = (SseTestResult *)malloc((size_t)n_cases * sizeof(SseTestResult));
+    if (!out_res) {
+        fprintf(stderr, "sse_verify: out of memory\n");
+        free(cases);
+        free(res);
+        return 1;
+    }
+    uint32_t out_n = 0;
+    for (uint32_t i = 0; i < n_cases; i++) {
+        if (cases[i].op_id == (uint16_t)target_op) {
+            if (cases[i].case_id != res[i].case_id) {
+                fprintf(stderr, "sse_verify: extract-op case_id mismatch at %u\n", i);
+                free(out_res);
+                cv_free(&out_cv);
+                free(cases);
+                free(res);
+                return 1;
+            }
+            if (out_cv.count == out_cv.cap) {
+                size_t ncap = out_cv.cap ? out_cv.cap * 2 : 512;
+                SseTestCase *p2 = (SseTestCase *)realloc(out_cv.items, ncap * sizeof(SseTestCase));
+                if (!p2) {
+                    fprintf(stderr, "sse_verify: out of memory\n");
+                    free(out_res);
+                    cv_free(&out_cv);
+                    free(cases);
+                    free(res);
+                    return 1;
+                }
+                out_cv.items = p2;
+                out_cv.cap = ncap;
+            }
+            out_cv.items[out_cv.count++] = cases[i];
+            out_res[out_n++] = res[i];
+        }
+    }
+    bool ok = write_cases_file(out_cases_path, &out_cv, seed) &&
+              write_results_bin(out_res_path, out_res, out_n);
+    printf("EXTRACT_OP_OK op=%s count=%u\n", op_name, out_n);
+    free(out_res);
+    cv_free(&out_cv);
+    free(cases);
+    free(res);
+    return ok ? 0 : 1;
+}
+
 static void usage(void)
 {
     fprintf(stderr,
@@ -2567,6 +2940,11 @@ int main(int argc, char **argv)
             }
         }
         return cmd_compare_stage2(argv[2], argv[3], argv[4], label, summary_md);
+    }
+
+    if (strcmp(argv[1], "--extract-op") == 0) {
+        if (argc != 7) { usage(); return 2; }
+        return cmd_extract_op(argv[2], argv[3], argv[4], argv[5], argv[6]);
     }
 
     if (strcmp(argv[1], "--compare-ref") == 0) {

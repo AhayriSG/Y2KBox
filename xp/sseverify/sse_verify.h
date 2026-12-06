@@ -69,9 +69,10 @@ typedef enum {
 } SseCmpClass;
 
 /*
- * Complete 32-bit IA-32 SSE + SSE2 operation inventory (Pentium 4 Northwood ISA).
+ * Verified 32-bit IA-32 SSE + SSE2 operation inventory (Pentium 4 Northwood ISA).
  * Ops 0..11 are the 12 instructions with Y2KBox native host-SSE2 fast paths
  * (SSE_HELPER_S_FAST in target/i386/ops_sse.h).
+ * See xp/sseverify/README.md for exact verified coverage and explicit exclusions.
  */
 typedef enum {
     /* A. Native Host-SSE2 Fast-Path Arithmetic (0..11) */
@@ -181,7 +182,7 @@ typedef enum {
     SSE_OP_PSHIFT_INT,    /* extra=0..2: psllw/d/q, 3..5: psrlw/d/q, 6..7: psraw/d, 8..9: pslldq/psrldq */
     SSE_OP_PACK_UNPCK,    /* extra=0..2: packsswb/uswb/ssdw, 3..6: punpcklbw/wd/dq/qdq, 7..10: punpckhbw/wd/dq/qdq */
     SSE_OP_PSHUF_INT,     /* extra=0: pshufd(0x1B), 1: pshufd(0xB1), 2: pshuflw(0x1B), 3: pshufhw(0x1B) */
-    SSE_OP_INT_XFER,      /* extra=0: movd, 1: movq, 2: pmovmskb, 3: pextrw, 4: pinsrw */
+    SSE_OP_INT_XFER,      /* extra=0: movd, 1: movq, 2: pmovmskb, 3: pextrw, 4: pinsrw, 5: movq2dq, 6: movdq2q */
     SSE_OP_ANDPD_XORPD,   /* extra=0: andpd, 1: andnpd, 2: orpd, 3: xorpd */
 
     /* G. MXCSR, Alignment/Exception Traps & Cross-Unit Sequences (98..107) */
@@ -190,11 +191,22 @@ typedef enum {
     SSE_OP_SEQ_MXCSR_VS_X87CW, /* opposing x87 CW vs MXCSR: proves SSE follows MXCSR only */
     SSE_OP_SEQ_DAZ_FTZ,        /* DAZ/FTZ matrix on subnormals & underflows (f32/f64) */
     SSE_OP_SEQ_FAST_TRANS,     /* MXCSR PE=1 fast -> RC/PE=0 slow -> PE=1 fast transition */
-    SSE_OP_SEQ_ALIGN_GP,       /* guarded unaligned movaps/movapd/movdqa -> #GP(13) */
+    SSE_OP_SEQ_ALIGN_GP,       /* guarded unaligned movaps/movapd/movdqa/movntps/movntpd/movntdq -> #GP(13) */
     SSE_OP_SEQ_MXCSR_RES_GP,   /* guarded ldmxcsr with reserved bits -> #GP(13) */
     SSE_OP_SEQ_UNMASKED_XM,    /* guarded unmasked IE/DE/ZE/OE/UE/PE -> #XM(19) */
     SSE_OP_SEQ_X87_MF_SSE2,    /* SSE2 fast -> recoverable x87 #MF -> SSE2 fast + x87 check */
     SSE_OP_SEQ_FXSAVE_XMM,     /* fxsave/fxrstor full xmm0..xmm7 + MXCSR preservation */
+
+    /* H. Additional MMX/XMM Conversions, Non-Temporal/Masked Stores, Fences & Prefetch (108..116) */
+    SSE_OP_CVTTPS2PI,          /* SSE1 truncated xmm0->mm0 (2xf32->2xi32) + MMX/EMMS verify */
+    SSE_OP_CVTPI2PD,           /* SSE2 mm0->xmm0 (2xi32->2xf64) + MMX/EMMS verify */
+    SSE_OP_CVTPD2PI,           /* SSE2 rounded xmm0->mm0 (2xf64->2xi32) + MMX/EMMS verify */
+    SSE_OP_CVTTPD2PI,          /* SSE2 truncated xmm0->mm0 (2xf64->2xi32) + MMX/EMMS verify */
+    SSE_OP_MOVNT,              /* extra=0: movntps, 1: movntpd, 2: movntdq, 3: movntq, 4/5: movnti */
+    SSE_OP_MASKMOVDQU,         /* SSE2 16B selective masked byte store to [edi/rdi] */
+    SSE_OP_MASKMOVQ,           /* SSE1 8B MMX selective masked byte store + MMX/EMMS verify */
+    SSE_OP_FENCE,              /* extra=0: sfence, 1: lfence, 2: mfence (decode + coherence) */
+    SSE_OP_PREFETCH,           /* extra=0..3: prefetchnta/t0/t1/t2 (non-faulting hint) */
 
     SSE_OP_COUNT
 } SseOpId;

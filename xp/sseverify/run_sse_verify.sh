@@ -362,6 +362,103 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     [ -n "$SUMMARY_MD" ] && CMP2_ARGS+=(--summary-md "$SUMMARY_MD")
     "$HOST_BIN" "${CMP2_ARGS[@]}"
 
+    # Stage 2a: Per-Operation Native Host-SSE2 Fast-Path Accounting & CI Gate
+    # Runs each of the 12 native fast-path operations individually against the
+    # exact extracted SoftFloat baseline using unmodified QEMU runtime
+    # Y2KBOX_FP_PATH_STATS counters so CI fails if ANY of the 12 ops has 0
+    # actual native fast-path executions or fails bit-exact comparison.
+    if [ -z "$CASE_ID" ]; then
+        NATIVE_FAST_OPS=(ADDPS SUBPS MULPS ADDSS SUBSS MULSS ADDPD SUBPD MULPD ADDSD SUBSD MULSD)
+        if [ -n "$OP_FILTER" ]; then
+            FILTERED_FAST_OPS=()
+            for fop in "${NATIVE_FAST_OPS[@]}"; do
+                if [ "$fop" = "$OP_FILTER" ]; then
+                    FILTERED_FAST_OPS+=("$fop")
+                fi
+            done
+            NATIVE_FAST_OPS=("${FILTERED_FAST_OPS[@]}")
+        fi
+        if [ "${#NATIVE_FAST_OPS[@]}" -gt 0 ]; then
+            echo "=== [Stage 2a] Per-Operation Native Host-SSE2 Fast-Path Accounting (12 native ops) ==="
+            printf "  %-8s %8s %10s %10s %8s %10s\n" "OP" "CASES" "SSE_FAST" "SSE_SOFT" "FAST_%" "BIT_EXACT"
+            printf "  %-8s %8s %10s %10s %8s %10s\n" "--------" "--------" "----------" "----------" "--------" "----------"
+            if [ -n "$SUMMARY_MD" ]; then
+                {
+                    echo "### Stage 2a: Per-Operation Native Host-SSE2 Fast-Path Accounting"
+                    echo ""
+                    echo "Measured directly from unmodified QEMU runtime \`Y2KBOX_FP_PATH_STATS=1\` counters in isolated SSE2 fast-path mode (\`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0\`). Software fallbacks are accounted separately and never counted as native fast-path executions."
+                    echo ""
+                    echo "| Operation | Generated Cases | Native \`sse_fast\` | Software \`sse_soft\` | Fast-Path Share | Bit-Exact |"
+                    echo "|---|---:|---:|---:|---:|---|"
+                } >> "$SUMMARY_MD"
+            fi
+            FP_TOT_CASES=0
+            FP_TOT_FAST=0
+            FP_TOT_SOFT=0
+            FP_ANY_FAIL=0
+            for fop in "${NATIVE_FAST_OPS[@]}"; do
+                OP_CASES_BIN="$WORK_DIR/fp_${fop}.cases"
+                OP_SOFT_BIN="$WORK_DIR/fp_${fop}.soft"
+                OP_FAST_BIN="$WORK_DIR/fp_${fop}.fast"
+                OP_FAST_STATS="$WORK_DIR/fp_${fop}.stats"
+                EXT_OUT="$("$HOST_BIN" --extract-op "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$fop" "$OP_CASES_BIN" "$OP_SOFT_BIN")"
+                OP_CNT="$(printf '%s\n' "$EXT_OUT" | tr -d '\r' | sed -n 's/.*count=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+                OP_CNT="${OP_CNT:-0}"
+                run_qemu_guest "$WORK_DIR/sse_guest.bin" "$OP_CASES_BIN"                     "$OP_FAST_BIN" "$OP_FAST_STATS"                     Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
+                OP_HXF="$(parse_stat "$OP_FAST_STATS" hx87_fast)"
+                OP_SSF="$(parse_stat "$OP_FAST_STATS" sse_fast)"
+                OP_SSS="$(parse_stat "$OP_FAST_STATS" sse_soft)"
+                OP_STATUS="PASS"
+                if ! "$HOST_BIN" --compare-stage2 "$OP_CASES_BIN" "$OP_FAST_BIN" "$OP_SOFT_BIN"                         --label "Per-Op Native Fast Path ($fop)" >/dev/null; then
+                    OP_STATUS="FAIL(DIFF)"
+                    FP_ANY_FAIL=1
+                fi
+                if [ "$OP_HXF" -ne 0 ]; then
+                    OP_STATUS="FAIL(HX87=${OP_HXF})"
+                    FP_ANY_FAIL=1
+                elif [ "$OP_SSF" -le 0 ]; then
+                    OP_STATUS="FAIL(ZERO_FAST)"
+                    FP_ANY_FAIL=1
+                elif [ $((OP_SSF + OP_SSS)) -ne "$OP_CNT" ]; then
+                    OP_STATUS="FAIL(SUM!=${OP_CNT})"
+                    FP_ANY_FAIL=1
+                fi
+                if [ "$OP_CNT" -gt 0 ]; then
+                    OP_PCT="$(awk -v f="$OP_SSF" -v c="$OP_CNT" 'BEGIN { printf "%.1f%%", (100.0 * f) / c }')"
+                else
+                    OP_PCT="0.0%"
+                fi
+                printf "  %-8s %8d %10d %10d %8s %10s\n" "$fop" "$OP_CNT" "$OP_SSF" "$OP_SSS" "$OP_PCT" "$OP_STATUS"
+                if [ -n "$SUMMARY_MD" ]; then
+                    echo "| \`$fop\` | $OP_CNT | $OP_SSF | $OP_SSS | $OP_PCT | $OP_STATUS |" >> "$SUMMARY_MD"
+                fi
+                FP_TOT_CASES=$((FP_TOT_CASES + OP_CNT))
+                FP_TOT_FAST=$((FP_TOT_FAST + OP_SSF))
+                FP_TOT_SOFT=$((FP_TOT_SOFT + OP_SSS))
+            done
+            if [ "$FP_TOT_CASES" -gt 0 ]; then
+                TOT_PCT="$(awk -v f="$FP_TOT_FAST" -v c="$FP_TOT_CASES" 'BEGIN { printf "%.1f%%", (100.0 * f) / c }')"
+            else
+                TOT_PCT="0.0%"
+            fi
+            printf "  %-8s %8s %10s %10s %8s %10s\n" "--------" "--------" "----------" "----------" "--------" "----------"
+            printf "  %-8s %8d %10d %10d %8s %10s\n" "TOTAL" "$FP_TOT_CASES" "$FP_TOT_FAST" "$FP_TOT_SOFT" "$TOT_PCT" "$([ "$FP_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)"
+            if [ -n "$SUMMARY_MD" ]; then
+                {
+                    echo "| **TOTAL (12 native ops)** | **$FP_TOT_CASES** | **$FP_TOT_FAST** | **$FP_TOT_SOFT** | **$TOT_PCT** | **$([ "$FP_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)** |"
+                    echo ""
+                    echo "- Full-corpus isolated Stage 2 native fast-path hits (including cross-unit \`SEQ_FAST_TRANS\` & \`SEQ_X87_MF_SSE2\`): \`sse_fast=$FA_SSF\` (\`hx87_fast=$FA_HXF\`)."
+                    echo ""
+                } >> "$SUMMARY_MD"
+            fi
+            if [ "$FP_ANY_FAIL" -ne 0 ]; then
+                echo "run_sse_verify: FAIL — per-operation native SSE2 fast-path accounting failed (zero native hits, isolation breach, count mismatch, or bit-exact diff)!" >&2
+                exit 1
+            fi
+            echo "per-op-fast-path: PASS — all ${#NATIVE_FAST_OPS[@]} native host-SSE2 operations verified with nonzero native sse_fast hits (total sse_fast=$FP_TOT_FAST, sse_soft=$FP_TOT_SOFT) and 100% bit-exact equality"
+        fi
+    fi
+
     echo "=== [Stage 2b] Executing shared SSE/SSE2 corpus with BOTH fast paths enabled (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0) ==="
     run_qemu_guest "$WORK_DIR/sse_guest.bin" "$WORK_DIR/cases.bin" \
         "$WORK_DIR/fast_both.bin" "$WORK_DIR/fast_both.stats" \

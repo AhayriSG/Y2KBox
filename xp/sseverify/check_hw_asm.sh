@@ -56,12 +56,13 @@ required_ops=(
     # Comparisons
     cmpeqps cmpeqss cmpeqpd cmpeqsd
     comiss ucomiss comisd ucomisd
-    # All 18 32-bit IA-32 SSE/SSE2 conversions
+    # All 22 32-bit IA-32 SSE/SSE2 conversions (including all 6 MMX/XMM forms)
     cvtps2pd cvtpd2ps cvtss2sd cvtsd2ss
     cvtdq2ps cvtdq2pd cvtsi2ss cvtsi2sd
     cvtps2dq cvtpd2dq cvtss2si cvtsd2si
     cvttps2dq cvttpd2dq cvttss2si cvttsd2si
-    cvtpi2ps cvtps2pi
+    cvtpi2ps cvtps2pi cvttps2pi
+    cvtpi2pd cvtpd2pi cvttpd2pi
     # Logical, shuffles, unpacks, moves & masks
     andps andnps orps xorps
     andpd andnpd orpd xorpd
@@ -81,7 +82,12 @@ required_ops=(
     punpcklbw punpcklwd punpckldq punpcklqdq
     punpckhbw punpckhwd punpckhdq punpckhqdq
     pshufd pshuflw pshufhw
-    movd movq pmovmskb pextrw pinsrw
+    movd movq movq2dq movdq2q pmovmskb pextrw pinsrw
+    # Non-temporal stores, masked byte stores, memory fences & prefetch hints
+    movntps movntpd movntdq movntq movnti
+    maskmovdqu maskmovq
+    sfence lfence mfence
+    prefetchnta prefetcht0 prefetcht1 prefetcht2
     # MXCSR, FXSAVE/FXRSTOR & EMMS
     ldmxcsr stmxcsr fxsave fxrstor emms
 )

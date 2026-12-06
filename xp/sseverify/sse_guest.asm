@@ -238,7 +238,7 @@ exec_one_case:
     movzx eax, word [esi + 4]
     mov [edi + 4], ax
 
-    cmp eax, 108
+    cmp eax, 117
     jae .invalid_op
 
     ; Initialize clean x87 state; load tc->x87_cw if non-zero
@@ -629,14 +629,12 @@ exec_one_case:
 .op_56:
     movq mm0, [esi + 32]
     cvtpi2ps xmm0, mm0
-    emms
-    jmp .finish
+    jmp .mmx_emms_finish
 .op_57:
     cvtps2pi mm0, xmm0
     movq [scratch8], mm0
-    emms
     movq xmm1, [scratch8]
-    jmp .finish
+    jmp .mmx_emms_finish
 
 ; ---- E. Logical, Shuffles, Unpacks, Loads/Stores & Sign Masks (ops 58..77) ----
 .op_58:
@@ -1168,11 +1166,24 @@ exec_one_case:
     je .ix_pmovmskb
     cmp eax, 3
     je .ix_pextrw
+    cmp eax, 5
+    je .ix_movq2dq
+    cmp eax, 6
+    je .ix_movdq2q
     mov edx, [esi + 52]
     pinsrw xmm0, edx, 5
     mov edx, [esi + 56]
     pinsrw xmm0, edx, 2
     jmp .finish
+.ix_movq2dq:
+    movq mm0, [esi + 32]
+    movq2dq xmm0, mm0
+    jmp .mmx_emms_finish
+.ix_movdq2q:
+    movdq2q mm0, xmm0
+    movq [scratch8], mm0
+    movq xmm1, [scratch8]
+    jmp .mmx_emms_finish
 .ix_movd:
     movd eax, xmm0
     mov [edi + 48], eax
@@ -1354,6 +1365,14 @@ exec_one_case:
     je .gp_movapd_st
     cmp eax, 4
     je .gp_movdqa_ld
+    cmp eax, 5
+    je .gp_movdqa_st_prep
+    cmp eax, 6
+    je .gp_movntps_st
+    cmp eax, 7
+    je .gp_movntpd_st
+    jmp .gp_movntdq_st
+.gp_movdqa_st_prep:
     mov edx, scratch_buf + 8
     jmp .gp_movdqa_st
 
@@ -1377,6 +1396,17 @@ exec_one_case:
     jmp .finish
 .gp_movdqa_st:
     movdqa [edx], xmm0
+    jmp .finish
+.gp_movntps_st:
+    mov edx, scratch_buf + 4
+    movntps [edx], xmm0
+    jmp .finish
+.gp_movntpd_st:
+    mov edx, scratch_buf + 8
+    movntpd [edx], xmm0
+    jmp .finish
+.gp_movntdq_st:
+    movntdq [edx], xmm0
     jmp .finish
 
 .op_104:
@@ -1493,6 +1523,246 @@ exec_one_case:
     pxor  xmm1, xmm3
     paddd xmm1, xmm5
     pxor  xmm1, xmm7
+    jmp .finish
+
+; ---- H. Additional MMX/XMM Conversions, Non-Temporal/Masked Stores, Fences & Prefetch (ops 108..116) ----
+.op_108:
+    cvttps2pi mm0, xmm0
+    movq [scratch8], mm0
+    movq xmm1, [scratch8]
+    jmp .mmx_emms_finish
+.op_109:
+    movq mm0, [esi + 32]
+    cvtpi2pd xmm0, mm0
+    jmp .mmx_emms_finish
+.op_110:
+    cvtpd2pi mm0, xmm0
+    movq [scratch8], mm0
+    movq xmm1, [scratch8]
+    jmp .mmx_emms_finish
+.op_111:
+    cvttpd2pi mm0, xmm0
+    movq [scratch8], mm0
+    movq xmm1, [scratch8]
+    jmp .mmx_emms_finish
+.op_112:
+    movdqa [scratch_buf], xmm1
+    movdqa [scratch_buf + 16], xmm1
+    movzx eax, word [esi + 14]
+    cmp eax, 0
+    je .nt_ps
+    cmp eax, 1
+    je .nt_pd
+    cmp eax, 2
+    je .nt_dq
+    cmp eax, 3
+    je .nt_q
+    cmp eax, 4
+    je .nt_i_aln
+    mov edx, [esi + 52]
+    movnti [scratch_buf + 1], edx
+    jmp .nt_readback
+.nt_ps:
+    movntps [scratch_buf], xmm0
+    jmp .nt_readback
+.nt_pd:
+    movntpd [scratch_buf], xmm0
+    jmp .nt_readback
+.nt_dq:
+    movntdq [scratch_buf], xmm0
+    jmp .nt_readback
+.nt_q:
+    movq mm0, [esi + 16]
+    movntq [scratch_buf], mm0
+    movdqa xmm0, [scratch_buf]
+    movdqa xmm1, [scratch_buf + 16]
+    jmp .mmx_emms_finish
+.nt_i_aln:
+    mov edx, [esi + 52]
+    movnti [scratch_buf], edx
+.nt_readback:
+    movdqa xmm0, [scratch_buf]
+    movdqa xmm1, [scratch_buf + 16]
+    jmp .finish
+.op_113:
+    mov eax, [esi + 56]
+    mov [scratch_buf + 0], eax
+    xor eax, 0x5A5A5A5A
+    mov [scratch_buf + 4], eax
+    add eax, 0x13579BDF
+    mov [scratch_buf + 8], eax
+    xor eax, 0xA5A5A5A5
+    mov [scratch_buf + 12], eax
+    add eax, 0x2468ACE0
+    mov [scratch_buf + 16], eax
+    xor eax, 0x3C3C3C3C
+    mov [scratch_buf + 20], eax
+    add eax, 0xFEDCBA98
+    mov [scratch_buf + 24], eax
+    xor eax, 0xC3C3C3C3
+    mov [scratch_buf + 28], eax
+    movzx eax, word [esi + 14]
+    and eax, 3
+    xor ecx, ecx
+    cmp eax, 1
+    je .mmdqu_o1
+    cmp eax, 2
+    je .mmdqu_o3
+    cmp eax, 3
+    je .mmdqu_o7
+    jmp .mmdqu_go
+.mmdqu_o1:
+    mov ecx, 1
+    jmp .mmdqu_go
+.mmdqu_o3:
+    mov ecx, 3
+    jmp .mmdqu_go
+.mmdqu_o7:
+    mov ecx, 7
+.mmdqu_go:
+    mov ebx, edi
+    lea edi, [scratch_buf + ecx]
+    maskmovdqu xmm0, xmm1
+    mov edi, ebx
+    movdqa xmm0, [scratch_buf]
+    movdqa xmm1, [scratch_buf + 16]
+    jmp .finish
+.op_114:
+    mov eax, [esi + 56]
+    mov [scratch_buf + 0], eax
+    xor eax, 0x5A5A5A5A
+    mov [scratch_buf + 4], eax
+    add eax, 0x13579BDF
+    mov [scratch_buf + 8], eax
+    xor eax, 0xA5A5A5A5
+    mov [scratch_buf + 12], eax
+    add eax, 0x2468ACE0
+    mov [scratch_buf + 16], eax
+    xor eax, 0x3C3C3C3C
+    mov [scratch_buf + 20], eax
+    add eax, 0xFEDCBA98
+    mov [scratch_buf + 24], eax
+    xor eax, 0xC3C3C3C3
+    mov [scratch_buf + 28], eax
+    movzx eax, word [esi + 14]
+    and eax, 3
+    xor ecx, ecx
+    cmp eax, 1
+    je .mmq_o1
+    cmp eax, 2
+    je .mmq_o3
+    cmp eax, 3
+    je .mmq_o7
+    jmp .mmq_go
+.mmq_o1:
+    mov ecx, 1
+    jmp .mmq_go
+.mmq_o3:
+    mov ecx, 3
+    jmp .mmq_go
+.mmq_o7:
+    mov ecx, 7
+.mmq_go:
+    movq mm0, [esi + 16]
+    movq mm1, [esi + 32]
+    mov ebx, edi
+    lea edi, [scratch_buf + ecx]
+    maskmovq mm0, mm1
+    mov edi, ebx
+    movdqa xmm0, [scratch_buf]
+    movdqa xmm1, [scratch_buf + 16]
+    jmp .mmx_emms_finish
+.op_115:
+    movdqa [scratch_buf], xmm0
+    movzx ecx, word [esi + 14]
+    cmp ecx, 0
+    je .fence_sfence
+    cmp ecx, 1
+    je .fence_lfence
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    mfence
+    jmp .fence_done
+.fence_sfence:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    sfence
+    jmp .fence_done
+.fence_lfence:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    lfence
+.fence_done:
+    pushfd
+    pop eax
+    and eax, 0x08D5
+    mov [edi + 6], ax
+    movdqa xmm1, [scratch_buf]
+    jmp .finish
+.op_116:
+    movdqa [scratch_buf], xmm0
+    mov eax, [esi + 56]
+    cmp eax, 1
+    je .pf_unaln
+    cmp eax, 2
+    je .pf_null
+    mov edx, scratch_buf
+    jmp .pf_exec
+.pf_unaln:
+    mov edx, scratch_buf + 3
+    jmp .pf_exec
+.pf_null:
+    xor edx, edx
+.pf_exec:
+    movzx ecx, word [esi + 14]
+    and ecx, 3
+    cmp ecx, 0
+    je .pf_nta
+    cmp ecx, 1
+    je .pf_t0
+    cmp ecx, 2
+    je .pf_t1
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetcht2 [edx]
+    jmp .pf_done
+.pf_nta:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetchnta [edx]
+    jmp .pf_done
+.pf_t0:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetcht0 [edx]
+    jmp .pf_done
+.pf_t1:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetcht1 [edx]
+.pf_done:
+    pushfd
+    pop eax
+    and eax, 0x08D5
+    mov [edi + 6], ax
+    jmp .finish
+
+.mmx_emms_finish:
+    fxsave [fxsave_buf]
+    movzx ecx, byte [fxsave_buf + 4]
+    emms
+    fxsave [fxsave_buf]
+    movzx edx, byte [fxsave_buf + 4]
+    shl edx, 8
+    or ecx, edx
+    fld1
+    fadd st0, st0
+    fstp st0
+    fnstsw ax
+    and eax, 0x387F
+    shl eax, 16
+    or eax, ecx
+    mov [edi + 48], eax
     jmp .finish
 
 .finish:
@@ -1627,6 +1897,15 @@ op_jt:
     dd exec_one_case.op_105
     dd exec_one_case.op_106
     dd exec_one_case.op_107
+    dd exec_one_case.op_108
+    dd exec_one_case.op_109
+    dd exec_one_case.op_110
+    dd exec_one_case.op_111
+    dd exec_one_case.op_112
+    dd exec_one_case.op_113
+    dd exec_one_case.op_114
+    dd exec_one_case.op_115
+    dd exec_one_case.op_116
 
 align 16
 res_hdr:       db "SSERES01", 0, 0, 0, 0, 0, 0, 0, 0

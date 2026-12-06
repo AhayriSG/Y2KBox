@@ -40,8 +40,10 @@
 #  define RES_REG       r13
 #  define SP_REG        rsp
 #  define AX_REG        rax
+#  define BX_REG        rbx
 #  define CX_REG        rcx
 #  define DX_REG        rdx
+#  define DI_REG        rdi
 #  define PUSHF_OP      pushfq
 #  define POP_AX        pop rax
 #  define SSE_SYM       sse_hw_exec_case
@@ -51,8 +53,10 @@
 #  define RES_REG       edi
 #  define SP_REG        esp
 #  define AX_REG        eax
+#  define BX_REG        ebx
 #  define CX_REG        ecx
 #  define DX_REG        edx
+#  define DI_REG        edi
 #  define PUSHF_OP      pushfd
 #  define POP_AX        pop eax
 #  if defined(_WIN32) || defined(__CYGWIN__)
@@ -125,8 +129,8 @@ SSE_SYM:
     movzx eax, word ptr [TC_REG + 4]
     mov word ptr [RES_REG + 4], ax
 
-    /* Bounds-check op_id < 108 (SSE_OP_COUNT) */
-    cmp eax, 108
+    /* Bounds-check op_id < 117 (SSE_OP_COUNT) */
+    cmp eax, 117
     jae .L_invalid_op
 
     /* Initialize clean x87 state; load tc->x87_cw if non-zero */
@@ -540,17 +544,15 @@ SSE_SYM:
     cvttsd2si eax, xmm0
     mov dword ptr [RES_REG + 48], eax
     jmp .L_finish
-.L_op_56: /* CVTPI2PS (MMX -> low 2 f32 of xmm0, preserves upper 2; EMMS cleanup) */
+.L_op_56: /* CVTPI2PS (MMX -> low 2 f32 of xmm0, preserves upper 2; MMX/EMMS verify) */
     movq mm0, qword ptr [TC_REG + 32]
     cvtpi2ps xmm0, mm0
-    emms
-    jmp .L_finish
-.L_op_57: /* CVTPS2PI (low 2 f32 of xmm0 -> MMX -> low 64 bits of xmm1; EMMS cleanup) */
+    jmp .L_mmx_emms_finish
+.L_op_57: /* CVTPS2PI (low 2 f32 of xmm0 -> MMX -> low 64 bits of xmm1; MMX/EMMS verify) */
     cvtps2pi mm0, xmm0
     movq qword ptr [SP_REG + 544], mm0
-    emms
     movq xmm1, qword ptr [SP_REG + 544]
-    jmp .L_finish
+    jmp .L_mmx_emms_finish
 
 /* ============================================================================
  * E. Logical, Shuffles, Unpacks, Loads/Stores & Sign Masks (ops 58..77)
@@ -1076,7 +1078,7 @@ SSE_SYM:
     pshuflw xmm0, xmm0, 0x1B
     jmp .L_finish
 
-.L_op_96: /* INT_XFER (0:movd, 1:movq, 2:pmovmskb, 3:pextrw, 4:pinsrw) */
+.L_op_96: /* INT_XFER (0:movd, 1:movq, 2:pmovmskb, 3:pextrw, 4:pinsrw, 5:movq2dq, 6:movdq2q) */
     movzx eax, word ptr [TC_REG + 14]
     cmp eax, 0
     je .L_ix_movd
@@ -1086,11 +1088,24 @@ SSE_SYM:
     je .L_ix_pmovmskb
     cmp eax, 3
     je .L_ix_pextrw
+    cmp eax, 5
+    je .L_ix_movq2dq
+    cmp eax, 6
+    je .L_ix_movdq2q
     mov edx, dword ptr [TC_REG + 52]
     pinsrw xmm0, edx, 5
     mov edx, dword ptr [TC_REG + 56]
     pinsrw xmm0, edx, 2
     jmp .L_finish
+.L_ix_movq2dq:
+    movq mm0, qword ptr [TC_REG + 32]
+    movq2dq xmm0, mm0
+    jmp .L_mmx_emms_finish
+.L_ix_movdq2q:
+    movdq2q mm0, xmm0
+    movq qword ptr [SP_REG + 544], mm0
+    movq xmm1, qword ptr [SP_REG + 544]
+    jmp .L_mmx_emms_finish
 .L_ix_movd:
     movd eax, xmm0
     mov dword ptr [RES_REG + 48], eax
@@ -1261,7 +1276,7 @@ SSE_SYM:
     jmp .L_finish
 
 /* ---- Guarded #GP window (ops 103 & 104) ---- */
-.L_op_103: /* SEQ_ALIGN_GP: unaligned MOVAPS/MOVAPD/MOVDQA -> #GP */
+.L_op_103: /* SEQ_ALIGN_GP: unaligned MOVAPS/MOVAPD/MOVDQA/MOVNTPS/MOVNTPD/MOVNTDQ -> #GP */
     movzx eax, word ptr [TC_REG + 14]
     lea DX_REG, [SP_REG + 513]
     cmp eax, 0
@@ -1274,6 +1289,14 @@ SSE_SYM:
     je .L_gp_movapd_st
     cmp eax, 4
     je .L_gp_movdqa_ld
+    cmp eax, 5
+    je .L_gp_movdqa_st_prep
+    cmp eax, 6
+    je .L_gp_movntps_st
+    cmp eax, 7
+    je .L_gp_movntpd_st
+    jmp .L_gp_movntdq_st
+.L_gp_movdqa_st_prep:
     lea DX_REG, [SP_REG + 520]
     jmp .L_gp_movdqa_st
 
@@ -1297,6 +1320,17 @@ SSE_SYM:
     jmp .L_finish
 .L_gp_movdqa_st:
     movdqa [DX_REG], xmm0
+    jmp .L_finish
+.L_gp_movntps_st:
+    lea DX_REG, [SP_REG + 516]
+    movntps [DX_REG], xmm0
+    jmp .L_finish
+.L_gp_movntpd_st:
+    lea DX_REG, [SP_REG + 520]
+    movntpd [DX_REG], xmm0
+    jmp .L_finish
+.L_gp_movntdq_st:
+    movntdq [DX_REG], xmm0
     jmp .L_finish
 
 .L_op_104: /* SEQ_MXCSR_RES_GP: ldmxcsr with reserved high bits -> #GP */
@@ -1418,6 +1452,262 @@ SSE_SYM:
     pxor  xmm1, xmm3
     paddd xmm1, xmm5
     pxor  xmm1, xmm7
+    jmp .L_finish
+
+/* ============================================================================
+ * H. Additional MMX/XMM Conversions, Non-Temporal/Masked Stores, Fences & Prefetch (108..116)
+ * ============================================================================ */
+
+.L_op_108: /* CVTTPS2PI (SSE1 truncated xmm0 -> mm0 -> xmm1[0..7]; MMX/EMMS verify) */
+    cvttps2pi mm0, xmm0
+    movq qword ptr [SP_REG + 544], mm0
+    movq xmm1, qword ptr [SP_REG + 544]
+    jmp .L_mmx_emms_finish
+
+.L_op_109: /* CVTPI2PD (SSE2 mm0 -> xmm0 2xf64; MMX/EMMS verify) */
+    movq mm0, qword ptr [TC_REG + 32]
+    cvtpi2pd xmm0, mm0
+    jmp .L_mmx_emms_finish
+
+.L_op_110: /* CVTPD2PI (SSE2 rounded xmm0 -> mm0 -> xmm1[0..7]; MMX/EMMS verify) */
+    cvtpd2pi mm0, xmm0
+    movq qword ptr [SP_REG + 544], mm0
+    movq xmm1, qword ptr [SP_REG + 544]
+    jmp .L_mmx_emms_finish
+
+.L_op_111: /* CVTTPD2PI (SSE2 truncated xmm0 -> mm0 -> xmm1[0..7]; MMX/EMMS verify) */
+    cvttpd2pi mm0, xmm0
+    movq qword ptr [SP_REG + 544], mm0
+    movq xmm1, qword ptr [SP_REG + 544]
+    jmp .L_mmx_emms_finish
+
+.L_op_112: /* MOVNT (0:movntps, 1:movntpd, 2:movntdq, 3:movntq+EMMS, 4:movnti aln, 5:movnti +1) */
+    movdqa [SP_REG + 512], xmm1
+    movdqa [SP_REG + 528], xmm1
+    movzx eax, word ptr [TC_REG + 14]
+    cmp eax, 0
+    je .L_nt_ps
+    cmp eax, 1
+    je .L_nt_pd
+    cmp eax, 2
+    je .L_nt_dq
+    cmp eax, 3
+    je .L_nt_q
+    cmp eax, 4
+    je .L_nt_i_aln
+    mov edx, dword ptr [TC_REG + 52]
+    movnti dword ptr [SP_REG + 513], edx
+    jmp .L_nt_readback
+.L_nt_ps:
+    movntps [SP_REG + 512], xmm0
+    jmp .L_nt_readback
+.L_nt_pd:
+    movntpd [SP_REG + 512], xmm0
+    jmp .L_nt_readback
+.L_nt_dq:
+    movntdq [SP_REG + 512], xmm0
+    jmp .L_nt_readback
+.L_nt_q:
+    movq mm0, qword ptr [TC_REG + 16]
+    movntq qword ptr [SP_REG + 512], mm0
+    movdqa xmm0, [SP_REG + 512]
+    movdqa xmm1, [SP_REG + 528]
+    jmp .L_mmx_emms_finish
+.L_nt_i_aln:
+    mov edx, dword ptr [TC_REG + 52]
+    movnti dword ptr [SP_REG + 512], edx
+.L_nt_readback:
+    movdqa xmm0, [SP_REG + 512]
+    movdqa xmm1, [SP_REG + 528]
+    jmp .L_finish
+
+.L_op_113: /* MASKMOVDQU (16B selective masked byte store to [DI_REG], aligned or +1/+3/+7) */
+    mov eax, dword ptr [TC_REG + 56]
+    mov dword ptr [SP_REG + 512], eax
+    xor eax, 0x5A5A5A5A
+    mov dword ptr [SP_REG + 516], eax
+    add eax, 0x13579BDF
+    mov dword ptr [SP_REG + 520], eax
+    xor eax, 0xA5A5A5A5
+    mov dword ptr [SP_REG + 524], eax
+    add eax, 0x2468ACE0
+    mov dword ptr [SP_REG + 528], eax
+    xor eax, 0x3C3C3C3C
+    mov dword ptr [SP_REG + 532], eax
+    add eax, 0xFEDCBA98
+    mov dword ptr [SP_REG + 536], eax
+    xor eax, 0xC3C3C3C3
+    mov dword ptr [SP_REG + 540], eax
+    movzx eax, word ptr [TC_REG + 14]
+    and eax, 3
+    xor ecx, ecx
+    cmp eax, 1
+    je .L_mmdqu_o1
+    cmp eax, 2
+    je .L_mmdqu_o3
+    cmp eax, 3
+    je .L_mmdqu_o7
+    jmp .L_mmdqu_go
+.L_mmdqu_o1:
+    mov ecx, 1
+    jmp .L_mmdqu_go
+.L_mmdqu_o3:
+    mov ecx, 3
+    jmp .L_mmdqu_go
+.L_mmdqu_o7:
+    mov ecx, 7
+.L_mmdqu_go:
+    mov BX_REG, DI_REG
+    lea DI_REG, [SP_REG + 512]
+    add DI_REG, CX_REG
+    maskmovdqu xmm0, xmm1
+    mov DI_REG, BX_REG
+    movdqa xmm0, [SP_REG + 512]
+    movdqa xmm1, [SP_REG + 528]
+    jmp .L_finish
+
+.L_op_114: /* MASKMOVQ (8B MMX selective masked byte store to [DI_REG], aligned or +1/+3/+7; MMX/EMMS verify) */
+    mov eax, dword ptr [TC_REG + 56]
+    mov dword ptr [SP_REG + 512], eax
+    xor eax, 0x5A5A5A5A
+    mov dword ptr [SP_REG + 516], eax
+    add eax, 0x13579BDF
+    mov dword ptr [SP_REG + 520], eax
+    xor eax, 0xA5A5A5A5
+    mov dword ptr [SP_REG + 524], eax
+    add eax, 0x2468ACE0
+    mov dword ptr [SP_REG + 528], eax
+    xor eax, 0x3C3C3C3C
+    mov dword ptr [SP_REG + 532], eax
+    add eax, 0xFEDCBA98
+    mov dword ptr [SP_REG + 536], eax
+    xor eax, 0xC3C3C3C3
+    mov dword ptr [SP_REG + 540], eax
+    movzx eax, word ptr [TC_REG + 14]
+    and eax, 3
+    xor ecx, ecx
+    cmp eax, 1
+    je .L_mmq_o1
+    cmp eax, 2
+    je .L_mmq_o3
+    cmp eax, 3
+    je .L_mmq_o7
+    jmp .L_mmq_go
+.L_mmq_o1:
+    mov ecx, 1
+    jmp .L_mmq_go
+.L_mmq_o3:
+    mov ecx, 3
+    jmp .L_mmq_go
+.L_mmq_o7:
+    mov ecx, 7
+.L_mmq_go:
+    movq mm0, qword ptr [TC_REG + 16]
+    movq mm1, qword ptr [TC_REG + 32]
+    mov BX_REG, DI_REG
+    lea DI_REG, [SP_REG + 512]
+    add DI_REG, CX_REG
+    maskmovq mm0, mm1
+    mov DI_REG, BX_REG
+    movdqa xmm0, [SP_REG + 512]
+    movdqa xmm1, [SP_REG + 528]
+    jmp .L_mmx_emms_finish
+
+.L_op_115: /* FENCE (0:sfence, 1:lfence, 2:mfence; store -> fence -> load coherence + EFLAGS/MXCSR check) */
+    movdqa [SP_REG + 512], xmm0
+    movzx ecx, word ptr [TC_REG + 14]
+    cmp ecx, 0
+    je .L_fence_sfence
+    cmp ecx, 1
+    je .L_fence_lfence
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    mfence
+    jmp .L_fence_done
+.L_fence_sfence:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    sfence
+    jmp .L_fence_done
+.L_fence_lfence:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    lfence
+.L_fence_done:
+    PUSHF_OP
+    POP_AX
+    and eax, 0x08D5
+    mov word ptr [RES_REG + 6], ax
+    movdqa xmm1, [SP_REG + 512]
+    jmp .L_finish
+
+.L_op_116: /* PREFETCH (0:nta, 1:t0, 2:t1, 3:t2; extra2=0:aligned, 1:+3 unaligned, 2:NULL non-faulting) */
+    movdqa [SP_REG + 512], xmm0
+    mov eax, dword ptr [TC_REG + 56]
+    cmp eax, 1
+    je .L_pf_unaln
+    cmp eax, 2
+    je .L_pf_null
+    lea DX_REG, [SP_REG + 512]
+    jmp .L_pf_exec
+.L_pf_unaln:
+    lea DX_REG, [SP_REG + 515]
+    jmp .L_pf_exec
+.L_pf_null:
+    xor edx, edx
+.L_pf_exec:
+    movzx ecx, word ptr [TC_REG + 14]
+    and ecx, 3
+    cmp ecx, 0
+    je .L_pf_nta
+    cmp ecx, 1
+    je .L_pf_t0
+    cmp ecx, 2
+    je .L_pf_t1
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetcht2 byte ptr [DX_REG]
+    jmp .L_pf_done
+.L_pf_nta:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetchnta byte ptr [DX_REG]
+    jmp .L_pf_done
+.L_pf_t0:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetcht0 byte ptr [DX_REG]
+    jmp .L_pf_done
+.L_pf_t1:
+    mov eax, 0x7FFFFFFF
+    add eax, 1
+    prefetcht1 byte ptr [DX_REG]
+.L_pf_done:
+    PUSHF_OP
+    POP_AX
+    and eax, 0x08D5
+    mov word ptr [RES_REG + 6], ax
+    jmp .L_finish
+
+/* Shared MMX state + EMMS cleanup verification tail:
+ * Packs gpr_out = ftw_mmx[7:0] | (ftw_after_emms[7:0] << 8) | ((x87_sw & 0x387F) << 16).
+ * Expected architectural value on clean MMX -> EMMS -> x87: 0x000000FF. */
+.L_mmx_emms_finish:
+    fxsave [SP_REG + 0]
+    movzx ecx, byte ptr [SP_REG + 4]
+    emms
+    fxsave [SP_REG + 0]
+    movzx edx, byte ptr [SP_REG + 4]
+    shl edx, 8
+    or ecx, edx
+    fld1
+    fadd st(0), st(0)
+    fstp st(0)
+    fnstsw ax
+    and eax, 0x387F
+    shl eax, 16
+    or eax, ecx
+    mov dword ptr [RES_REG + 48], eax
     jmp .L_finish
 
 .L_finish:
@@ -1576,6 +1866,15 @@ SSE_SYM:
     .long .L_op_105 - .L_jt
     .long .L_op_106 - .L_jt
     .long .L_op_107 - .L_jt
+    .long .L_op_108 - .L_jt
+    .long .L_op_109 - .L_jt
+    .long .L_op_110 - .L_jt
+    .long .L_op_111 - .L_jt
+    .long .L_op_112 - .L_jt
+    .long .L_op_113 - .L_jt
+    .long .L_op_114 - .L_jt
+    .long .L_op_115 - .L_jt
+    .long .L_op_116 - .L_jt
 
 /*
  * PIC-safe (0-relocation) accessor returning all 3 guarded fault windows
