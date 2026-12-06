@@ -24,6 +24,7 @@
 #define X87_CASE_RANDOM          (1u << 1)
 #define X87_CASE_UNMASKED_NOFSTP (1u << 2) /* Do not execute waiting FSTP before FNSTENV */
 #define X87_CASE_EMPTY_ST0       (1u << 3) /* Leave x87 stack empty before executing op */
+#define X87_CASE_NONEMPTY_STACK  (1u << 4) /* Preload ST0/ST1 even for default-empty load ops */
 
 /* Operation IDs — MUST stay synchronized with x87_hw_ops.S and x87_guest.asm */
 typedef enum X87OpId {

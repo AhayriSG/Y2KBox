@@ -200,15 +200,15 @@ randomized output/exception differential test remains the correctness gate.
 
 ## Two-Stage x87/FPU Verification & Independent x87/SSE2 Isolation
 
-`xp/bench/x87cmp.sh` is retained as the legacy 46-operation checksum regression
-test and has been updated to use the independent `Y2KBOX_NO_HX87` and
-`Y2KBOX_NO_SSE_FAST` controls (verified with `Y2KBOX_FP_PATH_STATS=1`) so
-x87 differential testing is isolated from native SSE2 fast paths.
+The legacy 46-operation checksum script (`xp/bench/x87cmp.sh` + `x87diff_ops.asm`,
+referenced historically in the T13a notes above) was audited and retired in PR #18
+after migrating its remaining unique/thin coverage (non-empty-stack loads, directed
+edge cases for previously random-only operations, and special `m64`/`m32`/`int32`
+random operands) into `xp/x87verify/`.
 
-The comprehensive two-stage x87/FPU verification suite—covering Stage 1
-(physical x87 silicon vs QEMU SoftFloat across 77 operations, directed edge
-cases including Xemu-Symphony #2883 exact loads, and deterministic stress
-corpora) followed by Stage 2 (bit-exact native host-x87 fast path vs SoftFloat)
-plus 4-mode x87/SSE2 isolation verification—lives in `xp/x87verify/`. See
+The sole authoritative x87/FPU verification suite—covering Stage 0 (5-mode
+x87/SSE2 isolation), Stage 1 (physical x87 silicon vs QEMU SoftFloat across 110
+operations/sequences and 70 audited x87 mnemonics), and Stage 2 (bit-exact native
+host-x87 fast path vs SoftFloat)—lives in `xp/x87verify/`. See
 `xp/x87verify/README.md` for full architecture, hardware provenance, comparison
 rules, CI policy, and local reproduction commands.

@@ -785,6 +785,97 @@ static void prng_bcd(Prng *p, uint8_t bcd[10])
     bcd[9] = (prng_next(p) & 1u) ? 0x80u : 0x00u;
 }
 
+static uint64_t prng_f64_special(Prng *p)
+{
+    uint64_t r1 = prng_next(p);
+    uint64_t r2 = prng_next(p);
+    uint64_t sign = (r2 & 1ULL) << 63;
+    switch ((r2 >> 1) & 15u) {
+    case 0: /* +/- 0.0 */
+        return sign;
+    case 1: /* smallest subnormal */
+        return sign | 1ULL;
+    case 2: /* general subnormal */
+        return sign | (r1 & 0x000FFFFFFFFFFFFFULL);
+    case 3: /* min normal (2^-1022) */
+        return sign | 0x0010000000000000ULL;
+    case 4: /* max finite normal */
+        return sign | 0x7FEFFFFFFFFFFFFFULL;
+    case 5: /* +/- Inf */
+        return sign | 0x7FF0000000000000ULL;
+    case 6: /* QNaN with payload */
+        return sign | 0x7FF8000000000000ULL | (r1 & 0x0007FFFFFFFFFFFFULL);
+    case 7: /* SNaN with payload */
+        return sign | 0x7FF0000000000000ULL | (r1 & 0x0007FFFFFFFFFFFFULL) | 1ULL;
+    case 8: /* rounding-boundary mantissa (24-bit/53-bit ties) */
+    {
+        uint64_t exp = (uint64_t)(0x3FF + (int)((r2 >> 8) & 31u) - 16) << 52;
+        uint64_t frac = ((r2 & 0x20u) ? 0x0000000010000000ULL : 0x0000000000000001ULL) |
+                        (r1 & 0x000FFFFFE0000000ULL);
+        return sign | exp | frac;
+    }
+    default: /* mid-range normal */
+    {
+        uint64_t exp = (uint64_t)(0x3FF + (int)((r2 >> 8) & 63u) - 32) << 52;
+        return sign | exp | (r1 & 0x000FFFFFFFFFFFFFULL);
+    }
+    }
+}
+
+static uint32_t prng_f32_special(Prng *p)
+{
+    uint64_t r1 = prng_next(p);
+    uint64_t r2 = prng_next(p);
+    uint32_t sign = (uint32_t)((r2 & 1ULL) << 31);
+    switch ((r2 >> 1) & 15u) {
+    case 0: /* +/- 0.0f */
+        return sign;
+    case 1: /* smallest subnormal */
+        return sign | 1u;
+    case 2: /* general subnormal */
+        return sign | ((uint32_t)r1 & 0x007FFFFFu);
+    case 3: /* min normal (2^-126) */
+        return sign | 0x00800000u;
+    case 4: /* max finite normal */
+        return sign | 0x7F7FFFFFu;
+    case 5: /* +/- Inf */
+        return sign | 0x7F800000u;
+    case 6: /* QNaN with payload */
+        return sign | 0x7FC00000u | ((uint32_t)r1 & 0x003FFFFFu);
+    case 7: /* SNaN with payload */
+        return sign | 0x7F800000u | ((uint32_t)r1 & 0x003FFFFFu) | 1u;
+    case 8: /* rounding-boundary mantissa */
+    {
+        uint32_t exp = (uint32_t)(0x7F + (int)((r2 >> 8) & 31u) - 16) << 23;
+        uint32_t frac = ((uint32_t)r1 & 0x007FFFFEu) | 1u;
+        return sign | exp | frac;
+    }
+    default: /* mid-range normal */
+    {
+        uint32_t exp = (uint32_t)(0x7F + (int)((r2 >> 8) & 63u) - 32) << 23;
+        return sign | exp | ((uint32_t)r1 & 0x007FFFFFu);
+    }
+    }
+}
+
+static uint32_t prng_i32_special(Prng *p)
+{
+    static const uint32_t edges[10] = {
+        0x00000000u, /* 0 */
+        0x00000001u, /* +1 */
+        0xFFFFFFFFu, /* -1 */
+        0x7FFFFFFFu, /* INT32_MAX */
+        0x80000000u, /* INT32_MIN */
+        0x7FFFFF00u, /* near INT32_MAX (24-bit rounding boundary) */
+        0x80000001u, /* INT32_MIN + 1 */
+        0x01000001u, /* 2^24 + 1 (exact in 53b/64b, inexact in 24b) */
+        0xFF000001u, /* -(2^24 - 1) */
+        0x40000000u  /* 2^30 */
+    };
+    uint64_t r = prng_next(p);
+    return edges[r % 10u];
+}
+
 /* ============================================================================
  * Corpus Builder (Directed Edge Cases + Deterministic Random Stress)
  * ============================================================================ */
@@ -1885,9 +1976,316 @@ static void generate_mf_cw_regression_cases(CaseVec *cv)
 #undef PUSH_OP
 }
 
+/*
+ * Directed edge coverage migrated during the PR #18 audit of the retired
+ * legacy 46-op differential test (xp/bench/x87cmp.sh / x87diff_ops.asm):
+ *
+ *  A. Non-empty-stack load verification (X87_CASE_NONEMPTY_STACK) for
+ *     FLD m64, FLD m32, FILD m32, FLD1, FLDZ across all 12 CW modes,
+ *     verifying TOP=6->5, ST0 exact load, and ST1 preservation.
+ *  B. Directed edge cases across all 12 CW modes for the 8 reg-reg ops
+ *     that previously had 0 directed cases (fadd/fsub/fsubr/fmul/fdiv/fdivr
+ *     st1,st0 and fsubr/fdivr st0,st1).
+ *  C. Directed edge cases across all 12 CW modes for all 12 memory arithmetic
+ *     ops (m64/m32) that previously had 0 directed cases, including zero,
+ *     subnormal, max/min finite, rounding boundaries, Inf, QNaN, and SNaN.
+ *  D. Directed edge cases for FCOM m64/m32 (previously 0 directed cases).
+ *  E. Directed edge cases for FIADD m32 across all 12 CW modes (previously 0).
+ *
+ * Appended after generate_mf_cw_regression_cases() so all pre-existing
+ * directed, random, and regression case IDs remain unchanged.
+ */
+static void generate_migrated_legacy_cases(CaseVec *cv)
+{
+    X87TestCase tc;
+    const uint16_t pi_se  = 0x4000u;
+    const uint64_t pi_sig = 0xC90FDAA22168C235ULL; /* +pi */
+    const uint16_t n25_se = 0xC000u;
+    const uint64_t n25_sig = 0xA000000000000000ULL; /* -2.5 */
+
+    /* A. Non-empty-stack loads (TOP=6 -> TOP=5, verify ST0 and preserved ST1) */
+    {
+        static const uint64_t m64_vals[4] = {
+            0x3FF0000040000001ULL, /* 1.0 + 2^-30 + 2^-52 (exact load, >24b mantissa) */
+            0x8000000000000000ULL, /* -0.0 */
+            0x0000000000000001ULL, /* smallest float64 subnormal */
+            0x7FF8000012345678ULL  /* +QNaN with payload */
+        };
+        for (size_t i = 0; i < 4; i++) {
+            for (int ci = 0; ci < 12; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FLD_M64;
+                tc.cw = ALL_12_CW[ci];
+                tc.flags = X87_CASE_DIRECTED | X87_CASE_NONEMPTY_STACK;
+                make_x80(tc.op_a, pi_se, pi_sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                tc.mem64 = m64_vals[i];
+                cv_push(cv, &tc);
+            }
+        }
+        static const uint32_t m32_vals[4] = {
+            0x3FC00001u, /* 1.5f + 1 ULP */
+            0x80000000u, /* -0.0f */
+            0x00000001u, /* smallest float32 subnormal */
+            0x7FC01234u  /* +QNaN with payload */
+        };
+        for (size_t i = 0; i < 4; i++) {
+            for (int ci = 0; ci < 12; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FLD_M32;
+                tc.cw = ALL_12_CW[ci];
+                tc.flags = X87_CASE_DIRECTED | X87_CASE_NONEMPTY_STACK;
+                make_x80(tc.op_a, pi_se, pi_sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                tc.mem32 = m32_vals[i];
+                cv_push(cv, &tc);
+            }
+        }
+        static const uint32_t i32_vals[4] = {
+            0x00000000u, /* 0 */
+            0xFFFFFFFFu, /* -1 */
+            0x80000000u, /* INT32_MIN */
+            0x7FFFFFFFu  /* INT32_MAX */
+        };
+        for (size_t i = 0; i < 4; i++) {
+            for (int ci = 0; ci < 12; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FILD_M32;
+                tc.cw = ALL_12_CW[ci];
+                tc.flags = X87_CASE_DIRECTED | X87_CASE_NONEMPTY_STACK;
+                make_x80(tc.op_a, pi_se, pi_sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                tc.mem32 = i32_vals[i];
+                cv_push(cv, &tc);
+            }
+        }
+        for (uint16_t ex = 0; ex < 2; ex++) { /* 0=fld1, 1=fldz */
+            for (int ci = 0; ci < 12; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FLD_CONST;
+                tc.cw = ALL_12_CW[ci];
+                tc.flags = X87_CASE_DIRECTED | X87_CASE_NONEMPTY_STACK;
+                tc.extra = ex;
+                make_x80(tc.op_a, pi_se, pi_sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* B. Directed edge cases for the 8 previously Dir=0 reg-reg ops */
+    {
+        static const uint16_t rr_ops[8] = {
+            OP_FADD_ST1_ST0, OP_FSUB_ST1_ST0,
+            OP_FSUBR_ST0_ST1, OP_FSUBR_ST1_ST0,
+            OP_FMUL_ST1_ST0, OP_FDIV_ST1_ST0,
+            OP_FDIVR_ST0_ST1, OP_FDIVR_ST1_ST0
+        };
+        static const struct {
+            EdgeX80 a;
+            EdgeX80 b;
+        } rr_pairs[8] = {
+            /* 0: rounding tie across 24/53/64-bit precision */
+            { { 0x3FFF, 0x8000008000000401ULL }, { 0x3FF9, 0xC000000000000001ULL } },
+            /* 1: exact cancellation / signed zero */
+            { { 0xBFFFu, 0xC000000000000000ULL }, { 0x3FFFu, 0xC000000000000000ULL } },
+            /* 2: overflow boundary */
+            { { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, { 0x4001u, 0xC000000000000000ULL } },
+            /* 3: underflow / tiny normal */
+            { { 0x0001u, 0x8000000000000001ULL }, { 0x3FFDu, 0xC000000000000000ULL } },
+            /* 4: zero operand (div-by-zero / 0*x / x+0) */
+            { { 0x3FFFu, 0xC000000000000000ULL }, { 0x8000u, 0x0000000000000000ULL } },
+            /* 5: +/- Inf interaction */
+            { { 0x7FFFu, 0x8000000000000000ULL }, { 0xC000u, 0xC000000000000000ULL } },
+            /* 6: QNaN + SNaN propagation */
+            { { 0x7FFFu, 0xC000123456789ABCULL }, { 0xFFFFu, 0x8000000000000001ULL } },
+            /* 7: denormal operand */
+            { { 0x0000u, 0x0000000000000001ULL }, { 0x3FFFu, 0x8000000000000000ULL } }
+        };
+        for (size_t oi = 0; oi < 8; oi++) {
+            for (size_t pi = 0; pi < 8; pi++) {
+                for (int ci = 0; ci < 12; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = rr_ops[oi];
+                    tc.cw = ALL_12_CW[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, rr_pairs[pi].a.se, rr_pairs[pi].a.sig);
+                    make_x80(tc.op_b, rr_pairs[pi].b.se, rr_pairs[pi].b.sig);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* C. Directed edge cases for the 12 previously Dir=0 m64/m32 memory arithmetic ops */
+    {
+        static const uint16_t m64_ops[6] = {
+            OP_FADD_M64, OP_FSUB_M64, OP_FSUBR_M64,
+            OP_FMUL_M64, OP_FDIV_M64, OP_FDIVR_M64
+        };
+        static const struct {
+            EdgeX80 a;
+            uint64_t m64;
+        } m64_cases[8] = {
+            /* 0: normal rounding boundary (>24b mantissa in m64) */
+            { { 0x3FFFu, 0x8000008000000401ULL }, 0x3FF0000040000001ULL },
+            /* 1: -0.0 in m64 */
+            { { 0x3FFFu, 0xC000000000000000ULL }, 0x8000000000000000ULL },
+            /* 2: smallest float64 subnormal */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x0000000000000001ULL },
+            /* 3: max finite float64 (overflow trigger on mul/add) */
+            { { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, 0x7FEFFFFFFFFFFFFFULL },
+            /* 4: min normal float64 (underflow trigger on mul/div) */
+            { { 0x0001u, 0x8000000000000001ULL }, 0x0010000000000000ULL },
+            /* 5: -Inf in m64 */
+            { { 0x4000u, 0xC000000000000000ULL }, 0xFFF0000000000000ULL },
+            /* 6: +QNaN in m64 */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7FF8000012345678ULL },
+            /* 7: -SNaN in m64 */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0xFFF0000000000001ULL }
+        };
+        for (size_t oi = 0; oi < 6; oi++) {
+            for (size_t pi = 0; pi < 8; pi++) {
+                for (int ci = 0; ci < 12; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = m64_ops[oi];
+                    tc.cw = ALL_12_CW[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, m64_cases[pi].a.se, m64_cases[pi].a.sig);
+                    make_x80(tc.op_b, n25_se, n25_sig);
+                    tc.mem64 = m64_cases[pi].m64;
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        static const uint16_t m32_ops[6] = {
+            OP_FADD_M32, OP_FSUB_M32, OP_FSUBR_M32,
+            OP_FMUL_M32, OP_FDIV_M32, OP_FDIVR_M32
+        };
+        static const struct {
+            EdgeX80 a;
+            uint32_t m32;
+        } m32_cases[8] = {
+            /* 0: normal rounding boundary */
+            { { 0x3FFFu, 0x8000008000000401ULL }, 0x3FC00001u },
+            /* 1: -0.0f in m32 */
+            { { 0x3FFFu, 0xC000000000000000ULL }, 0x80000000u },
+            /* 2: smallest float32 subnormal */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x00000001u },
+            /* 3: max finite float32 */
+            { { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, 0x7F7FFFFFu },
+            /* 4: min normal float32 */
+            { { 0x0001u, 0x8000000000000001ULL }, 0x00800000u },
+            /* 5: -Inf in m32 */
+            { { 0x4000u, 0xC000000000000000ULL }, 0xFF800000u },
+            /* 6: +QNaN in m32 */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7FC01234u },
+            /* 7: -SNaN in m32 */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0xFF800001u }
+        };
+        for (size_t oi = 0; oi < 6; oi++) {
+            for (size_t pi = 0; pi < 8; pi++) {
+                for (int ci = 0; ci < 12; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = m32_ops[oi];
+                    tc.cw = ALL_12_CW[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, m32_cases[pi].a.se, m32_cases[pi].a.sig);
+                    make_x80(tc.op_b, n25_se, n25_sig);
+                    tc.mem32 = m32_cases[pi].m32;
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* D. Directed edge cases for FCOM m64 and FCOM m32 (previously Dir=0) */
+    {
+        static const struct {
+            EdgeX80 a;
+            uint64_t m64;
+        } fcom64_cases[8] = {
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x4000000000000000ULL }, /* 1.0 < 2.0 */
+            { { 0x4000u, 0xC000000000000000ULL }, 0x3FF0000000000000ULL }, /* 3.0 > 1.0 */
+            { { 0x3FFFu, 0xC000000000000000ULL }, 0x3FF8000000000000ULL }, /* 1.5 == 1.5 */
+            { { 0x0000u, 0x0000000000000000ULL }, 0x8000000000000000ULL }, /* +0.0 == -0.0 */
+            { { 0x0000u, 0x0000000000000000ULL }, 0x0000000000000001ULL }, /* 0.0 < subnorm */
+            { { 0x7FFFu, 0x8000000000000000ULL }, 0xFFF0000000000000ULL }, /* +Inf > -Inf */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7FF8000000000001ULL }, /* QNaN unordered */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7FF0000000000001ULL }  /* SNaN unordered */
+        };
+        for (size_t i = 0; i < 8; i++) {
+            for (int ci = 0; ci < 6; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FCOM_M64;
+                tc.cw = REP_CWS[ci];
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, fcom64_cases[i].a.se, fcom64_cases[i].a.sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                tc.mem64 = fcom64_cases[i].m64;
+                cv_push(cv, &tc);
+            }
+        }
+        static const struct {
+            EdgeX80 a;
+            uint32_t m32;
+        } fcom32_cases[8] = {
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x40000000u }, /* 1.0 < 2.0f */
+            { { 0x4000u, 0xC000000000000000ULL }, 0x3F800000u }, /* 3.0 > 1.0f */
+            { { 0x3FFFu, 0xC000000000000000ULL }, 0x3FC00000u }, /* 1.5 == 1.5f */
+            { { 0x0000u, 0x0000000000000000ULL }, 0x80000000u }, /* +0.0 == -0.0f */
+            { { 0x0000u, 0x0000000000000000ULL }, 0x00000001u }, /* 0.0 < subnorm */
+            { { 0x7FFFu, 0x8000000000000000ULL }, 0xFF800000u }, /* +Inf > -Inf */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7FC00001u }, /* QNaN unordered */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7F800001u }  /* SNaN unordered */
+        };
+        for (size_t i = 0; i < 8; i++) {
+            for (int ci = 0; ci < 6; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FCOM_M32;
+                tc.cw = REP_CWS[ci];
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, fcom32_cases[i].a.se, fcom32_cases[i].a.sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                tc.mem32 = fcom32_cases[i].m32;
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* E. Directed edge cases for FIADD m32 across all 12 CW modes (previously Dir=0) */
+    {
+        static const struct {
+            EdgeX80 a;
+            uint32_t i32;
+        } fiadd_cases[6] = {
+            { { 0x8000u, 0x0000000000000000ULL }, 0x00000000u }, /* -0.0 + 0 (RC=RD -> -0.0!) */
+            { { 0x3FFFu, 0x8000008000000401ULL }, 0x00000001u }, /* rounding tie + 1 */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0xFFFFFFFFu }, /* 1.0 + (-1) -> +0.0/-0.0 */
+            { { 0x3FFFu, 0x8000000000000000ULL }, 0x7FFFFFFFu }, /* 1.0 + INT32_MAX (24b rounding) */
+            { { 0xBFFFu, 0x8000000000000000ULL }, 0x80000000u }, /* -1.0 + INT32_MIN */
+            { { 0x7FFFu, 0xC000123456789ABCULL }, 0x0000002Au }  /* QNaN + 42 */
+        };
+        for (size_t i = 0; i < 6; i++) {
+            for (int ci = 0; ci < 12; ci++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FIADD_M32;
+                tc.cw = ALL_12_CW[ci];
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, fiadd_cases[i].a.se, fiadd_cases[i].a.sig);
+                make_x80(tc.op_b, n25_se, n25_sig);
+                tc.mem32 = fiadd_cases[i].i32;
+                cv_push(cv, &tc);
+            }
+        }
+    }
+}
+
 static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
 {
     Prng prng = { .state = seed };
+    Prng mem_prng = { .state = seed ^ 0x4D454D3634333221ULL };
     X87TestCase tc;
 
     for (int t = 0; t < trials; t++) {
@@ -1905,6 +2303,17 @@ static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
         if ((m32 & 3) == 0) {
             m32 = (m32 & 0x807FFFFFu) | 0x3F800000u;
         }
+        uint32_t i32_override = 0;
+        bool use_i32_override = false;
+        if ((t & 3) == 0) {
+            /* Inject special IEEE-754 m64/m32 (+/-0, subnorm, min/max, Inf, NaN)
+             * and boundary int32 values using an independent PRNG stream so the
+             * primary x80/CW random sequence and historical case IDs stay intact. */
+            m64 = prng_f64_special(&mem_prng);
+            m32 = prng_f32_special(&mem_prng);
+            i32_override = prng_i32_special(&mem_prng);
+            use_i32_override = true;
+        }
         uint16_t m16 = (uint16_t)prng_next(&prng);
         uint16_t cw = ALL_12_CW[prng_next(&prng) % 12];
         uint16_t cw2 = ALL_12_CW[prng_next(&prng) % 12];
@@ -1918,7 +2327,8 @@ static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
             memcpy(tc.op_a, opa, 10);
             memcpy(tc.op_b, opb, 10);
             tc.mem64 = m64;
-            tc.mem32 = m32;
+            tc.mem32 = (use_i32_override && (op == OP_FILD_M32 || op == OP_FIADD_M32))
+                       ? i32_override : m32;
             tc.mem16 = m16;
             tc.extra = (uint16_t)(t % 7);
             memcpy(tc.bcd, bcd, 10);
@@ -3093,6 +3503,7 @@ int main(int argc, char **argv)
         generate_random_cases(&cv, seed, trials);
         size_t n_rnd = cv.len - n_dir;
         generate_mf_cw_regression_cases(&cv);
+        generate_migrated_legacy_cases(&cv);
         n_dir += cv.len - (n_dir + n_rnd);
         if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
             free(cv.data);
