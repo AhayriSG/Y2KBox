@@ -151,6 +151,20 @@ jobs:
           retention-days: 30
       - name: x87 legacy 46-op differential test (isolated host-x87 vs softfloat)
         run: bash xp/bench/x87cmp.sh build 2000
+      - name: SSE/SSE2 two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
+        run: |
+          bash xp/sseverify/check_i386_collector.sh build/sse-i386-audit
+          bash xp/sseverify/run_sse_verify.sh build \
+            --tier ci \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/sse-hw-ref-linux.json
+      - name: Upload Stage 1 SSE/SSE2 hardware reference corpus (Linux)
+        if: always() && hashFiles('build/sse-hw-ref-linux.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sse-hw-ref-linux-x86_64
+          path: build/sse-hw-ref-linux.json
+          retention-days: 30
       - name: Package
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
@@ -308,6 +322,19 @@ jobs:
           retention-days: 30
       - name: x87 legacy 46-op differential test (isolated host-x87 vs softfloat)
         run: bash xp/bench/x87cmp.sh build 2000
+      - name: SSE/SSE2 two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
+        run: |
+          bash xp/sseverify/run_sse_verify.sh build \
+            --tier ci \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/sse-hw-ref-windows.json
+      - name: Upload Stage 1 SSE/SSE2 hardware reference corpus (Windows)
+        if: always() && hashFiles('build/sse-hw-ref-windows.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sse-hw-ref-windows-x86_64
+          path: build/sse-hw-ref-windows.json
+          retention-days: 30
       - name: Package (binaries, pc-bios, MSYS2 runtime DLLs)
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |

@@ -1,0 +1,2442 @@
+/*
+ * Y2KBox Two-Stage SSE/SSE2 Verification Harness
+ *
+ * Modes:
+ *   --cpu-info                         Print host CPU identity & hardware provenance
+ *   --gen-cases OUT [--tier fast|ci|nightly] [--trials N] [--seed HEX]
+ *                    [--op NAME] [--case-id N]
+ *   --run-hw CASES OUT_BIN [--ref-json OUT.json] [--require-northwood]
+ *   --compare-stage1 CASES HW_BIN SOFT_BIN [--strict-hw] [--summary-md FILE]
+ *   --compare-stage2 CASES FAST_BIN SOFT_BIN [--label TEXT] [--summary-md FILE]
+ *   --compare-ref REF_JSON CURR_JSON [--summary-md FILE]
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#if !defined(_WIN32)
+#  define _GNU_SOURCE
+#endif
+
+#include "sse_verify.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#elif defined(__linux__)
+#  include <signal.h>
+#  include <ucontext.h>
+#  include <unistd.h>
+#  include <sys/utsname.h>
+#endif
+
+/* ============================================================================
+ * Guarded hardware trap handlers (#GP, #XM, #MF)
+ * Only intercepts traps whose faulting IP lies strictly inside the explicit
+ * guarded instruction windows reported by sse_hw_get_trap_addrs().
+ * ============================================================================ */
+
+static SseTrapAddrs g_traps;
+
+#if defined(_WIN32)
+static PVOID g_veh_handle = NULL;
+
+static bool is_win_flt_code(DWORD code)
+{
+    return code == EXCEPTION_FLT_DENORMAL_OPERAND ||
+           code == EXCEPTION_FLT_DIVIDE_BY_ZERO ||
+           code == EXCEPTION_FLT_INEXACT_RESULT ||
+           code == EXCEPTION_FLT_INVALID_OPERATION ||
+           code == EXCEPTION_FLT_OVERFLOW ||
+           code == EXCEPTION_FLT_STACK_CHECK ||
+           code == EXCEPTION_FLT_UNDERFLOW ||
+           code == (DWORD)0xC00002B5u /* STATUS_FLOAT_MULTIPLE_TRAPS */ ||
+           code == (DWORD)0xC00002B4u /* STATUS_FLOAT_MULTIPLE_FAULTS */;
+}
+
+static bool is_win_gp_code(DWORD code)
+{
+    return code == EXCEPTION_ACCESS_VIOLATION ||
+           code == EXCEPTION_DATATYPE_MISALIGNMENT ||
+           code == EXCEPTION_PRIV_INSTRUCTION ||
+           code == EXCEPTION_ILLEGAL_INSTRUCTION;
+}
+
+static LONG CALLBACK sse_veh_handler(EXCEPTION_POINTERS *ep)
+{
+    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+#if defined(__x86_64__)
+    uintptr_t ip = (uintptr_t)ep->ContextRecord->Rip;
+#elif defined(__i386__)
+    uintptr_t ip = (uintptr_t)ep->ContextRecord->Eip;
+#else
+    uintptr_t ip = 0;
+#endif
+
+    uintptr_t recover = 0;
+    if (is_win_gp_code(code) && ip >= g_traps.gp_begin && ip < g_traps.gp_end) {
+        recover = g_traps.gp_recover;
+    } else if (is_win_flt_code(code) && ip >= g_traps.xm_begin && ip < g_traps.xm_end) {
+        recover = g_traps.xm_recover;
+    } else if (is_win_flt_code(code) && ip >= g_traps.mf_begin && ip < g_traps.mf_end) {
+        recover = g_traps.mf_recover;
+    }
+
+    if (recover != 0) {
+#if defined(__x86_64__)
+        ep->ContextRecord->Rip = (DWORD64)recover;
+#elif defined(__i386__)
+        ep->ContextRecord->Eip = (DWORD)recover;
+#endif
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static bool install_hw_traps(void)
+{
+    sse_hw_get_trap_addrs(&g_traps);
+    g_veh_handle = AddVectoredExceptionHandler(1, sse_veh_handler);
+    if (!g_veh_handle) {
+        fprintf(stderr, "sse_verify: UNAVAILABLE — AddVectoredExceptionHandler failed\n");
+        return false;
+    }
+    return true;
+}
+
+static void uninstall_hw_traps(void)
+{
+    if (g_veh_handle) {
+        RemoveVectoredExceptionHandler(g_veh_handle);
+        g_veh_handle = NULL;
+    }
+}
+
+#elif defined(__linux__)
+static struct sigaction g_old_sigfpe;
+static struct sigaction g_old_sigsegv;
+static struct sigaction g_old_sigbus;
+static struct sigaction g_old_sigill;
+static bool g_traps_installed = false;
+
+static void sse_sig_handler(int sig, siginfo_t *si, void *uctx)
+{
+    (void)si;
+    ucontext_t *uc = (ucontext_t *)uctx;
+#if defined(__x86_64__)
+    uintptr_t ip = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__i386__)
+    uintptr_t ip = (uintptr_t)uc->uc_mcontext.gregs[REG_EIP];
+#else
+    uintptr_t ip = 0;
+#endif
+
+    uintptr_t recover = 0;
+    if ((sig == SIGSEGV || sig == SIGBUS || sig == SIGILL) &&
+        ip >= g_traps.gp_begin && ip < g_traps.gp_end) {
+        recover = g_traps.gp_recover;
+    } else if (sig == SIGFPE && ip >= g_traps.xm_begin && ip < g_traps.xm_end) {
+        recover = g_traps.xm_recover;
+    } else if (sig == SIGFPE && ip >= g_traps.mf_begin && ip < g_traps.mf_end) {
+        recover = g_traps.mf_recover;
+    }
+
+    if (recover != 0) {
+#if defined(__x86_64__)
+        uc->uc_mcontext.gregs[REG_RIP] = (greg_t)recover;
+#elif defined(__i386__)
+        uc->uc_mcontext.gregs[REG_EIP] = (greg_t)recover;
+#endif
+        return;
+    }
+    /* Never swallow unexpected signals outside guarded windows */
+    _exit(128 + sig);
+}
+
+static bool install_hw_traps(void)
+{
+    sse_hw_get_trap_addrs(&g_traps);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = sse_sig_handler;
+    sa.sa_flags = SA_SIGINFO;
+    if (sigaction(SIGFPE, &sa, &g_old_sigfpe) != 0 ||
+        sigaction(SIGSEGV, &sa, &g_old_sigsegv) != 0 ||
+        sigaction(SIGBUS, &sa, &g_old_sigbus) != 0 ||
+        sigaction(SIGILL, &sa, &g_old_sigill) != 0) {
+        fprintf(stderr, "sse_verify: UNAVAILABLE — sigaction failed: %s\n",
+                strerror(errno));
+        return false;
+    }
+    g_traps_installed = true;
+    return true;
+}
+
+static void uninstall_hw_traps(void)
+{
+    if (g_traps_installed) {
+        sigaction(SIGFPE, &g_old_sigfpe, NULL);
+        sigaction(SIGSEGV, &g_old_sigsegv, NULL);
+        sigaction(SIGBUS, &g_old_sigbus, NULL);
+        sigaction(SIGILL, &g_old_sigill, NULL);
+        g_traps_installed = false;
+    }
+}
+
+#else
+static bool install_hw_traps(void)
+{
+    fprintf(stderr, "sse_verify: UNAVAILABLE — guarded host trap handler unsupported on this OS\n");
+    return false;
+}
+static void uninstall_hw_traps(void) {}
+#endif
+
+/* ============================================================================
+ * Operation metadata table (108 ops, 1:1 with SseOpId in sse_verify.h)
+ * ============================================================================ */
+
+typedef struct SseOpMeta {
+    SseOpId     id;
+    const char *name;
+    const char *group;
+    SseCmpClass cmp_class;
+    uint16_t    chk_mask;
+    uint8_t     is_fast_path;
+    uint8_t     is_scalar;    /* 1 = f32 scalar (lane 0), 2 = f64 scalar (low 64b) */
+} SseOpMeta;
+
+#define CHK_FP      (SSE_CHK_XMM0 | SSE_CHK_XMM1 | SSE_CHK_MXCSR)
+#define CHK_COMIS   (SSE_CHK_XMM0 | SSE_CHK_XMM1 | SSE_CHK_MXCSR | SSE_CHK_EFLAGS)
+#define CHK_GPR     (SSE_CHK_XMM0 | SSE_CHK_XMM1 | SSE_CHK_MXCSR | SSE_CHK_GPR)
+#define CHK_INT     (SSE_CHK_XMM0 | SSE_CHK_XMM1 | SSE_CHK_MXCSR)
+
+static const SseOpMeta OP_META[SSE_OP_COUNT] = {
+    /* A. Native Host-SSE2 Fast-Path Arithmetic (0..11) */
+    { SSE_OP_ADDPS,             "ADDPS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_SUBPS,             "SUBPS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_MULPS,             "MULPS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_ADDSS,             "ADDSS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 1 },
+    { SSE_OP_SUBSS,             "SUBSS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 1 },
+    { SSE_OP_MULSS,             "MULSS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 1 },
+    { SSE_OP_ADDPD,             "ADDPD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_SUBPD,             "SUBPD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_MULPD,             "MULPD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_ADDSD,             "ADDSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
+    { SSE_OP_SUBSD,             "SUBSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
+    { SSE_OP_MULSD,             "MULSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
+    /* B. SoftFloat Div, Sqrt, Min/Max & 12-bit Approx (12..31) */
+    { SSE_OP_DIVPS,             "DIVPS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_DIVSS,             "DIVSS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_DIVPD,             "DIVPD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_DIVSD,             "DIVSD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_SQRTPS,            "SQRTPS",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_SQRTSS,            "SQRTSS",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_SQRTPD,            "SQRTPD",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_SQRTSD,            "SQRTSD",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_MINPS,             "MINPS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_MINSS,             "MINSS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_MINPD,             "MINPD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_MINSD,             "MINSD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_MAXPS,             "MAXPS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_MAXSS,             "MAXSS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_MAXPD,             "MAXPD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_MAXSD,             "MAXSD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_RCPPS,             "RCPPS",             "fp",   SSE_CMP_APPROX_12BIT,CHK_FP,  0, 0 },
+    { SSE_OP_RCPSS,             "RCPSS",             "fp",   SSE_CMP_APPROX_12BIT,CHK_FP,  0, 1 },
+    { SSE_OP_RSQRTPS,           "RSQRTPS",           "fp",   SSE_CMP_APPROX_12BIT,CHK_FP,  0, 0 },
+    { SSE_OP_RSQRTSS,           "RSQRTSS",           "fp",   SSE_CMP_APPROX_12BIT,CHK_FP,  0, 1 },
+    /* C. SSE/SSE2 FP Comparisons (32..39) */
+    { SSE_OP_CMPPS,             "CMPPS",             "cmp",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CMPSS,             "CMPSS",             "cmp",  SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_CMPPD,             "CMPPD",             "cmp",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CMPSD,             "CMPSD",             "cmp",  SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_COMISS,            "COMISS",            "cmp",  SSE_CMP_EXACT,       CHK_COMIS,0,1 },
+    { SSE_OP_UCOMISS,           "UCOMISS",           "cmp",  SSE_CMP_EXACT,       CHK_COMIS,0,1 },
+    { SSE_OP_COMISD,            "COMISD",            "cmp",  SSE_CMP_EXACT,       CHK_COMIS,0,2 },
+    { SSE_OP_UCOMISD,           "UCOMISD",           "cmp",  SSE_CMP_EXACT,       CHK_COMIS,0,2 },
+    /* D. SSE/SSE2 Conversions (40..57) */
+    { SSE_OP_CVTPS2PD,          "CVTPS2PD",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTPD2PS,          "CVTPD2PS",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTSS2SD,          "CVTSS2SD",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_CVTSD2SS,          "CVTSD2SS",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_CVTDQ2PS,          "CVTDQ2PS",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTDQ2PD,          "CVTDQ2PD",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTSI2SS,          "CVTSI2SS",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 1 },
+    { SSE_OP_CVTSI2SD,          "CVTSI2SD",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    { SSE_OP_CVTPS2DQ,          "CVTPS2DQ",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTPD2DQ,          "CVTPD2DQ",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTSS2SI,          "CVTSS2SI",          "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 1 },
+    { SSE_OP_CVTSD2SI,          "CVTSD2SI",          "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 2 },
+    { SSE_OP_CVTTPS2DQ,         "CVTTPS2DQ",         "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTTPD2DQ,         "CVTTPD2DQ",         "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTTSS2SI,         "CVTTSS2SI",         "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 1 },
+    { SSE_OP_CVTTSD2SI,         "CVTTSD2SI",         "cvt",  SSE_CMP_EXACT,       CHK_GPR, 0, 2 },
+    { SSE_OP_CVTPI2PS,          "CVTPI2PS",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_CVTPS2PI,          "CVTPS2PI",          "cvt",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    /* E. Logical, Shuffles, Unpacks, Loads/Stores & Sign Masks (58..77) */
+    { SSE_OP_ANDPS,             "ANDPS",             "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_ANDNPS,            "ANDNPS",            "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_ORPS,              "ORPS",              "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_XORPS,             "XORPS",             "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_SHUFPS,            "SHUFPS",            "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_SHUFPD,            "SHUFPD",            "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_UNPCKLPS,          "UNPCKLPS",          "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_UNPCKHPS,          "UNPCKHPS",          "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_UNPCKLPD,          "UNPCKLPD",          "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_UNPCKHPD,          "UNPCKHPD",          "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVAPS_ALN,        "MOVAPS_ALN",        "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVUPS_UNALN,      "MOVUPS_UNALN",      "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVAPD_ALN,        "MOVAPD_ALN",        "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVUPD_UNALN,      "MOVUPD_UNALN",      "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVDQA_ALN,        "MOVDQA_ALN",        "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVDQU_UNALN,      "MOVDQU_UNALN",      "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVSS_MOVSD,       "MOVSS_MOVSD",       "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOV_HALF,          "MOV_HALF",          "mov",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_MOVMSKPS,          "MOVMSKPS",          "mov",  SSE_CMP_EXACT,       CHK_GPR, 0, 0 },
+    { SSE_OP_MOVMSKPD,          "MOVMSKPD",          "mov",  SSE_CMP_EXACT,       CHK_GPR, 0, 0 },
+    /* F. SSE2 128-bit Packed Integer Operations (78..97) */
+    { SSE_OP_PADDB,             "PADDB",             "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PADDW,             "PADDW",             "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PADDD,             "PADDD",             "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PADDQ,             "PADDQ",             "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PADDS_SAT,         "PADDS_SAT",         "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PSUB_INT,          "PSUB_INT",          "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PSUBS_SAT,         "PSUBS_SAT",         "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PMUL_W,            "PMUL_W",            "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PMULUDQ,           "PMULUDQ",           "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PMADDWD,           "PMADDWD",           "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PSADBW,            "PSADBW",            "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PAVG,              "PAVG",              "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PMINMAX_INT,       "PMINMAX_INT",       "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PCMP_INT,          "PCMP_INT",          "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PLOGIC_INT,        "PLOGIC_INT",        "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PSHIFT_INT,        "PSHIFT_INT",        "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PACK_UNPCK,        "PACK_UNPCK",        "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_PSHUF_INT,         "PSHUF_INT",         "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    { SSE_OP_INT_XFER,          "INT_XFER",          "int",  SSE_CMP_EXACT,       CHK_GPR, 0, 0 },
+    { SSE_OP_ANDPD_XORPD,       "ANDPD_XORPD",       "int",  SSE_CMP_EXACT,       CHK_INT, 0, 0 },
+    /* G. MXCSR, Alignment/Exception Traps & Cross-Unit Sequences (98..107) */
+    { SSE_OP_SEQ_MXCSR_RT,      "SEQ_MXCSR_RT",      "seq",  SSE_CMP_EXACT,
+      SSE_CHK_MXCSR | SSE_CHK_MXCSR_MID, 0, 0 },
+    { SSE_OP_SEQ_MXCSR_STICKY,  "SEQ_MXCSR_STICKY",  "seq",  SSE_CMP_EXACT,
+      CHK_FP | SSE_CHK_MXCSR_MID, 0, 0 },
+    { SSE_OP_SEQ_MXCSR_VS_X87CW,"SEQ_MXCSR_VS_X87CW","seq",  SSE_CMP_EXACT,
+      CHK_GPR | SSE_CHK_X87, 0, 0 },
+    { SSE_OP_SEQ_DAZ_FTZ,       "SEQ_DAZ_FTZ",       "seq",  SSE_CMP_EXACT,       CHK_FP,  0, 0 },
+    { SSE_OP_SEQ_FAST_TRANS,    "SEQ_FAST_TRANS",    "seq",  SSE_CMP_EXACT,
+      CHK_FP | SSE_CHK_MXCSR_MID, 0, 0 },
+    { SSE_OP_SEQ_ALIGN_GP,      "SEQ_ALIGN_GP",      "seq",  SSE_CMP_FAULT_CHECK,
+      SSE_CHK_MXCSR, 0, 0 },
+    { SSE_OP_SEQ_MXCSR_RES_GP,  "SEQ_MXCSR_RES_GP",  "seq",  SSE_CMP_FAULT_CHECK,
+      SSE_CHK_MXCSR, 0, 0 },
+    { SSE_OP_SEQ_UNMASKED_XM,   "SEQ_UNMASKED_XM",   "seq",  SSE_CMP_FAULT_CHECK,
+      SSE_CHK_MXCSR, 0, 0 },
+    { SSE_OP_SEQ_X87_MF_SSE2,   "SEQ_X87_MF_SSE2",   "seq",  SSE_CMP_EXACT,
+      CHK_FP | SSE_CHK_MXCSR_MID | SSE_CHK_X87, 0, 0 },
+    { SSE_OP_SEQ_FXSAVE_XMM,    "SEQ_FXSAVE_XMM",    "seq",  SSE_CMP_EXACT,
+      CHK_FP | SSE_CHK_MXCSR_MID, 0, 0 },
+};
+
+static int find_op_by_name(const char *name)
+{
+    for (int i = 0; i < SSE_OP_COUNT; i++) {
+        if (strcmp(OP_META[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* ============================================================================
+ * CPUID & Hardware Provenance Detection (PIC-safe on IA-32 and x86-64)
+ * ============================================================================ */
+
+static void run_cpuid(uint32_t leaf, uint32_t subleaf,
+                      uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
+{
+#if defined(__i386__)
+    uint32_t a, b, c, d;
+    __asm__ __volatile__(
+        "pushl %%ebx\n\t"
+        "cpuid\n\t"
+        "movl %%ebx, %1\n\t"
+        "popl %%ebx\n\t"
+        : "=a"(a), "=r"(b), "=c"(c), "=d"(d)
+        : "a"(leaf), "c"(subleaf));
+    *eax = a; *ebx = b; *ecx = c; *edx = d;
+#else
+    __asm__ __volatile__(
+        "cpuid"
+        : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
+        : "a"(leaf), "c"(subleaf));
+#endif
+}
+
+static uint32_t read_fxsave_mxcsr_mask(void)
+{
+    _Alignas(16) uint8_t buf[512];
+    memset(buf, 0, sizeof(buf));
+    __asm__ __volatile__("fxsave %0" : "=m"(buf));
+    uint32_t mask = 0;
+    memcpy(&mask, buf + 28, 4);
+    return mask ? mask : 0x0000FFBFu;
+}
+
+static void trim_spaces(char *s)
+{
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) {
+        s[--n] = '\0';
+    }
+    char *p = s;
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    if (p != s) {
+        memmove(s, p, strlen(p) + 1);
+    }
+}
+
+static void detect_cpu_info(SseCpuInfo *ci)
+{
+    memset(ci, 0, sizeof(*ci));
+    uint32_t a = 0, b = 0, c = 0, d = 0;
+    run_cpuid(0, 0, &a, &b, &c, &d);
+    memcpy(ci->vendor + 0, &b, 4);
+    memcpy(ci->vendor + 4, &d, 4);
+    memcpy(ci->vendor + 8, &c, 4);
+    ci->vendor[12] = '\0';
+
+    run_cpuid(1, 0, &a, &b, &c, &d);
+    ci->raw_eax = a;
+    uint32_t base_fam = (a >> 8) & 0xFu;
+    uint32_t base_mod = (a >> 4) & 0xFu;
+    uint32_t ext_fam  = (a >> 20) & 0xFFu;
+    uint32_t ext_mod  = (a >> 16) & 0xFu;
+    ci->stepping = a & 0xFu;
+    ci->family = (base_fam == 0xFu) ? (base_fam + ext_fam) : base_fam;
+    ci->model  = (base_fam == 0x6u || base_fam == 0xFu) ? ((ext_mod << 4) | base_mod) : base_mod;
+    ci->has_sse  = (d & (1u << 25)) ? 1 : 0;
+    ci->has_sse2 = (d & (1u << 26)) ? 1 : 0;
+    ci->hypervisor = (c & (1u << 31)) ? 1 : 0;
+
+    if (ci->has_sse) {
+        ci->mxcsr_mask = read_fxsave_mxcsr_mask();
+    }
+
+    if (ci->hypervisor) {
+        run_cpuid(0x40000000u, 0, &a, &b, &c, &d);
+        memcpy(ci->hypervisor_vendor + 0, &b, 4);
+        memcpy(ci->hypervisor_vendor + 4, &c, 4);
+        memcpy(ci->hypervisor_vendor + 8, &d, 4);
+        ci->hypervisor_vendor[12] = '\0';
+        trim_spaces(ci->hypervisor_vendor);
+    }
+
+    uint32_t max_ext = 0;
+    run_cpuid(0x80000000u, 0, &max_ext, &b, &c, &d);
+    if (max_ext >= 0x80000004u) {
+        char brand[49];
+        memset(brand, 0, sizeof(brand));
+        for (uint32_t i = 0; i < 3; i++) {
+            run_cpuid(0x80000002u + i, 0, &a, &b, &c, &d);
+            memcpy(brand + i * 16 + 0,  &a, 4);
+            memcpy(brand + i * 16 + 4,  &b, 4);
+            memcpy(brand + i * 16 + 8,  &c, 4);
+            memcpy(brand + i * 16 + 12, &d, 4);
+        }
+        trim_spaces(brand);
+        snprintf(ci->brand, sizeof(ci->brand), "%s", brand);
+    } else {
+        snprintf(ci->brand, sizeof(ci->brand), "unknown");
+    }
+
+    snprintf(ci->microcode, sizeof(ci->microcode), "unknown");
+#if defined(__linux__)
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            if (strncmp(line, "microcode", 9) == 0) {
+                char *colon = strchr(line, ':');
+                if (colon) {
+                    colon++;
+                    trim_spaces(colon);
+                    snprintf(ci->microcode, sizeof(ci->microcode), "%s", colon);
+                    break;
+                }
+            }
+        }
+        fclose(f);
+    }
+    struct utsname uts;
+    if (uname(&uts) == 0) {
+        snprintf(ci->platform, sizeof(ci->platform), "%.16s %.16s (%.24s)",
+                 uts.sysname, uts.machine, uts.release);
+    } else {
+        snprintf(ci->platform, sizeof(ci->platform), "Linux");
+    }
+#elif defined(_WIN32)
+#  if defined(__x86_64__)
+    snprintf(ci->platform, sizeof(ci->platform), "Windows x86_64 (MinGW-w64)");
+#  else
+    snprintf(ci->platform, sizeof(ci->platform), "Windows i386 (MinGW-w64)");
+#  endif
+#else
+    snprintf(ci->platform, sizeof(ci->platform), "unknown");
+#endif
+
+    ci->is_northwood = (!ci->hypervisor &&
+                        strcmp(ci->vendor, "GenuineIntel") == 0 &&
+                        ci->family == 15 && ci->model == 2) ? 1 : 0;
+
+    if (ci->is_northwood) {
+        snprintf(ci->hw_class, sizeof(ci->hw_class), "p4-northwood-physical");
+    } else if (ci->hypervisor) {
+        snprintf(ci->hw_class, sizeof(ci->hw_class), "modern-x86-virtualized");
+    } else {
+        snprintf(ci->hw_class, sizeof(ci->hw_class), "modern-x86-physical");
+    }
+}
+
+static void print_cpu_info(const SseCpuInfo *ci)
+{
+    printf("CPU_VENDOR=%s\n", ci->vendor);
+    printf("CPU_BRAND=%s\n", ci->brand);
+    printf("CPU_FAMILY=%u\n", ci->family);
+    printf("CPU_MODEL=%u\n", ci->model);
+    printf("CPU_STEPPING=%u\n", ci->stepping);
+    printf("CPU_RAW_EAX=0x%08x\n", ci->raw_eax);
+    printf("CPU_HAS_SSE=%d\n", ci->has_sse);
+    printf("CPU_HAS_SSE2=%d\n", ci->has_sse2);
+    printf("CPU_MXCSR_MASK=0x%08x\n", ci->mxcsr_mask);
+    printf("CPU_HYPERVISOR=%d\n", ci->hypervisor);
+    printf("CPU_HYPERVISOR_VENDOR=%s\n", ci->hypervisor_vendor[0] ? ci->hypervisor_vendor : "none");
+    printf("CPU_MICROCODE=%s\n", ci->microcode);
+    printf("CPU_PLATFORM=%s\n", ci->platform);
+    printf("CPU_HW_CLASS=%s\n", ci->hw_class);
+    printf("CPU_IS_NORTHWOOD=%d\n", ci->is_northwood);
+}
+
+/* ============================================================================
+ * Raw-Bit Helpers & Deterministic SplitMix64 PRNG
+ * ============================================================================ */
+
+static uint64_t splitmix64(uint64_t *state)
+{
+    uint64_t z = (*state += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+static uint64_t fnv1a_update(uint64_t h, const void *data, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)p[i];
+        h *= 0x100000001B3ULL;
+    }
+    return h;
+}
+
+static void put_u32x4(uint8_t dst[16], uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    memcpy(dst + 0,  &a, 4);
+    memcpy(dst + 4,  &b, 4);
+    memcpy(dst + 8,  &c, 4);
+    memcpy(dst + 12, &d, 4);
+}
+
+static void put_u64x2(uint8_t dst[16], uint64_t lo, uint64_t hi)
+{
+    memcpy(dst + 0, &lo, 8);
+    memcpy(dst + 8, &hi, 8);
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+static void fmt_xmm_hex(const uint8_t v[16], char out[40])
+{
+    snprintf(out, 40, "%08x_%08x_%08x_%08x",
+             get_u32(v + 12), get_u32(v + 8), get_u32(v + 4), get_u32(v + 0));
+}
+
+/* Raw IEEE-754 float32 edge-value bank (ZERO host FP arithmetic!) */
+static const uint32_t F32_BANK[] = {
+    0x00000000u, /* +0.0 */
+    0x80000000u, /* -0.0 */
+    0x3F800000u, /* +1.0 */
+    0xBF800000u, /* -1.0 */
+    0x40000000u, /* +2.0 */
+    0xC0000000u, /* -2.0 */
+    0x3F000000u, /* +0.5 */
+    0xBF000000u, /* -0.5 */
+    0x40400000u, /* +3.0 */
+    0x3FC00000u, /* +1.5 (RN tie) */
+    0xBFC00000u, /* -1.5 (RN tie) */
+    0x40200000u, /* +2.5 (RN tie) */
+    0xC0200000u, /* -2.5 (RN tie) */
+    0x3EAAAAABu, /* ~1/3 */
+    0x3F800001u, /* 1.0 + 1 ULP */
+    0x33800000u, /* 2^-24 (half-ULP at 1.0) */
+    0x00800000u, /* +min_normal (e=1) */
+    0x80800000u, /* -min_normal */
+    0x7F7FFFFFu, /* +max_normal (e=254) */
+    0xFF7FFFFFu, /* -max_normal */
+    0x00000001u, /* +min_subnormal */
+    0x80000001u, /* -min_subnormal */
+    0x007FFFFFu, /* +max_subnormal */
+    0x807FFFFFu, /* -max_subnormal */
+    0x7F800000u, /* +Inf */
+    0xFF800000u, /* -Inf */
+    0xFFC00000u, /* canonical indefinite QNaN */
+    0x7FC12345u, /* +QNaN payload */
+    0xFFC54321u, /* -QNaN payload */
+    0x7F800001u, /* +SNaN */
+    0xFF812345u, /* -SNaN */
+    0x4EFFFFFFu, /* 2^31 - 128 (largest f32 < INT32_MAX) */
+    0x4F000000u, /* +2^31 (overflows signed int32!) */
+    0xCF000000u, /* -2^31 (exact INT32_MIN) */
+    0xCF000001u, /* -2^31 - 256 (below INT32_MIN!) */
+    /* Exact Y2KBox sse_fast exponent boundary probes */
+    (24u << 23) | 0x2AAAAA,  /* e=24: just below f32 add/sub fast band [25,253] */
+    (25u << 23) | 0x355555,  /* e=25: lower bound of f32 add/sub fast band */
+    (64u << 23) | 0x123456,  /* e=64: just below f32 mul fast band [65,189] */
+    (65u << 23) | 0x654321,  /* e=65: lower bound of f32 mul fast band */
+    (189u << 23) | 0x7FFFFF, /* e=189: upper bound of f32 mul fast band */
+    (190u << 23) | 0x000001, /* e=190: just above f32 mul fast band */
+    (253u << 23) | 0x7FFFFF, /* e=253: upper bound of f32 add/sub fast band */
+    (254u << 23) | 0x000001, /* e=254: just above f32 add/sub fast band */
+};
+#define F32_BANK_N (sizeof(F32_BANK) / sizeof(F32_BANK[0]))
+
+/* Raw IEEE-754 float64 edge-value bank */
+static const uint64_t F64_BANK[] = {
+    0x0000000000000000ULL, /* +0.0 */
+    0x8000000000000000ULL, /* -0.0 */
+    0x3FF0000000000000ULL, /* +1.0 */
+    0xBFF0000000000000ULL, /* -1.0 */
+    0x4000000000000000ULL, /* +2.0 */
+    0xC000000000000000ULL, /* -2.0 */
+    0x3FE0000000000000ULL, /* +0.5 */
+    0xBFE0000000000000ULL, /* -0.5 */
+    0x4008000000000000ULL, /* +3.0 */
+    0x3FF8000000000000ULL, /* +1.5 */
+    0xBFF8000000000000ULL, /* -1.5 */
+    0x4004000000000000ULL, /* +2.5 */
+    0xC004000000000000ULL, /* -2.5 */
+    0x3FD5555555555555ULL, /* ~1/3 */
+    0x3FF0000000000001ULL, /* 1.0 + 1 ULP */
+    0x3CA0000000000000ULL, /* 2^-53 (half-ULP at 1.0) */
+    0x0010000000000000ULL, /* +min_normal (e=1) */
+    0x8010000000000000ULL, /* -min_normal */
+    0x7FEFFFFFFFFFFFFFULL, /* +max_normal (e=2046) */
+    0xFFEFFFFFFFFFFFFFULL, /* -max_normal */
+    0x0000000000000001ULL, /* +min_subnormal */
+    0x8000000000000001ULL, /* -min_subnormal */
+    0x000FFFFFFFFFFFFFULL, /* +max_subnormal */
+    0x800FFFFFFFFFFFFFULL, /* -max_subnormal */
+    0x7FF0000000000000ULL, /* +Inf */
+    0xFFF0000000000000ULL, /* -Inf */
+    0xFFF8000000000000ULL, /* canonical indefinite QNaN */
+    0x7FF8123456789ABCULL, /* +QNaN payload */
+    0xFFF8FEDCBA987654ULL, /* -QNaN payload */
+    0x7FF0000000000001ULL, /* +SNaN */
+    0xFFF0123456789ABCULL, /* -SNaN */
+    0x41DFFFFFFFC00000ULL, /* +2^31 - 1 (exact INT32_MAX) */
+    0x41DFFFFFFFE00000ULL, /* +2^31 - 0.5 (rounds to 2^31 in RN -> overflow!) */
+    0x41E0000000000000ULL, /* +2^31 (overflows int32) */
+    0xC1E0000000000000ULL, /* -2^31 (exact INT32_MIN) */
+    0xC1E0000000100000ULL, /* -2^31 - 0.5 (RN rounds to -2^31, RD overflows!) */
+    0xC1E0000000200000ULL, /* -2^31 - 1 (below INT32_MIN) */
+    /* Exact Y2KBox sse_fast exponent boundary probes */
+    (53ULL << 52) | 0x5555555555555ULL,   /* e=53: below f64 add/sub fast [54,2044] */
+    (54ULL << 52) | 0xAAAAAAAAAAAAAULL,   /* e=54: lower bound f64 add/sub fast */
+    (513ULL << 52) | 0x123456789ABCDULL,  /* e=513: below f64 mul fast [514,1533] */
+    (514ULL << 52) | 0xFEDCBA9876543ULL,  /* e=514: lower bound f64 mul fast */
+    (1533ULL << 52) | 0xFFFFFFFFFFFFFULL, /* e=1533: upper bound f64 mul fast */
+    (1534ULL << 52) | 0x0000000000001ULL, /* e=1534: above f64 mul fast */
+    (2044ULL << 52) | 0xFFFFFFFFFFFFFULL, /* e=2044: upper bound f64 add/sub fast */
+    (2045ULL << 52) | 0x0000000000001ULL, /* e=2045: above f64 add/sub fast */
+};
+#define F64_BANK_N (sizeof(F64_BANK) / sizeof(F64_BANK[0]))
+
+static const uint32_t RC_MODES[4] = {
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_RN,
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN,
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_UP,
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_ZERO,
+};
+
+static const uint32_t DAZ_FTZ_MODES[4] = {
+    SSE_MXCSR_DEFAULT,
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ,
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_FTZ,
+    SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ | SSE_MXCSR_FTZ,
+};
+
+/* ============================================================================
+ * Test Case Builder
+ * ============================================================================ */
+
+typedef struct CaseVec {
+    SseTestCase *items;
+    size_t       count;
+    size_t       cap;
+    uint32_t     next_id;
+    int          op_filter;     /* -1 = all */
+    int64_t      case_id_filter;/* -1 = all */
+} CaseVec;
+
+static void cv_init(CaseVec *v, int op_filter, int64_t case_id_filter)
+{
+    memset(v, 0, sizeof(*v));
+    v->op_filter = op_filter;
+    v->case_id_filter = case_id_filter;
+}
+
+static void cv_free(CaseVec *v)
+{
+    free(v->items);
+    memset(v, 0, sizeof(*v));
+}
+
+static void cv_push(CaseVec *v, const SseTestCase *src)
+{
+    SseTestCase tc = *src;
+    tc.case_id = v->next_id++;
+    if (v->op_filter >= 0 && (int)tc.op_id != v->op_filter) {
+        return;
+    }
+    if (v->case_id_filter >= 0 && (int64_t)tc.case_id != v->case_id_filter) {
+        return;
+    }
+    if (v->count == v->cap) {
+        size_t ncap = v->cap ? v->cap * 2 : 4096;
+        SseTestCase *p = (SseTestCase *)realloc(v->items, ncap * sizeof(SseTestCase));
+        if (!p) {
+            fprintf(stderr, "sse_verify: out of memory\n");
+            exit(1);
+        }
+        v->items = p;
+        v->cap = ncap;
+    }
+    v->items[v->count++] = tc;
+}
+
+static SseTestCase make_base_case(SseOpId op, uint16_t flags, uint32_t mxcsr, uint16_t extra)
+{
+    SseTestCase tc;
+    memset(&tc, 0, sizeof(tc));
+    tc.op_id = (uint16_t)op;
+    tc.flags = flags;
+    tc.mxcsr = mxcsr;
+    tc.x87_cw = 0x037Fu;
+    tc.extra = extra;
+    return tc;
+}
+
+static uint32_t rand_f32(uint64_t *rng, bool bias_fast)
+{
+    uint64_t r = splitmix64(rng);
+    unsigned bucket = (unsigned)(r & 15u);
+    if (bias_fast && bucket < 8u) {
+        /* Safe fast-path exponent band [65, 189] */
+        uint32_t sign = (uint32_t)((r >> 63) << 31);
+        uint32_t exp  = 65u + (uint32_t)((r >> 32) % 125u);
+        uint32_t frac = (uint32_t)((r >> 8) & 0x7FFFFFu);
+        return sign | (exp << 23) | frac;
+    }
+    if (bucket < 4u) {
+        return F32_BANK[(r >> 8) % F32_BANK_N];
+    }
+    if (bucket < 10u) {
+        /* Normal float across full exponent range [1, 254] */
+        uint32_t sign = (uint32_t)((r >> 63) << 31);
+        uint32_t exp  = 1u + (uint32_t)((r >> 32) % 254u);
+        uint32_t frac = (uint32_t)((r >> 8) & 0x7FFFFFu);
+        return sign | (exp << 23) | frac;
+    }
+    if (bucket < 13u) {
+        /* Subnormal */
+        uint32_t sign = (uint32_t)((r >> 63) << 31);
+        uint32_t frac = 1u + (uint32_t)((r >> 8) % 0x7FFFFFu);
+        return sign | frac;
+    }
+    return (uint32_t)(r >> 16);
+}
+
+static uint64_t rand_f64(uint64_t *rng, bool bias_fast)
+{
+    uint64_t r = splitmix64(rng);
+    unsigned bucket = (unsigned)(r & 15u);
+    if (bias_fast && bucket < 8u) {
+        /* Safe fast-path exponent band [514, 1533] */
+        uint64_t sign = (r & (1ULL << 63));
+        uint64_t exp  = 514ULL + ((r >> 32) % 1020ULL);
+        uint64_t frac = splitmix64(rng) & 0x000FFFFFFFFFFFFFULL;
+        return sign | (exp << 52) | frac;
+    }
+    if (bucket < 4u) {
+        return F64_BANK[(r >> 8) % F64_BANK_N];
+    }
+    if (bucket < 10u) {
+        uint64_t sign = (r & (1ULL << 63));
+        uint64_t exp  = 1ULL + ((r >> 32) % 2046ULL);
+        uint64_t frac = splitmix64(rng) & 0x000FFFFFFFFFFFFFULL;
+        return sign | (exp << 52) | frac;
+    }
+    if (bucket < 13u) {
+        uint64_t sign = (r & (1ULL << 63));
+        uint64_t frac = 1ULL + (splitmix64(rng) % 0x000FFFFFFFFFFFFFULL);
+        return sign | frac;
+    }
+    return splitmix64(rng);
+}
+
+static void fill_rand_f32x4(uint8_t dst[16], uint64_t *rng, bool bias_fast)
+{
+    put_u32x4(dst, rand_f32(rng, bias_fast), rand_f32(rng, bias_fast),
+              rand_f32(rng, bias_fast), rand_f32(rng, bias_fast));
+}
+
+static void fill_rand_f64x2(uint8_t dst[16], uint64_t *rng, bool bias_fast)
+{
+    put_u64x2(dst, rand_f64(rng, bias_fast), rand_f64(rng, bias_fast));
+}
+
+static void fill_rand_bytes16(uint8_t dst[16], uint64_t *rng)
+{
+    uint64_t lo = splitmix64(rng);
+    uint64_t hi = splitmix64(rng);
+    put_u64x2(dst, lo, hi);
+}
+
+/* Directed corpus generation covering every SSE/SSE2 category & edge case */
+static void generate_directed(CaseVec *cv)
+{
+    /* --------------------------------------------------------------------
+     * A. 12 Native Host-SSE2 Fast-Path Arithmetic Ops (0..11)
+     * -------------------------------------------------------------------- */
+    const uint32_t f32_pairs[][2] = {
+        /* Signed zero & cancellation */
+        { 0x00000000u, 0x00000000u },
+        { 0x00000000u, 0x80000000u },
+        { 0x80000000u, 0x00000000u },
+        { 0x80000000u, 0x80000000u },
+        { 0x3F800000u, 0xBF800000u }, /* +1, -1 */
+        { 0x3F800000u, 0x3F800000u }, /* +1, +1 */
+        /* Rounding tie & half-ULP */
+        { 0x3F800000u, 0x33800000u }, /* 1.0 + 2^-24 */
+        { 0x3F800001u, 0x33800000u }, /* (1+ulp) + 2^-24 */
+        { 0xBF800000u, 0xB3800000u }, /* -1.0 + -2^-24 */
+        { 0x3EAAAAABu, 0x40400000u }, /* (1/3) * 3.0 */
+        /* Overflow / underflow / subnormals */
+        { 0x7F7FFFFFu, 0x7F7FFFFFu }, /* max + max -> Inf */
+        { 0x7F7FFFFFu, 0x40000000u }, /* max * 2 -> Inf */
+        { 0x00800000u, 0x3F000000u }, /* min_normal * 0.5 -> subnormal */
+        { 0x00000001u, 0x00000001u }, /* min_sub + min_sub / min_sub * min_sub */
+        { 0x007FFFFFu, 0x00000001u }, /* max_sub + min_sub -> min_normal */
+        { 0x00800000u, 0x007FFFFFu }, /* min_normal - max_sub -> min_sub */
+        /* Infinities & NaNs (payload & SNaN ordering!) */
+        { 0x7F800000u, 0xFF800000u }, /* +Inf, -Inf */
+        { 0x7F800000u, 0x00000000u }, /* +Inf, +0 */
+        { 0x7FC12345u, 0xFFC54321u }, /* QNaN1, QNaN2 -> must preserve first NaN */
+        { 0x7F800001u, 0xFFC54321u }, /* SNaN, QNaN -> quieted SNaN + IE */
+        { 0x7FC12345u, 0xFF812345u }, /* QNaN, SNaN -> first QNaN + IE */
+        { 0x3F800000u, 0xFF812345u }, /* normal, SNaN -> quieted SNaN + IE */
+        { 0x7F800001u, 0x3F800000u }, /* SNaN, normal -> quieted SNaN + IE */
+        /* Exact Y2KBox sse_fast exponent boundary probes (e=24/25, 64/65, 189/190, 253/254) */
+        { (24u << 23) | 0x2AAAAA, (24u << 23) | 0x555555 },
+        { (25u << 23) | 0x355555, (25u << 23) | 0x1AAAAA },
+        { (64u << 23) | 0x123456, (64u << 23) | 0x654321 },
+        { (65u << 23) | 0x654321, (65u << 23) | 0x123456 },
+        { (189u << 23) | 0x7FFFFF, (189u << 23) | 0x7FFFFF },
+        { (190u << 23) | 0x000001, (190u << 23) | 0x000001 },
+        { (253u << 23) | 0x7FFFFF, (253u << 23) | 0x7FFFFF },
+        { (254u << 23) | 0x000001, (254u << 23) | 0x000001 },
+        /* Safe fast-path middle band */
+        { 0x42F6E979u, 0xC1480000u }, /* 123.456, -12.5 */
+        { 0x3F3504F3u, 0x3F3504F3u }, /* sqrt(0.5), sqrt(0.5) */
+    };
+    const size_t n_f32p = sizeof(f32_pairs) / sizeof(f32_pairs[0]);
+
+    for (SseOpId op = SSE_OP_ADDPS; op <= SSE_OP_MULSS; op++) {
+        for (size_t i = 0; i < n_f32p; i++) {
+            uint32_t a0 = f32_pairs[i][0], b0 = f32_pairs[i][1];
+            uint32_t a1 = f32_pairs[(i + 5) % n_f32p][0];
+            uint32_t b1 = f32_pairs[(i + 5) % n_f32p][1];
+            uint32_t a2 = f32_pairs[(i + 11) % n_f32p][0];
+            uint32_t b2 = f32_pairs[(i + 11) % n_f32p][1];
+            uint32_t a3 = f32_pairs[(i + 17) % n_f32p][0];
+            uint32_t b3 = f32_pairs[(i + 17) % n_f32p][1];
+            /* Test with BOTH PE=1 (fast-path eligible!) and PE=0 (slow-path) */
+            const uint32_t mxs[] = {
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_PE,
+                SSE_MXCSR_DEFAULT,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_UP,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_ZERO,
+            };
+            for (size_t m = 0; m < sizeof(mxs) / sizeof(mxs[0]); m++) {
+                SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, mxs[m], 0);
+                /* Put distinct sentinel upper lanes for scalar ops to verify preservation */
+                if (OP_META[op].is_scalar == 1) {
+                    put_u32x4(tc.op_a, a0, 0xDEADBEEFu, 0xCAFEBABEu, 0x13579BDFu);
+                    put_u32x4(tc.op_b, b0, 0xA5A5A5A5u, 0x5A5A5A5Au, 0x0F0F0F0Fu);
+                } else {
+                    put_u32x4(tc.op_a, a0, a1, a2, a3);
+                    put_u32x4(tc.op_b, b0, b1, b2, b3);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    const uint64_t f64_pairs[][2] = {
+        { 0x0000000000000000ULL, 0x0000000000000000ULL },
+        { 0x0000000000000000ULL, 0x8000000000000000ULL },
+        { 0x8000000000000000ULL, 0x0000000000000000ULL },
+        { 0x8000000000000000ULL, 0x8000000000000000ULL },
+        { 0x3FF0000000000000ULL, 0xBFF0000000000000ULL },
+        { 0x3FF0000000000000ULL, 0x3CA0000000000000ULL },
+        { 0x3FF0000000000001ULL, 0x3CA0000000000000ULL },
+        { 0xBFF0000000000000ULL, 0xBCA0000000000000ULL },
+        { 0x3FD5555555555555ULL, 0x4008000000000000ULL },
+        { 0x7FEFFFFFFFFFFFFFULL, 0x7FEFFFFFFFFFFFFFULL },
+        { 0x7FEFFFFFFFFFFFFFULL, 0x4000000000000000ULL },
+        { 0x0010000000000000ULL, 0x3FE0000000000000ULL },
+        { 0x0000000000000001ULL, 0x0000000000000001ULL },
+        { 0x000FFFFFFFFFFFFFULL, 0x0000000000000001ULL },
+        { 0x0010000000000000ULL, 0x000FFFFFFFFFFFFFULL },
+        { 0x7FF0000000000000ULL, 0xFFF0000000000000ULL },
+        { 0x7FF0000000000000ULL, 0x0000000000000000ULL },
+        { 0x7FF8123456789ABCULL, 0xFFF8FEDCBA987654ULL },
+        { 0x7FF0000000000001ULL, 0xFFF8FEDCBA987654ULL },
+        { 0x7FF8123456789ABCULL, 0xFFF0123456789ABCULL },
+        { 0x3FF0000000000000ULL, 0xFFF0123456789ABCULL },
+        { 0x7FF0000000000001ULL, 0x3FF0000000000000ULL },
+        /* Exact Y2KBox sse_fast f64 exponent boundary probes */
+        { (53ULL << 52) | 0x5555555555555ULL, (53ULL << 52) | 0xAAAAAAAAAAAAAULL },
+        { (54ULL << 52) | 0xAAAAAAAAAAAAAULL, (54ULL << 52) | 0x5555555555555ULL },
+        { (513ULL << 52) | 0x123456789ABCDULL, (513ULL << 52) | 0xFEDCBA9876543ULL },
+        { (514ULL << 52) | 0xFEDCBA9876543ULL, (514ULL << 52) | 0x123456789ABCDULL },
+        { (1533ULL << 52) | 0xFFFFFFFFFFFFFULL, (1533ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { (1534ULL << 52) | 0x0000000000001ULL, (1534ULL << 52) | 0x0000000000001ULL },
+        { (2044ULL << 52) | 0xFFFFFFFFFFFFFULL, (2044ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { (2045ULL << 52) | 0x0000000000001ULL, (2045ULL << 52) | 0x0000000000001ULL },
+        /* Safe fast-path middle band */
+        { 0x405EDD2F1A9FBE77ULL, 0xC029000000000000ULL },
+        { 0x3FE6A09E667F3BCDULL, 0x3FE6A09E667F3BCDULL },
+    };
+    const size_t n_f64p = sizeof(f64_pairs) / sizeof(f64_pairs[0]);
+
+    for (SseOpId op = SSE_OP_ADDPD; op <= SSE_OP_MULSD; op++) {
+        for (size_t i = 0; i < n_f64p; i++) {
+            uint64_t a0 = f64_pairs[i][0], b0 = f64_pairs[i][1];
+            uint64_t a1 = f64_pairs[(i + 7) % n_f64p][0];
+            uint64_t b1 = f64_pairs[(i + 7) % n_f64p][1];
+            const uint32_t mxs[] = {
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_PE,
+                SSE_MXCSR_DEFAULT,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_UP,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_ZERO,
+            };
+            for (size_t m = 0; m < sizeof(mxs) / sizeof(mxs[0]); m++) {
+                SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, mxs[m], 0);
+                if (OP_META[op].is_scalar == 2) {
+                    put_u64x2(tc.op_a, a0, 0xDEADBEEFCAFEBABEULL);
+                    put_u64x2(tc.op_b, b0, 0xA5A5A5A55A5A5A5AULL);
+                } else {
+                    put_u64x2(tc.op_a, a0, a1);
+                    put_u64x2(tc.op_b, b0, b1);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* --------------------------------------------------------------------
+     * B. Div, Sqrt, Min/Max & 12-bit Approx (12..31)
+     * -------------------------------------------------------------------- */
+    for (SseOpId op = SSE_OP_DIVPS; op <= SSE_OP_MAXSD; op++) {
+        bool is_f64 = (op == SSE_OP_DIVPD || op == SSE_OP_DIVSD ||
+                       op == SSE_OP_SQRTPD || op == SSE_OP_SQRTSD ||
+                       op == SSE_OP_MINPD || op == SSE_OP_MINSD ||
+                       op == SSE_OP_MAXPD || op == SSE_OP_MAXSD);
+        bool is_unary = (op >= SSE_OP_SQRTPS && op <= SSE_OP_SQRTSD);
+        if (!is_f64) {
+            for (size_t i = 0; i < (is_unary ? F32_BANK_N : n_f32p); i++) {
+                for (size_t r = 0; r < 4; r++) {
+                    SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, RC_MODES[r], 0);
+                    if (is_unary) {
+                        uint32_t v = F32_BANK[i];
+                        if (OP_META[op].is_scalar == 1) {
+                            put_u32x4(tc.op_a, 0x11111111u, 0x22222222u, 0x33333333u, 0x44444444u);
+                            put_u32x4(tc.op_b, v, 0xAAAAAAAAu, 0xBBBBBBBBu, 0xCCCCCCCCu);
+                        } else {
+                            put_u32x4(tc.op_a, v, F32_BANK[(i + 3) % F32_BANK_N],
+                                      F32_BANK[(i + 9) % F32_BANK_N], F32_BANK[(i + 17) % F32_BANK_N]);
+                        }
+                    } else {
+                        uint32_t a0 = f32_pairs[i][0], b0 = f32_pairs[i][1];
+                        if (OP_META[op].is_scalar == 1) {
+                            put_u32x4(tc.op_a, a0, 0xDEADBEEFu, 0xCAFEBABEu, 0x13579BDFu);
+                            put_u32x4(tc.op_b, b0, 0xA5A5A5A5u, 0x5A5A5A5Au, 0x0F0F0F0Fu);
+                        } else {
+                            put_u32x4(tc.op_a, a0, f32_pairs[(i + 4) % n_f32p][0],
+                                      f32_pairs[(i + 8) % n_f32p][0], f32_pairs[(i + 12) % n_f32p][0]);
+                            put_u32x4(tc.op_b, b0, f32_pairs[(i + 4) % n_f32p][1],
+                                      f32_pairs[(i + 8) % n_f32p][1], f32_pairs[(i + 12) % n_f32p][1]);
+                        }
+                    }
+                    cv_push(cv, &tc);
+                }
+            }
+        } else {
+            for (size_t i = 0; i < (is_unary ? F64_BANK_N : n_f64p); i++) {
+                for (size_t r = 0; r < 4; r++) {
+                    SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, RC_MODES[r], 0);
+                    if (is_unary) {
+                        uint64_t v = F64_BANK[i];
+                        if (OP_META[op].is_scalar == 2) {
+                            put_u64x2(tc.op_a, 0x1111111122222222ULL, 0xDEADBEEFCAFEBABEULL);
+                            put_u64x2(tc.op_b, v, 0xA5A5A5A55A5A5A5AULL);
+                        } else {
+                            put_u64x2(tc.op_a, v, F64_BANK[(i + 5) % F64_BANK_N]);
+                        }
+                    } else {
+                        uint64_t a0 = f64_pairs[i][0], b0 = f64_pairs[i][1];
+                        if (OP_META[op].is_scalar == 2) {
+                            put_u64x2(tc.op_a, a0, 0xDEADBEEFCAFEBABEULL);
+                            put_u64x2(tc.op_b, b0, 0xA5A5A5A55A5A5A5AULL);
+                        } else {
+                            put_u64x2(tc.op_a, a0, f64_pairs[(i + 6) % n_f64p][0]);
+                            put_u64x2(tc.op_b, b0, f64_pairs[(i + 6) % n_f64p][1]);
+                        }
+                    }
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* RCPPS/RCPSS/RSQRTPS/RSQRTSS (28..31) */
+    for (SseOpId op = SSE_OP_RCPPS; op <= SSE_OP_RSQRTSS; op++) {
+        for (size_t i = 0; i < F32_BANK_N; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, 0);
+            uint32_t v = F32_BANK[i];
+            if (OP_META[op].is_scalar == 1) {
+                put_u32x4(tc.op_a, 0x11223344u, 0xDEADBEEFu, 0xCAFEBABEu, 0x55667788u);
+                put_u32x4(tc.op_b, v, 0x99AABBCCu, 0xDDEEFF00u, 0x12345678u);
+            } else {
+                put_u32x4(tc.op_a, v, F32_BANK[(i + 2) % F32_BANK_N],
+                          F32_BANK[(i + 7) % F32_BANK_N], F32_BANK[(i + 15) % F32_BANK_N]);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* --------------------------------------------------------------------
+     * C. Comparisons: CMPPS/SS/PD/SD (all 8 preds) & COMIS/UCOMIS (32..39)
+     * -------------------------------------------------------------------- */
+    const uint32_t cmp32[][2] = {
+        { 0x3F800000u, 0x40000000u }, /* 1 < 2 */
+        { 0x40000000u, 0x40000000u }, /* 2 == 2 */
+        { 0x40000000u, 0x3F800000u }, /* 2 > 1 */
+        { 0x00000000u, 0x80000000u }, /* +0 == -0 */
+        { 0x80000000u, 0x00000000u }, /* -0 == +0 */
+        { 0x7F800000u, 0xFF800000u }, /* +Inf > -Inf */
+        { 0x7FC12345u, 0x3F800000u }, /* QNaN vs 1 */
+        { 0x3F800000u, 0xFFC54321u }, /* 1 vs QNaN */
+        { 0x7F800001u, 0x3F800000u }, /* SNaN vs 1 */
+        { 0x3F800000u, 0xFF812345u }, /* 1 vs SNaN */
+        { 0x7FC12345u, 0xFFC54321u }, /* QNaN vs QNaN */
+        { 0x00000001u, 0x00000000u }, /* subnormal vs +0 (DAZ check!) */
+    };
+    const uint64_t cmp64[][2] = {
+        { 0x3FF0000000000000ULL, 0x4000000000000000ULL },
+        { 0x4000000000000000ULL, 0x4000000000000000ULL },
+        { 0x4000000000000000ULL, 0x3FF0000000000000ULL },
+        { 0x0000000000000000ULL, 0x8000000000000000ULL },
+        { 0x8000000000000000ULL, 0x0000000000000000ULL },
+        { 0x7FF0000000000000ULL, 0xFFF0000000000000ULL },
+        { 0x7FF8123456789ABCULL, 0x3FF0000000000000ULL },
+        { 0x3FF0000000000000ULL, 0xFFF8FEDCBA987654ULL },
+        { 0x7FF0000000000001ULL, 0x3FF0000000000000ULL },
+        { 0x3FF0000000000000ULL, 0xFFF0123456789ABCULL },
+        { 0x7FF8123456789ABCULL, 0xFFF8FEDCBA987654ULL },
+        { 0x0000000000000001ULL, 0x0000000000000000ULL },
+    };
+    for (uint16_t pred = 0; pred < 8; pred++) {
+        for (size_t i = 0; i < sizeof(cmp32) / sizeof(cmp32[0]); i++) {
+            SseTestCase tc = make_base_case(SSE_OP_CMPPS, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, pred);
+            put_u32x4(tc.op_a, cmp32[i][0], cmp32[(i + 1) % 12][0], cmp32[(i + 2) % 12][0], cmp32[(i + 3) % 12][0]);
+            put_u32x4(tc.op_b, cmp32[i][1], cmp32[(i + 1) % 12][1], cmp32[(i + 2) % 12][1], cmp32[(i + 3) % 12][1]);
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CMPSS, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, pred);
+            put_u32x4(tc.op_a, cmp32[i][0], 0xDEADBEEFu, 0xCAFEBABEu, 0x12345678u);
+            put_u32x4(tc.op_b, cmp32[i][1], 0xAAAAAAAAu, 0xBBBBBBBBu, 0xCCCCCCCCu);
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CMPPD, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, pred);
+            put_u64x2(tc.op_a, cmp64[i][0], cmp64[(i + 5) % 12][0]);
+            put_u64x2(tc.op_b, cmp64[i][1], cmp64[(i + 5) % 12][1]);
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CMPSD, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, pred);
+            put_u64x2(tc.op_a, cmp64[i][0], 0xDEADBEEFCAFEBABEULL);
+            put_u64x2(tc.op_b, cmp64[i][1], 0xA5A5A5A55A5A5A5AULL);
+            cv_push(cv, &tc);
+        }
+    }
+    for (size_t i = 0; i < 12; i++) {
+        for (size_t d = 0; d < 2; d++) {
+            uint32_t mx = d ? (SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ) : SSE_MXCSR_DEFAULT;
+            SseTestCase tc = make_base_case(SSE_OP_COMISS, SSE_CASE_DIRECTED, mx, 0);
+            put_u32x4(tc.op_a, cmp32[i][0], 0x11111111u, 0x22222222u, 0x33333333u);
+            put_u32x4(tc.op_b, cmp32[i][1], 0x44444444u, 0x55555555u, 0x66666666u);
+            cv_push(cv, &tc);
+            tc.op_id = SSE_OP_UCOMISS;
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_COMISD, SSE_CASE_DIRECTED, mx, 0);
+            put_u64x2(tc.op_a, cmp64[i][0], 0x1122334455667788ULL);
+            put_u64x2(tc.op_b, cmp64[i][1], 0x8877665544332211ULL);
+            cv_push(cv, &tc);
+            tc.op_id = SSE_OP_UCOMISD;
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* --------------------------------------------------------------------
+     * D. All 18 Conversions (40..57)
+     * -------------------------------------------------------------------- */
+    const int32_t i32_bank[] = {
+        0, 1, -1, 2, -2, 42, -42, 16777215, 16777216, 16777217,
+        -16777217, 2147483647, -2147483647 - 1, 2147483584, -2147483584
+    };
+    const size_t n_i32 = sizeof(i32_bank) / sizeof(i32_bank[0]);
+
+    for (size_t r = 0; r < 4; r++) {
+        uint32_t mx = RC_MODES[r];
+        for (size_t i = 0; i < F32_BANK_N; i++) {
+            uint32_t v0 = F32_BANK[i];
+            uint32_t v1 = F32_BANK[(i + 5) % F32_BANK_N];
+            uint32_t v2 = F32_BANK[(i + 11) % F32_BANK_N];
+            uint32_t v3 = F32_BANK[(i + 19) % F32_BANK_N];
+            SseOpId f32_cvts[] = {
+                SSE_OP_CVTPS2PD, SSE_OP_CVTSS2SD, SSE_OP_CVTPS2DQ,
+                SSE_OP_CVTSS2SI, SSE_OP_CVTTPS2DQ, SSE_OP_CVTTSS2SI,
+                SSE_OP_CVTPS2PI
+            };
+            for (size_t k = 0; k < sizeof(f32_cvts) / sizeof(f32_cvts[0]); k++) {
+                SseTestCase tc = make_base_case(f32_cvts[k], SSE_CASE_DIRECTED, mx, 0);
+                if (f32_cvts[k] == SSE_OP_CVTSS2SD) {
+                    put_u64x2(tc.op_a, 0x1111111122222222ULL, 0xDEADBEEFCAFEBABEULL);
+                    put_u32x4(tc.op_b, v0, v1, v2, v3);
+                } else {
+                    put_u32x4(tc.op_a, v0, v1, v2, v3);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+        for (size_t i = 0; i < F64_BANK_N; i++) {
+            uint64_t v0 = F64_BANK[i];
+            uint64_t v1 = F64_BANK[(i + 7) % F64_BANK_N];
+            SseOpId f64_cvts[] = {
+                SSE_OP_CVTPD2PS, SSE_OP_CVTSD2SS, SSE_OP_CVTPD2DQ,
+                SSE_OP_CVTSD2SI, SSE_OP_CVTTPD2DQ, SSE_OP_CVTTSD2SI
+            };
+            for (size_t k = 0; k < sizeof(f64_cvts) / sizeof(f64_cvts[0]); k++) {
+                SseTestCase tc = make_base_case(f64_cvts[k], SSE_CASE_DIRECTED, mx, 0);
+                if (f64_cvts[k] == SSE_OP_CVTSD2SS) {
+                    put_u32x4(tc.op_a, 0x11111111u, 0xDEADBEEFu, 0xCAFEBABEu, 0x13579BDFu);
+                    put_u64x2(tc.op_b, v0, v1);
+                } else {
+                    put_u64x2(tc.op_a, v0, v1);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+        for (size_t i = 0; i < n_i32; i++) {
+            SseTestCase tc = make_base_case(SSE_OP_CVTDQ2PS, SSE_CASE_DIRECTED, mx, 0);
+            put_u32x4(tc.op_a, (uint32_t)i32_bank[i], (uint32_t)i32_bank[(i + 3) % n_i32],
+                      (uint32_t)i32_bank[(i + 6) % n_i32], (uint32_t)i32_bank[(i + 9) % n_i32]);
+            cv_push(cv, &tc);
+
+            tc.op_id = SSE_OP_CVTDQ2PD;
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CVTSI2SS, SSE_CASE_DIRECTED, mx, 0);
+            put_u32x4(tc.op_a, 0x11111111u, 0xDEADBEEFu, 0xCAFEBABEu, 0x13579BDFu);
+            tc.gpr_in = i32_bank[i];
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CVTSI2SD, SSE_CASE_DIRECTED, mx, 0);
+            put_u64x2(tc.op_a, 0x1111111122222222ULL, 0xDEADBEEFCAFEBABEULL);
+            tc.gpr_in = i32_bank[i];
+            cv_push(cv, &tc);
+
+            tc = make_base_case(SSE_OP_CVTPI2PS, SSE_CASE_DIRECTED, mx, 0);
+            put_u32x4(tc.op_a, 0x11111111u, 0x22222222u, 0xDEADBEEFu, 0xCAFEBABEu);
+            put_u32x4(tc.op_b, (uint32_t)i32_bank[i], (uint32_t)i32_bank[(i + 5) % n_i32], 0, 0);
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* --------------------------------------------------------------------
+     * E. Logical, Shuffles, Unpacks, Loads/Stores & Sign Masks (58..77)
+     * -------------------------------------------------------------------- */
+    const uint64_t pat_a[][2] = {
+        { 0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL },
+        { 0x8000000000000000ULL, 0x7FFFFFFF80000000ULL },
+        { 0x0000000000000000ULL, 0xFFFFFFFFFFFFFFFFULL },
+        { 0xAAAA5555FFFF0000ULL, 0x5555AAAA0000FFFFULL },
+    };
+    const uint64_t pat_b[][2] = {
+        { 0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL },
+        { 0x8000000080000000ULL, 0x0000000080000000ULL },
+        { 0xFFFFFFFFFFFFFFFFULL, 0x0000000000000000ULL },
+        { 0x0F0F0F0FF0F0F0F0ULL, 0xF0F0F0F00F0F0F0FULL },
+    };
+    for (SseOpId op = SSE_OP_ANDPS; op <= SSE_OP_MOVMSKPD; op++) {
+        uint16_t max_e = 1;
+        if (op == SSE_OP_SHUFPS || op == SSE_OP_SHUFPD ||
+            op == SSE_OP_MOVUPS_UNALN || op == SSE_OP_MOVUPD_UNALN ||
+            op == SSE_OP_MOVDQU_UNALN || op == SSE_OP_MOVSS_MOVSD) {
+            max_e = 4;
+        } else if (op == SSE_OP_MOV_HALF) {
+            max_e = 6;
+        }
+        for (uint16_t e = 0; e < max_e; e++) {
+            for (size_t p = 0; p < 4; p++) {
+                SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, e);
+                put_u64x2(tc.op_a, pat_a[p][0], pat_a[p][1]);
+                put_u64x2(tc.op_b, pat_b[p][0], pat_b[p][1]);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* --------------------------------------------------------------------
+     * F. SSE2 128-bit Packed Integer Operations (78..97)
+     * -------------------------------------------------------------------- */
+    const uint64_t ipat_a[][2] = {
+        { 0x007F80FF017E81FEULL, 0x7FFF8000FFFF0000ULL },
+        { 0x8000800080008000ULL, 0x7FFF7FFF7FFF7FFFULL },
+        { 0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL },
+        { 0xFFFFFFFFFFFFFFFFULL, 0x0000000000000000ULL },
+    };
+    const uint64_t ipat_b[][2] = {
+        { 0x010180807F7FFFFFULL, 0x00018000FFFF7FFFULL },
+        { 0x8000800080008000ULL, 0x80007FFF0001FFFFULL },
+        { 0x0000000000000003ULL, 0x0000000000000000ULL }, /* shift count 3 */
+        { 0x0000000000000020ULL, 0x0000000000000000ULL }, /* shift count 32 */
+        { 0x0000000000000040ULL, 0x0000000000000000ULL }, /* shift count 64 */
+    };
+    for (SseOpId op = SSE_OP_PADDB; op <= SSE_OP_ANDPD_XORPD; op++) {
+        uint16_t max_e = 1;
+        switch (op) {
+        case SSE_OP_PADDS_SAT:
+        case SSE_OP_PSUB_INT:
+        case SSE_OP_PSUBS_SAT:
+        case SSE_OP_PMINMAX_INT:
+        case SSE_OP_PLOGIC_INT:
+        case SSE_OP_PSHUF_INT:
+        case SSE_OP_ANDPD_XORPD: max_e = 4; break;
+        case SSE_OP_PMUL_W:      max_e = 3; break;
+        case SSE_OP_PAVG:        max_e = 2; break;
+        case SSE_OP_PCMP_INT:    max_e = 6; break;
+        case SSE_OP_PSHIFT_INT:  max_e = 10; break;
+        case SSE_OP_PACK_UNPCK:  max_e = 11; break;
+        case SSE_OP_INT_XFER:    max_e = 5; break;
+        default: break;
+        }
+        for (uint16_t e = 0; e < max_e; e++) {
+            for (size_t a = 0; a < 4; a++) {
+                size_t b = (op == SSE_OP_PSHIFT_INT) ? (a % 5) : (a % 3);
+                SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED, SSE_MXCSR_DEFAULT, e);
+                put_u64x2(tc.op_a, ipat_a[a][0], ipat_a[a][1]);
+                put_u64x2(tc.op_b, ipat_b[b][0], ipat_b[b][1]);
+                tc.gpr_in = (int32_t)(0x12345678u ^ (uint32_t)(a * 0x11111111u));
+                tc.extra2 = 0xBEEF0000u | (uint32_t)(a * 0x1234u);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* --------------------------------------------------------------------
+     * G. MXCSR, Alignment/Exception Traps & Cross-Unit Sequences (98..107)
+     * -------------------------------------------------------------------- */
+    /* 98: SEQ_MXCSR_RT — valid MXCSR round-trips + FXSAVE mxcsr_mask */
+    const uint32_t valid_mxcsrs[] = {
+        0x1F80u, 0x3F80u, 0x5F80u, 0x7F80u,
+        0x1FC0u, 0x9F80u, 0x9FC0u, 0xFFBFu,
+        0xFFFFu, 0x1FA0u, 0x1FBFu, 0x0000u,
+    };
+    for (size_t i = 0; i < sizeof(valid_mxcsrs) / sizeof(valid_mxcsrs[0]); i++) {
+        SseTestCase tc = make_base_case(SSE_OP_SEQ_MXCSR_RT, SSE_CASE_DIRECTED,
+                                        valid_mxcsrs[i], 0);
+        tc.mxcsr2 = valid_mxcsrs[(i + 3) % (sizeof(valid_mxcsrs) / sizeof(valid_mxcsrs[0]))];
+        cv_push(cv, &tc);
+    }
+
+    /* 99: SEQ_MXCSR_STICKY — accumulate sticky flags, preserve, and clear via LDMXCSR */
+    for (uint16_t e = 0; e < 2; e++) {
+        /* 1.0 / 3.0 -> PE */
+        SseTestCase tc = make_base_case(SSE_OP_SEQ_MXCSR_STICKY, SSE_CASE_DIRECTED,
+                                        SSE_MXCSR_DEFAULT, e);
+        put_u32x4(tc.op_a, 0x3F800000u, 0, 0, 0);
+        put_u32x4(tc.op_b, 0x40400000u, 0, 0, 0);
+        tc.mxcsr2 = SSE_MXCSR_DEFAULT;
+        cv_push(cv, &tc);
+        /* 1.0 / 0.0 -> ZE */
+        put_u32x4(tc.op_b, 0x00000000u, 0, 0, 0);
+        cv_push(cv, &tc);
+        /* 0.0 / 0.0 -> IE */
+        put_u32x4(tc.op_a, 0x00000000u, 0, 0, 0);
+        cv_push(cv, &tc);
+    }
+
+    /* 100: SEQ_MXCSR_VS_X87CW — opposing x87 CW vs MXCSR rounding/precision */
+    const uint16_t x87_cws[] = { 0x007Fu, 0x047Fu, 0x087Fu, 0x0C7Fu, 0x027Fu, 0x037Fu };
+    for (size_t c = 0; c < sizeof(x87_cws) / sizeof(x87_cws[0]); c++) {
+        for (size_t r = 0; r < 4; r++) {
+            for (uint16_t e = 0; e < 6; e++) {
+                SseTestCase tc = make_base_case(SSE_OP_SEQ_MXCSR_VS_X87CW, SSE_CASE_DIRECTED,
+                                                RC_MODES[r] | SSE_MXCSR_PE, e);
+                tc.x87_cw = x87_cws[c];
+                if (e <= 1) {
+                    put_u32x4(tc.op_a, 0x3F800000u, 0xBF800000u, 0x3EAAAAABu, 0x40400000u);
+                    put_u32x4(tc.op_b, 0x33800000u, 0xB3800000u, 0x40400000u, 0x3EAAAAABu);
+                } else if (e <= 4) {
+                    put_u64x2(tc.op_a, 0x3FF0000000000000ULL, 0xBFF0000000000000ULL);
+                    put_u64x2(tc.op_b, 0x3CA0000000000000ULL, 0x4008000000000000ULL);
+                } else {
+                    put_u64x2(tc.op_a, 0x3FF8000000000000ULL, 0xBFF8000000000000ULL);
+                    put_u64x2(tc.op_b, 0, 0);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 101: SEQ_DAZ_FTZ — full 4-way DAZ/FTZ matrix on subnormals & underflows */
+    for (size_t df = 0; df < 4; df++) {
+        for (size_t r = 0; r < 4; r++) {
+            uint32_t mx = (DAZ_FTZ_MODES[df] & ~0x6000u) | (RC_MODES[r] & 0x6000u);
+            for (uint16_t e = 0; e < 8; e++) {
+                SseTestCase tc = make_base_case(SSE_OP_SEQ_DAZ_FTZ, SSE_CASE_DIRECTED, mx, e);
+                if (e == 2 || e == 3 || e == 5) {
+                    /* f64 subnormals & underflow */
+                    put_u64x2(tc.op_a, 0x0000000000000001ULL, 0x0010000000000000ULL);
+                    put_u64x2(tc.op_b, 0x000FFFFFFFFFFFFFULL, 0x3FE0000000000000ULL);
+                } else {
+                    /* f32 subnormals & underflow */
+                    put_u32x4(tc.op_a, 0x00000001u, 0x80000001u, 0x00800000u, 0x007FFFFFu);
+                    put_u32x4(tc.op_b, 0x00000000u, 0x00000001u, 0x3F000000u, 0x3F000000u);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 102: SEQ_FAST_TRANS — PE=1 fast -> slow -> PE=1 fast transitions */
+    const uint32_t slow_mxcsrs[] = {
+        SSE_MXCSR_DEFAULT,                      /* PE=0 -> exits fast path */
+        SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN,  /* RD -> exits fast path */
+        SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_UP,    /* RU -> exits fast path */
+        SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_ZERO,  /* RZ -> exits fast path */
+        SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ | SSE_MXCSR_FTZ,
+    };
+    for (uint16_t e = 0; e < 2; e++) {
+        for (size_t s = 0; s < sizeof(slow_mxcsrs) / sizeof(slow_mxcsrs[0]); s++) {
+            SseTestCase tc = make_base_case(SSE_OP_SEQ_FAST_TRANS, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, e);
+            tc.mxcsr2 = slow_mxcsrs[s];
+            if (e == 0) {
+                put_u32x4(tc.op_a, 0x3F800000u, 0x40400000u, 0xC1480000u, 0x42F6E979u);
+                put_u32x4(tc.op_b, 0x33800000u, 0x3EAAAAABu, 0x3F3504F3u, 0x40200000u);
+            } else {
+                put_u64x2(tc.op_a, 0x3FF0000000000000ULL, 0x405EDD2F1A9FBE77ULL);
+                put_u64x2(tc.op_b, 0x3CA0000000000000ULL, 0x3FD5555555555555ULL);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 103: SEQ_ALIGN_GP — all 6 unaligned aligned-move instructions -> #GP(13) */
+    for (uint16_t e = 0; e < 6; e++) {
+        SseTestCase tc = make_base_case(SSE_OP_SEQ_ALIGN_GP, SSE_CASE_DIRECTED,
+                                        SSE_MXCSR_DEFAULT, e);
+        put_u64x2(tc.op_a, 0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL);
+        cv_push(cv, &tc);
+    }
+
+    /* 104: SEQ_MXCSR_RES_GP — reserved high MXCSR bits -> #GP(13) */
+    const uint32_t res_mxcsrs[] = { 0x00011F80u, 0x00021F80u, 0x80001F80u, 0xFFFF1F80u };
+    for (size_t i = 0; i < sizeof(res_mxcsrs) / sizeof(res_mxcsrs[0]); i++) {
+        SseTestCase tc = make_base_case(SSE_OP_SEQ_MXCSR_RES_GP, SSE_CASE_DIRECTED,
+                                        res_mxcsrs[i], 0);
+        cv_push(cv, &tc);
+    }
+
+    /* 105: SEQ_UNMASKED_XM — unmasked IE, DE, ZE, OE, UE, PE -> #XM(19) */
+    {
+        /* ZE (bit 9 = 0x0200 unmasked): 1.0f / 0.0f */
+        SseTestCase tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                                        SSE_MXCSR_DEFAULT & ~0x0200u, 0);
+        put_u32x4(tc.op_a, 0x3F800000u, 0, 0, 0);
+        put_u32x4(tc.op_b, 0x00000000u, 0, 0, 0);
+        cv_push(cv, &tc);
+        /* IE (bit 7 = 0x0080 unmasked): 0.0f / 0.0f */
+        tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                            SSE_MXCSR_DEFAULT & ~0x0080u, 0);
+        put_u32x4(tc.op_a, 0x00000000u, 0, 0, 0);
+        put_u32x4(tc.op_b, 0x00000000u, 0, 0, 0);
+        cv_push(cv, &tc);
+        /* DE (bit 8 = 0x0100 unmasked): min_subnormal + 1.0f */
+        tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                            SSE_MXCSR_DEFAULT & ~0x0100u, 1);
+        put_u32x4(tc.op_a, 0x00000001u, 0, 0, 0);
+        put_u32x4(tc.op_b, 0x3F800000u, 0, 0, 0);
+        cv_push(cv, &tc);
+        /* OE (bit 10 = 0x0400 unmasked): max_f32 * 2.0f */
+        tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                            SSE_MXCSR_DEFAULT & ~0x0400u, 2);
+        put_u32x4(tc.op_a, 0x7F7FFFFFu, 0, 0, 0);
+        put_u32x4(tc.op_b, 0x40000000u, 0, 0, 0);
+        cv_push(cv, &tc);
+        /* UE (bit 11 = 0x0800 unmasked): min_normal * 0.5f */
+        tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                            SSE_MXCSR_DEFAULT & ~0x0800u, 2);
+        put_u32x4(tc.op_a, 0x00800000u, 0, 0, 0);
+        put_u32x4(tc.op_b, 0x3F000000u, 0, 0, 0);
+        cv_push(cv, &tc);
+        /* PE (bit 12 = 0x1000 unmasked): 1.0 / 3.0 (f64) */
+        tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                            SSE_MXCSR_DEFAULT & ~0x1000u, 3);
+        put_u64x2(tc.op_a, 0x3FF0000000000000ULL, 0);
+        put_u64x2(tc.op_b, 0x4008000000000000ULL, 0);
+        cv_push(cv, &tc);
+        /* IE via CVTSS2SI(NaN) */
+        tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
+                            SSE_MXCSR_DEFAULT & ~0x0080u, 5);
+        put_u32x4(tc.op_a, 0x7FC00000u, 0, 0, 0);
+        cv_push(cv, &tc);
+    }
+
+    /* 106: SEQ_X87_MF_SSE2 — SSE2 fast -> x87 #MF trap -> SSE2 fast persistence */
+    const uint16_t mf_cws[] = { 0x037Bu, 0x007Bu, 0x027Bu, 0x037Fu };
+    for (size_t c = 0; c < sizeof(mf_cws) / sizeof(mf_cws[0]); c++) {
+        for (uint16_t e = 0; e < 2; e++) {
+            SseTestCase tc = make_base_case(SSE_OP_SEQ_X87_MF_SSE2, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, e);
+            tc.x87_cw = mf_cws[c];
+            tc.mxcsr2 = SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN;
+            put_u64x2(tc.op_a, 0x405EDD2F1A9FBE77ULL, 0x3FF0000000000000ULL);
+            put_u64x2(tc.op_b, 0x3FD5555555555555ULL, 0x3CA0000000000000ULL);
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 107: SEQ_FXSAVE_XMM — full xmm0..xmm7 + MXCSR preservation */
+    for (size_t i = 0; i < 4; i++) {
+        SseTestCase tc = make_base_case(SSE_OP_SEQ_FXSAVE_XMM, SSE_CASE_DIRECTED,
+                                        RC_MODES[i] | SSE_MXCSR_PE, 0);
+        put_u64x2(tc.op_a, pat_a[i][0], pat_a[i][1]);
+        put_u64x2(tc.op_b, pat_b[i][0], pat_b[i][1]);
+        cv_push(cv, &tc);
+    }
+}
+
+/* Deterministic randomized trial generator */
+static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
+{
+    uint64_t rng = seed;
+    for (SseOpId op = 0; op < SSE_OP_COUNT; op++) {
+        /* Fault-trap sequences are fully covered by directed tests */
+        if (op == SSE_OP_SEQ_ALIGN_GP || op == SSE_OP_SEQ_MXCSR_RES_GP ||
+            op == SSE_OP_SEQ_UNMASKED_XM || op == SSE_OP_SEQ_MXCSR_RT) {
+            continue;
+        }
+        uint32_t n = trials_per_op;
+        if (op >= SSE_OP_SEQ_MXCSR_RT) {
+            n = (trials_per_op < 20u) ? trials_per_op : 20u;
+        }
+        for (uint32_t t = 0; t < n; t++) {
+            uint64_t r = splitmix64(&rng);
+            uint32_t mx = RC_MODES[r & 3u];
+            if (OP_META[op].is_fast_path && ((r >> 2) & 3u) < 2u) {
+                /* Strongly bias fast-path ops toward PE=1 RN so sse_fast triggers heavily */
+                mx = SSE_MXCSR_DEFAULT | SSE_MXCSR_PE;
+            } else if (((r >> 4) & 7u) == 0u && op < SSE_OP_ANDPS) {
+                mx |= ((r >> 7) & 1u ? SSE_MXCSR_DAZ : 0u) |
+                      ((r >> 8) & 1u ? SSE_MXCSR_FTZ : 0u);
+            }
+            uint16_t extra = 0;
+            if (op >= SSE_OP_CMPPS && op <= SSE_OP_CMPSD) {
+                extra = (uint16_t)((r >> 10) & 7u);
+            } else if (op == SSE_OP_SHUFPS || op == SSE_OP_SHUFPD ||
+                       op == SSE_OP_MOVUPS_UNALN || op == SSE_OP_MOVUPD_UNALN ||
+                       op == SSE_OP_MOVDQU_UNALN || op == SSE_OP_MOVSS_MOVSD ||
+                       op == SSE_OP_PADDS_SAT || op == SSE_OP_PSUB_INT ||
+                       op == SSE_OP_PSUBS_SAT || op == SSE_OP_PMINMAX_INT ||
+                       op == SSE_OP_PLOGIC_INT || op == SSE_OP_PSHUF_INT ||
+                       op == SSE_OP_ANDPD_XORPD) {
+                extra = (uint16_t)((r >> 10) & 3u);
+            } else if (op == SSE_OP_MOV_HALF || op == SSE_OP_PCMP_INT ||
+                       op == SSE_OP_SEQ_MXCSR_VS_X87CW) {
+                extra = (uint16_t)((r >> 10) % 6u);
+            } else if (op == SSE_OP_PMUL_W) {
+                extra = (uint16_t)((r >> 10) % 3u);
+            } else if (op == SSE_OP_PAVG || op == SSE_OP_SEQ_MXCSR_STICKY ||
+                       op == SSE_OP_SEQ_FAST_TRANS || op == SSE_OP_SEQ_X87_MF_SSE2) {
+                extra = (uint16_t)((r >> 10) & 1u);
+            } else if (op == SSE_OP_PSHIFT_INT) {
+                extra = (uint16_t)((r >> 10) % 10u);
+            } else if (op == SSE_OP_PACK_UNPCK) {
+                extra = (uint16_t)((r >> 10) % 11u);
+            } else if (op == SSE_OP_INT_XFER) {
+                extra = (uint16_t)((r >> 10) % 5u);
+            } else if (op == SSE_OP_SEQ_DAZ_FTZ) {
+                extra = (uint16_t)((r >> 10) & 7u);
+                mx = DAZ_FTZ_MODES[(r >> 14) & 3u] | (RC_MODES[(r >> 16) & 3u] & 0x6000u);
+            }
+
+            SseTestCase tc = make_base_case(op, SSE_CASE_RANDOM, mx, extra);
+            tc.mxcsr2 = RC_MODES[(r >> 18) & 3u];
+            tc.gpr_in = (int32_t)splitmix64(&rng);
+            tc.extra2 = (uint32_t)splitmix64(&rng);
+            if (op == SSE_OP_SEQ_X87_MF_SSE2) {
+                tc.mxcsr = SSE_MXCSR_DEFAULT | SSE_MXCSR_PE;
+                tc.x87_cw = ((r >> 20) & 1u) ? 0x037Bu : 0x007Bu;
+            } else if (op == SSE_OP_SEQ_MXCSR_VS_X87CW) {
+                const uint16_t cws[4] = { 0x007Fu, 0x047Fu, 0x087Fu, 0x0C7Fu };
+                tc.x87_cw = cws[(r >> 20) & 3u];
+            }
+
+            bool bias_fast = OP_META[op].is_fast_path != 0;
+            bool is_f64 = (op >= SSE_OP_ADDPD && op <= SSE_OP_MULSD) ||
+                          op == SSE_OP_DIVPD || op == SSE_OP_DIVSD ||
+                          op == SSE_OP_SQRTPD || op == SSE_OP_SQRTSD ||
+                          op == SSE_OP_MINPD || op == SSE_OP_MINSD ||
+                          op == SSE_OP_MAXPD || op == SSE_OP_MAXSD ||
+                          op == SSE_OP_CMPPD || op == SSE_OP_CMPSD ||
+                          op == SSE_OP_COMISD || op == SSE_OP_UCOMISD ||
+                          op == SSE_OP_CVTPD2PS || op == SSE_OP_CVTSD2SS ||
+                          op == SSE_OP_CVTPD2DQ || op == SSE_OP_CVTSD2SI ||
+                          op == SSE_OP_CVTTPD2DQ || op == SSE_OP_CVTTSD2SI ||
+                          op == SSE_OP_SEQ_X87_MF_SSE2 ||
+                          (op == SSE_OP_SEQ_FAST_TRANS && (extra & 1u));
+            bool is_int = (op >= SSE_OP_ANDPS && op <= SSE_OP_ANDPD_XORPD) ||
+                          op == SSE_OP_CVTDQ2PS || op == SSE_OP_CVTDQ2PD ||
+                          op == SSE_OP_SEQ_FXSAVE_XMM;
+
+            if (is_int) {
+                fill_rand_bytes16(tc.op_a, &rng);
+                fill_rand_bytes16(tc.op_b, &rng);
+                if (op == SSE_OP_PSHIFT_INT && extra < 8) {
+                    put_u64x2(tc.op_b, (splitmix64(&rng) % 70ULL), 0);
+                }
+            } else if (is_f64) {
+                fill_rand_f64x2(tc.op_a, &rng, bias_fast);
+                fill_rand_f64x2(tc.op_b, &rng, bias_fast);
+            } else {
+                fill_rand_f32x4(tc.op_a, &rng, bias_fast);
+                fill_rand_f32x4(tc.op_b, &rng, bias_fast);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+}
+
+/* ============================================================================
+ * Binary Corpus I/O
+ * ============================================================================ */
+
+static bool write_cases_file(const char *path, const CaseVec *cv, uint64_t seed)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "sse_verify: cannot open %s for write: %s\n", path, strerror(errno));
+        return false;
+    }
+    SseCaseFileHeader hdr;
+    memcpy(hdr.magic, SSEV_CASE_MAGIC, 8);
+    hdr.count = (uint32_t)cv->count;
+    hdr.reserved = 0;
+    hdr.seed = seed;
+    bool ok = (fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
+              (cv->count == 0 || fwrite(cv->items, sizeof(SseTestCase), cv->count, f) == cv->count);
+    fclose(f);
+    return ok;
+}
+
+static bool read_cases_file(const char *path, SseTestCase **out_cases,
+                            uint32_t *out_count, uint64_t *out_seed)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "sse_verify: cannot open %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    SseCaseFileHeader hdr;
+    if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, SSEV_CASE_MAGIC, 8) != 0) {
+        fprintf(stderr, "sse_verify: invalid case file header in %s\n", path);
+        fclose(f);
+        return false;
+    }
+    SseTestCase *arr = (SseTestCase *)malloc((size_t)hdr.count * sizeof(SseTestCase));
+    if (!arr && hdr.count > 0) {
+        fclose(f);
+        return false;
+    }
+    if (hdr.count > 0 && fread(arr, sizeof(SseTestCase), hdr.count, f) != hdr.count) {
+        fprintf(stderr, "sse_verify: truncated case file %s\n", path);
+        free(arr);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    *out_cases = arr;
+    *out_count = hdr.count;
+    if (out_seed) {
+        *out_seed = hdr.seed;
+    }
+    return true;
+}
+
+static bool read_results_file(const char *path, SseTestResult **out_res,
+                              uint32_t *out_count, SseCpuInfo *out_cpu, bool *has_cpu)
+{
+    if (has_cpu) {
+        *has_cpu = false;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "sse_verify: cannot open %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    SseResultFileHeader hdr;
+    if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, SSEV_RES_MAGIC, 8) != 0) {
+        fprintf(stderr, "sse_verify: invalid result file header in %s\n", path);
+        fclose(f);
+        return false;
+    }
+    SseTestResult *arr = (SseTestResult *)malloc((size_t)hdr.count * sizeof(SseTestResult));
+    if (!arr && hdr.count > 0) {
+        fclose(f);
+        return false;
+    }
+    if (hdr.count > 0 && fread(arr, sizeof(SseTestResult), hdr.count, f) != hdr.count) {
+        fprintf(stderr, "sse_verify: truncated result file %s\n", path);
+        free(arr);
+        fclose(f);
+        return false;
+    }
+    char end_magic[8];
+    if (fread(end_magic, 1, 8, f) != 8 || memcmp(end_magic, SSEV_END_MAGIC, 8) != 0) {
+        fprintf(stderr, "sse_verify: missing SSEEND01 trailer in %s\n", path);
+        free(arr);
+        fclose(f);
+        return false;
+    }
+    char cpu_magic[8];
+    if (fread(cpu_magic, 1, 8, f) == 8 && memcmp(cpu_magic, SSEV_CPU_MAGIC, 8) == 0) {
+        SseCpuInfo tmp;
+        if (fread(&tmp, sizeof(tmp), 1, f) == 1) {
+            if (out_cpu) {
+                *out_cpu = tmp;
+            }
+            if (has_cpu) {
+                *has_cpu = true;
+            }
+        }
+    }
+    fclose(f);
+    *out_res = arr;
+    *out_count = hdr.count;
+    return true;
+}
+
+/* ============================================================================
+ * Reference JSON Export & Comparison
+ * ============================================================================ */
+
+static void json_escape(FILE *f, const char *s)
+{
+    fputc('"', f);
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') {
+            fputc('\\', f);
+        }
+        fputc(*s, f);
+    }
+    fputc('"', f);
+}
+
+static bool write_ref_json(const char *path, const SseCpuInfo *ci, uint64_t seed,
+                           uint32_t count, const SseTestResult *res)
+{
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        fprintf(stderr, "sse_verify: cannot write %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    uint64_t op_hash[SSE_OP_COUNT];
+    uint32_t op_cnt[SSE_OP_COUNT];
+    for (int i = 0; i < SSE_OP_COUNT; i++) {
+        op_hash[i] = 0xCBF29CE484222325ULL;
+        op_cnt[i] = 0;
+    }
+    uint64_t all_hash = 0xCBF29CE484222325ULL;
+    for (uint32_t i = 0; i < count; i++) {
+        all_hash = fnv1a_update(all_hash, &res[i], sizeof(SseTestResult));
+        if (res[i].op_id < SSE_OP_COUNT) {
+            op_hash[res[i].op_id] = fnv1a_update(op_hash[res[i].op_id], &res[i], sizeof(SseTestResult));
+            op_cnt[res[i].op_id]++;
+        }
+    }
+    fprintf(f, "{\n");
+    fprintf(f, "  \"format\": \"y2kbox-sse-hw-ref-v1\",\n");
+    fprintf(f, "  \"seed\": \"0x%016" PRIx64 "\",\n", seed);
+    fprintf(f, "  \"total_cases\": %u,\n", count);
+    fprintf(f, "  \"overall_fnv1a64\": \"0x%016" PRIx64 "\",\n", all_hash);
+    fprintf(f, "  \"cpu\": {\n");
+    fprintf(f, "    \"vendor\": "); json_escape(f, ci->vendor); fprintf(f, ",\n");
+    fprintf(f, "    \"brand\": "); json_escape(f, ci->brand); fprintf(f, ",\n");
+    fprintf(f, "    \"family\": %u,\n", ci->family);
+    fprintf(f, "    \"model\": %u,\n", ci->model);
+    fprintf(f, "    \"stepping\": %u,\n", ci->stepping);
+    fprintf(f, "    \"raw_eax\": \"0x%08x\",\n", ci->raw_eax);
+    fprintf(f, "    \"mxcsr_mask\": \"0x%08x\",\n", ci->mxcsr_mask);
+    fprintf(f, "    \"hypervisor\": %s,\n", ci->hypervisor ? "true" : "false");
+    fprintf(f, "    \"hypervisor_vendor\": "); json_escape(f, ci->hypervisor_vendor[0] ? ci->hypervisor_vendor : "none"); fprintf(f, ",\n");
+    fprintf(f, "    \"microcode\": "); json_escape(f, ci->microcode); fprintf(f, ",\n");
+    fprintf(f, "    \"platform\": "); json_escape(f, ci->platform); fprintf(f, ",\n");
+    fprintf(f, "    \"hw_class\": "); json_escape(f, ci->hw_class); fprintf(f, ",\n");
+    fprintf(f, "    \"is_northwood\": %s\n", ci->is_northwood ? "true" : "false");
+    fprintf(f, "  },\n");
+    fprintf(f, "  \"ops\": {\n");
+    for (int i = 0; i < SSE_OP_COUNT; i++) {
+        fprintf(f, "    \"%s\": { \"cases\": %u, \"fnv1a64\": \"0x%016" PRIx64 "\" }%s\n",
+                OP_META[i].name, op_cnt[i], op_hash[i], (i + 1 < SSE_OP_COUNT) ? "," : "");
+    }
+    fprintf(f, "  }\n");
+    fprintf(f, "}\n");
+    fclose(f);
+    return true;
+}
+
+/* ============================================================================
+ * Stage 1 Comparison: Physical SSE/SSE2 Hardware vs QEMU SoftFloat
+ * ============================================================================ */
+
+static bool f32_is_nan(uint32_t u)  { return ((u & 0x7F800000u) == 0x7F800000u) && ((u & 0x007FFFFFu) != 0); }
+static bool f32_is_inf(uint32_t u)  { return (u & 0x7FFFFFFFu) == 0x7F800000u; }
+static bool f32_is_zero(uint32_t u) { return (u & 0x7FFFFFFFu) == 0; }
+
+/* Architectural 12-bit approximation check for RCPPS/RCPSS/RSQRTPS/RSQRTSS:
+ * Intel SDM Vol. 2 specifies |approx - exact| / |exact| <= 1.5 * 2^-12.
+ * Hardware uses a 12-bit lookup table; QEMU SoftFloat computes exact f32. */
+static bool check_approx_12bit_lane(uint32_t hw_u, uint32_t sf_u, double *out_rel_err)
+{
+    *out_rel_err = 0.0;
+    if (hw_u == sf_u) {
+        return true;
+    }
+    if (f32_is_nan(hw_u) && f32_is_nan(sf_u)) {
+        return true;
+    }
+    if (f32_is_inf(hw_u) && f32_is_inf(sf_u)) {
+        return (hw_u >> 31) == (sf_u >> 31);
+    }
+    if (f32_is_zero(hw_u) && f32_is_zero(sf_u)) {
+        return (hw_u >> 31) == (sf_u >> 31);
+    }
+    if (f32_is_nan(hw_u) || f32_is_nan(sf_u) ||
+        f32_is_inf(hw_u) || f32_is_inf(sf_u)) {
+        return false;
+    }
+    float hw_f, sf_f;
+    memcpy(&hw_f, &hw_u, 4);
+    memcpy(&sf_f, &sf_u, 4);
+    double h = (double)hw_f;
+    double s = (double)sf_f;
+    if ((hw_u >> 31) != (sf_u >> 31) && (h != 0.0 || s != 0.0)) {
+        return false;
+    }
+    /* Subnormal underflow to zero tolerance for RCP of very large inputs */
+    if ((hw_u & 0x7F800000u) == 0 && (sf_u & 0x7F800000u) == 0) {
+        return true;
+    }
+    double denom = fabs(s);
+    if (denom == 0.0) {
+        return false;
+    }
+    double rel = fabs(h - s) / denom;
+    *out_rel_err = rel;
+    /* Intel SDM architectural bound: 1.5 * 2^-12 (= 0.0003662109375) + 1 f32 ULP */
+    return rel <= (1.5005 / 4096.0);
+}
+
+typedef enum {
+    S1_PASS = 0,
+    S1_KNOWN_GAP,
+    S1_FAIL
+} Stage1Outcome;
+
+static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
+                                          const SseTestResult *hw,
+                                          const SseTestResult *sf,
+                                          bool strict_hw,
+                                          const char **reason_out,
+                                          double *max_approx_err)
+{
+    const SseOpMeta *m = &OP_META[tc->op_id];
+    *reason_out = "";
+
+    /* Guarded fault checks */
+    if (m->cmp_class == SSE_CMP_FAULT_CHECK) {
+        if (tc->op_id == SSE_OP_SEQ_ALIGN_GP) {
+            if (hw->faulted != SSE_FAULT_GP || sf->faulted != SSE_FAULT_GP) {
+                *reason_out = "aligned MOVAPS/MOVAPD/MOVDQA failed to raise #GP(13)";
+                return S1_FAIL;
+            }
+            if (hw->mxcsr_after != sf->mxcsr_after) {
+                *reason_out = "MXCSR changed across #GP";
+                return S1_FAIL;
+            }
+            return S1_PASS;
+        }
+        if (tc->op_id == SSE_OP_SEQ_MXCSR_RES_GP) {
+            if (hw->faulted != SSE_FAULT_GP) {
+                *reason_out = "host hardware did not raise #GP on reserved MXCSR bits";
+                return S1_FAIL;
+            }
+            if (sf->faulted == SSE_FAULT_GP) {
+                return S1_PASS;
+            }
+            *reason_out = "SSE-GAP-001: upstream QEMU HELPER(ldmxcsr) does not validate reserved bits or raise #GP(0)";
+            return strict_hw ? S1_FAIL : S1_KNOWN_GAP;
+        }
+        if (tc->op_id == SSE_OP_SEQ_UNMASKED_XM) {
+            if (hw->faulted != SSE_FAULT_XM) {
+                *reason_out = "host hardware did not raise #XM on unmasked SIMD exception";
+                return S1_FAIL;
+            }
+            if (sf->faulted == SSE_FAULT_XM && hw->mxcsr_after == sf->mxcsr_after) {
+                return S1_PASS;
+            }
+            /* Verify SoftFloat at least raised the sticky exception flag in MXCSR */
+            uint32_t unmasked = (~(tc->mxcsr >> 7)) & SSE_MXCSR_FLAGS;
+            if (sf->faulted == SSE_FAULT_NONE && (sf->mxcsr_after & unmasked) != 0) {
+                *reason_out = "SSE-GAP-002: upstream QEMU TCG does not deliver unmasked #XM(19) trap (sets MXCSR sticky flag only)";
+                return strict_hw ? S1_FAIL : S1_KNOWN_GAP;
+            }
+            *reason_out = "SoftFloat neither trapped #XM nor set the expected MXCSR sticky flag";
+            return S1_FAIL;
+        }
+    }
+
+    /* Fault code must match for all non-fault-check ops */
+    if (hw->faulted != sf->faulted) {
+        *reason_out = "faulted mismatch";
+        return S1_FAIL;
+    }
+
+    /* 12-bit approximation instructions (RCPPS/RCPSS/RSQRTPS/RSQRTSS) */
+    if (m->cmp_class == SSE_CMP_APPROX_12BIT) {
+        if (hw->mxcsr_after != sf->mxcsr_after) {
+            *reason_out = "MXCSR mismatch on RCP/RSQRT";
+            return S1_FAIL;
+        }
+        if (memcmp(hw->xmm1, sf->xmm1, 16) != 0) {
+            *reason_out = "xmm1 modified unexpectedly on RCP/RSQRT";
+            return S1_FAIL;
+        }
+        int active_lanes = (m->is_scalar == 1) ? 1 : 4;
+        if (active_lanes == 1 && memcmp(hw->xmm0 + 4, sf->xmm0 + 4, 12) != 0) {
+            *reason_out = "scalar RCPSS/RSQRTSS upper lanes not preserved";
+            return S1_FAIL;
+        }
+        for (int lane = 0; lane < active_lanes; lane++) {
+            uint32_t hu = get_u32(hw->xmm0 + lane * 4);
+            uint32_t su = get_u32(sf->xmm0 + lane * 4);
+            double rel = 0.0;
+            if (!check_approx_12bit_lane(hu, su, &rel)) {
+                *reason_out = "RCP/RSQRT exceeded architectural 1.5*2^-12 bound or special-case mismatch";
+                return S1_FAIL;
+            }
+            if (rel > *max_approx_err) {
+                *max_approx_err = rel;
+            }
+        }
+        return S1_PASS;
+    }
+
+    /* Exact bit-for-bit architectural check */
+    if ((m->chk_mask & SSE_CHK_XMM0) && memcmp(hw->xmm0, sf->xmm0, 16) != 0) {
+        *reason_out = "xmm0 bit mismatch";
+        return S1_FAIL;
+    }
+    if ((m->chk_mask & SSE_CHK_XMM1) && memcmp(hw->xmm1, sf->xmm1, 16) != 0) {
+        *reason_out = "xmm1 bit mismatch";
+        return S1_FAIL;
+    }
+    if ((m->chk_mask & SSE_CHK_MXCSR) && hw->mxcsr_after != sf->mxcsr_after) {
+        *reason_out = "MXCSR_after mismatch";
+        return S1_FAIL;
+    }
+    if ((m->chk_mask & SSE_CHK_EFLAGS) &&
+        (hw->eflags & SSE_COMIS_EFLAGS_MASK) != (sf->eflags & SSE_COMIS_EFLAGS_MASK)) {
+        *reason_out = "EFLAGS mismatch";
+        return S1_FAIL;
+    }
+    if ((m->chk_mask & SSE_CHK_GPR) && hw->gpr_out != sf->gpr_out) {
+        *reason_out = "gpr_out mismatch";
+        return S1_FAIL;
+    }
+    if ((m->chk_mask & SSE_CHK_MXCSR_MID) && hw->mxcsr_mid != sf->mxcsr_mid) {
+        *reason_out = "mxcsr_mid mismatch";
+        return S1_FAIL;
+    }
+    if (m->chk_mask & SSE_CHK_X87) {
+        if (hw->x87_cw_after != sf->x87_cw_after || hw->x87_sw != sf->x87_sw) {
+            *reason_out = "x87 SW/CW mismatch";
+            return S1_FAIL;
+        }
+    }
+    return S1_PASS;
+}
+
+static int cmd_compare_stage1(const char *cases_path, const char *hw_path,
+                              const char *sf_path, bool strict_hw, const char *summary_md)
+{
+    SseTestCase *cases = NULL;
+    SseTestResult *hw = NULL, *sf = NULL;
+    uint32_t n_cases = 0, n_hw = 0, n_sf = 0;
+    uint64_t seed = 0;
+    SseCpuInfo hw_cpu;
+    bool has_cpu = false;
+
+    if (!read_cases_file(cases_path, &cases, &n_cases, &seed) ||
+        !read_results_file(hw_path, &hw, &n_hw, &hw_cpu, &has_cpu) ||
+        !read_results_file(sf_path, &sf, &n_sf, NULL, NULL)) {
+        free(cases); free(hw); free(sf);
+        return 1;
+    }
+    if (n_cases != n_hw || n_cases != n_sf) {
+        fprintf(stderr, "sse_verify: Stage 1 count mismatch (cases=%u hw=%u soft=%u)\n",
+                n_cases, n_hw, n_sf);
+        free(cases); free(hw); free(sf);
+        return 1;
+    }
+
+    uint32_t passed = 0, known_gaps = 0, failed = 0;
+    uint32_t gap_001 = 0, gap_002 = 0;
+    uint32_t op_pass[SSE_OP_COUNT], op_gap[SSE_OP_COUNT], op_fail[SSE_OP_COUNT];
+    memset(op_pass, 0, sizeof(op_pass));
+    memset(op_gap, 0, sizeof(op_gap));
+    memset(op_fail, 0, sizeof(op_fail));
+    double max_approx_err = 0.0;
+    uint32_t printed_fails = 0;
+
+    for (uint32_t i = 0; i < n_cases; i++) {
+        if (hw[i].case_id != cases[i].case_id || sf[i].case_id != cases[i].case_id ||
+            hw[i].op_id != cases[i].op_id || sf[i].op_id != cases[i].op_id) {
+            fprintf(stderr, "sse_verify: Stage 1 record alignment mismatch at index %u\n", i);
+            free(cases); free(hw); free(sf);
+            return 1;
+        }
+        const char *reason = "";
+        Stage1Outcome out = classify_stage1_case(&cases[i], &hw[i], &sf[i],
+                                                 strict_hw, &reason, &max_approx_err);
+        uint16_t op = cases[i].op_id;
+        if (out == S1_PASS) {
+            passed++;
+            op_pass[op]++;
+        } else if (out == S1_KNOWN_GAP) {
+            known_gaps++;
+            op_gap[op]++;
+            if (op == SSE_OP_SEQ_MXCSR_RES_GP) gap_001++;
+            if (op == SSE_OP_SEQ_UNMASKED_XM)  gap_002++;
+        } else {
+            failed++;
+            op_fail[op]++;
+            if (printed_fails < 25u) {
+                char ha[40], hb[40], h0[40], s0[40];
+                fmt_xmm_hex(cases[i].op_a, ha);
+                fmt_xmm_hex(cases[i].op_b, hb);
+                fmt_xmm_hex(hw[i].xmm0, h0);
+                fmt_xmm_hex(sf[i].xmm0, s0);
+                fprintf(stderr,
+                        "STAGE1 FAIL case=%u op=%s(%u) extra=%u mxcsr=0x%08x x87cw=0x%04x: %s\n"
+                        "  in_a=%s  in_b=%s\n"
+                        "  HW: xmm0=%s mxcsr=0x%08x mid=0x%08x ef=0x%04x gpr=0x%08x x87=%04x/%04x fault=%u\n"
+                        "  SF: xmm0=%s mxcsr=0x%08x mid=0x%08x ef=0x%04x gpr=0x%08x x87=%04x/%04x fault=%u\n",
+                        cases[i].case_id, OP_META[op].name, op, cases[i].extra,
+                        cases[i].mxcsr, cases[i].x87_cw, reason,
+                        ha, hb,
+                        h0, hw[i].mxcsr_after, hw[i].mxcsr_mid, hw[i].eflags, hw[i].gpr_out,
+                        hw[i].x87_cw_after, hw[i].x87_sw, hw[i].faulted,
+                        s0, sf[i].mxcsr_after, sf[i].mxcsr_mid, sf[i].eflags, sf[i].gpr_out,
+                        sf[i].x87_cw_after, sf[i].x87_sw, sf[i].faulted);
+                printed_fails++;
+            }
+        }
+    }
+
+    printf("STAGE1_SUMMARY total=%u passed=%u known_gaps=%u failed=%u strict_hw=%d max_12bit_rel_err=%.6e\n",
+           n_cases, passed, known_gaps, failed, strict_hw ? 1 : 0, max_approx_err);
+    if (known_gaps > 0) {
+        printf("STAGE1_KNOWN_GAPS SSE-GAP-001(ldmxcsr_reserved_gp)=%u SSE-GAP-002(unmasked_xm)=%u\n",
+               gap_001, gap_002);
+    }
+
+    if (summary_md && summary_md[0]) {
+        FILE *md = fopen(summary_md, "a");
+        if (md) {
+            fprintf(md, "### Stage 1: Physical SSE/SSE2 Hardware vs QEMU SoftFloat/TCG\n\n");
+            if (has_cpu) {
+                fprintf(md, "- **Host Silicon:** `%s` (`%s`, Family %u Model %u Stepping %u, MXCSR_MASK=`0x%08x`, class=`%s`, northwood=`%s`)\n",
+                        hw_cpu.brand, hw_cpu.vendor, hw_cpu.family, hw_cpu.model,
+                        hw_cpu.stepping, hw_cpu.mxcsr_mask, hw_cpu.hw_class,
+                        hw_cpu.is_northwood ? "YES" : "NO");
+            }
+            fprintf(md, "- **Corpus:** %u cases across %d SSE/SSE2 ops (seed `0x%016" PRIx64 "`)\n",
+                    n_cases, SSE_OP_COUNT, seed);
+            fprintf(md, "- **Result:** **%s** — %u passed, %u documented upstream QEMU gaps, %u unexpected failures (max RCP/RSQRT rel err `%.3e` <= `3.662e-04`)\n",
+                    failed == 0 ? "PASS" : "FAIL", passed, known_gaps, failed, max_approx_err);
+            if (known_gaps > 0) {
+                fprintf(md, "- **Documented Upstream QEMU Gaps:** `SSE-GAP-001` (`ldmxcsr` reserved-bit `#GP`: %u cases), `SSE-GAP-002` (unmasked `#XM` trap delivery: %u cases)\n",
+                        gap_001, gap_002);
+            }
+            fprintf(md, "\n");
+            fclose(md);
+        }
+    }
+
+    free(cases); free(hw); free(sf);
+    return (failed == 0) ? 0 : 1;
+}
+
+/* ============================================================================
+ * Stage 2 Comparison: Native Host-SSE2 Fast Path vs QEMU SoftFloat (100% exact)
+ * ============================================================================ */
+
+static int cmd_compare_stage2(const char *cases_path, const char *fast_path,
+                              const char *sf_path, const char *label, const char *summary_md)
+{
+    SseTestCase *cases = NULL;
+    SseTestResult *fast = NULL, *sf = NULL;
+    uint32_t n_cases = 0, n_fast = 0, n_sf = 0;
+    uint64_t seed = 0;
+
+    if (!read_cases_file(cases_path, &cases, &n_cases, &seed) ||
+        !read_results_file(fast_path, &fast, &n_fast, NULL, NULL) ||
+        !read_results_file(sf_path, &sf, &n_sf, NULL, NULL)) {
+        free(cases); free(fast); free(sf);
+        return 1;
+    }
+    if (n_cases != n_fast || n_cases != n_sf) {
+        fprintf(stderr, "sse_verify: Stage 2 count mismatch (cases=%u fast=%u soft=%u)\n",
+                n_cases, n_fast, n_sf);
+        free(cases); free(fast); free(sf);
+        return 1;
+    }
+
+    uint32_t passed = 0, failed = 0, printed = 0;
+    uint64_t fast_hash = 0xCBF29CE484222325ULL;
+    uint64_t sf_hash   = 0xCBF29CE484222325ULL;
+
+    for (uint32_t i = 0; i < n_cases; i++) {
+        fast_hash = fnv1a_update(fast_hash, &fast[i], sizeof(SseTestResult));
+        sf_hash   = fnv1a_update(sf_hash, &sf[i], sizeof(SseTestResult));
+        if (memcmp(&fast[i], &sf[i], sizeof(SseTestResult)) == 0) {
+            passed++;
+        } else {
+            failed++;
+            if (printed < 25u) {
+                uint16_t op = cases[i].op_id;
+                char ha[40], hb[40], f0[40], s0[40];
+                fmt_xmm_hex(cases[i].op_a, ha);
+                fmt_xmm_hex(cases[i].op_b, hb);
+                fmt_xmm_hex(fast[i].xmm0, f0);
+                fmt_xmm_hex(sf[i].xmm0, s0);
+                fprintf(stderr,
+                        "STAGE2 FAIL (%s) case=%u op=%s(%u) extra=%u mxcsr=0x%08x x87cw=0x%04x\n"
+                        "  in_a=%s  in_b=%s\n"
+                        "  FAST: xmm0=%s mxcsr=0x%08x mid=0x%08x ef=0x%04x gpr=0x%08x x87=%04x/%04x fault=%u\n"
+                        "  SOFT: xmm0=%s mxcsr=0x%08x mid=0x%08x ef=0x%04x gpr=0x%08x x87=%04x/%04x fault=%u\n",
+                        label, cases[i].case_id,
+                        (op < SSE_OP_COUNT) ? OP_META[op].name : "INVALID", op,
+                        cases[i].extra, cases[i].mxcsr, cases[i].x87_cw,
+                        ha, hb,
+                        f0, fast[i].mxcsr_after, fast[i].mxcsr_mid, fast[i].eflags, fast[i].gpr_out,
+                        fast[i].x87_cw_after, fast[i].x87_sw, fast[i].faulted,
+                        s0, sf[i].mxcsr_after, sf[i].mxcsr_mid, sf[i].eflags, sf[i].gpr_out,
+                        sf[i].x87_cw_after, sf[i].x87_sw, sf[i].faulted);
+                printed++;
+            }
+        }
+    }
+
+    printf("STAGE2_SUMMARY label=\"%s\" total=%u passed=%u failed=%u fnv1a64=0x%016" PRIx64 "\n",
+           label, n_cases, passed, failed, fast_hash);
+
+    if (summary_md && summary_md[0]) {
+        FILE *md = fopen(summary_md, "a");
+        if (md) {
+            fprintf(md, "### Stage 2 (%s)\n\n", label);
+            fprintf(md, "- **Result:** **%s** — %u / %u cases 100%% bit-exact (FNV-1a64 `0x%016" PRIx64 "` vs `0x%016" PRIx64 "`)\n\n",
+                    failed == 0 ? "PASS" : "FAIL", passed, n_cases, fast_hash, sf_hash);
+            fclose(md);
+        }
+    }
+
+    free(cases); free(fast); free(sf);
+    return (failed == 0) ? 0 : 1;
+}
+
+/* ============================================================================
+ * Reference JSON Cross-Silicon Comparison
+ * ============================================================================ */
+
+static bool extract_json_str(const char *buf, const char *key, char *out, size_t out_sz)
+{
+    char pat[128];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char *p = strstr(buf, pat);
+    if (!p) return false;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '"') return false;
+    p++;
+    size_t i = 0;
+    while (*p && *p != '"' && i + 1 < out_sz) {
+        out[i++] = *p++;
+    }
+    out[i] = '\0';
+    return true;
+}
+
+static char *slurp_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long sz = ftell(f);
+    if (sz < 0) { fclose(f); return NULL; }
+    rewind(f);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return NULL; }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    buf[rd] = '\0';
+    fclose(f);
+    return buf;
+}
+
+static int cmd_compare_ref(const char *ref_path, const char *curr_path, const char *summary_md)
+{
+    char *a = slurp_file(ref_path);
+    char *b = slurp_file(curr_path);
+    if (!a || !b) {
+        fprintf(stderr, "sse_verify: cannot read reference JSON files (%s, %s)\n", ref_path, curr_path);
+        free(a); free(b);
+        return 1;
+    }
+    int exact_diffs = 0, approx_diffs = 0;
+    for (int i = 0; i < SSE_OP_COUNT; i++) {
+        char pat[128];
+        snprintf(pat, sizeof(pat), "\"%s\":", OP_META[i].name);
+        const char *pa = strstr(a, pat);
+        const char *pb = strstr(b, pat);
+        if (!pa || !pb) continue;
+        char ha[64] = "", hb[64] = "";
+        if (!extract_json_str(pa, "fnv1a64", ha, sizeof(ha)) ||
+            !extract_json_str(pb, "fnv1a64", hb, sizeof(hb))) {
+            continue;
+        }
+        if (strcmp(ha, hb) != 0) {
+            if (OP_META[i].cmp_class == SSE_CMP_APPROX_12BIT) {
+                approx_diffs++;
+                printf("REF_NOTE op=%s differs across microarchitectures (expected for 12-bit approx: ref=%s curr=%s)\n",
+                       OP_META[i].name, ha, hb);
+            } else {
+                exact_diffs++;
+                fprintf(stderr, "REF_DIFF op=%s ref=%s curr=%s\n", OP_META[i].name, ha, hb);
+            }
+        }
+    }
+    printf("REF_COMPARE exact_diffs=%d approx_diffs=%d\n", exact_diffs, approx_diffs);
+    if (summary_md && summary_md[0]) {
+        FILE *md = fopen(summary_md, "a");
+        if (md) {
+            fprintf(md, "- **Reference Corpus Comparison (`%s`):** %d exact op diffs, %d expected 12-bit approx diffs\n\n",
+                    ref_path, exact_diffs, approx_diffs);
+            fclose(md);
+        }
+    }
+    free(a); free(b);
+    return (exact_diffs == 0) ? 0 : 1;
+}
+
+/* ============================================================================
+ * Stage 1 Native Hardware Execution Driver
+ * ============================================================================ */
+
+static int cmd_run_hw(const char *cases_path, const char *out_bin,
+                      const char *ref_json, bool require_northwood)
+{
+    SseCpuInfo ci;
+    detect_cpu_info(&ci);
+    if (!ci.has_sse || !ci.has_sse2) {
+        fprintf(stderr, "sse_verify: UNAVAILABLE — host CPU lacks SSE/SSE2\n");
+        return 3;
+    }
+    if (require_northwood && !ci.is_northwood) {
+        fprintf(stderr, "sse_verify: UNAVAILABLE — --require-northwood requested, but host is %s (F%u M%u S%u, hypervisor=%d)\n",
+                ci.brand, ci.family, ci.model, ci.stepping, ci.hypervisor);
+        return 3;
+    }
+
+    SseTestCase *cases = NULL;
+    uint32_t count = 0;
+    uint64_t seed = 0;
+    if (!read_cases_file(cases_path, &cases, &count, &seed)) {
+        return 1;
+    }
+
+    SseTestResult *res = (SseTestResult *)calloc(count ? count : 1, sizeof(SseTestResult));
+    if (!res) {
+        free(cases);
+        return 1;
+    }
+
+    if (!install_hw_traps()) {
+        free(cases);
+        free(res);
+        return 3;
+    }
+
+    uint32_t gp_traps = 0, xm_traps = 0, mf_traps = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        sse_hw_exec_case(&cases[i], &res[i]);
+        if (res[i].faulted == SSE_FAULT_GP) gp_traps++;
+        else if (res[i].faulted == SSE_FAULT_XM) xm_traps++;
+        else if (res[i].faulted == SSE_FAULT_MF) mf_traps++;
+    }
+
+    uninstall_hw_traps();
+
+    FILE *f = fopen(out_bin, "wb");
+    if (!f) {
+        fprintf(stderr, "sse_verify: cannot open %s for write: %s\n", out_bin, strerror(errno));
+        free(cases); free(res);
+        return 1;
+    }
+    SseResultFileHeader hdr;
+    memcpy(hdr.magic, SSEV_RES_MAGIC, 8);
+    hdr.count = count;
+    hdr.reserved = 0;
+    bool ok = (fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
+              (count == 0 || fwrite(res, sizeof(SseTestResult), count, f) == count) &&
+              (fwrite(SSEV_END_MAGIC, 1, 8, f) == 8) &&
+              (fwrite(SSEV_CPU_MAGIC, 1, 8, f) == 8) &&
+              (fwrite(&ci, sizeof(ci), 1, f) == 1);
+    fclose(f);
+    if (!ok) {
+        fprintf(stderr, "sse_verify: failed writing %s\n", out_bin);
+        free(cases); free(res);
+        return 1;
+    }
+
+    if (ref_json && ref_json[0]) {
+        if (!write_ref_json(ref_json, &ci, seed, count, res)) {
+            free(cases); free(res);
+            return 1;
+        }
+    }
+
+    printf("HW_RUN_OK cases=%u gp_traps=%u xm_traps=%u mf_traps=%u cpu=\"%s\" class=%s northwood=%d\n",
+           count, gp_traps, xm_traps, mf_traps, ci.brand, ci.hw_class, ci.is_northwood);
+
+    free(cases);
+    free(res);
+    return 0;
+}
+
+/* ============================================================================
+ * CLI Entry Point
+ * ============================================================================ */
+
+static void usage(void)
+{
+    fprintf(stderr,
+            "Usage:\n"
+            "  sse_verify --cpu-info\n"
+            "  sse_verify --gen-cases OUT [--tier fast|ci|nightly] [--trials N] [--seed HEX] [--op NAME] [--case-id N]\n"
+            "  sse_verify --run-hw CASES OUT_BIN [--ref-json OUT.json] [--require-northwood]\n"
+            "  sse_verify --compare-stage1 CASES HW_BIN SOFT_BIN [--strict-hw] [--summary-md FILE]\n"
+            "  sse_verify --compare-stage2 CASES FAST_BIN SOFT_BIN [--label TEXT] [--summary-md FILE]\n"
+            "  sse_verify --compare-ref REF_JSON CURR_JSON [--summary-md FILE]\n");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        usage();
+        return 2;
+    }
+
+    if (strcmp(argv[1], "--cpu-info") == 0) {
+        SseCpuInfo ci;
+        detect_cpu_info(&ci);
+        print_cpu_info(&ci);
+        return (ci.has_sse && ci.has_sse2) ? 0 : 3;
+    }
+
+    if (strcmp(argv[1], "--gen-cases") == 0) {
+        if (argc < 3) { usage(); return 2; }
+        const char *out_path = argv[2];
+        uint32_t trials = 100u; /* ci default */
+        uint64_t seed = 0x59324B4253534501ULL;
+        int op_filter = -1;
+        int64_t case_id_filter = -1;
+
+        for (int i = 3; i < argc; i++) {
+            if (strcmp(argv[i], "--tier") == 0 && i + 1 < argc) {
+                const char *t = argv[++i];
+                if (strcmp(t, "fast") == 0) trials = 25u;
+                else if (strcmp(t, "ci") == 0) trials = 100u;
+                else if (strcmp(t, "nightly") == 0) trials = 1000u;
+                else { fprintf(stderr, "sse_verify: unknown tier '%s'\n", t); return 2; }
+            } else if (strcmp(argv[i], "--trials") == 0 && i + 1 < argc) {
+                trials = (uint32_t)strtoul(argv[++i], NULL, 0);
+            } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+                seed = strtoull(argv[++i], NULL, 0);
+            } else if (strcmp(argv[i], "--op") == 0 && i + 1 < argc) {
+                const char *name = argv[++i];
+                op_filter = find_op_by_name(name);
+                if (op_filter < 0) {
+                    fprintf(stderr, "sse_verify: unknown op '%s'\n", name);
+                    return 2;
+                }
+            } else if (strcmp(argv[i], "--case-id") == 0 && i + 1 < argc) {
+                case_id_filter = strtoll(argv[++i], NULL, 0);
+            } else {
+                usage();
+                return 2;
+            }
+        }
+
+        CaseVec cv;
+        cv_init(&cv, op_filter, case_id_filter);
+        generate_directed(&cv);
+        size_t n_dir = cv.count;
+        generate_random(&cv, trials, seed);
+        size_t n_rnd = cv.count - n_dir;
+
+        if (!write_cases_file(out_path, &cv, seed)) {
+            cv_free(&cv);
+            return 1;
+        }
+        printf("GEN_CASES_OK total=%zu directed=%zu random=%zu ops=%d seed=0x%016" PRIx64 "\n",
+               cv.count, n_dir, n_rnd, SSE_OP_COUNT, seed);
+        cv_free(&cv);
+        return 0;
+    }
+
+    if (strcmp(argv[1], "--run-hw") == 0) {
+        if (argc < 4) { usage(); return 2; }
+        const char *cases_path = argv[2];
+        const char *out_bin = argv[3];
+        const char *ref_json = NULL;
+        bool require_northwood = false;
+        for (int i = 4; i < argc; i++) {
+            if (strcmp(argv[i], "--ref-json") == 0 && i + 1 < argc) {
+                ref_json = argv[++i];
+            } else if (strcmp(argv[i], "--require-northwood") == 0) {
+                require_northwood = true;
+            } else {
+                usage();
+                return 2;
+            }
+        }
+        return cmd_run_hw(cases_path, out_bin, ref_json, require_northwood);
+    }
+
+    if (strcmp(argv[1], "--compare-stage1") == 0) {
+        if (argc < 5) { usage(); return 2; }
+        bool strict_hw = false;
+        const char *summary_md = NULL;
+        for (int i = 5; i < argc; i++) {
+            if (strcmp(argv[i], "--strict-hw") == 0) {
+                strict_hw = true;
+            } else if (strcmp(argv[i], "--summary-md") == 0 && i + 1 < argc) {
+                summary_md = argv[++i];
+            } else {
+                usage();
+                return 2;
+            }
+        }
+        return cmd_compare_stage1(argv[2], argv[3], argv[4], strict_hw, summary_md);
+    }
+
+    if (strcmp(argv[1], "--compare-stage2") == 0) {
+        if (argc < 5) { usage(); return 2; }
+        const char *label = "Native Host-SSE2 Fast Path vs SoftFloat";
+        const char *summary_md = NULL;
+        for (int i = 5; i < argc; i++) {
+            if (strcmp(argv[i], "--label") == 0 && i + 1 < argc) {
+                label = argv[++i];
+            } else if (strcmp(argv[i], "--summary-md") == 0 && i + 1 < argc) {
+                summary_md = argv[++i];
+            } else {
+                usage();
+                return 2;
+            }
+        }
+        return cmd_compare_stage2(argv[2], argv[3], argv[4], label, summary_md);
+    }
+
+    if (strcmp(argv[1], "--compare-ref") == 0) {
+        if (argc < 4) { usage(); return 2; }
+        const char *summary_md = NULL;
+        for (int i = 4; i < argc; i++) {
+            if (strcmp(argv[i], "--summary-md") == 0 && i + 1 < argc) {
+                summary_md = argv[++i];
+            } else {
+                usage();
+                return 2;
+            }
+        }
+        return cmd_compare_ref(argv[2], argv[3], summary_md);
+    }
+
+    usage();
+    return 2;
+}
