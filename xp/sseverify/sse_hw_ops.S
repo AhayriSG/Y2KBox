@@ -1141,6 +1141,7 @@ SSE_SYM:
     mov dword ptr [SP_REG + 28], 0
     fxsave [SP_REG + 0]
     mov eax, dword ptr [SP_REG + 28]
+    and eax, 0xFFFF
     mov dword ptr [RES_REG + 52], eax
     mov edx, dword ptr [TC_REG + 48]
     test edx, edx
@@ -1356,7 +1357,7 @@ SSE_SYM:
     /* Trigger pending unmasked x87 #MF (1.0 / 0.0 under tc->x87_cw) */
     fld1
     fldz
-    fdivp st(1), st(0)
+    fdiv st(1), st(0)
 .L_mf_begin:
     fwait
 .L_mf_end:

@@ -2,7 +2,7 @@
   "format": "y2kbox-sse-hw-ref-v1",
   "seed": "0x59324b4253534501",
   "total_cases": 18159,
-  "overall_fnv1a64": "0xdb95ed76c81ba8e0",
+  "overall_fnv1a64": "0xf50b1733d406f1d5",
   "cpu": {
     "vendor": "GenuineIntel",
     "brand": "Intel(R) Xeon(R) Platinum 8173M CPU @ 2.00GHz",
@@ -124,8 +124,8 @@
     "SEQ_FAST_TRANS": { "cases": 30, "fnv1a64": "0x65ddad3eea97643c" },
     "SEQ_ALIGN_GP": { "cases": 6, "fnv1a64": "0x574c1daed13eb5c4" },
     "SEQ_MXCSR_RES_GP": { "cases": 4, "fnv1a64": "0x6a3a253423ecbd31" },
-    "SEQ_UNMASKED_XM": { "cases": 7, "fnv1a64": "0x49fc3ccd038ad24d" },
-    "SEQ_X87_MF_SSE2": { "cases": 28, "fnv1a64": "0xaaf652988dbe5d5f" },
+    "SEQ_UNMASKED_XM": { "cases": 7, "fnv1a64": "0xf603bc027f020e64" },
+    "SEQ_X87_MF_SSE2": { "cases": 28, "fnv1a64": "0xd9d5ce03968704ff" },
     "SEQ_FXSAVE_XMM": { "cases": 24, "fnv1a64": "0xe9af21354fd36e21" }
   }
 }

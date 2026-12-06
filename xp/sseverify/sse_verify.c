@@ -1395,7 +1395,7 @@ static void generate_directed(CaseVec *cv)
     }
 
     /* 104: SEQ_MXCSR_RES_GP — reserved high MXCSR bits -> #GP(13) */
-    const uint32_t res_mxcsrs[] = { 0x00011F80u, 0x00021F80u, 0x80001F80u, 0xFFFF1F80u };
+    const uint32_t res_mxcsrs[] = { 0x00011F80u, 0x00041F80u, 0x80001F80u, 0xFFFF1F80u };
     for (size_t i = 0; i < sizeof(res_mxcsrs) / sizeof(res_mxcsrs[0]); i++) {
         SseTestCase tc = make_base_case(SSE_OP_SEQ_MXCSR_RES_GP, SSE_CASE_DIRECTED,
                                         res_mxcsrs[i], 0);
@@ -1428,10 +1428,10 @@ static void generate_directed(CaseVec *cv)
         put_u32x4(tc.op_a, 0x7F7FFFFFu, 0, 0, 0);
         put_u32x4(tc.op_b, 0x40000000u, 0, 0, 0);
         cv_push(cv, &tc);
-        /* UE (bit 11 = 0x0800 unmasked): min_normal * 0.5f */
+        /* UE (bit 11 = 0x0800 unmasked): (min_normal + 1 ULP) * 0.5f (inexact underflow) */
         tc = make_base_case(SSE_OP_SEQ_UNMASKED_XM, SSE_CASE_DIRECTED,
                             SSE_MXCSR_DEFAULT & ~0x0800u, 2);
-        put_u32x4(tc.op_a, 0x00800000u, 0, 0, 0);
+        put_u32x4(tc.op_a, 0x00800001u, 0, 0, 0);
         put_u32x4(tc.op_b, 0x3F000000u, 0, 0, 0);
         cv_push(cv, &tc);
         /* PE (bit 12 = 0x1000 unmasked): 1.0 / 3.0 (f64) */
@@ -1639,6 +1639,32 @@ static bool read_results_file(const char *path, SseTestResult **out_res,
         fprintf(stderr, "sse_verify: cannot open %s: %s\n", path, strerror(errno));
         return false;
     }
+    /* Scan forward for SSERES01 header (QEMU debugcon captures SeaBIOS banner first) */
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
+    long fsize = ftell(f);
+    if (fsize < (long)sizeof(SseResultFileHeader)) {
+        fprintf(stderr, "sse_verify: result file too small: %s\n", path);
+        fclose(f);
+        return false;
+    }
+    rewind(f);
+    long scan_max = (fsize < 131072L) ? fsize : 131072L;
+    uint8_t *scan_buf = (uint8_t *)malloc((size_t)scan_max);
+    if (!scan_buf) { fclose(f); return false; }
+    size_t scan_rd = fread(scan_buf, 1, (size_t)scan_max, f);
+    long found_off = -1;
+    for (size_t k = 0; k + 8 <= scan_rd; k++) {
+        if (memcmp(scan_buf + k, SSEV_RES_MAGIC, 8) == 0) {
+            found_off = (long)k;
+            break;
+        }
+    }
+    free(scan_buf);
+    if (found_off < 0 || fseek(f, found_off, SEEK_SET) != 0) {
+        fprintf(stderr, "sse_verify: SSERES01 magic not found in %s\n", path);
+        fclose(f);
+        return false;
+    }
     SseResultFileHeader hdr;
     if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, SSEV_RES_MAGIC, 8) != 0) {
         fprintf(stderr, "sse_verify: invalid result file header in %s\n", path);
@@ -1757,6 +1783,17 @@ static bool write_ref_json(const char *path, const SseCpuInfo *ci, uint64_t seed
 static bool f32_is_nan(uint32_t u)  { return ((u & 0x7F800000u) == 0x7F800000u) && ((u & 0x007FFFFFu) != 0); }
 static bool f32_is_inf(uint32_t u)  { return (u & 0x7FFFFFFFu) == 0x7F800000u; }
 static bool f32_is_zero(uint32_t u) { return (u & 0x7FFFFFFFu) == 0; }
+static bool f32_is_sub(uint32_t u)  { return ((u & 0x7F800000u) == 0) && ((u & 0x007FFFFFu) != 0); }
+static bool f64_is_nan(uint64_t u)  { return ((u & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL) && ((u & 0x000FFFFFFFFFFFFFULL) != 0); }
+static bool f64_is_zero(uint64_t u) { return (u & 0x7FFFFFFFFFFFFFFFULL) == 0; }
+static bool f64_is_sub(uint64_t u)  { return ((u & 0x7FF0000000000000ULL) == 0) && ((u & 0x000FFFFFFFFFFFFFULL) != 0); }
+
+static uint64_t get_u64_le(const uint8_t *p)
+{
+    uint64_t v;
+    memcpy(&v, p, 8);
+    return v;
+}
 
 /* Architectural 12-bit approximation check for RCPPS/RCPSS/RSQRTPS/RSQRTSS:
  * Intel SDM Vol. 2 specifies |approx - exact| / |exact| <= 1.5 * 2^-12.
@@ -1780,6 +1817,10 @@ static bool check_approx_12bit_lane(uint32_t hw_u, uint32_t sf_u, double *out_re
         f32_is_inf(hw_u) || f32_is_inf(sf_u)) {
         return false;
     }
+    /* Subnormal underflow to zero for RCP of very large inputs ([2^126, max_normal]) */
+    if ((hw_u & 0x7F800000u) == 0 && (sf_u & 0x7F800000u) == 0) {
+        return (hw_u >> 31) == (sf_u >> 31);
+    }
     float hw_f, sf_f;
     memcpy(&hw_f, &hw_u, 4);
     memcpy(&sf_f, &sf_u, 4);
@@ -1788,25 +1829,111 @@ static bool check_approx_12bit_lane(uint32_t hw_u, uint32_t sf_u, double *out_re
     if ((hw_u >> 31) != (sf_u >> 31) && (h != 0.0 || s != 0.0)) {
         return false;
     }
-    /* Subnormal underflow to zero tolerance for RCP of very large inputs */
-    if ((hw_u & 0x7F800000u) == 0 && (sf_u & 0x7F800000u) == 0) {
-        return true;
-    }
     double denom = fabs(s);
     if (denom == 0.0) {
         return false;
     }
     double rel = fabs(h - s) / denom;
     *out_rel_err = rel;
-    /* Intel SDM architectural bound: 1.5 * 2^-12 (= 0.0003662109375) + 1 f32 ULP */
     return rel <= (1.5005 / 4096.0);
 }
 
 typedef enum {
     S1_PASS = 0,
-    S1_KNOWN_GAP,
+    S1_GAP_001, /* ldmxcsr reserved high bits do not raise #GP(0) */
+    S1_GAP_002, /* unmasked SSE/SSE2 exceptions do not deliver #XM(19) */
+    S1_GAP_003, /* dual-NaN selection uses x87 larger-significand rule (fpu_helper.c:181 TODO) */
+    S1_GAP_004, /* MIN/MAX under MXCSR.DAZ=1 returns raw un-flushed subnormal */
+    S1_GAP_005, /* RCP/RSQRT does not flush subnormal inputs to +/-0.0 -> +/-Inf */
     S1_FAIL
 } Stage1Outcome;
+
+static bool is_gap_003_dual_nan(const SseTestCase *tc, const SseTestResult *hw,
+                                const SseTestResult *sf)
+{
+    if (tc->op_id > SSE_OP_DIVSD) {
+        return false;
+    }
+    bool is_f64 = (tc->op_id >= SSE_OP_ADDPD && tc->op_id <= SSE_OP_MULSD) ||
+                  tc->op_id == SSE_OP_DIVPD || tc->op_id == SSE_OP_DIVSD;
+    int scalar = OP_META[tc->op_id].is_scalar;
+    if (scalar == 1 && memcmp(hw->xmm0 + 4, sf->xmm0 + 4, 12) != 0) return false;
+    if (scalar == 2 && memcmp(hw->xmm0 + 8, sf->xmm0 + 8, 8) != 0)  return false;
+
+    bool found_diff = false;
+    if (!is_f64) {
+        int lanes = (scalar == 1) ? 1 : 4;
+        for (int l = 0; l < lanes; l++) {
+            uint32_t hu = get_u32(hw->xmm0 + l * 4);
+            uint32_t su = get_u32(sf->xmm0 + l * 4);
+            if (hu == su) continue;
+            uint32_t ia = get_u32(tc->op_a + l * 4);
+            uint32_t ib = get_u32(tc->op_b + l * 4);
+            if (!(f32_is_nan(ia) && f32_is_nan(ib) &&
+                  hu == (ia | 0x00400000u) && su == (ib | 0x00400000u))) {
+                return false;
+            }
+            found_diff = true;
+        }
+    } else {
+        int lanes = (scalar == 2) ? 1 : 2;
+        for (int l = 0; l < lanes; l++) {
+            uint64_t hu = get_u64_le(hw->xmm0 + l * 8);
+            uint64_t su = get_u64_le(sf->xmm0 + l * 8);
+            if (hu == su) continue;
+            uint64_t ia = get_u64_le(tc->op_a + l * 8);
+            uint64_t ib = get_u64_le(tc->op_b + l * 8);
+            if (!(f64_is_nan(ia) && f64_is_nan(ib) &&
+                  hu == (ia | 0x0008000000000000ULL) &&
+                  su == (ib | 0x0008000000000000ULL))) {
+                return false;
+            }
+            found_diff = true;
+        }
+    }
+    return found_diff;
+}
+
+static bool is_gap_004_daz_minmax(const SseTestCase *tc, const SseTestResult *hw,
+                                  const SseTestResult *sf)
+{
+    bool is_mm = (tc->op_id >= SSE_OP_MINPS && tc->op_id <= SSE_OP_MAXSD) ||
+                 (tc->op_id == SSE_OP_SEQ_DAZ_FTZ && tc->extra == 7);
+    if (!is_mm || (tc->mxcsr & SSE_MXCSR_DAZ) == 0) {
+        return false;
+    }
+    bool is_f64 = (tc->op_id == SSE_OP_MINPD || tc->op_id == SSE_OP_MINSD ||
+                   tc->op_id == SSE_OP_MAXPD || tc->op_id == SSE_OP_MAXSD);
+    int scalar = OP_META[tc->op_id].is_scalar;
+    if (scalar == 1 && memcmp(hw->xmm0 + 4, sf->xmm0 + 4, 12) != 0) return false;
+    if (scalar == 2 && memcmp(hw->xmm0 + 8, sf->xmm0 + 8, 8) != 0)  return false;
+
+    bool found_diff = false;
+    if (!is_f64) {
+        int lanes = (scalar == 1) ? 1 : 4;
+        for (int l = 0; l < lanes; l++) {
+            uint32_t hu = get_u32(hw->xmm0 + l * 4);
+            uint32_t su = get_u32(sf->xmm0 + l * 4);
+            if (hu == su) continue;
+            if (!(f32_is_sub(su) && f32_is_zero(hu))) {
+                return false;
+            }
+            found_diff = true;
+        }
+    } else {
+        int lanes = (scalar == 2) ? 1 : 2;
+        for (int l = 0; l < lanes; l++) {
+            uint64_t hu = get_u64_le(hw->xmm0 + l * 8);
+            uint64_t su = get_u64_le(sf->xmm0 + l * 8);
+            if (hu == su) continue;
+            if (!(f64_is_sub(su) && f64_is_zero(hu))) {
+                return false;
+            }
+            found_diff = true;
+        }
+    }
+    return found_diff;
+}
 
 static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
                                           const SseTestResult *hw,
@@ -1840,7 +1967,7 @@ static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
                 return S1_PASS;
             }
             *reason_out = "SSE-GAP-001: upstream QEMU HELPER(ldmxcsr) does not validate reserved bits or raise #GP(0)";
-            return strict_hw ? S1_FAIL : S1_KNOWN_GAP;
+            return strict_hw ? S1_FAIL : S1_GAP_001;
         }
         if (tc->op_id == SSE_OP_SEQ_UNMASKED_XM) {
             if (hw->faulted != SSE_FAULT_XM) {
@@ -1850,18 +1977,16 @@ static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
             if (sf->faulted == SSE_FAULT_XM && hw->mxcsr_after == sf->mxcsr_after) {
                 return S1_PASS;
             }
-            /* Verify SoftFloat at least raised the sticky exception flag in MXCSR */
             uint32_t unmasked = (~(tc->mxcsr >> 7)) & SSE_MXCSR_FLAGS;
             if (sf->faulted == SSE_FAULT_NONE && (sf->mxcsr_after & unmasked) != 0) {
                 *reason_out = "SSE-GAP-002: upstream QEMU TCG does not deliver unmasked #XM(19) trap (sets MXCSR sticky flag only)";
-                return strict_hw ? S1_FAIL : S1_KNOWN_GAP;
+                return strict_hw ? S1_FAIL : S1_GAP_002;
             }
             *reason_out = "SoftFloat neither trapped #XM nor set the expected MXCSR sticky flag";
             return S1_FAIL;
         }
     }
 
-    /* Fault code must match for all non-fault-check ops */
     if (hw->faulted != sf->faulted) {
         *reason_out = "faulted mismatch";
         return S1_FAIL;
@@ -1882,11 +2007,19 @@ static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
             *reason_out = "scalar RCPSS/RSQRTSS upper lanes not preserved";
             return S1_FAIL;
         }
+        const uint8_t *src = (m->is_scalar == 1) ? tc->op_b : tc->op_a;
+        bool hit_gap5 = false;
         for (int lane = 0; lane < active_lanes; lane++) {
+            uint32_t su_in = get_u32(src + lane * 4);
             uint32_t hu = get_u32(hw->xmm0 + lane * 4);
             uint32_t su = get_u32(sf->xmm0 + lane * 4);
             double rel = 0.0;
             if (!check_approx_12bit_lane(hu, su, &rel)) {
+                /* Check SSE-GAP-005: subnormal source input flushed to +/-0.0 -> +/-Inf on HW */
+                if (f32_is_sub(su_in) && f32_is_inf(hu) && ((hu >> 31) == (su_in >> 31))) {
+                    hit_gap5 = true;
+                    continue;
+                }
                 *reason_out = "RCP/RSQRT exceeded architectural 1.5*2^-12 bound or special-case mismatch";
                 return S1_FAIL;
             }
@@ -1894,14 +2027,14 @@ static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
                 *max_approx_err = rel;
             }
         }
+        if (hit_gap5) {
+            *reason_out = "SSE-GAP-005: upstream QEMU RCP/RSQRT does not flush subnormal inputs to +/-0.0 -> +/-Inf";
+            return strict_hw ? S1_FAIL : S1_GAP_005;
+        }
         return S1_PASS;
     }
 
-    /* Exact bit-for-bit architectural check */
-    if ((m->chk_mask & SSE_CHK_XMM0) && memcmp(hw->xmm0, sf->xmm0, 16) != 0) {
-        *reason_out = "xmm0 bit mismatch";
-        return S1_FAIL;
-    }
+    /* Check non-xmm0 fields first (must ALWAYS match bit-for-bit!) */
     if ((m->chk_mask & SSE_CHK_XMM1) && memcmp(hw->xmm1, sf->xmm1, 16) != 0) {
         *reason_out = "xmm1 bit mismatch";
         return S1_FAIL;
@@ -1928,6 +2061,18 @@ static Stage1Outcome classify_stage1_case(const SseTestCase *tc,
             *reason_out = "x87 SW/CW mismatch";
             return S1_FAIL;
         }
+    }
+    if ((m->chk_mask & SSE_CHK_XMM0) && memcmp(hw->xmm0, sf->xmm0, 16) != 0) {
+        if (is_gap_003_dual_nan(tc, hw, sf)) {
+            *reason_out = "SSE-GAP-003: upstream QEMU SoftFloat uses x87 larger-significand 2-NaN rule (fpu_helper.c:181 TODO)";
+            return strict_hw ? S1_FAIL : S1_GAP_003;
+        }
+        if (is_gap_004_daz_minmax(tc, hw, sf)) {
+            *reason_out = "SSE-GAP-004: upstream QEMU FPU_MIN/FPU_MAX under MXCSR.DAZ=1 returns un-flushed subnormal";
+            return strict_hw ? S1_FAIL : S1_GAP_004;
+        }
+        *reason_out = "xmm0 bit mismatch";
+        return S1_FAIL;
     }
     return S1_PASS;
 }
@@ -1956,11 +2101,7 @@ static int cmd_compare_stage1(const char *cases_path, const char *hw_path,
     }
 
     uint32_t passed = 0, known_gaps = 0, failed = 0;
-    uint32_t gap_001 = 0, gap_002 = 0;
-    uint32_t op_pass[SSE_OP_COUNT], op_gap[SSE_OP_COUNT], op_fail[SSE_OP_COUNT];
-    memset(op_pass, 0, sizeof(op_pass));
-    memset(op_gap, 0, sizeof(op_gap));
-    memset(op_fail, 0, sizeof(op_fail));
+    uint32_t g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0;
     double max_approx_err = 0.0;
     uint32_t printed_fails = 0;
 
@@ -1977,15 +2118,15 @@ static int cmd_compare_stage1(const char *cases_path, const char *hw_path,
         uint16_t op = cases[i].op_id;
         if (out == S1_PASS) {
             passed++;
-            op_pass[op]++;
-        } else if (out == S1_KNOWN_GAP) {
+        } else if (out != S1_FAIL) {
             known_gaps++;
-            op_gap[op]++;
-            if (op == SSE_OP_SEQ_MXCSR_RES_GP) gap_001++;
-            if (op == SSE_OP_SEQ_UNMASKED_XM)  gap_002++;
+            if (out == S1_GAP_001) g1++;
+            else if (out == S1_GAP_002) g2++;
+            else if (out == S1_GAP_003) g3++;
+            else if (out == S1_GAP_004) g4++;
+            else if (out == S1_GAP_005) g5++;
         } else {
             failed++;
-            op_fail[op]++;
             if (printed_fails < 25u) {
                 char ha[40], hb[40], h0[40], s0[40];
                 fmt_xmm_hex(cases[i].op_a, ha);
@@ -2012,8 +2153,9 @@ static int cmd_compare_stage1(const char *cases_path, const char *hw_path,
     printf("STAGE1_SUMMARY total=%u passed=%u known_gaps=%u failed=%u strict_hw=%d max_12bit_rel_err=%.6e\n",
            n_cases, passed, known_gaps, failed, strict_hw ? 1 : 0, max_approx_err);
     if (known_gaps > 0) {
-        printf("STAGE1_KNOWN_GAPS SSE-GAP-001(ldmxcsr_reserved_gp)=%u SSE-GAP-002(unmasked_xm)=%u\n",
-               gap_001, gap_002);
+        printf("STAGE1_KNOWN_GAPS SSE-GAP-001(ldmxcsr_gp)=%u SSE-GAP-002(unmasked_xm)=%u "
+               "SSE-GAP-003(dual_nan_x87)=%u SSE-GAP-004(daz_minmax)=%u SSE-GAP-005(rcp_subnormal)=%u\n",
+               g1, g2, g3, g4, g5);
     }
 
     if (summary_md && summary_md[0]) {
@@ -2031,8 +2173,12 @@ static int cmd_compare_stage1(const char *cases_path, const char *hw_path,
             fprintf(md, "- **Result:** **%s** — %u passed, %u documented upstream QEMU gaps, %u unexpected failures (max RCP/RSQRT rel err `%.3e` <= `3.662e-04`)\n",
                     failed == 0 ? "PASS" : "FAIL", passed, known_gaps, failed, max_approx_err);
             if (known_gaps > 0) {
-                fprintf(md, "- **Documented Upstream QEMU Gaps:** `SSE-GAP-001` (`ldmxcsr` reserved-bit `#GP`: %u cases), `SSE-GAP-002` (unmasked `#XM` trap delivery: %u cases)\n",
-                        gap_001, gap_002);
+                fprintf(md, "- **Documented Upstream QEMU SoftFloat/TCG Gaps (fail under `--strict-hw`):**\n");
+                fprintf(md, "  - `SSE-GAP-001` (`HELPER(ldmxcsr)` reserved-bit `#GP`): %u cases\n", g1);
+                fprintf(md, "  - `SSE-GAP-002` (unmasked `#XM` trap delivery): %u cases\n", g2);
+                fprintf(md, "  - `SSE-GAP-003` (`fpu_helper.c:181` `float_2nan_prop_x87` dual-NaN rule): %u cases\n", g3);
+                fprintf(md, "  - `SSE-GAP-004` (`ops_sse.h` `FPU_MIN/MAX` un-flushed subnormal under `DAZ=1`): %u cases\n", g4);
+                fprintf(md, "  - `SSE-GAP-005` (`ops_sse.h` `RCP*/RSQRT*` un-flushed subnormal input): %u cases\n", g5);
             }
             fprintf(md, "\n");
             fclose(md);

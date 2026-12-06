@@ -1221,6 +1221,7 @@ exec_one_case:
     mov dword [fxsave_buf + 28], 0
     fxsave [fxsave_buf]
     mov eax, [fxsave_buf + 28]
+    and eax, 0xFFFF
     mov [edi + 52], eax
     mov edx, [esi + 48]
     test edx, edx
@@ -1435,7 +1436,7 @@ exec_one_case:
     stmxcsr [edi + 52]
     fld1
     fldz
-    fdivp st1, st0
+    fdiv st1, st0
 .mf_begin:
     fwait
 .mf_end:
