@@ -280,11 +280,19 @@ details, and measurements are indexed under TCG performance in `WORKLOG_INDEX.md
   is isolated.
 * **T13a x87: PAUSED.** Existing guarded host-x87 fast paths remain: arithmetic,
   square root, exact integer loads, and normal-finite FST m32/m64 stores, with
-  softfloat fallback and `XPQEMU_NO_HX87=1` differential kill switch. The
-  `xp/bench/x87cmp.sh` comparison passed across 7.2M randomized operations.
-  Focused microbenchmarks are not general application gains. Do not expand without
-  representative XP workload evidence. See WORKLOG Session 77 and
-  `xp/bench/README.md`.
+  SoftFloat fallback and the `XPQEMU_NO_HX87=1` differential kill switch.
+  The legacy `xp/bench/x87cmp.sh` / 46-operation harness has been retired:
+  its remaining useful coverage was migrated into the maintained
+  `xp/x87verify/` suite in PRs [#15](https://github.com/AhayriSG/Y2KBox/pull/15),
+  [#16](https://github.com/AhayriSG/Y2KBox/pull/16), and
+  [#18](https://github.com/AhayriSG/Y2KBox/pull/18). The current suite provides
+  Stage 1 hardware-reference vs SoftFloat checks, Stage 2 host-x87 fast-path vs
+  SoftFloat checks, directed edge cases, randomized operands, and the IA-32
+  Northwood-targeted assembly audit; hosted CI still does not constitute physical
+  Pentium 4 Northwood validation. This verification work does not establish a
+  general application performance gain. Do not expand host-x87 fast paths without
+  representative XP workload evidence. See WORKLOG Sessions 77 and 178 and
+  `xp/x87verify/README.md`.
 * **T13b call/ret and TB lookup: IN PROGRESS.** Sessions 78-79 enlarged and optimized
   the jump cache, made flush O(1), and added a zero-frame fast lookup path. Session 147
   revisited T13b after `061028.log` showed indirect TB lookup at 16.83% (`helper_lookup_tb_ptr_state`
