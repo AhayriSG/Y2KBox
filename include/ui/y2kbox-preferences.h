@@ -12,6 +12,33 @@ char *y2kbox_preferences_get_hdd_image(void);
 bool y2kbox_preferences_set_hdd_image(const char *path);
 char *y2kbox_preferences_get_floppy_image(void);
 bool y2kbox_preferences_set_floppy_image(const char *path);
+/*
+ * Optional second VirtIO hard disk (hdd2) and second floppy drive (fd2, B:).
+ * Both default to off with an empty path when the keys are absent from
+ * preferences.ini. Changes take effect on the next launch.
+ */
+bool y2kbox_preferences_get_hdd2_enabled(void);
+bool y2kbox_preferences_set_hdd2_enabled(bool enabled);
+char *y2kbox_preferences_get_hdd2_image(void);
+bool y2kbox_preferences_set_hdd2_image(const char *path);
+bool y2kbox_preferences_get_floppy2_enabled(void);
+bool y2kbox_preferences_set_floppy2_enabled(bool enabled);
+char *y2kbox_preferences_get_floppy2_image(void);
+bool y2kbox_preferences_set_floppy2_image(const char *path);
+/* Result of validating a secondary drive image before it is attached. */
+typedef enum {
+    Y2KBOX_SECONDARY_IMAGE_OK = 0,
+    Y2KBOX_SECONDARY_IMAGE_NO_PATH,        /* path is NULL or empty */
+    Y2KBOX_SECONDARY_IMAGE_MISSING,        /* not an existing regular file */
+    Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY /* would open the primary's file twice */
+} Y2KBoxSecondaryImageStatus;
+/*
+ * QEMU write-locks image files, so attaching one file to two drives aborts
+ * startup. @primary may be NULL or empty (nothing to conflict with).
+ */
+Y2KBoxSecondaryImageStatus
+y2kbox_preferences_check_secondary_image(const char *primary,
+                                         const char *secondary);
 char *y2kbox_preferences_get_cdrom_image(void);
 bool y2kbox_preferences_set_cdrom_image(const char *path);
 char *y2kbox_preferences_get_cdrom_favorite_directory(void);

@@ -9,6 +9,7 @@
 #include "ui/y2kbox-diagnostics.h"
 #include <SDL.h>
 #include <gio/gio.h>
+#include <glib/gstdio.h>
 
 static int y2kbox_diagnostic_mode_override = -1;
 static bool y2kbox_start_fullscreen_override_set;
@@ -147,6 +148,119 @@ bool y2kbox_preferences_set_floppy_image(const char *path)
 {
     return y2kbox_preferences_set_path("FloppyImage", path);
 }
+/* Missing keys read as false, so older preferences.ini files load cleanly. */
+static bool y2kbox_preferences_get_system_bool(const char *key)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    bool value = false;
+
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
+        value = g_key_file_get_boolean(key_file, "System", key, NULL);
+    }
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return value;
+}
+
+static bool y2kbox_preferences_set_system_bool(const char *key, bool value)
+{
+    char *filename = y2kbox_preferences_filename();
+    GKeyFile *key_file;
+    char *data;
+    gsize length;
+    bool success;
+
+    if (!filename) {
+        return false;
+    }
+    key_file = g_key_file_new();
+    g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_boolean(key_file, "System", key, value);
+    data = g_key_file_to_data(key_file, &length, NULL);
+    success = data && g_file_set_contents(filename, data, length, NULL);
+    g_free(data);
+    g_key_file_unref(key_file);
+    g_free(filename);
+    return success;
+}
+
+bool y2kbox_preferences_get_hdd2_enabled(void)
+{
+    return y2kbox_preferences_get_system_bool("HDD2Enabled");
+}
+bool y2kbox_preferences_set_hdd2_enabled(bool enabled)
+{
+    return y2kbox_preferences_set_system_bool("HDD2Enabled", enabled);
+}
+char *y2kbox_preferences_get_hdd2_image(void)
+{
+    return y2kbox_preferences_resolve_path("HDD2Image");
+}
+bool y2kbox_preferences_set_hdd2_image(const char *path)
+{
+    return y2kbox_preferences_set_path("HDD2Image", path);
+}
+bool y2kbox_preferences_get_floppy2_enabled(void)
+{
+    return y2kbox_preferences_get_system_bool("Floppy2Enabled");
+}
+bool y2kbox_preferences_set_floppy2_enabled(bool enabled)
+{
+    return y2kbox_preferences_set_system_bool("Floppy2Enabled", enabled);
+}
+char *y2kbox_preferences_get_floppy2_image(void)
+{
+    return y2kbox_preferences_resolve_path("Floppy2Image");
+}
+bool y2kbox_preferences_set_floppy2_image(const char *path)
+{
+    return y2kbox_preferences_set_path("Floppy2Image", path);
+}
+
+static bool y2kbox_preferences_same_file(const char *a, const char *b)
+{
+    char *canonical_a = g_canonicalize_filename(a, NULL);
+    char *canonical_b = g_canonicalize_filename(b, NULL);
+    bool same;
+
+#ifdef _WIN32
+    same = g_ascii_strcasecmp(canonical_a, canonical_b) == 0;
+#else
+    same = strcmp(canonical_a, canonical_b) == 0;
+    if (!same) {
+        /* Catch hard links and symlinks that resolve to the same file. */
+        GStatBuf stat_a, stat_b;
+        same = g_stat(a, &stat_a) == 0 && g_stat(b, &stat_b) == 0 &&
+               stat_a.st_dev == stat_b.st_dev &&
+               stat_a.st_ino == stat_b.st_ino;
+    }
+#endif
+    g_free(canonical_a);
+    g_free(canonical_b);
+    return same;
+}
+
+Y2KBoxSecondaryImageStatus
+y2kbox_preferences_check_secondary_image(const char *primary,
+                                         const char *secondary)
+{
+    if (!secondary || !secondary[0]) {
+        return Y2KBOX_SECONDARY_IMAGE_NO_PATH;
+    }
+    if (!g_file_test(secondary, G_FILE_TEST_IS_REGULAR)) {
+        return Y2KBOX_SECONDARY_IMAGE_MISSING;
+    }
+    if (primary && primary[0] && y2kbox_preferences_same_file(primary, secondary)) {
+        return Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY;
+    }
+    return Y2KBOX_SECONDARY_IMAGE_OK;
+}
+
 char *y2kbox_preferences_get_cdrom_image(void)
 {
     return y2kbox_preferences_resolve_path("CDROMImage");
