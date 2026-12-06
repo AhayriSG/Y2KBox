@@ -35,7 +35,7 @@ Execution order is strictly enforced (`Pre-flight Isolation -> Stage 1 -> Stage 
 ### Stage 1: Physical x87 Hardware vs QEMU SoftFloat
 
 - **Purpose:** Independently ground QEMU's SoftFloat x87 emulation (`fpu/softfloat.c` + `target/i386/tcg/fpu_helper.c` + `translate.c`) against actual physical x87 silicon.
-- **How it works:** Generates a shared binary corpus (`X87TestCase[N]`, 64 bytes/case, format unchanged) covering **110 x87 operations and multi-step sequences** across directed edge cases (**5,043 directed cases**) and deterministic SplitMix64 randomized stress cases. Executes the exact same corpus:
+- **How it works:** Generates a shared binary corpus (`X87TestCase[N]`, 64 bytes/case, format unchanged) covering **110 x87 operations and multi-step sequences** across directed edge cases (**5,084 directed cases**) and deterministic SplitMix64 randomized stress cases. Executes the exact same corpus:
   1. Natively on host x87 hardware (`x87_verify --run-hw` -> `x87_hw_ops.S`).
   2. Inside `qemu-system-i386 -accel tcg -cpu xp-p4` (`x87_guest.asm`, Multiboot 32-bit protected mode with a scoped IDT vector 16 `#MF` handler) with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1` (verified via `Y2KBOX_FP_PATH_STATS=1` that `hx87_fast == 0`).
 - **Instruction & Sequence Coverage (110 operations, 70 audited x87 mnemonics):**
@@ -51,6 +51,7 @@ Execution order is strictly enforced (`Pre-flight Isolation -> Stage 1 -> Stage 
     - **Environment save/restore (32-bit protected-mode layouts):** `FNSTENV`/`FLDENV` (28-byte layout, verifying post-`FNSTENV` live `CW` exception masking and restored `CW`/`SW`/`TW` state), `FNSAVE`/`FRSTOR` (108-byte layout, verifying post-`FNSAVE` FPU reset `CW=0x037F, TW=0xFFFF` and full 8-register stack preservation across 4+ deep stack values).
     - **Initialization & waiting:** `FNINIT` vs `FINIT` (clean non-faulting reset) and `FWAIT` with unmasked `CW` and no pending exceptions (`seq_fwait_no_pending`).
     - **Safe, recoverable `#MF` trap verification (`seq_fwait_pending_trap`, `seq_finit_pending_trap`):** Executes unmasked exception triggers across all 6 classes (`IE`, `DE`, `ZE`, `OE`, exact & inexact `UE`, `PE`, and all-unmasked) followed by guarded `FWAIT` / `FINIT`. On Linux (`sigaction(SIGFPE, SA_SIGINFO)`), Windows (`AddVectoredExceptionHandler`), and the QEMU guest (Protected Mode IDT vector 16 `isr_mf`), faults are caught **only** when `IP` lies inside the exact guarded `[fwait_begin, fwait_end)` window, redirected to `trap_recover` (`faulted = 1`), and recorded cleanly without corrupting host state or hanging CI.
+    - **Host x87 CW persistence across `#MF` / `siglongjmp` regression (`generate_mf_cw_regression_cases()`):** 41 directed regression cases covering single and repeated `#MF` exits (`FWAIT` and `FINIT` traps), same-CW (`0x007F`, `0x037F`) and changed precision/rounding (`24/53/64-bit`, RN/floor/ceil/trunc) resumption across `fadd`/`fmul`/`fdiv`/`fsqrt`, plus a non-faulting `FWAIT` control. Guards against Windows x64 `longjmp` restoring `_JUMP_BUFFER.FpCsr` (`0x027F`) and leaving `hx87`'s cached host control word stale.
 - **Captured architectural state (64 bytes/case, `X87TestResult`, binary-compatible layout):** Full 80-bit `ST0` and `ST1`, full store output `mem_out` (m16/m32/m64/m80/BCD10), `cw_before`, `cw_after`, full 16-bit `sw_after` (condition codes `C0..C3`, `TOP`, `B`, `ES`, `SF`, `IE/DE/ZE/OE/UE/PE`), 16-bit Tag Word `tw_after` via `FNSTENV`, `top_before`/`top_after`, `EFLAGS` (`CF|PF|ZF` for `FCOMI`/`FUCOMI`/`FCOMIP`/`FUCOMIP`), intermediate `sw_mid1`/`sw_mid2`, intermediate `cw_mid1`/`tw_mid1` (post-`FNSTENV`/post-`FNSAVE` side effects), and `faulted` (`0`/`1` `#MF` delivery indicator).
 
 ### Stage 2: Native Host-x87 Fast Path vs QEMU SoftFloat
@@ -84,7 +85,7 @@ Notable upstream QEMU SoftFloat discrepancies empirically confirmed by Stage 1 o
 - **`GAP-005` (`FSIN`/`FCOS`/`FSINCOS`/`FPTAN`):** Upstream helpers convert through 53-bit host `double` and `double_to_floatx80()` without overriding `PC`.
 - **`GAP-006`..`GAP-009`:** Non-canonical 80-bit operand flag nuances, unmasked exception result-preservation/bias-adjustment (`#IA`/`#D`/`#Z`/`#O`/`#U`) & `ES/B` state nuances (only when `CW`/`TOP`/`env`/`faulted` all match), stack-overflow / empty `FXAM` `C1`/tag nuances, and transcendental `PE`/edge flags.
 
-Baseline modern-x86 reference artifact committed under `xp/x87verify/references/intel_f6_m85_s4_xeon8173m_ci.json` (`Intel(R) Xeon(R) Platinum 8173M`, Family 6, Model 85, Stepping 4, `is_northwood: false`, `--tier ci` 32,543 cases: Stage 1 `25,905` exact/ULP pass, `6,638` tracked known SoftFloat gaps across `GAP-001`..`GAP-014`, `0` unexpected failures; Stage 2 `32,543 / 32,543` bit-exact match).
+Baseline modern-x86 reference artifact committed under `xp/x87verify/references/intel_f6_m85_s4_xeon8173m_ci.json` (`Intel(R) Xeon(R) Platinum 8173M`, Family 6, Model 85, Stepping 4, `is_northwood: false`, `--tier ci` 32,584 cases: Stage 1 `25,929` exact/ULP pass, `6,655` tracked known SoftFloat gaps across `GAP-001`..`GAP-014`, `0` unexpected failures; Stage 2 `32,584 / 32,584` bit-exact match).
 
 ---
 
@@ -110,13 +111,13 @@ Y2KBox's sole guest CPU target is **Intel Pentium 4 Northwood (`xp-p4`: `Genuine
 ### Run full two-stage verification (Isolation -> Stage 1 -> Stage 2)
 
 ```bash
-# Fast local check (50 random trials/op + 5,043 directed cases = 10,543 cases)
+# Fast local check (50 random trials/op + 5,084 directed cases = 10,584 cases)
 bash xp/x87verify/run_x87_verify.sh build --tier fast
 
-# Standard CI tier (250 random trials/op + 5,043 directed cases = 32,543 cases)
+# Standard CI tier (250 random trials/op + 5,084 directed cases = 32,584 cases)
 bash xp/x87verify/run_x87_verify.sh build --tier ci
 
-# Extensive nightly stress tier (2,500 random trials/op + 5,043 directed cases = 280,043 cases)
+# Extensive nightly stress tier (2,500 random trials/op + 5,084 directed cases = 280,084 cases)
 bash xp/x87verify/run_x87_verify.sh build --tier nightly
 ```
 
@@ -143,6 +144,6 @@ build/x87verify-work/x87_verify --compare-ref ref_cpu_a.bin ref_cpu_b.bin
 
 | Workflow / Trigger | Tier | Approx. Cases | Expected Runtime (Hosted x86-64) |
 |---|---|---:|---:|
-| `build.yml` (push / PR, Linux & Windows) | `ci` + legacy `x87cmp 2000` | 32,543 + legacy | ~15–35 s per OS |
-| `x87-verify-nightly.yml` (PR touching x87/FPU) | `ci` | 32,543 | ~15–25 s (+ build) |
-| `x87-verify-nightly.yml` (nightly 03:00 UTC) | `nightly` | 280,043 | ~90–180 s (+ build) |
+| `build.yml` (push / PR, Linux & Windows) | `ci` + legacy `x87cmp 2000` | 32,584 + legacy | ~15–35 s per OS |
+| `x87-verify-nightly.yml` (PR touching x87/FPU) | `ci` | 32,584 | ~15–25 s (+ build) |
+| `x87-verify-nightly.yml` (nightly 03:00 UTC) | `nightly` | 280,084 | ~90–180 s (+ build) |
