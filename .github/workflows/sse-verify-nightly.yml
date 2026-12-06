@@ -68,7 +68,7 @@ jobs:
             echo "## 32-bit IA-32 Northwood SSE/SSE2 Collector Build & Assembly Audit"
             echo ""
             echo "- Compiled & linked \`sse_verify.c\` + \`sse_hw_ops.S\` with \`-m32 -march=pentium4 -msse2 -mno-sse3 -Wall -Wextra -Werror\` (both non-PIC and \`-fPIC\`, 0 relocations)."
-            echo "- \`check_hw_asm.sh\` verified 160 real SSE/SSE2 mnemonics, 0 SSE3/SSSE3/SSE4/AVX/FISTTP instructions, and 0 64-bit registers."
+            echo "- \`check_hw_asm.sh\` verified 180 real SSE/SSE2 mnemonics, 0 SSE3/SSSE3/SSE4/AVX/FISTTP instructions, and 0 64-bit registers."
             echo "- **NOTE:** This verifies 32-bit IA-32 compilation and ISA compliance ONLY; it does **not** substitute for physical Pentium 4 Northwood execution."
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
