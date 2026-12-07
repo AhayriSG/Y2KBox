@@ -2254,19 +2254,28 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         snprintf(reason, rsz, "cw_after hw=0x%04X sf=0x%04X", hw->cw_after, sf->cw_after);
         return S1_FAIL;
     }
-    if (hw->mxcsr_after != sf->mxcsr_after) {
-        snprintf(reason, rsz, "mxcsr_after hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
-        return S1_FAIL;
-    }
 
     /* GAP-012 (PR #16): upstream QEMU SoftFloat does not check env->fptags for
      * x87 stack underflow/overflow (SW.SF=1, SW.IE=1 on hardware vs SF=0 in QEMU).
-     * Checked before XMM when SSE_X87_BRIDGE can carry an underflow QNaN into XMM0;
-     * still requires fault_class==NONE, cw_after, mxcsr_after, canaries, host_clean. */
-    bool has_bridge = seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, -1);
+     * When x87->SSE dataflow exists (explicit bridge or shared arena store->load),
+     * an underflow QNaN can legitimately alter downstream XMM values & MXCSR status flags,
+     * while MXCSR control bits (RC/FTZ/DAZ/masks), cw_after, canaries, host_clean MUST match. */
+    bool has_x87_to_sse = seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, -1) ||
+                          (seq_has_op(tc, FSEQ_OP_X87_MEM_ST, -1) &&
+                           seq_has_op(tc, FSEQ_OP_SSE_MEM_LD, -1));
     if (hw->fault_class == FPU_FAULT_NONE &&
         (hw->sw_after & 0x0040u) != 0 && (sf->sw_after & 0x0040u) == 0) {
-        if (!has_bridge) {
+        if ((hw->mxcsr_after & 0xFFFFFFC0u) != (sf->mxcsr_after & 0xFFFFFFC0u)) {
+            snprintf(reason, rsz, "mxcsr control mismatch (despite GAP-012) hw=0x%08X sf=0x%08X",
+                     hw->mxcsr_after, sf->mxcsr_after);
+            return S1_FAIL;
+        }
+        if (!has_x87_to_sse) {
+            if (hw->mxcsr_after != sf->mxcsr_after) {
+                snprintf(reason, rsz, "mxcsr_after mismatch (despite GAP-012 without bridge) hw=0x%08X sf=0x%08X",
+                         hw->mxcsr_after, sf->mxcsr_after);
+                return S1_FAIL;
+            }
             for (int i = 0; i < 8; i++) {
                 if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0 &&
                     !(xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i]))) {
@@ -2279,7 +2288,13 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return strict_hw ? S1_FAIL : S1_GAP_X87_STACK_FAULT;
     }
 
-    /* Check XMM0..XMM7 early so remaining gap classifications verify all 8 XMM regs */
+    if (hw->mxcsr_after != sf->mxcsr_after) {
+        snprintf(reason, rsz, "mxcsr_after hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
+        return S1_FAIL;
+    }
+
+    /* Check XMM0..XMM7 (2-pass so SSE-GAP-003 2-NaN differences in any XMM reg
+     * are detected before checking downstream cvtdq2ps/pd integer reinterpretation) */
     bool has_daz = ((tc->init_mxcsr | tc->alt_mxcsr) & 0x0040u) != 0;
     bool has_minmax = seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 0) ||
                       seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 1) ||
@@ -2290,12 +2305,18 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     bool has_nan_in = case_has_xmm_nan(tc);
     bool hit_dual_nan = false, hit_daz_mm = false;
     for (int i = 0; i < 8; i++) {
+        if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0 &&
+            xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i])) {
+            hit_dual_nan = true;
+        }
+    }
+    for (int i = 0; i < 8; i++) {
         if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0) {
             if (xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i])) {
                 hit_dual_nan = true;
                 continue;
             }
-            if (has_dq_cvt && has_nan_in) {
+            if (has_dq_cvt && (hit_dual_nan || has_nan_in)) {
                 /* SSE-GAP-003 cascade: different 2-NaN bit payload reinterpreted as int32 by cvtdq2ps/pd */
                 hit_dual_nan = true;
                 continue;
