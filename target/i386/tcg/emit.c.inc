@@ -23,6 +23,10 @@
   ({ assert((reg) >= 0 && (reg) <= 7);         \
      offsetof(CPUX86State, fpregs[reg].mmx); })
 
+#define MMX_EXP_OFFSET(reg)                    \
+  ({ assert((reg) >= 0 && (reg) <= 7);         \
+     offsetof(CPUX86State, fpregs[reg].d.high); })
+
 #define ZMM_OFFSET(reg)                        \
   ({ assert((reg) >= 0 && (reg) <= 15);        \
      offsetof(CPUX86State, xmm_regs[reg]); })
@@ -448,6 +452,15 @@ static void gen_writeback(DisasContext *s, X86DecodedInsn *decode, int opn, TCGv
         }
         break;
     case X86_OP_MMX:
+        if (!op->has_ea) {
+            /*
+             * Intel SDM Vol. 1 §9.2: writing an MMX register sets the
+             * aliased x87 register's sign/exponent bits (79:64) to 0xFFFF
+             * without modifying untouched x87 registers.
+             */
+            tcg_gen_st16_i32(tcg_constant_i32(0xffff), tcg_env,
+                             MMX_EXP_OFFSET(op->n));
+        }
         break;
     case X86_OP_SSE:
         if (!op->has_ea && (s->prefix & PREFIX_VEX) && op->ot <= MO_128) {

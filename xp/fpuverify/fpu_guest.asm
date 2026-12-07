@@ -1196,6 +1196,14 @@ exec_one_case:
     je .mmx_6
     cmp ecx, 7
     je .mmx_7
+    cmp ecx, 8
+    je .mmx_8
+    cmp ecx, 9
+    je .mmx_9
+    cmp ecx, 10
+    je .mmx_10
+    cmp ecx, 11
+    je .mmx_11
     jmp .step_next
 .mmx_0:
     paddd mm0, mm1
@@ -1222,6 +1230,19 @@ exec_one_case:
     movq mm0, [esi + 240]
     movq mm4, mm0
     paddd mm0, mm1
+    jmp .step_next
+.mmx_8:
+    movntq [edx], mm0
+    sfence
+    jmp .step_next
+.mmx_9:
+    movd [edx], mm0
+    jmp .step_next
+.mmx_10:
+    movd mm3, [edx]
+    jmp .step_next
+.mmx_11:
+    pinsrw mm5, word [edx], 1
     jmp .step_next
 
 ; --- op 17: MMX_XMM_CVT ---

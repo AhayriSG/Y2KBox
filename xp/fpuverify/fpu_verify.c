@@ -737,6 +737,44 @@ static void gen_mixed_interaction_families(CaseVec *v, uint64_t seed)
             cv_push(v, &c);
         }
     }
+    /* Targeted FPU-GAP-001 regressions: verify 0xFFFF exponent fill on written MMX regs only */
+    {
+        /* 1. Single-register movq mm1 write: R1 gets 0xFFFF; untouched x87 R4..R7 keep exponents */
+        case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87, seed);
+        c.init_x87_depth = 4;
+        c.mem_f64 = 0x0123456789ABCDEFULL;
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 6, 0); /* movq mm1, mem_f64 */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
+        cv_push(v, &c);
+
+        /* 2. movd mm3 + pinsrw mm5: R3 & R5 get 0xFFFF; untouched x87 slots keep exponents */
+        case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87, seed);
+        c.init_x87_depth = 4;
+        c.mem_offset = 0x0040u;
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 10, 0); /* movd mm3, dword [arena+0x40] */
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 11, 0); /* pinsrw mm5, word [arena+0x40], 1 */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
+        cv_push(v, &c);
+
+        /* 3. SSE-to-MMX conversions without EMMS: cvtps2pi/cvttpd2pi/movdq2q set 0xFFFF on R0..R2 */
+        case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87, seed);
+        c.init_x87_depth = 4;
+        case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, 1, 0); /* cvtps2pi mm0, xmm0 */
+        case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, 5, 0); /* cvttpd2pi mm1, xmm1 */
+        case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, 7, 0); /* movdq2q mm2, xmm2 */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
+        cv_push(v, &c);
+
+        /* 4. Read-only MMX stores (movq/movntq/movd): TOP=0, FTW=0xFF, NO register exponent clobbered */
+        case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87, seed);
+        c.init_x87_depth = 4;
+        c.mem_offset = 0x0040u;
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 5, 0);  /* movq [arena+0x40], mm0 */
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 8, 8);  /* movntq [arena+0x48], mm0 */
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 9, 16); /* movd [arena+0x50], mm0 */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
+        cv_push(v, &c);
+    }
 
     /* 2.B.8: SSE arith -> LDMXCSR RC/FTZ/DAZ changes -> SSE arith */
     static const uint32_t mx_modes[8] = {
@@ -1806,7 +1844,7 @@ static void posix_fpu_sighandler(int sig, siginfo_t *si, void *uctx)
                     /* Containerized kernel (e.g. gVisor) omits REG_ERR; infer R/W from faulting op */
                     FPUSeqStep st = g_active_case->steps[g_active_fault.fault_step];
                     is_write = (st.op == FSEQ_OP_X87_MEM_ST || st.op == FSEQ_OP_SSE_MEM_ST ||
-                                (st.op == FSEQ_OP_MMX_ALU && st.a == 5));
+                                (st.op == FSEQ_OP_MMX_ALU && (st.a == 5 || st.a == 8 || st.a == 9)));
                 }
                 if (off >= 0x2000u && off < 0x3000u) {
                     g_active_fault.fault_class = is_write ? FPU_FAULT_PF_NP_WRITE : FPU_FAULT_PF_NP_READ;
@@ -2161,7 +2199,6 @@ typedef enum S1Verdict {
     S1_GAP_TRANS_ULP = 5,
     S1_GAP_X87_UNMASKED_DEST = 6,
     S1_GAP_X87_STACK_FAULT = 7,
-    S1_GAP_MMX_EXP_TAG = 8,
     S1_GAP_MMX_PF_ORDER = 9,
     S1_GAP_X87_DE_FLAG = 10,
     S1_GAP_X87_PC_ROUND_REM = 11,
@@ -2174,12 +2211,6 @@ static bool case_has_xmm_nan(const FPUSeqCase *tc)
         if (xmm_has_nan_f32_or_f64(tc->init_xmm[i])) return true;
     }
     return xmm_has_nan_f32_or_f64(tc->mem_128);
-}
-
-static bool seq_has_mmx(const FPUSeqCase *tc)
-{
-    return seq_has_op(tc, FSEQ_OP_MMX_ALU, -1) ||
-           seq_has_op(tc, FSEQ_OP_MMX_XMM_CVT, -1);
 }
 
 static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
@@ -2363,24 +2394,12 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         }
     }
 
-    bool has_mmx = seq_has_mmx(tc);
-    bool hit_mmx_exp_tag = false;
-    if (hw->top_after != sf->top_after || hw->ftw_after != sf->ftw_after) {
+    if (hw->top_after != sf->top_after || hw->ftw_after != sf->ftw_after ||
+        hw->tw_after != sf->tw_after) {
         snprintf(reason, rsz, "x87 top/tw/ftw hw=(%u,0x%04X,0x%02X) sf=(%u,0x%04X,0x%02X)",
                  hw->top_after, hw->tw_after, hw->ftw_after,
                  sf->top_after, sf->tw_after, sf->ftw_after);
         return S1_FAIL;
-    }
-    if (hw->tw_after != sf->tw_after) {
-        if (has_mmx && hw->ftw_after == sf->ftw_after) {
-            /* FPU-GAP-001 candidate: verified below by requiring exact 64-bit MMX payloads */
-            hit_mmx_exp_tag = true;
-        } else {
-            snprintf(reason, rsz, "x87 top/tw/ftw hw=(%u,0x%04X,0x%02X) sf=(%u,0x%04X,0x%02X)",
-                     hw->top_after, hw->tw_after, hw->ftw_after,
-                     sf->top_after, sf->tw_after, sf->ftw_after);
-            return S1_FAIL;
-        }
     }
 
     /* Defined SW bits: TOP[13:11] | ES[7] | SF[6] | PE..IE[5:0]; plus C1[9] when SF=1 */
@@ -2428,13 +2447,9 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         }
     }
     if (hw->tw_mid != sf->tw_mid) {
-        if (has_mmx) {
-            hit_mmx_exp_tag = true;
-        } else {
-            snprintf(reason, rsz, "mid-snapshot tw mismatch hw=%04X sf=%04X",
-                     hw->tw_mid, sf->tw_mid);
-            return S1_FAIL;
-        }
+        snprintf(reason, rsz, "mid-snapshot tw mismatch hw=%04X sf=%04X",
+                 hw->tw_mid, sf->tw_mid);
+        return S1_FAIL;
     }
 
     if (hw->eflags != sf->eflags || hw->branch_trace != sf->branch_trace || hw->gpr_out != sf->gpr_out) {
@@ -2449,12 +2464,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         uint8_t phys = (uint8_t)((hw->top_after + i) & 7u);
         if (((hw->ftw_after >> phys) & 1u) == 0u) continue; /* Both sides agree slot is empty */
         if (memcmp(hw->st[i], sf->st[i], 10) != 0) {
-            if (has_mmx && memcmp(hw->st[i], sf->st[i], 8) == 0 &&
-                hw->st[i][8] == 0xFFu && hw->st[i][9] == 0xFFu) {
-                /* FPU-GAP-001: 64-bit MMX payload matches bit-for-bit; only HW 0xFFFF exponent fill differs */
-                hit_mmx_exp_tag = true;
-                continue;
-            }
             if (has_trans && ext80_within_ulp(hw->st[i], sf->st[i], 8192u)) {
                 hit_trans_ulp = true;
                 continue;
@@ -2482,10 +2491,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         }
     }
 
-    if (hit_mmx_exp_tag) {
-        snprintf(reason, rsz, "FPU-GAP-001: upstream QEMU MMX write omits 0xFFFF x87 exponent fill");
-        return strict_hw ? S1_FAIL : S1_GAP_MMX_EXP_TAG;
-    }
     if (hit_dual_nan) {
         snprintf(reason, rsz, "SSE-GAP-003: upstream QEMU 2-NaN propagation rule");
         return strict_hw ? S1_FAIL : S1_GAP_DUAL_NAN;
@@ -2523,7 +2528,7 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
 
     uint32_t passed = 0, failed = 0;
     uint32_t g_ldmx = 0, g_xm = 0, g_nan = 0, g_daz = 0, g_trans = 0;
-    uint32_t g_mf_dest = 0, g_stk = 0, g_mmx_exp = 0, g_mmx_pf = 0;
+    uint32_t g_mf_dest = 0, g_stk = 0, g_mmx_pf = 0;
     uint32_t g_de = 0, g_pc_rr = 0;
     uint32_t cat_total[FPU_CAT_COUNT] = {0}, cat_fail[FPU_CAT_COUNT] = {0};
 
@@ -2541,7 +2546,6 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         case S1_GAP_TRANS_ULP:        g_trans++; break;
         case S1_GAP_X87_UNMASKED_DEST:g_mf_dest++; break;
         case S1_GAP_X87_STACK_FAULT:  g_stk++; break;
-        case S1_GAP_MMX_EXP_TAG:      g_mmx_exp++; break;
         case S1_GAP_MMX_PF_ORDER:     g_mmx_pf++; break;
         case S1_GAP_X87_DE_FLAG:      g_de++; break;
         case S1_GAP_X87_PC_ROUND_REM: g_pc_rr++; break;
@@ -2556,15 +2560,15 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         }
     }
 
-    uint32_t known = g_ldmx + g_xm + g_nan + g_daz + g_trans + g_mf_dest + g_stk + g_mmx_exp + g_mmx_pf + g_de + g_pc_rr;
+    uint32_t known = g_ldmx + g_xm + g_nan + g_daz + g_trans + g_mf_dest + g_stk + g_mmx_pf + g_de + g_pc_rr;
     printf("STAGE1_SUMMARY total=%u passed=%u known_gaps=%u failed=%u strict_hw=%d\n",
            nc, passed, known, failed, strict_hw ? 1 : 0);
     if (known > 0) {
         printf("STAGE1_KNOWN_GAPS SSE-GAP-001(ldmxcsr_gp)=%u SSE-GAP-002(unmasked_xm)=%u "
                "SSE-GAP-003(dual_nan)=%u SSE-GAP-004(daz_minmax)=%u GAP-002/003(pc_rnd_rem)=%u "
                "GAP-005/009(trans)=%u GAP-006(de_flag)=%u GAP-007(mf_dest)=%u "
-               "GAP-012(x87_stack)=%u FPU-GAP-001(mmx_exp_tag)=%u FPU-GAP-002(mmx_pf_order)=%u\n",
-               g_ldmx, g_xm, g_nan, g_daz, g_pc_rr, g_trans, g_de, g_mf_dest, g_stk, g_mmx_exp, g_mmx_pf);
+               "GAP-012(x87_stack)=%u FPU-GAP-002(mmx_pf_order)=%u\n",
+               g_ldmx, g_xm, g_nan, g_daz, g_pc_rr, g_trans, g_de, g_mf_dest, g_stk, g_mmx_pf);
     }
     for (int c = 0; c < FPU_CAT_COUNT; c++) {
         if (cat_total[c] > 0) {

@@ -781,6 +781,10 @@ FPU_EXEC_SYM:
     cmp ecx, 5; je .L_mmx_5
     cmp ecx, 6; je .L_mmx_6
     cmp ecx, 7; je .L_mmx_7
+    cmp ecx, 8; je .L_mmx_8
+    cmp ecx, 9; je .L_mmx_9
+    cmp ecx, 10; je .L_mmx_10
+    cmp ecx, 11; je .L_mmx_11
     jmp .L_step_next
 .L_mmx_0: paddd mm0, mm1; jmp .L_step_next
 .L_mmx_1: psubd mm2, mm3; jmp .L_step_next
@@ -794,6 +798,10 @@ FPU_EXEC_SYM:
     movq mm4, mm0
     paddd mm0, mm1
     jmp .L_step_next
+.L_mmx_8: movntq qword ptr [DX_REG], mm0; sfence; jmp .L_step_next
+.L_mmx_9: movd dword ptr [DX_REG], mm0; jmp .L_step_next
+.L_mmx_10: movd mm3, dword ptr [DX_REG]; jmp .L_step_next
+.L_mmx_11: pinsrw mm5, word ptr [DX_REG], 1; jmp .L_step_next
 
 /* --- op 17: MMX_XMM_CVT --- */
 .L_op_mmx_xmm_cvt:
