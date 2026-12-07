@@ -515,7 +515,13 @@ exec_one_case:
     jmp .seed_loop
 .skip_seed:
 
-    ; Preload x87 stack cleanly (all masked during preload)
+    ; Zero all 8 physical x87/MMX slots for 100% case-to-case isolation, then fninit
+    fninit
+    mov ecx, 8
+.zero_x87_phys:
+    fldz
+    dec ecx
+    jnz .zero_x87_phys
     fninit
     mov word [tmp_cw], 0x037F
     fldcw word [tmp_cw]

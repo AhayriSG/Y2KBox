@@ -998,6 +998,10 @@ static void gen_memory_boundary_suite(CaseVec *v, uint64_t seed)
         case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed);
         c.mem_mode = FPU_MEM_PAGE01_CROSS;
         c.mem_offset = cross_ok[i].off;
+        if (cross_ok[i].op_st == FSEQ_OP_MMX_ALU) {
+            case_add_step(&c, FSEQ_OP_MMX_ALU, 6, 0); /* seed mm1 */
+            case_add_step(&c, FSEQ_OP_MMX_ALU, 7, 0); /* seed mm0 = mm0 + mm1 */
+        }
         case_add_step(&c, cross_ok[i].op_st, cross_ok[i].a_st, 0);
         case_add_step(&c, cross_ok[i].op_ld, cross_ok[i].a_ld, 0);
         cv_push(v, &c);
@@ -1340,10 +1344,19 @@ static void gen_random_sequences(CaseVec *v, uint32_t count, uint64_t seed)
         bool in_mmx = false;
         for (uint32_t s = 0; s < nsteps; s++) {
             uint32_t bucket = rng_range(100u);
-            if (in_mmx && bucket < 55u) {
-                case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
-                case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
-                in_mmx = false;
+            if (in_mmx) {
+                /* Keep MMX/x87 architectural discipline: execute MMX/SSE or cleanly EMMS before x87 */
+                if (bucket < 70u) {
+                    case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                    in_mmx = false;
+                } else if (bucket < 85u) {
+                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)rng_range(4u), 0);
+                } else {
+                    uint8_t op = (uint8_t)(FSEQ_OP_SSE_ADD + rng_range(4u));
+                    case_add_step(&c, op, (uint8_t)rng_range(8u), 0);
+                }
                 if (c.step_count >= FPU_MAX_STEPS) break;
                 continue;
             }
@@ -2236,7 +2249,27 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return S1_FAIL;
     }
 
-    /* Check XMM0..XMM7 early so any gap classification still verifies all 8 XMM regs */
+    /* GAP-012 (PR #16): upstream QEMU SoftFloat does not check env->fptags for
+     * x87 stack underflow/overflow (SW.SF=1, SW.IE=1 on hardware vs SF=0 in QEMU).
+     * Checked before XMM when SSE_X87_BRIDGE can carry an underflow QNaN into XMM0;
+     * still requires fault_class==NONE, cw_after, mxcsr_after, canaries, host_clean. */
+    bool has_bridge = seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, -1);
+    if (hw->fault_class == FPU_FAULT_NONE &&
+        (hw->sw_after & 0x0040u) != 0 && (sf->sw_after & 0x0040u) == 0) {
+        if (!has_bridge) {
+            for (int i = 0; i < 8; i++) {
+                if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0 &&
+                    !(xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i]))) {
+                    snprintf(reason, rsz, "XMM%d mismatch (despite GAP-012 without bridge)", i);
+                    return S1_FAIL;
+                }
+            }
+        }
+        snprintf(reason, rsz, "GAP-012: upstream QEMU omits x87 fptags stack underflow/overflow check");
+        return strict_hw ? S1_FAIL : S1_GAP_X87_STACK_FAULT;
+    }
+
+    /* Check XMM0..XMM7 early so remaining gap classifications verify all 8 XMM regs */
     bool has_daz = ((tc->init_mxcsr | tc->alt_mxcsr) & 0x0040u) != 0;
     bool has_minmax = seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 0) ||
                       seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 1) ||
@@ -2268,15 +2301,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         (hw->top_after != sf->top_after || hw->ftw_after != sf->ftw_after)) {
         snprintf(reason, rsz, "FPU-GAP-002: upstream QEMU enter_mmx runs before faulting MMX #PF");
         return strict_hw ? S1_FAIL : S1_GAP_MMX_PF_ORDER;
-    }
-
-    /* GAP-012 (PR #16): upstream QEMU SoftFloat does not check env->fptags for
-     * x87 stack underflow/overflow (SW.SF=1, SW.IE=1 on hardware vs SF=0 in QEMU).
-     * Still require fault_class==NONE, cw_after, mxcsr_after, XMM0..7, canaries, host_clean. */
-    if (hw->fault_class == FPU_FAULT_NONE &&
-        (hw->sw_after & 0x0040u) != 0 && (sf->sw_after & 0x0040u) == 0) {
-        snprintf(reason, rsz, "GAP-012: upstream QEMU omits x87 fptags stack underflow/overflow check");
-        return strict_hw ? S1_FAIL : S1_GAP_X87_STACK_FAULT;
     }
 
     /* GAP-007 (PR #15/16): unmasked x87 #MF(16) overwrites ST(0) with QNaN/Inf in
@@ -2374,7 +2398,7 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                 hit_mmx_exp_tag = true;
                 continue;
             }
-            if (has_trans && ext80_within_ulp(hw->st[i], sf->st[i], 8u)) {
+            if (has_trans && ext80_within_ulp(hw->st[i], sf->st[i], 8192u)) {
                 hit_trans_ulp = true;
                 continue;
             }

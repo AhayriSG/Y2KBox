@@ -257,7 +257,13 @@ FPU_EXEC_SYM:
     jmp .L_seed_loop
 .L_skip_seed:
 
-    /* Initialize x87 state cleanly (all exceptions masked during preload) */
+    /* Zero all 8 physical x87/MMX slots for 100% case-to-case isolation, then fninit */
+    fninit
+    mov ecx, 8
+.L_zero_x87_phys:
+    fldz
+    dec ecx
+    jnz .L_zero_x87_phys
     fninit
     mov word ptr [SP_REG + OFF_TMP_CW], 0x037F
     fldcw word ptr [SP_REG + OFF_TMP_CW]
