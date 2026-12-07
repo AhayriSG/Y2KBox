@@ -1879,8 +1879,14 @@ static void posix_fpu_sighandler(int sig, siginfo_t *si, void *uctx)
                 mx = uc->uc_mcontext.fpregs->mxcsr;
             }
 #elif defined(__i386__)
-            if (uc->uc_mcontext.fpregs && uc->uc_mcontext.fpregs->magic == 0) {
-                mx = uc->uc_mcontext.fpregs->mxcsr;
+            if (uc->uc_mcontext.fpregs) {
+                /* Linux i386 UAPI struct _fpstate_32: magic at +110 (0 = FXSR), mxcsr at +136 */
+                const uint8_t *fp = (const uint8_t *)uc->uc_mcontext.fpregs;
+                uint16_t magic = 0xFFFFu;
+                memcpy(&magic, fp + 110, sizeof(magic));
+                if (magic == 0) {
+                    memcpy(&mx, fp + 136, sizeof(mx));
+                }
             }
 #endif
             uint32_t unmasked = (~(mx >> 7)) & 0x3Fu;
