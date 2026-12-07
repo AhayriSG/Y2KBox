@@ -1687,9 +1687,14 @@ static void exec_hw_isolated_subprocess(const char *self_exe, const FPUSeqCase *
     }
     fclose(fi);
 
+    char exe_buf[MAX_PATH];
+    const char *exe_path = self_exe;
+    if (GetModuleFileNameA(NULL, exe_buf, sizeof(exe_buf)) > 0) {
+        exe_path = exe_buf;
+    }
     char cmd[MAX_PATH * 3 + 64];
     snprintf(cmd, sizeof(cmd), "\"%s\" --run-hw-isolated-case \"%s\" \"%s\"",
-             self_exe, in_path, out_path);
+             exe_path, in_path, out_path);
 
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
@@ -2488,7 +2493,8 @@ static int run_qemu_one_case(const char *qemu_bin, const char *guest_bin,
              "-device isa-debugcon,iobase=0x402,chardev=dbg -device isa-debug-exit,iobase=0xf4,iosize=0x04 >/dev/null 2>&1",
              no_x87, no_sse, qemu_bin, guest_bin, cpath, rpath);
 #endif
-    (void)system(cmd);
+    int sys_rc = system(cmd);
+    (void)sys_rc;
 
     uint32_t nr = 0;
     FILE *chk = fopen(rpath, "rb");
