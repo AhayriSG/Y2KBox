@@ -46,6 +46,12 @@ static bool y2kbox_ui_show_missing_floppy_dialog;
 static bool y2kbox_ui_hdd_image_missing;
 static bool y2kbox_ui_hdd_restart_required;
 static bool y2kbox_ui_floppy_image_missing;
+static bool y2kbox_ui_hdd2_enabled;
+static bool y2kbox_ui_hdd2_image_missing;
+/* The shared HDD browser popup serves both HDD 1 and HDD 2. */
+static bool y2kbox_ui_hdd_browser_for_second;
+static bool y2kbox_ui_secondary_notice_pending;
+static Y2KBoxFloppy2State y2kbox_ui_floppy2;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
 static bool y2kbox_ui_show_boot_priority_restart_warning;
@@ -58,6 +64,9 @@ static int y2kbox_ui_logical_width;
 static int y2kbox_ui_logical_height;
 static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
+static std::string y2kbox_ui_hdd2_image;
+static std::string y2kbox_ui_hdd2_error;
+static std::string y2kbox_ui_secondary_notice;
 static std::string y2kbox_ui_missing_cdrom_path;
 static std::string y2kbox_ui_missing_cdrom_error;
 static std::string y2kbox_ui_missing_floppy_path;
@@ -87,6 +96,7 @@ static bool y2kbox_ui_any_dialog_open(void)
            y2kbox_ui_show_missing_hdd_dialog ||
            y2kbox_ui_show_missing_cdrom_dialog ||
            y2kbox_ui_show_missing_floppy_dialog ||
+           y2kbox_ui_secondary_notice_pending ||
            y2kbox_ui_show_restart_warning ||
            y2kbox_ui_show_diagnostic_restart_warning ||
            y2kbox_ui_show_boot_priority_restart_warning;
@@ -98,8 +108,63 @@ static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
     return g_ascii_strcasecmp(extension.c_str(), ".qcow2") == 0;
 }
 
+/*
+ * Secondary drives that were turned on but could not be attached at launch
+ * are explained once in a single dialog, shown when no other dialog is open.
+ */
+static void y2kbox_ui_add_secondary_notice(const std::string &message)
+{
+    if (!y2kbox_ui_secondary_notice.empty()) {
+        y2kbox_ui_secondary_notice += "\n\n";
+    }
+    y2kbox_ui_secondary_notice += message;
+    y2kbox_ui_secondary_notice_pending = true;
+}
+
+static void y2kbox_ui_select_hdd2_image(const std::filesystem::path &path)
+{
+    std::error_code error;
+    std::filesystem::path absolute_path =
+        std::filesystem::absolute(path, error);
+
+    if (error || !std::filesystem::is_regular_file(absolute_path, error) ||
+        error || !y2kbox_ui_is_qcow2(absolute_path)) {
+        y2kbox_ui_browser_error = "Select an existing .qcow2 disk image.";
+        return;
+    }
+
+    std::string selected_path = absolute_path.string();
+    /* QEMU cannot open one image file as two drives. */
+    if (y2kbox_preferences_check_secondary_image(
+            y2kbox_ui_hdd_image_missing ? nullptr : y2kbox_ui_hdd_image.c_str(),
+            selected_path.c_str()) == Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY) {
+        y2kbox_ui_browser_error =
+            "That image is already the primary HDD. Select a different image.";
+        return;
+    }
+    if (selected_path == y2kbox_ui_hdd2_image && !y2kbox_ui_hdd2_image_missing) {
+        ImGui::CloseCurrentPopup();
+        return;
+    }
+    if (!y2kbox_preferences_set_hdd2_image(selected_path.c_str())) {
+        y2kbox_ui_browser_error = "Could not save preferences.ini.";
+        return;
+    }
+
+    y2kbox_ui_hdd2_image = selected_path;
+    y2kbox_ui_hdd2_image_missing = false;
+    y2kbox_ui_hdd2_error.clear();
+    y2kbox_ui_show_hdd_browser = false;
+    ImGui::CloseCurrentPopup();
+    y2kbox_ui_show_restart_warning = true;
+}
+
 static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
 {
+    if (y2kbox_ui_hdd_browser_for_second) {
+        y2kbox_ui_select_hdd2_image(path);
+        return;
+    }
     std::error_code error;
     std::filesystem::path absolute_path =
         std::filesystem::absolute(path, error);
@@ -173,6 +238,40 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
         !g_file_test(y2kbox_ui_hdd_image.c_str(), G_FILE_TEST_IS_REGULAR);
     y2kbox_ui_show_missing_hdd_dialog = y2kbox_ui_hdd_image_missing;
 
+    y2kbox_ui_hdd2_enabled = y2kbox_preferences_get_hdd2_enabled();
+    char *configured_hdd2 = y2kbox_preferences_get_hdd2_image();
+    y2kbox_ui_hdd2_image = configured_hdd2 ? configured_hdd2 : "";
+    g_free(configured_hdd2);
+    y2kbox_ui_hdd2_image_missing = false;
+    y2kbox_ui_hdd_browser_for_second = false;
+    y2kbox_ui_secondary_notice.clear();
+    y2kbox_ui_secondary_notice_pending = false;
+    if (y2kbox_ui_hdd2_enabled) {
+        /* Mirrors the launcher: these are the cases where it skipped hdd2. */
+        switch (y2kbox_preferences_check_secondary_image(
+                    y2kbox_ui_hdd_image_missing ? nullptr :
+                                                  y2kbox_ui_hdd_image.c_str(),
+                    y2kbox_ui_hdd2_image.c_str())) {
+        case Y2KBOX_SECONDARY_IMAGE_NO_PATH:
+            y2kbox_ui_add_secondary_notice(
+                "The second HDD is turned on, but no disk image is selected, so it was not attached.");
+            break;
+        case Y2KBOX_SECONDARY_IMAGE_MISSING:
+            y2kbox_ui_hdd2_image_missing = true;
+            y2kbox_ui_add_secondary_notice(
+                "The second HDD image could not be found, so it was not attached:\n" +
+                y2kbox_ui_hdd2_image);
+            break;
+        case Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY:
+            y2kbox_ui_add_secondary_notice(
+                "The second HDD image is the same file as the primary HDD, so it was not attached:\n" +
+                y2kbox_ui_hdd2_image);
+            break;
+        default:
+            break;
+        }
+    }
+
     /*
      * A saved CD image can disappear when a removable drive is disconnected
      * or its files are moved. Warn once and clear the stale startup path so
@@ -209,6 +308,38 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
         y2kbox_ui_show_missing_floppy_dialog = true;
     }
     g_free(configured_floppy);
+
+    y2kbox_ui_floppy2.enabled = y2kbox_preferences_get_floppy2_enabled();
+    char *configured_floppy2 = y2kbox_preferences_get_floppy2_image();
+    y2kbox_ui_floppy2.image = configured_floppy2 ? configured_floppy2 : "";
+    g_free(configured_floppy2);
+    if (y2kbox_ui_floppy2.enabled && !y2kbox_ui_floppy2.image.empty()) {
+        /* Mirrors the launcher: drive B: still exists, but starts empty. */
+        switch (y2kbox_preferences_check_secondary_image(
+                    y2kbox_ui_floppy_image.c_str(),
+                    y2kbox_ui_floppy2.image.c_str())) {
+        case Y2KBOX_SECONDARY_IMAGE_MISSING: {
+            /* Like the first floppy: warn once and clear the stale path. */
+            std::string stale = y2kbox_ui_floppy2.image;
+            std::string message =
+                "The second floppy image could not be found, so drive B starts empty:\n" +
+                stale;
+            if (y2kbox_preferences_set_floppy2_image("")) {
+                y2kbox_ui_floppy2.image.clear();
+                message += "\nThe saved path has been reset. Select the image again from Machine > Mount/Eject Floppy Image if you still want to use it.";
+            }
+            y2kbox_ui_add_secondary_notice(message);
+            break;
+        }
+        case Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY:
+            y2kbox_ui_add_secondary_notice(
+                "The second floppy image is the same file as the one in drive A, so drive B starts empty:\n" +
+                y2kbox_ui_floppy2.image);
+            break;
+        default:
+            break;
+        }
+    }
     char *configured_host_transfer = y2kbox_preferences_get_host_transfer_directory();
     y2kbox_ui_host_transfer_directory = configured_host_transfer ? configured_host_transfer : "";
     g_free(configured_host_transfer);
@@ -520,6 +651,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 y2kbox_ui_browser_directory = base_path ? base_path : ".";
                 SDL_free(base_path);
                 y2kbox_ui_browser_error.clear();
+                y2kbox_ui_hdd_browser_for_second = false;
                 y2kbox_ui_show_hdd_browser = true;
             }
             ImGui::SameLine();
@@ -536,6 +668,62 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextDisabled("The selected .qcow2 image is used as the boot disk.");
             if (y2kbox_ui_hdd_image.empty()) {
                 ImGui::TextWrapped("Select a disk image before starting the machine.");
+            }
+
+            ImGui::Spacing();
+            bool hdd2_enabled = y2kbox_ui_hdd2_enabled;
+            if (ImGui::Checkbox("Turn on second HDD", &hdd2_enabled)) {
+                if (y2kbox_preferences_set_hdd2_enabled(hdd2_enabled)) {
+                    y2kbox_ui_hdd2_enabled = hdd2_enabled;
+                    y2kbox_ui_hdd2_error.clear();
+                    y2kbox_ui_show_restart_warning = true;
+                } else {
+                    y2kbox_ui_hdd2_error = "Could not save preferences.ini.";
+                }
+            }
+            ImGui::BeginDisabled(!y2kbox_ui_hdd2_enabled);
+            ImGui::TextUnformatted("HDD 2 Image");
+            ImGui::SameLine(120.0f);
+            ImGui::BeginGroup();
+            if (y2kbox_ui_hdd2_image.empty()) {
+                ImGui::TextDisabled("No disk image selected");
+            } else {
+                ImGui::TextWrapped("%s", y2kbox_ui_hdd2_image.c_str());
+                if (y2kbox_ui_hdd2_image_missing) {
+                    ImGui::TextWrapped("This image was not found and is not attached.");
+                }
+            }
+            if (ImGui::Button("Browse...##HDD2")) {
+                char *base_path = SDL_GetBasePath();
+                y2kbox_ui_browser_directory = base_path ? base_path : ".";
+                SDL_free(base_path);
+                y2kbox_ui_browser_error.clear();
+                y2kbox_ui_hdd_browser_for_second = true;
+                y2kbox_ui_show_hdd_browser = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Clear##HDD2") && !y2kbox_ui_hdd2_image.empty()) {
+                if (y2kbox_preferences_set_hdd2_image("")) {
+                    y2kbox_ui_hdd2_image.clear();
+                    y2kbox_ui_hdd2_image_missing = false;
+                    y2kbox_ui_hdd2_error.clear();
+                    y2kbox_ui_show_restart_warning = true;
+                } else {
+                    y2kbox_ui_hdd2_error = "Could not save preferences.ini.";
+                }
+            }
+            ImGui::EndGroup();
+            ImGui::EndDisabled();
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Attached as a second VirtIO disk (.qcow2). Changing it requires restarting Y2KBox.");
+            ImGui::TextWrapped("If you attach the second HDD after Windows XP is already installed, open Disk Management in the guest (Start > Run > diskmgmt.msc) to initialize the disk if it is new, then format it or assign a drive letter. Until then it will not appear in My Computer.");
+            ImGui::PopStyleColor();
+            if (y2kbox_ui_hdd2_enabled && y2kbox_ui_hdd2_image.empty()) {
+                ImGui::TextWrapped("Select a second disk image; without one the second HDD is not attached.");
+            }
+            if (!y2kbox_ui_hdd2_error.empty()) {
+                ImGui::TextWrapped("%s", y2kbox_ui_hdd2_error.c_str());
             }
 
             ImGui::Spacing();
@@ -718,6 +906,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                    y2kbox_ui_floppy_directory,
                                    y2kbox_ui_floppy_image,
                                    y2kbox_ui_floppy_image_missing,
+                                   y2kbox_ui_floppy2,
                                    y2kbox_ui_floppy_error);
 
     if (y2kbox_ui_show_missing_cdrom_dialog) {
@@ -776,6 +965,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             SDL_free(base_path);
             y2kbox_ui_browser_error.clear();
             ImGui::CloseCurrentPopup();
+            y2kbox_ui_hdd_browser_for_second = false;
             y2kbox_ui_show_hdd_browser = true;
         }
         ImGui::SameLine();
@@ -799,13 +989,17 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::EndPopup();
     }
 
+    const char *hdd_browser_title = y2kbox_ui_hdd_browser_for_second ?
+        "Select Second HDD Image" : "Select HDD Image";
     if (y2kbox_ui_show_hdd_browser) {
-        ImGui::OpenPopup("Select HDD Image");
+        ImGui::OpenPopup(hdd_browser_title);
         y2kbox_ui_show_hdd_browser = false;
     }
-    if (ImGui::BeginPopupModal("Select HDD Image", nullptr,
+    if (ImGui::BeginPopupModal(hdd_browser_title, nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Choose an existing QCOW2 disk image.");
+        ImGui::TextWrapped(y2kbox_ui_hdd_browser_for_second ?
+            "Choose an existing QCOW2 disk image for the second HDD." :
+            "Choose an existing QCOW2 disk image.");
         ImGui::Separator();
         ImGui::TextWrapped("%s", y2kbox_ui_browser_directory.c_str());
         if (ImGui::Button("Up") ) {
@@ -845,6 +1039,25 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextWrapped("%s", y2kbox_ui_browser_error.c_str());
         }
         if (ImGui::Button("Cancel")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    /* Wait for any other popup (e.g. "HDD Image Not Found") so none is lost. */
+    if (y2kbox_ui_secondary_notice_pending &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+        ImGui::OpenPopup("Second Drive Not Attached");
+        y2kbox_ui_secondary_notice_pending = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Second Drive Not Attached", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("%s", y2kbox_ui_secondary_notice.c_str());
+        ImGui::Separator();
+        ImGui::TextWrapped("Review the setting, then restart Y2KBox for the change to take effect.");
+        if (ImGui::Button("OK##SecondaryNotice")) {
+            y2kbox_ui_secondary_notice.clear();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

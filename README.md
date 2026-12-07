@@ -117,6 +117,8 @@ selected ROM/image path to the emulator:
   (typically an `.iso`).
 - `-fd <path>` — mount the specified floppy image in the floppy drive at startup
   (including `.vfd`).
+- `-fd2 <path>` — mount the specified floppy image in a second floppy drive (B:)
+  at startup. This also turns the second floppy drive on for that launch.
 
 These arguments override the corresponding saved media selection for that launch;
 they do not change `preferences.ini`. You can use both together. Quote paths that
