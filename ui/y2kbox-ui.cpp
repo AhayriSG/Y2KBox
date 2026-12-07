@@ -51,6 +51,7 @@ static bool y2kbox_ui_hdd2_image_missing;
 /* The shared HDD browser popup serves both HDD 1 and HDD 2. */
 static bool y2kbox_ui_hdd_browser_for_second;
 static bool y2kbox_ui_secondary_notice_pending;
+static Y2KBoxFloppy2State y2kbox_ui_floppy2;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
 static bool y2kbox_ui_show_boot_priority_restart_warning;
@@ -307,6 +308,38 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
         y2kbox_ui_show_missing_floppy_dialog = true;
     }
     g_free(configured_floppy);
+
+    y2kbox_ui_floppy2.enabled = y2kbox_preferences_get_floppy2_enabled();
+    char *configured_floppy2 = y2kbox_preferences_get_floppy2_image();
+    y2kbox_ui_floppy2.image = configured_floppy2 ? configured_floppy2 : "";
+    g_free(configured_floppy2);
+    if (y2kbox_ui_floppy2.enabled && !y2kbox_ui_floppy2.image.empty()) {
+        /* Mirrors the launcher: drive B: still exists, but starts empty. */
+        switch (y2kbox_preferences_check_secondary_image(
+                    y2kbox_ui_floppy_image.c_str(),
+                    y2kbox_ui_floppy2.image.c_str())) {
+        case Y2KBOX_SECONDARY_IMAGE_MISSING: {
+            /* Like the first floppy: warn once and clear the stale path. */
+            std::string stale = y2kbox_ui_floppy2.image;
+            std::string message =
+                "The second floppy image could not be found, so drive B starts empty:\n" +
+                stale;
+            if (y2kbox_preferences_set_floppy2_image("")) {
+                y2kbox_ui_floppy2.image.clear();
+                message += "\nThe saved path has been reset. Select the image again from Machine > Mount/Eject Floppy Image if you still want to use it.";
+            }
+            y2kbox_ui_add_secondary_notice(message);
+            break;
+        }
+        case Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY:
+            y2kbox_ui_add_secondary_notice(
+                "The second floppy image is the same file as the one in drive A, so drive B starts empty:\n" +
+                y2kbox_ui_floppy2.image);
+            break;
+        default:
+            break;
+        }
+    }
     char *configured_host_transfer = y2kbox_preferences_get_host_transfer_directory();
     y2kbox_ui_host_transfer_directory = configured_host_transfer ? configured_host_transfer : "";
     g_free(configured_host_transfer);
@@ -681,7 +714,10 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             }
             ImGui::EndGroup();
             ImGui::EndDisabled();
-            ImGui::TextDisabled("Attached as a second VirtIO disk (.qcow2). Changing it requires restarting Y2KBox.");
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Attached as a second VirtIO disk (.qcow2). Changing it requires restarting Y2KBox.");
+            ImGui::PopStyleColor();
             if (y2kbox_ui_hdd2_enabled && y2kbox_ui_hdd2_image.empty()) {
                 ImGui::TextWrapped("Select a second disk image; without one the second HDD is not attached.");
             }
@@ -869,6 +905,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                    y2kbox_ui_floppy_directory,
                                    y2kbox_ui_floppy_image,
                                    y2kbox_ui_floppy_image_missing,
+                                   y2kbox_ui_floppy2,
                                    y2kbox_ui_floppy_error);
 
     if (y2kbox_ui_show_missing_cdrom_dialog) {
