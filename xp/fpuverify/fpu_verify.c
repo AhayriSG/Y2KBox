@@ -1501,6 +1501,32 @@ static FPUSeqResult *read_result_file(const char *path, uint32_t *out_count)
         fprintf(stderr, "error: cannot read %s: %s\n", path, strerror(errno));
         exit(1);
     }
+    /* Scan forward for FPURES01 header (QEMU isa-debugcon captures SeaBIOS banner first) */
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); exit(1); }
+    long fsize = ftell(f);
+    if (fsize < (long)sizeof(FPUResultFileHeader)) {
+        fprintf(stderr, "error: result file too small: %s\n", path);
+        fclose(f);
+        exit(1);
+    }
+    rewind(f);
+    long scan_max = (fsize < 131072L) ? fsize : 131072L;
+    uint8_t *scan_buf = (uint8_t *)malloc((size_t)scan_max);
+    if (!scan_buf) { fprintf(stderr, "error: OOM\n"); fclose(f); exit(1); }
+    size_t scan_rd = fread(scan_buf, 1, (size_t)scan_max, f);
+    long found_off = -1;
+    for (size_t k = 0; k + 8 <= scan_rd; k++) {
+        if (memcmp(scan_buf + k, FPUV_RES_MAGIC, 8) == 0) {
+            found_off = (long)k;
+            break;
+        }
+    }
+    free(scan_buf);
+    if (found_off < 0 || fseek(f, found_off, SEEK_SET) != 0) {
+        fprintf(stderr, "error: FPURES01 magic not found in %s\n", path);
+        fclose(f);
+        exit(1);
+    }
     FPUResultFileHeader hdr;
     if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, FPUV_RES_MAGIC, 8) != 0) {
         fprintf(stderr, "error: invalid result header in %s\n", path);
@@ -1665,7 +1691,7 @@ static void exec_hw_single_inproc(const FPUSeqCase *tc, FPUSeqResult *res)
 
 static void exec_hw_isolated_subprocess(const char *self_exe, const FPUSeqCase *tc, FPUSeqResult *res)
 {
-    char tmp_dir[MAX_PATH], in_path[MAX_PATH], out_path[MAX_PATH];
+    char tmp_dir[MAX_PATH], in_path[MAX_PATH + 64], out_path[MAX_PATH + 64];
     if (!GetTempPathA(sizeof(tmp_dir), tmp_dir)) {
         snprintf(tmp_dir, sizeof(tmp_dir), ".");
     }
@@ -1692,7 +1718,7 @@ static void exec_hw_isolated_subprocess(const char *self_exe, const FPUSeqCase *
     if (GetModuleFileNameA(NULL, exe_buf, sizeof(exe_buf)) > 0) {
         exe_path = exe_buf;
     }
-    char cmd[MAX_PATH * 3 + 64];
+    char cmd[MAX_PATH * 4 + 192];
     snprintf(cmd, sizeof(cmd), "\"%s\" --run-hw-isolated-case \"%s\" \"%s\"",
              exe_path, in_path, out_path);
 
