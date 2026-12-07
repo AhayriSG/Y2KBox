@@ -132,10 +132,25 @@ parse_stat() {
     tr -d '\r' < "$1" | sed -n "s/.*${2}=\([0-9][0-9]*\).*/\1/p" | head -n 1
 }
 
+# Run a harness subcommand, always printing its stdout/stderr even on failure.
+run_capture() {
+    local var_name="$1"
+    shift
+    local out="" rc=0
+    set +e
+    out="$("$@" 2>&1 | tr -d '\r')"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '%s\n' "$out"
+    printf -v "$var_name" '%s' "$out"
+    if [ "$rc" -ne 0 ]; then
+        exit "$rc"
+    fi
+}
+
 T_HW_START=$SECONDS
 echo "=== [Stage 1-HW] Executing native hardware corpus (with isolated subprocesses for faulting cases) ==="
-HW_LINE="$("$HOST_BIN" --run-hw "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin" | tr -d '\r')"
-echo "$HW_LINE"
+run_capture HW_LINE "$HOST_BIN" --run-hw "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin"
 T_HW_SEC=$((SECONDS - T_HW_START))
 
 T_QEMU_START=$SECONDS
@@ -150,14 +165,12 @@ if [ "$SF_HXF" -ne 0 ] || [ "$SF_SSF" -ne 0 ]; then
 fi
 
 echo "=== [Stage 0] Independent Executor & Capture Self-Validation (HW + QEMU SoftFloat) ==="
-SV_LINE="$("$HOST_BIN" --self-validate "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin" "$WORK_DIR/soft.bin" | tr -d '\r')"
-echo "$SV_LINE"
+run_capture SV_LINE "$HOST_BIN" --self-validate "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin" "$WORK_DIR/soft.bin"
 
 echo "=== [Stage 1] Native Hardware vs QEMU SoftFloat (Complete IA-32 Architectural State) ==="
 S1_ARGS=(--compare-stage1 "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin" "$WORK_DIR/soft.bin")
 [ "$STRICT_HW" -eq 1 ] && S1_ARGS+=(--strict)
-S1_OUT="$("$HOST_BIN" "${S1_ARGS[@]}" | tr -d '\r')"
-echo "$S1_OUT"
+run_capture S1_OUT "$HOST_BIN" "${S1_ARGS[@]}"
 
 echo "=== [Config 2/4] QEMU Isolated Host-x87 Fast Path (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1) ==="
 run_qemu_guest "$WORK_DIR/x87fast.bin" "$WORK_DIR/x87fast.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
@@ -168,8 +181,7 @@ if [ "$X87_HXF" -le 0 ] || [ "$X87_SSF" -ne 0 ]; then
     echo "run_fpu_verify: FAIL — x87-fast-only isolation check failed (hx87_fast=$X87_HXF sse_fast=$X87_SSF)" >&2
     exit 1
 fi
-S2_X87="$("$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/x87fast.bin" --label x87-fast-vs-soft | tr -d '\r')"
-echo "$S2_X87"
+run_capture S2_X87 "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/x87fast.bin" --label x87-fast-vs-soft
 
 echo "=== [Config 3/4] QEMU Isolated Host-SSE2 Fast Path (Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0) ==="
 run_qemu_guest "$WORK_DIR/ssefast.bin" "$WORK_DIR/ssefast.stats" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
@@ -180,8 +192,7 @@ if [ "$SSE_HXF" -ne 0 ] || [ "$SSE_SSF" -le 0 ]; then
     echo "run_fpu_verify: FAIL — SSE2-fast-only isolation check failed (hx87_fast=$SSE_HXF sse_fast=$SSE_SSF)" >&2
     exit 1
 fi
-S2_SSE="$("$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/ssefast.bin" --label sse2-fast-vs-soft | tr -d '\r')"
-echo "$S2_SSE"
+run_capture S2_SSE "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/ssefast.bin" --label sse2-fast-vs-soft
 
 echo "=== [Config 4/4] QEMU Combined Fast Paths (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0) ==="
 run_qemu_guest "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
@@ -192,13 +203,11 @@ if [ "$CB_HXF" -le 0 ] || [ "$CB_SSF" -le 0 ]; then
     echo "run_fpu_verify: FAIL — Combined fast-path check failed (hx87_fast=$CB_HXF sse_fast=$CB_SSF)" >&2
     exit 1
 fi
-S2_COMB="$("$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/combfast.bin" --label combined-vs-soft --check-meta | tr -d '\r')"
-echo "$S2_COMB"
+run_capture S2_COMB "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/combfast.bin" --label combined-vs-soft --check-meta
 
 echo "=== [Replay] Deterministic Double-Run Replay Check (Combined Fast Paths) ==="
 run_qemu_guest "$WORK_DIR/combfast_replay.bin" "$WORK_DIR/combfast_replay.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
-S2_REPLAY="$("$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast_replay.bin" --label deterministic-replay | tr -d '\r')"
-echo "$S2_REPLAY"
+run_capture S2_REPLAY "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast_replay.bin" --label deterministic-replay
 
 T_QEMU_SEC=$((SECONDS - T_QEMU_START))
 T_TOTAL=$((SECONDS - T_START))
