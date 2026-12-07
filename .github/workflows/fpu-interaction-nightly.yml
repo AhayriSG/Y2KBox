@@ -1,0 +1,160 @@
+name: fpu-interaction-nightly
+
+# Dedicated nightly & maintainer-triggered extended x87/MMX/SSE/SSE2
+# interaction, memory-boundary, and deterministic randomized stress campaign.
+#
+# Intentionally triggered ONLY by nightly schedule and manual workflow_dispatch
+# (ordinary PR verification runs inside .github/workflows/build.yml to avoid
+# duplicate pull_request execution).
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'Verification tier: fast, ci, nightly (10k), or extended (50k large deterministic stress campaign)'
+        required: false
+        default: 'nightly'
+        type: choice
+        options:
+          - fast
+          - ci
+          - nightly
+          - extended
+      seed:
+        description: 'Deterministic 64-bit hex seed (e.g. 0x20260421CAFEBABE)'
+        required: false
+        default: '0x20260421CAFEBABE'
+        type: string
+      extra_seeds:
+        description: 'Additional deterministic seeds to run in sequence (0 = single seed)'
+        required: false
+        default: '0'
+        type: string
+      strict_hw:
+        description: 'Fail Stage 1 on documented upstream QEMU SoftFloat gaps'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  fpu-interaction-linux:
+    name: Unified x87/MMX/SSE/SSE2 Stress Campaign (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build & 32-bit audit dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-pip libglib2.0-dev libpixman-1-dev \
+            libfdt-dev libslirp-dev libsdl2-dev libvulkan1 mesa-vulkan-drivers nasm pkg-config \
+            bc gcc-multilib libc6-dev-i386
+          pip install --break-system-packages meson tomli || pip install meson tomli
+      - name: Configure & Build qemu-system-i386
+        run: |
+          mkdir build && cd build
+          ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc --enable-kvm
+          ninja qemu-system-i386
+      - name: 32-bit IA-32 Northwood assembly & full-link audit
+        run: |
+          bash xp/fpuverify/check_i386_collector.sh build/fpu-i386-audit --require-full-link
+      - name: Run Unified x87/MMX/SSE/SSE2 Sequence Suite (Stage 0 -> Stage 1 -> 4-Config Stage 2)
+        env:
+          INPUT_TIER: ${{ github.event.inputs.tier }}
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          INPUT_EXTRA_SEEDS: ${{ github.event.inputs.extra_seeds }}
+          INPUT_STRICT: ${{ github.event.inputs.strict_hw }}
+        run: |
+          tier="${INPUT_TIER:-nightly}"
+          seed="${INPUT_SEED:-0x20260421CAFEBABE}"
+          extra_seeds="${INPUT_EXTRA_SEEDS:-0}"
+          extra_args=()
+          if [ "$INPUT_STRICT" = "true" ]; then
+            extra_args+=(--strict-hw)
+          fi
+          bash xp/fpuverify/run_fpu_verify.sh build \
+            --tier "$tier" \
+            --seed "$seed" \
+            --extra-seeds "$extra_seeds" \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --cpu-out build/fpu-stress-cpu-linux.json \
+            "${extra_args[@]}"
+      - name: Upload Linux stress provenance & corpus artifacts
+        if: always() && hashFiles('build/fpu-stress-cpu-linux.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpu-interaction-stress-linux
+          path: |
+            build/fpu-stress-cpu-linux.json
+            build/fpuverify-work/cases.bin
+            build/fpuverify-work/soft.stats
+            build/fpuverify-work/x87fast.stats
+            build/fpuverify-work/ssefast.stats
+            build/fpuverify-work/combfast.stats
+          retention-days: 30
+
+  fpu-interaction-windows:
+    name: Unified x87/MMX/SSE/SSE2 Stress Campaign (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            git base-devel
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-pixman
+            mingw-w64-ucrt-x86_64-libslirp
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-nasm
+      - name: Configure & Build qemu-system-i386.exe
+        run: |
+          mkdir build && cd build
+          ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc --disable-capstone
+          ninja qemu-system-i386.exe
+      - name: Run Unified x87/MMX/SSE/SSE2 Sequence Suite (Stage 0 -> Stage 1 -> 4-Config Stage 2)
+        env:
+          INPUT_TIER: ${{ github.event.inputs.tier }}
+          INPUT_SEED: ${{ github.event.inputs.seed }}
+          INPUT_EXTRA_SEEDS: ${{ github.event.inputs.extra_seeds }}
+          INPUT_STRICT: ${{ github.event.inputs.strict_hw }}
+        run: |
+          tier="${INPUT_TIER:-nightly}"
+          seed="${INPUT_SEED:-0x20260421CAFEBABE}"
+          extra_seeds="${INPUT_EXTRA_SEEDS:-0}"
+          extra_args=()
+          if [ "$INPUT_STRICT" = "true" ]; then
+            extra_args+=(--strict-hw)
+          fi
+          bash xp/fpuverify/run_fpu_verify.sh build \
+            --tier "$tier" \
+            --seed "$seed" \
+            --extra-seeds "$extra_seeds" \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --cpu-out build/fpu-stress-cpu-windows.json \
+            "${extra_args[@]}"
+      - name: Upload Windows stress provenance & corpus artifacts
+        if: always() && hashFiles('build/fpu-stress-cpu-windows.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpu-interaction-stress-windows
+          path: |
+            build/fpu-stress-cpu-windows.json
+            build/fpuverify-work/cases.bin
+            build/fpuverify-work/soft.stats
+            build/fpuverify-work/x87fast.stats
+            build/fpuverify-work/ssefast.stats
+            build/fpuverify-work/combfast.stats
+          retention-days: 30

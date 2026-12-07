@@ -1722,6 +1722,157 @@ static void generate_directed(CaseVec *cv)
     }
 }
 
+/* PR #21 directed edge-case matrix expansion (Section 2.A):
+ *   1. +/-1 ULP representability & halfway-tie boundaries across all 4 MXCSR
+ *      rounding modes plus FTZ / DAZ / FTZ|DAZ combinations.
+ *   2. Signed 32-bit integer conversion limits (+/-0.5, +/-1.5, INT32_MIN,
+ *      INT32_MIN-1, INT32_MAX, INT32_MAX+/-0.5, Inf, QNaN, SNaN) across all 4 RCs.
+ *   3. Float64 <-> Float32 narrowing/widening representability boundaries.
+ *
+ * Appended after generate_random() so all pre-existing PR #17 case IDs remain
+ * unchanged.
+ */
+static void generate_pr21_edge_cases(CaseVec *cv)
+{
+    static const uint32_t mxcsr_modes[7] = {
+        SSE_MXCSR_DEFAULT,                   /* RN */
+        SSE_MXCSR_DEFAULT | (1u << 13),      /* RD */
+        SSE_MXCSR_DEFAULT | (2u << 13),      /* RU */
+        SSE_MXCSR_DEFAULT | (3u << 13),      /* RZ */
+        SSE_MXCSR_DEFAULT | (1u << 15),      /* RN + FTZ */
+        SSE_MXCSR_DEFAULT | (1u << 6),       /* RN + DAZ */
+        SSE_MXCSR_DEFAULT | (1u << 15) | (1u << 6) /* RN + FTZ + DAZ */
+    };
+
+    /* 1. Float32 +/-1 ULP halfway ties, subnormal/normal, overflow edges */
+    {
+        static const uint32_t f32_edges[][2] = {
+            /* Halfway -1 ULP, exact halfway (even/odd), halfway +1 ULP */
+            { 0x3F800000u, 0x337FFFFFu },
+            { 0x3F800000u, 0x33800000u },
+            { 0x3F800000u, 0x33800001u },
+            { 0x3F800001u, 0x33800000u },
+            /* Subnormal / normal threshold */
+            { 0x007FFFFFu, 0x00000001u },
+            { 0x00800000u, 0x80000001u },
+            { 0x00800001u, 0x3F000000u },
+            /* Overflow boundary */
+            { 0x7F7FFFFEu, 0x73800000u },
+            { 0x7F7FFFFFu, 0x73800000u },
+            { 0xFF7FFFFFu, 0xF3800000u },
+        };
+        static const SseOpId ops32[6] = {
+            SSE_OP_ADDPS, SSE_OP_SUBPS, SSE_OP_MULPS,
+            SSE_OP_ADDSS, SSE_OP_DIVPS, SSE_OP_SQRTPS
+        };
+        for (size_t oi = 0; oi < 6; oi++) {
+            for (size_t pi = 0; pi < sizeof(f32_edges) / sizeof(f32_edges[0]); pi++) {
+                for (size_t mi = 0; mi < 7; mi++) {
+                    SseTestCase tc = make_base_case(ops32[oi], SSE_CASE_DIRECTED,
+                                                    mxcsr_modes[mi], 0);
+                    uint32_t a = f32_edges[pi][0];
+                    uint32_t b = f32_edges[pi][1];
+                    put_u32x4(tc.op_a, a, a ^ 0x80000000u, b, 0x3F800000u);
+                    put_u32x4(tc.op_b, b, b, a, 0x40000000u);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 2. Float64 +/-1 ULP halfway ties, subnormal/normal, overflow edges */
+    {
+        static const uint64_t f64_edges[][2] = {
+            { 0x3FF0000000000000ULL, 0x3CAFFFFFFFFFFFFFULL },
+            { 0x3FF0000000000000ULL, 0x3CB0000000000000ULL },
+            { 0x3FF0000000000000ULL, 0x3CB0000000000001ULL },
+            { 0x3FF0000000000001ULL, 0x3CB0000000000000ULL },
+            { 0x000FFFFFFFFFFFFFULL, 0x0000000000000001ULL },
+            { 0x0010000000000000ULL, 0x8000000000000001ULL },
+            { 0x7FEFFFFFFFFFFFFEULL, 0x7C90000000000000ULL },
+            { 0x7FEFFFFFFFFFFFFFULL, 0x7C90000000000000ULL },
+        };
+        static const SseOpId ops64[6] = {
+            SSE_OP_ADDPD, SSE_OP_SUBPD, SSE_OP_MULPD,
+            SSE_OP_ADDSD, SSE_OP_DIVPD, SSE_OP_SQRTPD
+        };
+        for (size_t oi = 0; oi < 6; oi++) {
+            for (size_t pi = 0; pi < sizeof(f64_edges) / sizeof(f64_edges[0]); pi++) {
+                for (size_t mi = 0; mi < 7; mi++) {
+                    SseTestCase tc = make_base_case(ops64[oi], SSE_CASE_DIRECTED,
+                                                    mxcsr_modes[mi], 0);
+                    put_u64x2(tc.op_a, f64_edges[pi][0], f64_edges[pi][0] ^ (1ULL << 63));
+                    put_u64x2(tc.op_b, f64_edges[pi][1], f64_edges[pi][1]);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 3. Signed int32 conversion limits across all 4 MXCSR rounding modes */
+    {
+        static const uint64_t cvt64_vals[] = {
+            0x0000000000000000ULL, /* +0.0 */
+            0x8000000000000000ULL, /* -0.0 */
+            0x3FE0000000000000ULL, /* +0.5 */
+            0xBFE0000000000000ULL, /* -0.5 */
+            0x3FF8000000000000ULL, /* +1.5 */
+            0xBFF8000000000000ULL, /* -1.5 */
+            0x41DFFFFFFFC00000ULL, /* +2147483647.0 (INT32_MAX exact) */
+            0x41DFFFFFFFE00000ULL, /* +2147483647.5 (overflows in RN/RU!) */
+            0x41E0000000000000ULL, /* +2147483648.0 (out of range -> 0x80000000) */
+            0xC1E0000000000000ULL, /* -2147483648.0 (INT32_MIN exact) */
+            0xC1E0000000100000ULL, /* -2147483648.5 (overflows in RD!) */
+            0xC1E0000000200000ULL, /* -2147483649.0 (out of range -> 0x80000000) */
+            0x7FF0000000000000ULL, /* +Inf */
+            0x7FF8000012345678ULL, /* +QNaN */
+            0xFFF0000000000001ULL, /* -SNaN */
+        };
+        static const SseOpId cvt64_ops[6] = {
+            SSE_OP_CVTPD2DQ, SSE_OP_CVTTPD2DQ,
+            SSE_OP_CVTSD2SI, SSE_OP_CVTTSD2SI,
+            SSE_OP_CVTPD2PI, SSE_OP_CVTTPD2PI
+        };
+        for (size_t oi = 0; oi < 6; oi++) {
+            for (size_t vi = 0; vi < sizeof(cvt64_vals) / sizeof(cvt64_vals[0]); vi++) {
+                for (size_t rc = 0; rc < 4; rc++) {
+                    SseTestCase tc = make_base_case(cvt64_ops[oi], SSE_CASE_DIRECTED,
+                                                    RC_MODES[rc], 0);
+                    put_u64x2(tc.op_a, 0x3FF0000000000000ULL, 0xBFF0000000000000ULL);
+                    put_u64x2(tc.op_b, cvt64_vals[vi], cvt64_vals[(vi + 1u) % 15u]);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 4. Float64 -> Float32 narrowing representability edges across 4 RCs + FTZ/DAZ */
+    {
+        static const uint64_t narrow_vals[] = {
+            0x369FFFFFFFFFFFFFULL, /* just below float32 min subnormal / 2 */
+            0x36A0000000000000ULL, /* exact float32 min subnormal (2^-149) */
+            0x380FFFFFE0000000ULL, /* float32 max subnormal */
+            0x380FFFFFF0000000ULL, /* float32 max subnormal + 0.5 ULP (rounds to min_norm) */
+            0x3810000000000000ULL, /* float32 min normal (2^-126) */
+            0x47EFFFFFE0000000ULL, /* float32 max finite */
+            0x47EFFFFFF0000000ULL, /* float32 max finite + 0.5 ULP (overflows in RN/RU) */
+            0xC7EFFFFFF0000000ULL, /* -float32 max finite - 0.5 ULP */
+        };
+        static const SseOpId narrow_ops[2] = { SSE_OP_CVTPD2PS, SSE_OP_CVTSD2SS };
+        for (size_t oi = 0; oi < 2; oi++) {
+            for (size_t vi = 0; vi < sizeof(narrow_vals) / sizeof(narrow_vals[0]); vi++) {
+                for (size_t mi = 0; mi < 7; mi++) {
+                    SseTestCase tc = make_base_case(narrow_ops[oi], SSE_CASE_DIRECTED,
+                                                    mxcsr_modes[mi], 0);
+                    put_u64x2(tc.op_a, 0x3FF0000000000000ULL, 0x4000000000000000ULL);
+                    put_u64x2(tc.op_b, narrow_vals[vi], narrow_vals[vi] ^ (1ULL << 63));
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+}
+
 /* Deterministic randomized trial generator */
 static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
 {
@@ -2878,6 +3029,8 @@ int main(int argc, char **argv)
         size_t n_dir = cv.count;
         generate_random(&cv, trials, seed);
         size_t n_rnd = cv.count - n_dir;
+        generate_pr21_edge_cases(&cv);
+        n_dir += cv.count - (n_dir + n_rnd);
 
         if (!write_cases_file(out_path, &cv, seed)) {
             cv_free(&cv);

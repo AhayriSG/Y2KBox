@@ -148,3 +148,9 @@ build/x87verify-work/x87_verify --compare-ref ref_cpu_a.bin ref_cpu_b.bin
 | `build.yml` (push / PR, Linux & Windows) | `ci` | 34,840 | ~10–25 s per OS |
 | `x87-verify-nightly.yml` (PR touching x87/FPU) | `ci` | 34,840 | ~15–25 s (+ build) |
 | `x87-verify-nightly.yml` (nightly 03:00 UTC) | `nightly` | 282,340 | ~90–180 s (+ build) |
+
+## PR #21 Directed Edge-Case Expansion
+
+PR #21 appended `generate_pr21_edge_cases()` after all existing PR #15–18 cases (preserving every historical `case_id` and the 64-byte binary schema):
+- **+1,700 directed edge cases** (`34,840 -> 36,540` total CI cases): `±1 ULP` & halfway tie boundaries across all `4 RC × 3 PC` combinations, `FST`/`FSTP` `m32`/`m64` representability & subnormal boundaries, `FIST`/`FISTP` `INT16`/`INT32`/`INT64` signed boundary & overflow checks across 4 RCs, and pop-variant arithmetic (`FADDP`, `FSUBP`, `FSUBRP`, `FMULP`, `FDIVP`, `FDIVRP`) across all 12 control words.
+- Cross-unit interaction, 4-page memory-boundary (`#PF`/`#GP`/canaries), long numerical sequences, metamorphic pairs, and deterministic randomized sequence verification live in `xp/fpuverify/`.

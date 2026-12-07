@@ -1,0 +1,19 @@
+{
+  "magic": "FPUCPU01",
+  "vendor": "GenuineIntel",
+  "brand": "Intel(R) Xeon(R) Platinum 8173M CPU @ 2.00GHz",
+  "family": 6,
+  "model": 85,
+  "stepping": 4,
+  "raw_eax": "0x00050654",
+  "hypervisor": false,
+  "hypervisor_vendor": "none",
+  "hw_class": "modern-x86-baremetal",
+  "is_northwood": false,
+  "platform": "linux-x86_64",
+  "microcode": "unknown",
+  "has_fpu": true,
+  "has_mmx": true,
+  "has_sse": true,
+  "has_sse2": true
+}
