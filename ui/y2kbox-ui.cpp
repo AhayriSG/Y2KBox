@@ -717,6 +717,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("Attached as a second VirtIO disk (.qcow2). Changing it requires restarting Y2KBox.");
+            ImGui::TextWrapped("If you attach the second HDD after Windows XP is already installed, open Disk Management in the guest (Start > Run > diskmgmt.msc) to initialize the disk if it is new, then format it or assign a drive letter. Until then it will not appear in My Computer.");
             ImGui::PopStyleColor();
             if (y2kbox_ui_hdd2_enabled && y2kbox_ui_hdd2_image.empty()) {
                 ImGui::TextWrapped("Select a second disk image; without one the second HDD is not attached.");

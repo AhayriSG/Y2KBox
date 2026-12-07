@@ -168,10 +168,6 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
         ImGui::BeginDisabled(!second.enabled);
         ImGui::RadioButton("Drive B##FloppyTarget",
                            &y2kbox_ui_floppy_target, Y2KBOX_FLOPPY_TARGET_B);
-        ImGui::SameLine();
-        if (ImGui::Button("Eject Floppy B")) {
-            y2kbox_ui_eject_floppy2(second, error);
-        }
         ImGui::EndDisabled();
         if (second.enabled && second_active) {
             ImGui::TextDisabled("Drive B is attached; images can be swapped while running.");
@@ -209,9 +205,15 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Eject Floppy")) {
+        if (ImGui::Button("Eject Floppy A")) {
             y2kbox_ui_eject_floppy(image, image_missing, error);
         }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!second.enabled);
+        if (ImGui::Button("Eject Floppy B")) {
+            y2kbox_ui_eject_floppy2(second, error);
+        }
+        ImGui::EndDisabled();
         ImGui::BeginChild("Floppy image file list", ImVec2(580.0f, 280.0f), true);
         std::error_code directory_error;
         std::vector<std::filesystem::directory_entry> entries;
