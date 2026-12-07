@@ -1084,6 +1084,13 @@ static void gen_memory_boundary_suite(CaseVec *v, uint64_t seed)
         { FPU_MEM_PAGE3_RO,     0x3000, 0x3000, 1, 1, FPU_FAULT_PF_RO_WRITE, FSEQ_OP_X87_MEM_ST, 1 },
         { FPU_MEM_PAGE3_RO,     0x3000, 0x3000, 1, 1, FPU_FAULT_PF_RO_WRITE, FSEQ_OP_SSE_MEM_ST, 0 },
         { FPU_MEM_PAGE3_RO,     0x3000, 0x3000, 1, 1, FPU_FAULT_PF_RO_WRITE, FSEQ_OP_MMX_ALU,    5 },
+        /* Targeted FPU-GAP-002 regressions: precise #PF across MMX store & load variants */
+        { FPU_MEM_PAGE3_RO,     0x3000, 0x3000, 1, 1, FPU_FAULT_PF_RO_WRITE, FSEQ_OP_MMX_ALU,    8 }, /* movntq [ro] */
+        { FPU_MEM_PAGE3_RO,     0x3000, 0x3000, 1, 1, FPU_FAULT_PF_RO_WRITE, FSEQ_OP_MMX_ALU,    9 }, /* movd [ro] */
+        { FPU_MEM_PAGE2_GUARD,  0x2000, 0x2000, 1, 0, FPU_FAULT_PF_NP_WRITE, FSEQ_OP_MMX_ALU,    5 }, /* movq [guard] */
+        { FPU_MEM_PAGE12_CROSS, 0x1FFC, 0x2000, 1, 0, FPU_FAULT_PF_NP_WRITE, FSEQ_OP_MMX_ALU,    5 }, /* movq cross #PF */
+        { FPU_MEM_PAGE2_GUARD,  0x2000, 0x2000, 0, 0, FPU_FAULT_PF_NP_READ,  FSEQ_OP_MMX_ALU,    4 }, /* movq ld [guard] */
+        { FPU_MEM_PAGE2_GUARD,  0x2000, 0x2000, 0, 0, FPU_FAULT_PF_NP_READ,  FSEQ_OP_MMX_ALU,   10 }, /* movd ld [guard] */
     };
     for (size_t i = 0; i < sizeof(pf_cases) / sizeof(pf_cases[0]); i++) {
         case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed);
@@ -2199,7 +2206,6 @@ typedef enum S1Verdict {
     S1_GAP_TRANS_ULP = 5,
     S1_GAP_X87_UNMASKED_DEST = 6,
     S1_GAP_X87_STACK_FAULT = 7,
-    S1_GAP_MMX_PF_ORDER = 9,
     S1_GAP_X87_DE_FLAG = 10,
     S1_GAP_X87_PC_ROUND_REM = 11,
     S1_FAIL = 12
@@ -2361,18 +2367,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         }
     }
 
-    /* FPU-GAP-002 (newly exposed in PR #21): upstream QEMU decode-new.c.inc:3707
-     * invokes gen_helper_enter_mmx() BEFORE faulting MMX memory #PF(14), clobbering
-     * TOP=0 and FTW=0xFF even though the faulting movq never retired. */
-    if (is_pf && hw->fault_step < tc->step_count &&
-        tc->steps[hw->fault_step].op == FSEQ_OP_MMX_ALU &&
-        (tc->steps[hw->fault_step].a == 4 || tc->steps[hw->fault_step].a == 5) &&
-        sf->top_after == 0 && sf->ftw_after == 0xFFu &&
-        (hw->top_after != sf->top_after || hw->ftw_after != sf->ftw_after)) {
-        snprintf(reason, rsz, "FPU-GAP-002: upstream QEMU enter_mmx runs before faulting MMX #PF");
-        return strict_hw ? S1_FAIL : S1_GAP_MMX_PF_ORDER;
-    }
-
     /* GAP-007 (PR #15/16): unmasked x87 #MF(16) overwrites ST(0) with QNaN/Inf in
      * upstream QEMU instead of preserving the source operand (changing ST(0) and its
      * 2-bit tag entry). Require fault_class==MF, fault_step, cw, sw, top, ftw, XMM0..7 exact. */
@@ -2527,8 +2521,9 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
     }
 
     uint32_t passed = 0, failed = 0;
+    uint32_t mmx_strict_total = 0, mmx_strict_passed = 0, mmx_strict_failed = 0;
     uint32_t g_ldmx = 0, g_xm = 0, g_nan = 0, g_daz = 0, g_trans = 0;
-    uint32_t g_mf_dest = 0, g_stk = 0, g_mmx_pf = 0;
+    uint32_t g_mf_dest = 0, g_stk = 0;
     uint32_t g_de = 0, g_pc_rr = 0;
     uint32_t cat_total[FPU_CAT_COUNT] = {0}, cat_fail[FPU_CAT_COUNT] = {0};
 
@@ -2536,7 +2531,15 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         char reason[256] = {0};
         uint16_t cat = cases[i].category;
         if (cat < FPU_CAT_COUNT) cat_total[cat]++;
-        S1Verdict v = compare_stage1_case(&cases[i], &hw[i], &sf[i], strict_hw, reason, sizeof(reason));
+        bool is_mmx_reg = (cat == FPU_CAT_MIX_MMX_EMMS_X87) ||
+                          (cat == FPU_CAT_MEM_BOUNDARY && seq_has_op(&cases[i], FSEQ_OP_MMX_ALU, -1));
+        S1Verdict v = compare_stage1_case(&cases[i], &hw[i], &sf[i],
+                                          strict_hw || is_mmx_reg, reason, sizeof(reason));
+        if (is_mmx_reg) {
+            mmx_strict_total++;
+            if (v == S1_OK) mmx_strict_passed++;
+            else mmx_strict_failed++;
+        }
         switch (v) {
         case S1_OK:                   passed++; break;
         case S1_GAP_LDMXCSR_GP:       g_ldmx++; break;
@@ -2546,7 +2549,6 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         case S1_GAP_TRANS_ULP:        g_trans++; break;
         case S1_GAP_X87_UNMASKED_DEST:g_mf_dest++; break;
         case S1_GAP_X87_STACK_FAULT:  g_stk++; break;
-        case S1_GAP_MMX_PF_ORDER:     g_mmx_pf++; break;
         case S1_GAP_X87_DE_FLAG:      g_de++; break;
         case S1_GAP_X87_PC_ROUND_REM: g_pc_rr++; break;
         case S1_FAIL:
@@ -2560,15 +2562,17 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         }
     }
 
-    uint32_t known = g_ldmx + g_xm + g_nan + g_daz + g_trans + g_mf_dest + g_stk + g_mmx_pf + g_de + g_pc_rr;
+    uint32_t known = g_ldmx + g_xm + g_nan + g_daz + g_trans + g_mf_dest + g_stk + g_de + g_pc_rr;
     printf("STAGE1_SUMMARY total=%u passed=%u known_gaps=%u failed=%u strict_hw=%d\n",
            nc, passed, known, failed, strict_hw ? 1 : 0);
+    printf("STAGE1_MMX_STRICT total=%u passed=%u failed=%u\n",
+           mmx_strict_total, mmx_strict_passed, mmx_strict_failed);
     if (known > 0) {
         printf("STAGE1_KNOWN_GAPS SSE-GAP-001(ldmxcsr_gp)=%u SSE-GAP-002(unmasked_xm)=%u "
                "SSE-GAP-003(dual_nan)=%u SSE-GAP-004(daz_minmax)=%u GAP-002/003(pc_rnd_rem)=%u "
                "GAP-005/009(trans)=%u GAP-006(de_flag)=%u GAP-007(mf_dest)=%u "
-               "GAP-012(x87_stack)=%u FPU-GAP-002(mmx_pf_order)=%u\n",
-               g_ldmx, g_xm, g_nan, g_daz, g_pc_rr, g_trans, g_de, g_mf_dest, g_stk, g_mmx_pf);
+               "GAP-012(x87_stack)=%u\n",
+               g_ldmx, g_xm, g_nan, g_daz, g_pc_rr, g_trans, g_de, g_mf_dest, g_stk);
     }
     for (int c = 0; c < FPU_CAT_COUNT; c++) {
         if (cat_total[c] > 0) {

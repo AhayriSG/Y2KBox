@@ -628,7 +628,6 @@ static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
         return;
     }
 
-    gen_helper_enter_mmx(tcg_env);
     if (fn == FN_3DNOW_MOVE) {
         TCGv_i64 t = tcg_temp_new_i64();
 
@@ -637,6 +636,7 @@ static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
     } else {
         fn(tcg_env, OP_PTR0, OP_PTR1);
     }
+    gen_helper_enter_mmx(tcg_env);
 }
 
 /*
@@ -2322,32 +2322,34 @@ static void gen_CRC32(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_CVTPI2Px(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvtpi2pd(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvtpi2ps(tcg_env, OP_PTR0, OP_PTR2);
     }
+    if (!decode->op[2].has_ea) {
+        gen_helper_enter_mmx(tcg_env);
+    }
 }
 
 static void gen_CVTPx2PI(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvtpd2pi(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvtps2pi(tcg_env, OP_PTR0, OP_PTR2);
     }
+    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_CVTTPx2PI(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvttpd2pi(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvttps2pi(tcg_env, OP_PTR0, OP_PTR2);
     }
+    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_CWD(DisasContext *s, X86DecodedInsn *decode)
@@ -3028,9 +3030,9 @@ static void gen_MOVQ(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_MOVq_dq(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     /* Otherwise the same as any other movq.  */
-    return gen_MOVQ(s, decode);
+    gen_MOVQ(s, decode);
+    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_MOVS(DisasContext *s, X86DecodedInsn *decode)
