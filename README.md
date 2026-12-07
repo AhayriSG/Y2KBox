@@ -105,6 +105,31 @@ These options can be passed when launching Y2KBox:
 | `-f` | Start fullscreen for this launch without changing the saved fullscreen preference. |
 | `-y2kboxdebugmode on` | Enable the unified Detailed diagnostic capture mode. Legacy values `simple` and `detailed` are also accepted as aliases. |
 | `-y2kboxdebugmode cdvd-atapi` | Enable separate CD-ROM ATAPI tracing from startup and write `atapi.log` beside Y2KBox. |
+| `-fd2 <path>` | Mount the specified floppy image in a second floppy drive (B:) for this launch, turning that drive on without changing `preferences.ini`. See [Second hard disk and second floppy drive](#second-hard-disk-and-second-floppy-drive). |
+
+### Second hard disk and second floppy drive
+
+Both are optional, off by default, and apply on the next launch.
+
+- **Second HDD:** in **Settings > System**, tick **Turn on second HDD**, then
+  **Browse...** for a `.qcow2` image. It is attached as another VirtIO disk
+  after the primary one, which stays the boot disk. The image must differ from
+  the primary HDD image.
+- **Second floppy drive (B:):** in **Machine > Mount/Eject Floppy Image**, tick
+  **Turn on second FD**, then choose **Drive B** under *Mount selected image to*
+  and pick an image. Once the drive has been attached at launch, images can be
+  swapped or ejected while Y2KBox is running, as with drive A. The drive is
+  attached even with no image selected, so a disk can be inserted later. The
+  image must differ from the one in drive A.
+
+Y2KBox asks you to restart after turning either one on or off. If an enabled
+second drive cannot be attached at launch (no image, missing file, or the same
+file as the primary drive), it is skipped and a dialog explains why; Y2KBox
+still starts.
+
+These settings are stored in the `[System]` section of `preferences.ini`:
+`HDD2Enabled`, `HDD2Image`, `Floppy2Enabled` and `Floppy2Image`. Files without
+these keys load with both features off.
 
 ### Launching with a frontend (LaunchBox / ES-DE)
 
@@ -115,6 +140,8 @@ selected ROM/image path to the emulator:
   (typically an `.iso`).
 - `-fd <path>` — mount the specified floppy image in the floppy drive at startup
   (including `.vfd`).
+- `-fd2 <path>` — mount the specified floppy image in a second floppy drive (B:)
+  at startup. This also turns the second floppy drive on for that launch.
 
 These arguments override the corresponding saved media selection for that launch;
 they do not change `preferences.ini`. You can use both together. Quote paths that
