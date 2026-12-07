@@ -110,7 +110,7 @@ run_qemu_guest() {
     )
     set +e
     env "$@" Y2KBOX_FP_PATH_STATS=1 Y2KBOX_FP_PATH_STATS_FILE="$stats" \
-        timeout 600 "$QEMU_BIN" "${args[@]}" >/dev/null 2>&1
+        timeout 900 "$QEMU_BIN" "${args[@]}" >/dev/null 2>&1
     local rc=$?
     set -e
     # isa-debug-exit with al=0 exits QEMU with status 1 ((0 << 1) | 1)
@@ -149,13 +149,30 @@ run_capture() {
 }
 
 T_HW_START=$SECONDS
-echo "=== [Stage 1-HW] Executing native hardware corpus (with isolated subprocesses for faulting cases) ==="
-run_capture HW_LINE "$HOST_BIN" --run-hw "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin"
+T_QEMU_START=$SECONDS
+echo "=== [Stage 1-HW + Config 1/4 SoftFloat] Executing native hardware corpus & QEMU SoftFloat baseline in parallel ==="
+rm -f "$WORK_DIR/hw.log" "$WORK_DIR/soft.log"
+("$HOST_BIN" --run-hw "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin" 2>&1 | tr -d '\r' > "$WORK_DIR/hw.log") &
+PID_HW=$!
+(run_qemu_guest "$WORK_DIR/soft.bin" "$WORK_DIR/soft.stats" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1 >"$WORK_DIR/soft.log" 2>&1) &
+PID_SOFT=$!
+
+RC_HW=0
+wait "$PID_HW" || RC_HW=$?
+HW_LINE="$(cat "$WORK_DIR/hw.log")"
+printf '%s\n' "$HW_LINE"
+if [ "$RC_HW" -ne 0 ]; then
+    wait "$PID_SOFT" 2>/dev/null || true
+    exit "$RC_HW"
+fi
 T_HW_SEC=$((SECONDS - T_HW_START))
 
-T_QEMU_START=$SECONDS
-echo "=== [Config 1/4] QEMU SoftFloat (Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1) ==="
-run_qemu_guest "$WORK_DIR/soft.bin" "$WORK_DIR/soft.stats" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
+RC_SOFT=0
+wait "$PID_SOFT" || RC_SOFT=$?
+if [ "$RC_SOFT" -ne 0 ]; then
+    cat "$WORK_DIR/soft.log" >&2
+    exit "$RC_SOFT"
+fi
 echo "  SoftFloat stats: $(tr -d '\r' < "$WORK_DIR/soft.stats")"
 SF_HXF="$(parse_stat "$WORK_DIR/soft.stats" hx87_fast)"
 SF_SSF="$(parse_stat "$WORK_DIR/soft.stats" sse_fast)"
@@ -172,8 +189,31 @@ S1_ARGS=(--compare-stage1 "$WORK_DIR/cases.bin" "$WORK_DIR/hw.bin" "$WORK_DIR/so
 [ "$STRICT_HW" -eq 1 ] && S1_ARGS+=(--strict)
 run_capture S1_OUT "$HOST_BIN" "${S1_ARGS[@]}"
 
+echo "=== [Configs 2..4 + Replay] Running isolated fast-path configs & deterministic replay in parallel ==="
+rm -f "$WORK_DIR/x87fast.log" "$WORK_DIR/ssefast.log" "$WORK_DIR/combfast.log" "$WORK_DIR/replay.log"
+(run_qemu_guest "$WORK_DIR/x87fast.bin" "$WORK_DIR/x87fast.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1 >"$WORK_DIR/x87fast.log" 2>&1) &
+PID_X87=$!
+(run_qemu_guest "$WORK_DIR/ssefast.bin" "$WORK_DIR/ssefast.stats" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0 >"$WORK_DIR/ssefast.log" 2>&1) &
+PID_SSE=$!
+(run_qemu_guest "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0 >"$WORK_DIR/combfast.log" 2>&1) &
+PID_COMB=$!
+(run_qemu_guest "$WORK_DIR/combfast_replay.bin" "$WORK_DIR/combfast_replay.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0 >"$WORK_DIR/replay.log" 2>&1) &
+PID_REP=$!
+
+RC_X87=0; wait "$PID_X87" || RC_X87=$?
+RC_SSE=0; wait "$PID_SSE" || RC_SSE=$?
+RC_COMB=0; wait "$PID_COMB" || RC_COMB=$?
+RC_REP=0; wait "$PID_REP" || RC_REP=$?
+
+if [ "$RC_X87" -ne 0 ] || [ "$RC_SSE" -ne 0 ] || [ "$RC_COMB" -ne 0 ] || [ "$RC_REP" -ne 0 ]; then
+    echo "run_fpu_verify: FAIL — parallel QEMU Stage 2 run failed (x87=$RC_X87 sse=$RC_SSE comb=$RC_COMB replay=$RC_REP)" >&2
+    for lf in "$WORK_DIR/x87fast.log" "$WORK_DIR/ssefast.log" "$WORK_DIR/combfast.log" "$WORK_DIR/replay.log"; do
+        [ -s "$lf" ] && { echo "--- $lf ---" >&2; cat "$lf" >&2; }
+    done
+    exit 1
+fi
+
 echo "=== [Config 2/4] QEMU Isolated Host-x87 Fast Path (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1) ==="
-run_qemu_guest "$WORK_DIR/x87fast.bin" "$WORK_DIR/x87fast.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
 echo "  x87-fast stats: $(tr -d '\r' < "$WORK_DIR/x87fast.stats")"
 X87_HXF="$(parse_stat "$WORK_DIR/x87fast.stats" hx87_fast)"
 X87_SSF="$(parse_stat "$WORK_DIR/x87fast.stats" sse_fast)"
@@ -184,7 +224,6 @@ fi
 run_capture S2_X87 "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/x87fast.bin" --label x87-fast-vs-soft
 
 echo "=== [Config 3/4] QEMU Isolated Host-SSE2 Fast Path (Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0) ==="
-run_qemu_guest "$WORK_DIR/ssefast.bin" "$WORK_DIR/ssefast.stats" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
 echo "  SSE2-fast stats: $(tr -d '\r' < "$WORK_DIR/ssefast.stats")"
 SSE_HXF="$(parse_stat "$WORK_DIR/ssefast.stats" hx87_fast)"
 SSE_SSF="$(parse_stat "$WORK_DIR/ssefast.stats" sse_fast)"
@@ -195,7 +234,6 @@ fi
 run_capture S2_SSE "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/ssefast.bin" --label sse2-fast-vs-soft
 
 echo "=== [Config 4/4] QEMU Combined Fast Paths (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0) ==="
-run_qemu_guest "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
 echo "  Combined stats: $(tr -d '\r' < "$WORK_DIR/combfast.stats")"
 CB_HXF="$(parse_stat "$WORK_DIR/combfast.stats" hx87_fast)"
 CB_SSF="$(parse_stat "$WORK_DIR/combfast.stats" sse_fast)"
@@ -206,7 +244,6 @@ fi
 run_capture S2_COMB "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/combfast.bin" --label combined-vs-soft --check-meta
 
 echo "=== [Replay] Deterministic Double-Run Replay Check (Combined Fast Paths) ==="
-run_qemu_guest "$WORK_DIR/combfast_replay.bin" "$WORK_DIR/combfast_replay.stats" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
 run_capture S2_REPLAY "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast_replay.bin" --label deterministic-replay
 
 T_QEMU_SEC=$((SECONDS - T_QEMU_START))
@@ -215,13 +252,16 @@ echo "=== [Done] Unified x87/MMX/SSE/SSE2 Verification PASSED (hw=${T_HW_SEC}s q
 
 if [ -n "$SUMMARY_MD" ]; then
     {
-        echo "## Unified Cross-Unit x87/MMX/SSE/SSE2 Verification (PR #21)"
+        echo "## Unified Cross-Unit x87/MMX/SSE/SSE2 Verification (\`$TIER\`)"
         echo ""
         echo "- **CPU Provenance:** \`$CPU_LINE\`"
         echo "- **Corpus:** \`$GEN_LINE\`"
         echo "- **Native Runner:** \`$HW_LINE\` (\`${T_HW_SEC}s\`)"
         echo "- **Stage 0 Self-Validation:** \`$SV_LINE\`"
         echo "- **Stage 1 (HW vs SoftFloat):** \`$(echo "$S1_OUT" | grep '^STAGE1_SUMMARY')\`"
+        if echo "$S1_OUT" | grep -q '^STAGE1_MMX_STRICT'; then
+            echo "- **MMX Architectural Regressions (Strict HW):** \`$(echo "$S1_OUT" | grep '^STAGE1_MMX_STRICT')\`"
+        fi
         if echo "$S1_OUT" | grep -q '^STAGE1_KNOWN_GAPS'; then
             echo "- **Stage 1 Known Upstream QEMU Gaps:** \`$(echo "$S1_OUT" | grep '^STAGE1_KNOWN_GAPS')\`"
         fi

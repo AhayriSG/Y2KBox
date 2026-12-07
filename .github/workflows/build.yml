@@ -78,7 +78,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build python3-pip libglib2.0-dev libpixman-1-dev \
-            libfdt-dev libslirp-dev libsdl2-dev libvulkan1 mesa-vulkan-drivers nasm pkg-config bc
+            libfdt-dev libslirp-dev libsdl2-dev libvulkan1 mesa-vulkan-drivers nasm pkg-config bc \
+            gcc-multilib libc6-dev-i386
           pip install --break-system-packages meson tomli || pip install meson tomli
       - name: Configure
         run: |
@@ -163,20 +164,32 @@ jobs:
           name: sse-hw-ref-linux-x86_64
           path: build/sse-hw-ref-linux.json
           retention-days: 30
-      - name: Unified x87/MMX/SSE/SSE2 interaction, memory-boundary & sequence verification (Linux)
+      - name: Unified x87/MMX/SSE/SSE2 extended verification (Linux)
         run: |
-          bash xp/fpuverify/check_i386_collector.sh build/fpu-i386-audit
+          bash xp/fpuverify/check_i386_collector.sh build/fpu-i386-audit --require-full-link
           bash xp/fpuverify/run_fpu_verify.sh build \
-            --tier ci \
+            --tier extended \
             --summary-md "$GITHUB_STEP_SUMMARY" \
             --cpu-out build/fpu-cpu-linux.json
-      - name: Upload Unified FPU sequence verification provenance (Linux)
+      - name: Upload Unified FPU extended verification provenance (Linux)
         if: always() && hashFiles('build/fpu-cpu-linux.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: fpu-seq-provenance-linux-x86_64
-          path: build/fpu-cpu-linux.json
+          path: |
+            build/fpu-cpu-linux.json
+            build/fpuverify-work/soft.stats
+            build/fpuverify-work/x87fast.stats
+            build/fpuverify-work/ssefast.stats
+            build/fpuverify-work/combfast.stats
           retention-days: 30
+      - name: Upload Unified FPU failing corpus (Linux)
+        if: failure() && hashFiles('build/fpuverify-work/cases.bin') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpu-seq-failure-corpus-linux-x86_64
+          path: build/fpuverify-work/cases.bin
+          retention-days: 14
       - name: Package
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
@@ -345,19 +358,31 @@ jobs:
           name: sse-hw-ref-windows-x86_64
           path: build/sse-hw-ref-windows.json
           retention-days: 30
-      - name: Unified x87/MMX/SSE/SSE2 interaction, memory-boundary & sequence verification (Windows)
+      - name: Unified x87/MMX/SSE/SSE2 extended verification (Windows)
         run: |
           bash xp/fpuverify/run_fpu_verify.sh build \
-            --tier ci \
+            --tier extended \
             --summary-md "$GITHUB_STEP_SUMMARY" \
             --cpu-out build/fpu-cpu-windows.json
-      - name: Upload Unified FPU sequence verification provenance (Windows)
+      - name: Upload Unified FPU extended verification provenance (Windows)
         if: always() && hashFiles('build/fpu-cpu-windows.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: fpu-seq-provenance-windows-x86_64
-          path: build/fpu-cpu-windows.json
+          path: |
+            build/fpu-cpu-windows.json
+            build/fpuverify-work/soft.stats
+            build/fpuverify-work/x87fast.stats
+            build/fpuverify-work/ssefast.stats
+            build/fpuverify-work/combfast.stats
           retention-days: 30
+      - name: Upload Unified FPU failing corpus (Windows)
+        if: failure() && hashFiles('build/fpuverify-work/cases.bin') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpu-seq-failure-corpus-windows-x86_64
+          path: build/fpuverify-work/cases.bin
+          retention-days: 14
       - name: Package (binaries, pc-bios, MSYS2 runtime DLLs)
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |

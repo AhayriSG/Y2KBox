@@ -44,13 +44,14 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
 - **2.E Memory Boundaries (`MEM_BOUNDARY`):** 16/32/64/80/128-bit widths across aligned Page 0, unaligned Page 0, valid `Page 0 -> Page 1` crossings, unaligned 16B `#GP`, Guard Page 2 & `Page 1 -> Page 2` crossing `#PF`, Read-Only Page 3 reads (pass) and writes (`#PF`), and 64-byte canaries.
 - **2.F Long Numerical Sequences (`LONG_NUMERICAL`):** 64–256 step repeated accumulation/drift, catastrophic cancellation, gradual subnormal/overflow approach, and RC/PC cycling.
 - **2.G Metamorphic Invariants (`METAMORPHIC`):** `FNSAVE`/`FXSAVE` round-trip identity pairs, x87-only/SSE-only unrelated-register preservation, and exact algebraic equivalence pairs.
-- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed — a large deterministic stress campaign, not exhaustive testing).
+- **MMX Architectural Regressions (Strict HW, PR #22):** Permanent strict-hardware checks verifying `0xFFFF` x87 exponent fill on written MMX registers only (including `MOVQ`, `MOVD`, `PINSRW`, `CVT*2PI`, `MOVDQ2Q`, and read-only store preservation) and precise `#PF` fault state (`TOP`/`FTW`/`ST0..ST7` unchanged across faulting `MOVQ`, `MOVNTQ`, and `MOVD` stores and loads).
+- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (~50k cases) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~199k cases by default).
 
 ## Usage & Reproducing / Minimizing Failures
 
 ```bash
-# Run full PR CI tier locally
-bash xp/fpuverify/run_fpu_verify.sh build --tier ci
+# Run standard PR CI extended tier locally (~50k cases)
+bash xp/fpuverify/run_fpu_verify.sh build --tier extended
 
 # Run nightly (10k) or extended (50k large deterministic stress campaign)
 bash xp/fpuverify/run_fpu_verify.sh build --tier nightly --seed 0x20260421CAFEBABE
