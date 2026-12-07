@@ -163,6 +163,20 @@ jobs:
           name: sse-hw-ref-linux-x86_64
           path: build/sse-hw-ref-linux.json
           retention-days: 30
+      - name: Unified x87/MMX/SSE/SSE2 interaction, memory-boundary & sequence verification (Linux)
+        run: |
+          bash xp/fpuverify/check_i386_collector.sh build/fpu-i386-audit
+          bash xp/fpuverify/run_fpu_verify.sh build \
+            --tier ci \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --cpu-out build/fpu-cpu-linux.json
+      - name: Upload Unified FPU sequence verification provenance (Linux)
+        if: always() && hashFiles('build/fpu-cpu-linux.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpu-seq-provenance-linux-x86_64
+          path: build/fpu-cpu-linux.json
+          retention-days: 30
       - name: Package
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
@@ -330,6 +344,19 @@ jobs:
         with:
           name: sse-hw-ref-windows-x86_64
           path: build/sse-hw-ref-windows.json
+          retention-days: 30
+      - name: Unified x87/MMX/SSE/SSE2 interaction, memory-boundary & sequence verification (Windows)
+        run: |
+          bash xp/fpuverify/run_fpu_verify.sh build \
+            --tier ci \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --cpu-out build/fpu-cpu-windows.json
+      - name: Upload Unified FPU sequence verification provenance (Windows)
+        if: always() && hashFiles('build/fpu-cpu-windows.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpu-seq-provenance-windows-x86_64
+          path: build/fpu-cpu-windows.json
           retention-days: 30
       - name: Package (binaries, pc-bios, MSYS2 runtime DLLs)
         if: needs.changes.outputs.build_artifacts == 'true'

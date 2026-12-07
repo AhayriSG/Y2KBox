@@ -2282,6 +2282,180 @@ static void generate_migrated_legacy_cases(CaseVec *cv)
     }
 }
 
+
+/*
+ * PR #21 directed edge-case matrix expansion (Section 2.A):
+ *   1. Representability +/-1 ULP & halfway rounding-tie boundaries across all
+ *      4 RC x 3 PC modes for arithmetic and narrowing stores (m32/m64).
+ *   2. Signed integer conversion boundaries (FIST/FISTP m16/m32/m64) immediately
+ *      below, at, halfway, and above INT16/INT32/INT64 limits across all 4 RCs.
+ *   3. Pop-variant arithmetic (FADDP/FSUBP/FSUBRP/FMULP/FDIVP/FDIVRP) across
+ *      all 12 CW modes with boundary, signed-zero, Inf, NaN, and denormal edges.
+ *
+ * Appended after generate_migrated_legacy_cases() so all pre-existing PR #15-18
+ * case IDs remain bit-for-bit identical.
+ */
+static void generate_pr21_edge_cases(CaseVec *cv)
+{
+    X87TestCase tc;
+
+    /* 1. Representability +/-1 ULP & halfway-tie boundaries across ALL_12_CW */
+    {
+        static const struct {
+            EdgeX80 a;
+            EdgeX80 b;
+        } ulp_pairs[] = {
+            /* 24-bit halfway -1 ULP, exact halfway, +1 ULP (even & odd LSB) */
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FE7u, 0x7FFFFFFFFFFFFFFFULL } },
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FE7u, 0x8000000000000000ULL } },
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FE7u, 0x8000000000000001ULL } },
+            { { 0x3FFFu, 0x8000010000000000ULL }, { 0x3FE7u, 0x8000000000000000ULL } },
+            /* 53-bit halfway -1 ULP, exact halfway, +1 ULP (even & odd LSB) */
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FCAu, 0x7FFFFFFFFFFFFFFFULL } },
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FCAu, 0x8000000000000000ULL } },
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FCAu, 0x8000000000000001ULL } },
+            { { 0x3FFFu, 0x8000000000000800ULL }, { 0x3FCAu, 0x8000000000000000ULL } },
+            /* 64-bit halfway & sticky bit boundaries */
+            { { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FBFu, 0x8000000000000000ULL } },
+            { { 0x3FFFu, 0x8000000000000001ULL }, { 0x3FBFu, 0x8000000000000000ULL } },
+            /* Subnormal / normal representability boundary (extended 80-bit) */
+            { { 0x0000u, 0x7FFFFFFFFFFFFFFFULL }, { 0x0000u, 0x0000000000000001ULL } },
+            { { 0x0001u, 0x8000000000000000ULL }, { 0x8000u, 0x0000000000000001ULL } },
+        };
+        static const uint16_t arith_ops[4] = {
+            OP_FADD_ST0_ST1, OP_FSUB_ST0_ST1, OP_FMUL_ST0_ST1, OP_FDIV_ST0_ST1
+        };
+        for (size_t oi = 0; oi < 4; oi++) {
+            for (size_t pi = 0; pi < sizeof(ulp_pairs) / sizeof(ulp_pairs[0]); pi++) {
+                for (int ci = 0; ci < 12; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = arith_ops[oi];
+                    tc.cw = ALL_12_CW[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, ulp_pairs[pi].a.se, ulp_pairs[pi].a.sig);
+                    make_x80(tc.op_b, ulp_pairs[pi].b.se, ulp_pairs[pi].b.sig);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+        /* Narrowing store representability boundaries (m32 & m64) across 4 RCs */
+        static const EdgeX80 store_edges[] = {
+            /* float32 boundaries: max_sub, min_norm-0.5ulp, min_norm, max_fin, overflow */
+            { 0x3F80u, 0xFFFFFE0000000000ULL },
+            { 0x3F80u, 0xFFFFFF0000000000ULL },
+            { 0x3F81u, 0x8000000000000000ULL },
+            { 0x407Eu, 0xFFFFFF0000000000ULL },
+            { 0x407Eu, 0xFFFFFF8000000000ULL },
+            { 0xC07Eu, 0xFFFFFF8000000000ULL },
+            /* float64 boundaries: max_sub, min_norm-0.5ulp, min_norm, max_fin, overflow */
+            { 0x3C00u, 0xFFFFFFFFFFFFF000ULL },
+            { 0x3C00u, 0xFFFFFFFFFFFFF800ULL },
+            { 0x3C01u, 0x8000000000000000ULL },
+            { 0x43FEu, 0xFFFFFFFFFFFFF800ULL },
+            { 0x43FEu, 0xFFFFFFFFFFFFFC00ULL },
+            { 0xC3FEu, 0xFFFFFFFFFFFFFC00ULL },
+        };
+        static const uint16_t rc4[4] = { 0x037Fu, 0x077Fu, 0x0B7Fu, 0x0F7Fu };
+        static const uint16_t st_ops[4] = { OP_FST_M32, OP_FSTP_M32, OP_FST_M64, OP_FSTP_M64 };
+        for (size_t oi = 0; oi < 4; oi++) {
+            for (size_t ei = 0; ei < sizeof(store_edges) / sizeof(store_edges[0]); ei++) {
+                for (int ci = 0; ci < 4; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = st_ops[oi];
+                    tc.cw = rc4[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, store_edges[ei].se, store_edges[ei].sig);
+                    make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 2. Integer conversion boundaries (FIST/FISTP m16/m32/m64) across 4 RCs */
+    {
+        static const EdgeX80 int_edges[] = {
+            { 0x0000u, 0x0000000000000000ULL }, /* +0.0 */
+            { 0x8000u, 0x0000000000000000ULL }, /* -0.0 */
+            { 0x3FFEu, 0x8000000000000000ULL }, /* +0.5 (tie to even 0) */
+            { 0xBFFEu, 0x8000000000000000ULL }, /* -0.5 (tie to even 0) */
+            { 0x3FFFu, 0xC000000000000000ULL }, /* +1.5 (tie to even 2) */
+            { 0xBFFFu, 0xC000000000000000ULL }, /* -1.5 (tie to even -2) */
+            { 0x4000u, 0xA000000000000000ULL }, /* +2.5 (tie to even 2) */
+            /* INT16 boundaries: +32767, +32767.5, +32768, -32768, -32768.5, -32769 */
+            { 0x400Du, 0xFFFE000000000000ULL },
+            { 0x400Du, 0xFFFF000000000000ULL },
+            { 0x400Eu, 0x8000000000000000ULL },
+            { 0xC00Eu, 0x8000000000000000ULL },
+            { 0xC00Eu, 0x8000800000000000ULL },
+            { 0xC00Eu, 0x8001000000000000ULL },
+            /* INT32 boundaries: +2147483647, +2147483647.5, +2^31, -2^31, -2^31-0.5, -2^31-1 */
+            { 0x401Du, 0xFFFFFFFE00000000ULL },
+            { 0x401Du, 0xFFFFFFFF00000000ULL },
+            { 0x401Eu, 0x8000000000000000ULL },
+            { 0xC01Eu, 0x8000000000000000ULL },
+            { 0xC01Eu, 0x8000000080000000ULL },
+            { 0xC01Eu, 0x8000000100000000ULL },
+            /* INT64 boundaries: +(2^63-1), +2^63, -2^63, -(2^63+2), +Inf, QNaN */
+            { 0x403Du, 0xFFFFFFFFFFFFFFFFULL },
+            { 0x403Eu, 0x8000000000000000ULL },
+            { 0xC03Eu, 0x8000000000000000ULL },
+            { 0xC03Eu, 0x8000000000000001ULL },
+            { 0x7FFFu, 0x8000000000000000ULL },
+            { 0x7FFFu, 0xC000123456789ABCULL },
+        };
+        static const uint16_t rc4[4] = { 0x037Fu, 0x077Fu, 0x0B7Fu, 0x0F7Fu };
+        static const uint16_t int_ops[5] = {
+            OP_FIST_M16, OP_FISTP_M16, OP_FIST_M32, OP_FISTP_M32, OP_FISTP_M64
+        };
+        for (size_t oi = 0; oi < 5; oi++) {
+            for (size_t ei = 0; ei < sizeof(int_edges) / sizeof(int_edges[0]); ei++) {
+                for (int ci = 0; ci < 4; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = int_ops[oi];
+                    tc.cw = rc4[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, int_edges[ei].se, int_edges[ei].sig);
+                    make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 3. Pop-variant arithmetic (FADDP/FSUBP/FSUBRP/FMULP/FDIVP/FDIVRP) across ALL_12_CW */
+    {
+        static const uint16_t pop_ops[6] = {
+            OP_FADDP_ST1_ST0, OP_FSUBP_ST1_ST0, OP_FSUBRP_ST1_ST0,
+            OP_FMULP_ST1_ST0, OP_FDIVP_ST1_ST0, OP_FDIVRP_ST1_ST0
+        };
+        static const struct {
+            EdgeX80 a;
+            EdgeX80 b;
+        } pop_pairs[6] = {
+            { { 0x3FFFu, 0x8000008000000401ULL }, { 0x3FF9u, 0xC000000000000001ULL } },
+            { { 0xBFFFu, 0xC000000000000000ULL }, { 0x3FFFu, 0xC000000000000000ULL } },
+            { { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, { 0x4001u, 0xC000000000000000ULL } },
+            { { 0x0001u, 0x8000000000000001ULL }, { 0x3FFDu, 0xC000000000000000ULL } },
+            { { 0x3FFFu, 0xC000000000000000ULL }, { 0x8000u, 0x0000000000000000ULL } },
+            { { 0x7FFFu, 0xC000123456789ABCULL }, { 0xFFFFu, 0x8000000000000001ULL } },
+        };
+        for (size_t oi = 0; oi < 6; oi++) {
+            for (size_t pi = 0; pi < 6; pi++) {
+                for (int ci = 0; ci < 12; ci++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = pop_ops[oi];
+                    tc.cw = ALL_12_CW[ci];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, pop_pairs[pi].a.se, pop_pairs[pi].a.sig);
+                    make_x80(tc.op_b, pop_pairs[pi].b.se, pop_pairs[pi].b.sig);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+}
+
 static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
 {
     Prng prng = { .state = seed };
@@ -3504,6 +3678,7 @@ int main(int argc, char **argv)
         size_t n_rnd = cv.len - n_dir;
         generate_mf_cw_regression_cases(&cv);
         generate_migrated_legacy_cases(&cv);
+        generate_pr21_edge_cases(&cv);
         n_dir += cv.len - (n_dir + n_rnd);
         if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
             free(cv.data);

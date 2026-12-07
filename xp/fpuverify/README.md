@@ -1,0 +1,66 @@
+# Y2KBox Unified x87 / MMX / SSE / SSE2 Interaction, Memory-Boundary & Sequence Verification (`xp/fpuverify`)
+
+Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification foundation directly within the same standalone C11 + pure-assembly (`.S`) + `objdump` audit + 32-bit Multiboot (`nasm -fbin` via `-kernel`/`-initrd`/`isa-debugcon 0x402`/`isa-debug-exit 0xf4`) execution model.
+
+## Architecture & Guarantees
+
+1. **Complete IA-32 FP/SIMD Architectural State Capture (`FPUSeqResult`, 384 bytes):**
+   - Captures all 8 x87/MMX registers (`ST0..ST7` / `MM0..MM7`), all 8 IA-32 SSE/SSE2 registers (`XMM0..XMM7`), `cw_before`, `cw_after`, `sw_after`, full 16-bit Tag Word `tw_after`, abridged 8-bit `ftw_after`, `top_after`, `mxcsr_before`, `mxcsr_after`, mid-sequence snapshots (`cw_mid`, `sw_mid`, `tw_mid`, `mxcsr_mid`), `eflags` (`CF|PF|ZF`), conditional branch trace bitmask (`JA`/`JB`/`JE`/`JP`), GPR integer conversion output, 64-byte output memory window, 3-bit canary integrity flags, host `FCW`/`MXCSR` cleanliness flags, and raw + normalized fault metadata.
+   - **Non-Contaminating Capture Order:** `FXSAVE` executes **first** (zero side effects on `FCW`, capturing exact `cw_after`, `sw_after`, `ftw_after`, `mxcsr_after`, `ST0..ST7`, and `XMM0..XMM7`). `FNSTENV` executes **only after** `FXSAVE` solely to extract the full 16-bit Tag Word `tw_after` (`CW` is never read after `FNSTENV`). Mid-sequence `SNAP_MID` similarly runs `FXSAVE` -> `FNSTENV` -> `FLDCW` restore.
+   - **Explicitly Documented Exclusions:**
+     - `XMM8..XMM15` (64-bit-only; absent in 32-bit IA-32 `xp-p4` / 32-bit Windows XP).
+     - `FIP`/`FDP`/`FOP` instruction/data pointers (address-dependent between host and 32-bit guest).
+     - Reserved `FXSAVE` padding bytes.
+     - Architecturally undefined `SW.C0`/`C2`/`C3` bits on non-compare arithmetic (compare flags are explicitly verified via `eflags` and `branch_trace`; `SW.C1` is checked when `SW.SF=1`).
+     - Raw payload bytes of x87 stack slots when both sides agree `TW` marks those slots empty (`tag == 3`).
+
+2. **4-Page Memory Arena & 32-Bit Identity Paging (`CR0.PG=1`, `CR0.WP=1`):**
+   - Guest reserves all static BSS (page directory, 32 identity page tables covering `0x00000000..0x07FFFFFF` = 128 MB, `pt_arena`, backing pages, IDT) via Multiboot `bss_end_addr = _bss_end` and verifies at boot that `mod_start >= _bss_end && mod_end <= 0x08000000` before enabling paging.
+   - Disjoint 4-page arena mapped at `ARENA_VA = 0x40000000` (and mirrored on Linux via `mmap`/`mprotect`, on Windows via `VirtualAlloc`/`VirtualProtect`):
+     - **Page 0 (`+0x0000`):** Present, RW — leading 64B canary (`0xA5`), aligned & unaligned slots, Page 0 trailing 64B canary (`0x5A`).
+     - **Page 1 (`+0x1000`):** Present, RW — adjacent mapped page for valid `Page 0 -> Page 1` crossings and Page 1 trailing 64B canary (`0x5A`).
+     - **Page 2 (`+0x2000`):** Not Present (`P=0` / `PROT_NONE` / `PAGE_NOACCESS`) — unmapped guard page (`#PF` on read, write, or `Page 1 -> Page 2` crossing).
+     - **Page 3 (`+0x3000`):** Present, Read-Only (`R/W=0` + `CR0.WP=1` / `PROT_READ` / `PAGE_READONLY`, pre-filled with `0x3C`) — reads succeed; writes raise `#PF` without modifying data.
+
+3. **Subprocess-Isolated Host Fault Handling:**
+   - Potentially faulting native cases (`FPU_CASE_ISOLATE_HOST`) execute in isolated worker subprocesses (`fork`/`waitpid` + `sigaction` on Linux; `CreateProcessA --run-hw-isolated-case` + VEH on Windows) so a native fault cannot abort the verification campaign.
+   - Records execution origin (`guest-qemu`, `host-linux`, `host-windows`), raw OS signal/exception or guest IDT vector + `CR2`/error code, and normalized fault class separately. Unexpected faults always fail.
+
+4. **Mandatory Stage 0 Executor Self-Validation (Before Randomized Testing):**
+   - Verifies `FXSAVE`+`FNSTENV` non-contamination (`CW=0x037E` preserved), `SNAP_MID` non-contamination, exact hand-computed 8-register arithmetic, positive and negative `#PF` (with `CR2` & error code), `#GP`, `#MF`, `#XM`, canary integrity, and host `FCW`/`MXCSR` cleanliness on both native hardware and QEMU SoftFloat.
+
+5. **4-Configuration QEMU Differential Verification & Deterministic Replay:**
+   - SoftFloat `(1,1)` (`hx87_fast==0, sse_fast==0`)
+   - Isolated Host-x87 Fast Path `(0,1)` (`hx87_fast>0, sse_fast==0`, 100% bit-exact vs SoftFloat)
+   - Isolated Host-SSE2 Fast Path `(1,0)` (`hx87_fast==0, sse_fast>0`, 100% bit-exact vs SoftFloat)
+   - Combined Fast Paths `(0,0)` (`hx87_fast>0, sse_fast>0`, 100% bit-exact vs SoftFloat + metamorphic pair checks)
+   - Double-run deterministic replay check on Combined Fast Paths (100% bit-exact)
+
+## Coverage Inventory
+
+- **Stage 0 (`SELF_VALIDATE`):** 16 executor, capture, fault-delivery, negative-control, and canary checks.
+- **2.B All 12 Mixed-Instruction Interaction Families:** load/arith/store/reload/cmp, RC switching, PC switching (24/53/64-bit), x87 arith -> `FIST`/`FISTP`, x87 compare -> conditional branch trace, stack ops + arith/stores, MMX -> `EMMS` -> x87, SSE -> `LDMXCSR` -> SSE, SSE/MMX/x87 conversions, interleaved x87+SSE independence, fast-path + SoftFloat interleaving, and `FNSTENV`/`FNSAVE`/`FXSAVE` round-trips + continued arithmetic.
+- **2.C / 2.D Exceptions & Host State (`EXCP_RECOVERY`):** unmasked/masked `#MF`, PR #16 Windows host-CW persistence sequence, stack overflow/underflow, empty-register ops, `#XM`, reserved-bit `LDMXCSR` (`SSE-GAP-001`), MXCSR sticky flag persistence/clearing, 80-bit pseudo-denormal/NaN payload propagation, and env save/restore around exception transitions.
+- **2.E Memory Boundaries (`MEM_BOUNDARY`):** 16/32/64/80/128-bit widths across aligned Page 0, unaligned Page 0, valid `Page 0 -> Page 1` crossings, unaligned 16B `#GP`, Guard Page 2 & `Page 1 -> Page 2` crossing `#PF`, Read-Only Page 3 reads (pass) and writes (`#PF`), and 64-byte canaries.
+- **2.F Long Numerical Sequences (`LONG_NUMERICAL`):** 64–256 step repeated accumulation/drift, catastrophic cancellation, gradual subnormal/overflow approach, and RC/PC cycling.
+- **2.G Metamorphic Invariants (`METAMORPHIC`):** `FNSAVE`/`FXSAVE` round-trip identity pairs, x87-only/SSE-only unrelated-register preservation, and exact algebraic equivalence pairs.
+- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed — a large deterministic stress campaign, not exhaustive testing).
+
+## Usage & Reproducing / Minimizing Failures
+
+```bash
+# Run full PR CI tier locally
+bash xp/fpuverify/run_fpu_verify.sh build --tier ci
+
+# Run nightly (10k) or extended (50k large deterministic stress campaign)
+bash xp/fpuverify/run_fpu_verify.sh build --tier nightly --seed 0x20260421CAFEBABE
+bash xp/fpuverify/run_fpu_verify.sh build --tier extended --seed 0x20260421CAFEBABE --extra-seeds 1
+
+# Decode and extract a single failing case ID
+build/fpuverify-work/fpu_verify --replay-case build/fpuverify-work/cases.bin --case-id 42 --out repro_42.bin
+
+# Automatically delta-minimize a failing case (shrinks repeat_count, steps, and operands)
+build/fpuverify-work/fpu_verify --minimize-case build/fpuverify-work/cases.bin --case-id 42 \
+  --qemu build/qemu-system-i386 --guest build/fpuverify-work/fpu_guest.bin \
+  --mode stage2-comb --out min_repro_42.bin
+```

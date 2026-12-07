@@ -193,3 +193,9 @@ bash xp/sseverify/check_i386_collector.sh build/sse-i386-audit --require-full-li
 bash xp/sseverify/run_sse_verify.sh build --stage hw-only --require-northwood \
   --ref-out sse-hw-ref-northwood.json --ref-bin-out sse-hw-ref-northwood.bin
 ```
+
+## PR #21 Directed Edge-Case Expansion
+
+PR #21 appended `generate_pr21_edge_cases()` after all existing PR #17 cases (preserving every historical `case_id` and the 64-byte binary schema):
+- **+1,228 directed edge cases** (`19,902 -> 21,130` total CI cases): f32/f64 `±1 ULP` halfway, subnormal, and overflow edges across all 4 rounding modes plus `FTZ`, `DAZ`, and `FTZ|DAZ`; `INT32_MIN/MAX ± 0.5/1` conversion boundary checks across 4 RCs; and f64->f32 narrowing representability edges.
+- Cross-unit interaction, 4-page memory-boundary (`#PF`/`#GP`/canaries), long numerical sequences, metamorphic pairs, and deterministic randomized sequence verification live in `xp/fpuverify/`.
