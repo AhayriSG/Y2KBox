@@ -24,6 +24,7 @@
 #include "qemu/plugin.h"
 #include "qemu/main-loop.h"
 #include "accel/tcg/cpu-loop.h"
+#include "accel/tcg/cpu-ops.h"
 #include "internal-common.h"
 
 bool tcg_allowed;
@@ -133,6 +134,17 @@ void cpu_loop_exit_noexc(CPUState *cpu)
 
 void cpu_loop_exit(CPUState *cpu)
 {
+    const TCGCPUOps *tcg_ops = cpu->cc->tcg_ops;
+
+    /*
+     * Flush target state held lazily in host registers (e.g. x86 hx87 pending
+     * host FPUSW bits) BEFORE siglongjmp(): on Windows x64, longjmp() unwinds
+     * via RtlRestoreContext() and clears host FPUSW before control reaches the
+     * post-sigsetjmp cpu_exec_longjmp_cleanup() handler.
+     */
+    if (tcg_ops->cpu_exec_longjmp_cleanup) {
+        tcg_ops->cpu_exec_longjmp_cleanup(cpu);
+    }
     /* Undo the setting in cpu_tb_exec.  */
     cpu->neg.can_do_io = true;
     /* Undo any setting in generated code.  */

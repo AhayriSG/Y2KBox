@@ -265,59 +265,7 @@ run_capture_rc S2_REPLAY RC_S2_REPLAY "$HOST_BIN" --compare-stage2 "$WORK_DIR/ca
 [ "$RC_S2_REPLAY" -ne 0 ] && S2_FAIL=1
 
 if [ "$S2_FAIL" -ne 0 ]; then
-    FIRST_CID="$(printf '%s\n%s\n%s\n%s\n' "$S2_X87" "$S2_COMB" "$S2_SSE" "$S2_REPLAY" | sed -n 's/^STAGE2_MISMATCH\[.*\] case=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-    if [ -n "$FIRST_CID" ]; then
-        echo "=== [Stage 2 Failure Triage] Isolating first failing case=$FIRST_CID ==="
-        nasm -fbin -l "$WORK_DIR/fpu_guest.lst" "$HERE/fpu_guest.asm" -o "$WORK_DIR/fpu_guest_lst.bin" || true
-        grep -A1 -E '\.(smm_[0-3]|op_sse_minmax_cmp|mmx_8|op_x87_fdiv|op_x87_unary|capture):' "$WORK_DIR/fpu_guest.lst" | head -n 40 || true
-        "$HOST_BIN" --replay-case "$WORK_DIR/cases.bin" --case-id "$FIRST_CID" --out "$WORK_DIR/triage_single.bin" || true
-        "$HOST_BIN" --replay-case "$WORK_DIR/cases.bin" --prefix-end "$FIRST_CID" --out "$WORK_DIR/triage_prefix.bin" || true
-        run_qemu_custom() {
-            local initrd="$1" out="$2" stats="$3"
-            shift 3
-            rm -f "$out" "$stats"
-            set +e
-            env "$@" Y2KBOX_FP_PATH_STATS=1 Y2KBOX_FP_PATH_STATS_FILE="$stats"                 timeout 120 "$QEMU_BIN" -L "$PCBIOS_DIR" -accel tcg -cpu xp-p4 -m 256                 -display none -monitor none -serial none -no-reboot                 -device isa-debug-exit,iobase=0xf4,iosize=0x04                 -kernel "$WORK_DIR/fpu_guest.bin" -initrd "$initrd"                 -chardev "file,id=d,path=$out" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>&1
-            set -e
-        }
-        run_qemu_custom "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_soft.bin" "$WORK_DIR/ts_soft.st" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
-        rm -f "$WORK_DIR/ts_x87.bin" "$WORK_DIR/ts_x87.st" "$WORK_DIR/ts_trace.err"
-        set +e
-        env Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1 Y2KBOX_HX87_TRACE=1 Y2KBOX_FP_PATH_STATS=1 Y2KBOX_FP_PATH_STATS_FILE="$WORK_DIR/ts_x87.st" \
-            timeout 120 "$QEMU_BIN" -L "$PCBIOS_DIR" -accel tcg -cpu xp-p4 -m 256 \
-            -display none -monitor none -serial none -no-reboot \
-            -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-            -kernel "$WORK_DIR/fpu_guest.bin" -initrd "$WORK_DIR/triage_single.bin" \
-            -chardev "file,id=d,path=$WORK_DIR/ts_x87.bin" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>"$WORK_DIR/ts_trace.err"
-        set -e
-        echo "--- HX87_TRACE for triage_single (case=$FIRST_CID) ---"
-        cat "$WORK_DIR/ts_trace.err" | tail -n 80 || true
-        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_soft.bin" "$WORK_DIR/ts_x87.bin" --label triage-single-x87 || true
-        echo "--- minimize-case (stage2-x87) ---"
-        "$HOST_BIN" --minimize-case "$WORK_DIR/cases.bin" --case-id "$FIRST_CID" --qemu "$QEMU_BIN" --guest "$WORK_DIR/fpu_guest.bin" --mode stage2-x87 --out "$WORK_DIR/triage_min.bin" || true
-        if [ -f "$WORK_DIR/triage_min.bin" ]; then
-            echo "--- CE_TRACE + HX87_TRACE for triage_min.bin ---"
-            set +e
-            env Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1 Y2KBOX_HX87_TRACE=1 \
-                timeout 60 "$QEMU_BIN" -L "$PCBIOS_DIR" -accel tcg -cpu xp-p4 -m 256 \
-                -display none -monitor none -serial none -no-reboot \
-                -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-                -kernel "$WORK_DIR/fpu_guest.bin" -initrd "$WORK_DIR/triage_min.bin" \
-                -chardev "file,id=d,path=$WORK_DIR/tmin_x87.bin" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>"$WORK_DIR/tmin_trace.err"
-            set -e
-            grep -E '^(CE_TRACE|HX87_TRACE)' "$WORK_DIR/tmin_trace.err" | tail -n 80 || true
-        fi
-        run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_soft.st" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
-        run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87.bin"  "$WORK_DIR/tp_x87.st"  Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
-        run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87_2.bin" "$WORK_DIR/tp_x87_2.st" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
-        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_x87.bin" --label triage-prefix-x87-run1 || true
-        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_x87_2.bin" --label triage-prefix-x87-run2 || true
-        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87.bin" "$WORK_DIR/tp_x87_2.bin" --label triage-prefix-x87-r1-vs-r2 || true
-        if command -v objdump >/dev/null 2>&1; then
-            echo "--- objdump x86_hx87_sync_sw / hx87_prepare_cold / helper_fsqrt ---"
-            objdump -d --disassemble=helper_maxps_xmm --disassemble=helper_minps_xmm "$QEMU_BIN" 2>/dev/null | head -n 120 || true
-        fi
-    fi
+    echo "run_fpu_verify: FAIL — Stage 2 fast-path or replay mismatch detected (see summaries above)" >&2
     exit 1
 fi
 

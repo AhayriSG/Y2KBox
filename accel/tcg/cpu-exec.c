@@ -33,25 +33,6 @@
 #include "exec/mmap-lock.h"
 #include "exec/translation-block.h"
 #include "tcg/tcg.h"
-static bool dbg_hx87_trace_enabled(void)
-{
-    static int init = -1;
-    if (init < 0) {
-        const char *v = getenv("Y2KBOX_HX87_TRACE");
-        init = (v && v[0] == '1') ? 1 : 0;
-    }
-    return init != 0;
-}
-static uint16_t dbg_read_hsw(void)
-{
-#if defined(__x86_64__)
-    uint16_t sw;
-    asm volatile("fnstsw %0" : "=a"(sw));
-    return sw;
-#else
-    return 0;
-#endif
-}
 #include "qemu/atomic.h"
 #include "qemu/memalign.h"
 #include "qemu/rcu.h"
@@ -1304,18 +1285,9 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                 uint64_t perf_gen_ns =
                     qemu_perf_stats_begin(QEMU_PERF_TCG_TB_GEN_CODE);
 
-                uint16_t _sw0 = dbg_hx87_trace_enabled() ? dbg_read_hsw() : 0;
                 mmap_lock();
                 tb = tb_gen_code(cpu, s);
                 mmap_unlock();
-                if (unlikely(dbg_hx87_trace_enabled())) {
-                    uint16_t _sw1 = dbg_read_hsw();
-                    if (_sw0 != _sw1 || (_sw0 & 0x3f) != 0) {
-                        fprintf(stderr, "CE_TRACE tb_gen_code pc=0x%08" PRIx64 " p1=0x%" PRIx64 " sw0=%04x sw1=%04x\n",
-                                (uint64_t)s.pc, (uint64_t)tb_page_addr1(tb), _sw0, _sw1);
-                        fflush(stderr);
-                    }
-                }
                 qemu_perf_stats_end(QEMU_PERF_TCG_TB_GEN_CODE, perf_gen_ns);
 
                 /*
@@ -1343,18 +1315,7 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
             }
 
             qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_EXEC_LOOPS, 1);
-            {
-                uint16_t _sw0 = dbg_hx87_trace_enabled() ? dbg_read_hsw() : 0;
-                cpu_loop_exec_tb(cpu, tb, s.pc, &last_tb, &tb_exit);
-                if (unlikely(dbg_hx87_trace_enabled())) {
-                    uint16_t _sw1 = dbg_read_hsw();
-                    if (_sw0 != _sw1 || (_sw0 & 0x3f) != 0) {
-                        fprintf(stderr, "CE_TRACE exec_tb     pc=0x%08" PRIx64 " size=%u p1=0x%" PRIx64 " sw0=%04x sw1=%04x\n",
-                                (uint64_t)s.pc, (unsigned)tb->size, (uint64_t)tb_page_addr1(tb), _sw0, _sw1);
-                        fflush(stderr);
-                    }
-                }
-            }
+            cpu_loop_exec_tb(cpu, tb, s.pc, &last_tb, &tb_exit);
 
             /* Try to align the host and virtual clocks
                if the guest is in advance */

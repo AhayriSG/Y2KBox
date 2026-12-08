@@ -266,27 +266,6 @@ static uint32_t hx87_epoch_gen;
  *                         so tests can verify which path actually executed.
  */
 static bool hx87_off;
-static bool hx87_trace_on;
-
-void x86_hx87_trace(const char *tag, CPUX86State *env);
-void x86_hx87_trace(const char *tag, CPUX86State *env)
-{
-    uint16_t hsw = 0, hcw = 0;
-    if (likely(!hx87_trace_on)) {
-        return;
-    }
-    asm volatile("fnstsw %0" : "=a"(hsw));
-    asm volatile("fnstcw %0" : "=m"(hcw));
-    fprintf(stderr,
-            "HX87_TRACE %-20s eip=0x%08" PRIx64 " fpuc=%04x fpus=%04x "
-            "edirty=%u tdirty=%d owner=%d ep=%u/%u cwv=%d tcw=%04x "
-            "hcw=%04x hsw=%04x\n",
-            tag, (uint64_t)env->eip, env->fpuc, env->fpus,
-            (unsigned)env->hx87_sw_dirty, (int)hx87.sw_dirty,
-            (int)(hx87.owner == env), hx87.epoch, env->hx87_epoch,
-            (int)hx87.cw_valid, hx87.cw, hcw, hsw);
-    fflush(stderr);
-}
 static bool sse_fast_off;
 static bool fp_path_stats_on;
 static uint64_t fp_hx87_fast_hits;
@@ -372,7 +351,6 @@ static inline void fp_note_sse_soft(void)
 static void __attribute__((constructor)) hx87_init(void)
 {
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
-    hx87_trace_on = fp_env_flag_enabled(getenv("Y2KBOX_HX87_TRACE"));
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
 
@@ -392,7 +370,6 @@ static void __attribute__((constructor)) hx87_init(void)
 
 void x86_hx87_flags_changed(CPUX86State *env)
 {
-    x86_hx87_trace("flags_changed", env);
     env->hx87_sw_dirty = 0;
     env->hx87_epoch = qatomic_fetch_inc(&hx87_epoch_gen) + 1;
     if (hx87.owner == env) {
@@ -407,7 +384,6 @@ void x86_hx87_invalidate_cw(void)
 
 void x86_hx87_sync_sw(CPUX86State *env)
 {
-    x86_hx87_trace("sync_sw_pre", env);
     env->hx87_sw_dirty = 0;
     if (likely(!hx87.sw_dirty) || hx87.owner != env) {
         return;
@@ -418,7 +394,6 @@ void x86_hx87_sync_sw(CPUX86State *env)
         asm volatile("fnstsw %0" : "=a"(sw));
         fpu_set_exception(env, sw & 0x3f);
     }
-    x86_hx87_trace("sync_sw_post", env);
 }
 
 static inline void x86_hx87_peek_sw(CPUX86State *env)
@@ -482,7 +457,6 @@ hx87_prepare_cold(CPUX86State *env)
     }
     hx87.sw_dirty = true;
     env->hx87_sw_dirty = 1;
-    x86_hx87_trace("prepare_cold_ok", env);
     return true;
 }
 
@@ -742,7 +716,6 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
         case HX_DIV:
             asm volatile("fldt %[a]\n\tfdivl %[b]\n\tfstpt %[a]"
                          : [a] "+m"(*a) : [b] "m"(val) : "st");
-            x86_hx87_trace("fdivl_post", env);
             break;
         default:
             asm volatile("fldt %[a]\n\tfdivrl %[b]\n\tfstpt %[a]"
@@ -3342,7 +3315,6 @@ void HELPER(fsqrt)(CPUX86State *env)
             fp_note_hx87_fast();
             asm volatile("fldt %[a]\n\tfsqrt\n\tfstpt %[a]"
                          : [a] "+m"(*p) : : "st");
-            x86_hx87_trace("fsqrt_post", env);
             return;
         }
         if (p->high == 0 && p->low == 0) {
@@ -3644,7 +3616,6 @@ static void do_xsave_fpu(X86Access *ac, target_ulong ptr)
     int fpus, fptag, i;
     target_ulong addr;
 
-    x86_hx87_trace("do_xsave_fpu", env);
     x86_hx87_sync_sw(env);
     fpus = (env->fpus & ~0x3800) | (env->fpstt & 0x7) << 11;
     fptag = 0;

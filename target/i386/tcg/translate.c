@@ -4349,6 +4349,17 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
     int cpl = (flags >> HF_CPL_SHIFT) & 3;
     int iopl = (flags >> IOPL_SHIFT) & 3;
 
+    /*
+     * Flush lazy host-x87 SW bits and invalidate cached host CW before TB
+     * translation (cold TB-miss path only). Translation may invoke siglongjmp()
+     * (e.g. advance_pc() on a page-crossing subsequent insn, >15-byte #GP,
+     * tb_lock_page1(), or TCG code-gen restart). On Windows x64, longjmp()
+     * unwinds via RtlRestoreContext(), which clears host FPUSW and restores
+     * FpCsr from the jump buffer — wiping any unsynced hx87 exception bits.
+     */
+    x86_hx87_sync_sw(env);
+    x86_hx87_invalidate_cw();
+
     dc->cs_base = dc->base.tb->cs_base;
     dc->pc_save = dc->base.pc_next;
     dc->flags = flags;
