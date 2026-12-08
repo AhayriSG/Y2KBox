@@ -197,3 +197,8 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 174
 - **Session 174 — Unified high-performance detailed diagnostic logging:** merged Simple and Full diagnostic modes into a single Detailed mode (5s auto-stop, CDVD-ATAPI separate) backed by an async chunk-buffered streaming gzip logger (`wb1`), calibrated TSC clock, lossless per-context delta state snapshots, SSE2 geometry bounds, restored BQL release / lockless `SVGA_REG_SYNC`, and `Y2KBOX-LOG-OVERHEAD*` self-impact reporting. Standalone compiler/ASan/UBSan/TSan/differential/microbenchmark harnesses passed; full QEMU build, Linux/Windows CI, and owner Windows XP runtime verification remain pending.
+
+
+## Session 180
+
+- **Session 180 — PR #22 MMX architectural fixes and extended FPU verification in standard CI:** permanent MMX exponent-fill and precise-fault fixes; Windows x64 host-x87 longjmp state synchronization; 49,993-case extended FPU interaction tier promoted to standard Linux/Windows PR and main CI; strict MMX hardware regressions pass 20/20. See Session 180 in `WORKLOG.md` for implementation details, full platform results, remaining known gaps, and skipped optional Northwood/nightly jobs.
