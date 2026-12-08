@@ -23,6 +23,10 @@
   ({ assert((reg) >= 0 && (reg) <= 7);         \
      offsetof(CPUX86State, fpregs[reg].mmx); })
 
+#define MMX_EXP_OFFSET(reg)                    \
+  ({ assert((reg) >= 0 && (reg) <= 7);         \
+     offsetof(CPUX86State, fpregs[reg].d.high); })
+
 #define ZMM_OFFSET(reg)                        \
   ({ assert((reg) >= 0 && (reg) <= 15);        \
      offsetof(CPUX86State, xmm_regs[reg]); })
@@ -448,6 +452,15 @@ static void gen_writeback(DisasContext *s, X86DecodedInsn *decode, int opn, TCGv
         }
         break;
     case X86_OP_MMX:
+        if (!op->has_ea) {
+            /*
+             * Intel SDM Vol. 1 §9.2: writing an MMX register sets the
+             * aliased x87 register's sign/exponent bits (79:64) to 0xFFFF
+             * without modifying untouched x87 registers.
+             */
+            tcg_gen_st16_i32(tcg_constant_i32(0xffff), tcg_env,
+                             MMX_EXP_OFFSET(op->n));
+        }
         break;
     case X86_OP_SSE:
         if (!op->has_ea && (s->prefix & PREFIX_VEX) && op->ot <= MO_128) {
@@ -615,7 +628,6 @@ static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
         return;
     }
 
-    gen_helper_enter_mmx(tcg_env);
     if (fn == FN_3DNOW_MOVE) {
         TCGv_i64 t = tcg_temp_new_i64();
 
@@ -624,6 +636,7 @@ static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
     } else {
         fn(tcg_env, OP_PTR0, OP_PTR1);
     }
+    gen_helper_enter_mmx(tcg_env);
 }
 
 /*
@@ -2309,32 +2322,34 @@ static void gen_CRC32(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_CVTPI2Px(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvtpi2pd(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvtpi2ps(tcg_env, OP_PTR0, OP_PTR2);
     }
+    if (!decode->op[2].has_ea) {
+        gen_helper_enter_mmx(tcg_env);
+    }
 }
 
 static void gen_CVTPx2PI(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvtpd2pi(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvtps2pi(tcg_env, OP_PTR0, OP_PTR2);
     }
+    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_CVTTPx2PI(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvttpd2pi(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvttps2pi(tcg_env, OP_PTR0, OP_PTR2);
     }
+    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_CWD(DisasContext *s, X86DecodedInsn *decode)
@@ -3015,9 +3030,9 @@ static void gen_MOVQ(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_MOVq_dq(DisasContext *s, X86DecodedInsn *decode)
 {
-    gen_helper_enter_mmx(tcg_env);
     /* Otherwise the same as any other movq.  */
-    return gen_MOVQ(s, decode);
+    gen_MOVQ(s, decode);
+    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_MOVS(DisasContext *s, X86DecodedInsn *decode)

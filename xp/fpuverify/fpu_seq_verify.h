@@ -121,7 +121,7 @@ typedef enum FpuSeqOpId {
     FSEQ_OP_X87_CMP_BR    = 14, /* a=0:fcomi 1:fucomi 2:fcomip 3:fucomip 4:fcom+sahf 5:ftst+sahf; b=1 push branch val */
     FSEQ_OP_X87_ENV_RT    = 15, /* a=0:fnstenv+clobber+fldenv 1:fnsave+clobber+frstor 2:fxsave+clobber+fxrstor */
 
-    FSEQ_OP_MMX_ALU       = 16, /* a=0:paddd 1:psubd 2:pmullw 3:pxor 4:movq ld 5:movq st */
+    FSEQ_OP_MMX_ALU       = 16, /* a=0..7:alu/movq 8:movntq st 9:movd st 10:movd ld 11:pinsrw ld */
     FSEQ_OP_MMX_XMM_CVT   = 17, /* a=0:cvtpi2ps 1:cvtps2pi 2:cvttps2pi 3:cvtpi2pd 4:cvtpd2pi 5:cvttpd2pi 6:movq2dq 7:movdq2q */
     FSEQ_OP_EMMS          = 18, /* emms */
 

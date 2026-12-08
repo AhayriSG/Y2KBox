@@ -1,20 +1,23 @@
 name: fpu-interaction-nightly
 
-# Dedicated nightly & maintainer-triggered extended x87/MMX/SSE/SSE2
-# interaction, memory-boundary, and deterministic randomized stress campaign.
+# Dedicated nightly & maintainer-triggered multi-seed soak stress campaign for
+# x87/MMX/SSE/SSE2 interaction, memory-boundary, and randomized verification.
 #
-# Intentionally triggered ONLY by nightly schedule and manual workflow_dispatch
-# (ordinary PR verification runs inside .github/workflows/build.yml to avoid
-# duplicate pull_request execution).
+# Standard PR and main CI (.github/workflows/build.yml) already executes the
+# full single-seed --tier extended (~50k cases) suite automatically on both
+# Linux and Windows. This scheduled/manual workflow runs a genuinely longer
+# multi-seed soak campaign (--tier extended --extra-seeds 3, ~199k cases by
+# default) without duplicating pull_request CI runs or using self-hosted runners.
+
 on:
   schedule:
     - cron: '30 5 * * *'
   workflow_dispatch:
     inputs:
       tier:
-        description: 'Verification tier: fast, ci, nightly (10k), or extended (50k large deterministic stress campaign)'
+        description: 'Verification tier per seed: fast, ci, nightly (10k), or extended (50k per seed)'
         required: false
-        default: 'nightly'
+        default: 'extended'
         type: choice
         options:
           - fast
@@ -22,14 +25,14 @@ on:
           - nightly
           - extended
       seed:
-        description: 'Deterministic 64-bit hex seed (e.g. 0x20260421CAFEBABE)'
+        description: 'Base deterministic 64-bit hex seed (e.g. 0x20260421CAFEBABE)'
         required: false
         default: '0x20260421CAFEBABE'
         type: string
       extra_seeds:
-        description: 'Additional deterministic seeds to run in sequence (0 = single seed)'
+        description: 'Additional deterministic seeds beyond base seed (3 = 4 total seeds, ~199k cases at extended)'
         required: false
-        default: '0'
+        default: '3'
         type: string
       strict_hw:
         description: 'Fail Stage 1 on documented upstream QEMU SoftFloat gaps'
@@ -68,9 +71,9 @@ jobs:
           INPUT_EXTRA_SEEDS: ${{ github.event.inputs.extra_seeds }}
           INPUT_STRICT: ${{ github.event.inputs.strict_hw }}
         run: |
-          tier="${INPUT_TIER:-nightly}"
+          tier="${INPUT_TIER:-extended}"
           seed="${INPUT_SEED:-0x20260421CAFEBABE}"
-          extra_seeds="${INPUT_EXTRA_SEEDS:-0}"
+          extra_seeds="${INPUT_EXTRA_SEEDS:-3}"
           extra_args=()
           if [ "$INPUT_STRICT" = "true" ]; then
             extra_args+=(--strict-hw)
@@ -131,9 +134,9 @@ jobs:
           INPUT_EXTRA_SEEDS: ${{ github.event.inputs.extra_seeds }}
           INPUT_STRICT: ${{ github.event.inputs.strict_hw }}
         run: |
-          tier="${INPUT_TIER:-nightly}"
+          tier="${INPUT_TIER:-extended}"
           seed="${INPUT_SEED:-0x20260421CAFEBABE}"
-          extra_seeds="${INPUT_EXTRA_SEEDS:-0}"
+          extra_seeds="${INPUT_EXTRA_SEEDS:-3}"
           extra_args=()
           if [ "$INPUT_STRICT" = "true" ]; then
             extra_args+=(--strict-hw)

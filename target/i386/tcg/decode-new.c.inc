@@ -3703,10 +3703,6 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         }
     }
 
-    if (is_mmx(s, &decode.e)) {
-        gen_helper_enter_mmx(tcg_env);
-    }
-
     if (decode.e.special != X86_SPECIAL_NoLoadEA &&
         (decode.op[0].has_ea || decode.op[1].has_ea || decode.op[2].has_ea)) {
         gen_lea_modrm(s, &decode);
@@ -3725,6 +3721,16 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         gen_load(s, &decode, 2, s->T1);
         decode.e.gen(s, &decode);
         gen_writeback(s, &decode, 0, s->T0);
+    }
+
+    /*
+     * Commit the x87-to-MMX state transition (TOP = 0, FTW = all valid) only
+     * after all memory operands and writebacks have completed without faulting
+     * (e.g. #PF on a read-only or unmapped page). MMX register accesses index
+     * env->fpregs[reg] directly and do not depend on env->fpstt or env->fptags.
+     */
+    if (is_mmx(s, &decode.e)) {
+        gen_helper_enter_mmx(tcg_env);
     }
 
     /*

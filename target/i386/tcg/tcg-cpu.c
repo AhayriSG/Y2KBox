@@ -60,10 +60,12 @@ static void x86_cpu_exec_longjmp_cleanup(CPUState *cs)
     CPUX86State *env = &cpu->env;
 
     /*
-     * On Windows x64, siglongjmp() maps to longjmp(), which restores FpCsr
-     * from cpu->jmp_env without exiting cpu_exec(). Clear env->hx87_sw_dirty,
-     * merge any pending host SW bits, and invalidate the cached host CW so the
-     * next fast-path x87 operation reloads fldcw.
+     * On Windows x64, siglongjmp() maps to longjmp(), which unwinds via
+     * RtlRestoreContext(), clearing host FPUSW and restoring FpCsr from
+     * cpu->jmp_env without exiting cpu_exec(). Invoked both before siglongjmp()
+     * in cpu_loop_exit() (to merge pending host SW bits while still intact) and
+     * after sigsetjmp() returns (to ensure cached host CW is invalidated after
+     * FpCsr restoration). Both calls are idempotent.
      */
     x86_hx87_sync_sw(env);
     x86_hx87_invalidate_cw();

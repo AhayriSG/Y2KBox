@@ -45,7 +45,7 @@ required_ops=(
     fcomi fucomi fcomip fucomip fcom ftst fnstsw sahf
     fnstenv fldenv fnsave frstor
     # MMX + EMMS + MMX/XMM conversions
-    paddd psubd pmullw pxor movq emms
+    paddd psubd pmullw pxor movq movntq movd pinsrw emms
     cvtpi2ps cvtps2pi cvttps2pi cvtpi2pd cvtpd2pi cvttpd2pi movq2dq movdq2q
     # SSE/SSE2 arithmetic, div/sqrt, minmax, cmp, conversions, shuffles, mem, control
     addps addss addpd addsd subps subss subpd subsd
