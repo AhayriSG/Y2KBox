@@ -29,12 +29,15 @@
 
 /* Frob eflags into and out of the CPU temporary format.  */
 
+extern void x86_hx87_trace(const char *tag, CPUX86State *env);
+
 static void x86_cpu_exec_enter(CPUState *cs)
 {
     X86CPU *cpu = X86_CPU(cs);
     CPUX86State *env = &cpu->env;
 
     /* Host code outside cpu_exec() may have altered host FPUCW (e.g. Win64 UCRT). */
+    x86_hx87_trace("cpu_exec_enter", env);
     x86_hx87_invalidate_cw();
     CC_SRC = env->eflags & (CC_O | CC_S | CC_Z | CC_A | CC_P | CC_C);
     env->df = 1 - (2 * ((env->eflags >> 10) & 1));
@@ -48,6 +51,7 @@ static void x86_cpu_exec_exit(CPUState *cs)
     X86CPU *cpu = X86_CPU(cs);
     CPUX86State *env = &cpu->env;
 
+    x86_hx87_trace("cpu_exec_exit", env);
     x86_hx87_sync_sw(env);
     x86_hx87_invalidate_cw();
     env->eflags = cpu_compute_eflags(env);
@@ -65,6 +69,7 @@ static void x86_cpu_exec_longjmp_cleanup(CPUState *cs)
      * merge any pending host SW bits, and invalidate the cached host CW so the
      * next fast-path x87 operation reloads fldcw.
      */
+    x86_hx87_trace("cpu_longjmp_clean", env);
     x86_hx87_sync_sw(env);
     x86_hx87_invalidate_cw();
 }

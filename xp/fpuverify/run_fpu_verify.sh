@@ -269,7 +269,7 @@ if [ "$S2_FAIL" -ne 0 ]; then
     if [ -n "$FIRST_CID" ]; then
         echo "=== [Stage 2 Failure Triage] Isolating first failing case=$FIRST_CID ==="
         nasm -fbin -l "$WORK_DIR/fpu_guest.lst" "$HERE/fpu_guest.asm" -o "$WORK_DIR/fpu_guest_lst.bin" || true
-        grep -E '\.(smm_|op_sse_minmax|mmx_8|op_x87_unary|capture):' "$WORK_DIR/fpu_guest.lst" | head -n 20 || true
+        grep -A1 -E '\.(smm_[0-3]|op_sse_minmax_cmp|mmx_8|op_x87_fdiv|op_x87_unary|capture):' "$WORK_DIR/fpu_guest.lst" | head -n 40 || true
         "$HOST_BIN" --replay-case "$WORK_DIR/cases.bin" --case-id "$FIRST_CID" --out "$WORK_DIR/triage_single.bin" || true
         "$HOST_BIN" --replay-case "$WORK_DIR/cases.bin" --prefix-end "$FIRST_CID" --out "$WORK_DIR/triage_prefix.bin" || true
         run_qemu_custom() {
@@ -281,8 +281,20 @@ if [ "$S2_FAIL" -ne 0 ]; then
             set -e
         }
         run_qemu_custom "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_soft.bin" "$WORK_DIR/ts_soft.st" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
-        run_qemu_custom "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_x87.bin"  "$WORK_DIR/ts_x87.st"  Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
+        rm -f "$WORK_DIR/ts_x87.bin" "$WORK_DIR/ts_x87.st" "$WORK_DIR/ts_trace.err"
+        set +e
+        env Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1 Y2KBOX_HX87_TRACE=1 Y2KBOX_FP_PATH_STATS=1 Y2KBOX_FP_PATH_STATS_FILE="$WORK_DIR/ts_x87.st" \
+            timeout 120 "$QEMU_BIN" -L "$PCBIOS_DIR" -accel tcg -cpu xp-p4 -m 256 \
+            -display none -monitor none -serial none -no-reboot \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+            -kernel "$WORK_DIR/fpu_guest.bin" -initrd "$WORK_DIR/triage_single.bin" \
+            -chardev "file,id=d,path=$WORK_DIR/ts_x87.bin" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>"$WORK_DIR/ts_trace.err"
+        set -e
+        echo "--- HX87_TRACE for triage_single (case=$FIRST_CID) ---"
+        cat "$WORK_DIR/ts_trace.err" | tail -n 80 || true
         "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_soft.bin" "$WORK_DIR/ts_x87.bin" --label triage-single-x87 || true
+        echo "--- minimize-case (stage2-x87) ---"
+        "$HOST_BIN" --minimize-case "$WORK_DIR/cases.bin" --case-id "$FIRST_CID" --qemu "$QEMU_BIN" --guest "$WORK_DIR/fpu_guest.bin" --mode stage2-x87 --out "$WORK_DIR/triage_min.bin" || true
         run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_soft.st" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
         run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87.bin"  "$WORK_DIR/tp_x87.st"  Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
         run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87_2.bin" "$WORK_DIR/tp_x87_2.st" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
