@@ -3153,13 +3153,33 @@ int main(int argc, char **argv)
 
     if (strcmp(argv[1], "--replay-case") == 0 && argc >= 3) {
         uint32_t cid = 0;
+        int32_t prefix_end = -1;
         const char *out_path = NULL;
         for (int i = 3; i < argc; i++) {
             if (strcmp(argv[i], "--case-id") == 0 && i + 1 < argc) cid = (uint32_t)strtoul(argv[++i], NULL, 0);
+            else if (strcmp(argv[i], "--prefix-end") == 0 && i + 1 < argc) prefix_end = (int32_t)strtol(argv[++i], NULL, 0);
             else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
         }
         uint32_t nc = 0;
         FPUSeqCase *cases = read_case_file(argv[2], &nc, NULL);
+        if (prefix_end >= 0) {
+            uint32_t end_id = (uint32_t)prefix_end;
+            if (end_id >= nc) {
+                fprintf(stderr, "error: prefix_end %u out of range (%u)\n", end_id, nc);
+                free(cases);
+                return 1;
+            }
+            if (out_path) {
+                CaseVec cv;
+                cv_init(&cv);
+                for (uint32_t k = 0; k <= end_id; k++) cv_push(&cv, &cases[k]);
+                write_case_file(out_path, &cv, cases[0].seed);
+                free(cv.items);
+                printf("Wrote prefix replay file (0..%u, count=%u): %s\n", end_id, end_id + 1u, out_path);
+            }
+            free(cases);
+            return 0;
+        }
         if (cid >= nc) {
             fprintf(stderr, "error: case_id %u out of range (%u)\n", cid, nc);
             free(cases);

@@ -148,6 +148,19 @@ run_capture() {
     fi
 }
 
+run_capture_rc() {
+    local var_name="$1" rc_var="$2"
+    shift 2
+    local out="" rc=0
+    set +e
+    out="$("$@" 2>&1 | tr -d '\r')"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '%s\n' "$out"
+    printf -v "$var_name" '%s' "$out"
+    printf -v "$rc_var" '%d' "$rc"
+}
+
 T_HW_START=$SECONDS
 T_QEMU_START=$SECONDS
 echo "=== [Stage 1-HW + Config 1/4 SoftFloat] Executing native hardware corpus & QEMU SoftFloat baseline in parallel ==="
@@ -213,6 +226,7 @@ if [ "$RC_X87" -ne 0 ] || [ "$RC_SSE" -ne 0 ] || [ "$RC_COMB" -ne 0 ] || [ "$RC_
     exit 1
 fi
 
+S2_FAIL=0
 echo "=== [Config 2/4] QEMU Isolated Host-x87 Fast Path (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1) ==="
 echo "  x87-fast stats: $(tr -d '\r' < "$WORK_DIR/x87fast.stats")"
 X87_HXF="$(parse_stat "$WORK_DIR/x87fast.stats" hx87_fast)"
@@ -221,7 +235,8 @@ if [ "$X87_HXF" -le 0 ] || [ "$X87_SSF" -ne 0 ]; then
     echo "run_fpu_verify: FAIL — x87-fast-only isolation check failed (hx87_fast=$X87_HXF sse_fast=$X87_SSF)" >&2
     exit 1
 fi
-run_capture S2_X87 "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/x87fast.bin" --label x87-fast-vs-soft
+run_capture_rc S2_X87 RC_S2_X87 "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/x87fast.bin" --label x87-fast-vs-soft
+[ "$RC_S2_X87" -ne 0 ] && S2_FAIL=1
 
 echo "=== [Config 3/4] QEMU Isolated Host-SSE2 Fast Path (Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0) ==="
 echo "  SSE2-fast stats: $(tr -d '\r' < "$WORK_DIR/ssefast.stats")"
@@ -231,7 +246,8 @@ if [ "$SSE_HXF" -ne 0 ] || [ "$SSE_SSF" -le 0 ]; then
     echo "run_fpu_verify: FAIL — SSE2-fast-only isolation check failed (hx87_fast=$SSE_HXF sse_fast=$SSE_SSF)" >&2
     exit 1
 fi
-run_capture S2_SSE "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/ssefast.bin" --label sse2-fast-vs-soft
+run_capture_rc S2_SSE RC_S2_SSE "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/ssefast.bin" --label sse2-fast-vs-soft
+[ "$RC_S2_SSE" -ne 0 ] && S2_FAIL=1
 
 echo "=== [Config 4/4] QEMU Combined Fast Paths (Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0) ==="
 echo "  Combined stats: $(tr -d '\r' < "$WORK_DIR/combfast.stats")"
@@ -241,10 +257,45 @@ if [ "$CB_HXF" -le 0 ] || [ "$CB_SSF" -le 0 ]; then
     echo "run_fpu_verify: FAIL — Combined fast-path check failed (hx87_fast=$CB_HXF sse_fast=$CB_SSF)" >&2
     exit 1
 fi
-run_capture S2_COMB "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/combfast.bin" --label combined-vs-soft --check-meta
+run_capture_rc S2_COMB RC_S2_COMB "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/combfast.bin" --label combined-vs-soft --check-meta
+[ "$RC_S2_COMB" -ne 0 ] && S2_FAIL=1
 
 echo "=== [Replay] Deterministic Double-Run Replay Check (Combined Fast Paths) ==="
-run_capture S2_REPLAY "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast_replay.bin" --label deterministic-replay
+run_capture_rc S2_REPLAY RC_S2_REPLAY "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/combfast.bin" "$WORK_DIR/combfast_replay.bin" --label deterministic-replay
+[ "$RC_S2_REPLAY" -ne 0 ] && S2_FAIL=1
+
+if [ "$S2_FAIL" -ne 0 ]; then
+    FIRST_CID="$(printf '%s\n%s\n%s\n%s\n' "$S2_X87" "$S2_COMB" "$S2_SSE" "$S2_REPLAY" | sed -n 's/^STAGE2_MISMATCH\[.*\] case=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+    if [ -n "$FIRST_CID" ]; then
+        echo "=== [Stage 2 Failure Triage] Isolating first failing case=$FIRST_CID ==="
+        nasm -fbin -l "$WORK_DIR/fpu_guest.lst" "$HERE/fpu_guest.asm" -o "$WORK_DIR/fpu_guest_lst.bin" || true
+        grep -E '\.(smm_|op_sse_minmax|mmx_8|op_x87_unary|capture):' "$WORK_DIR/fpu_guest.lst" | head -n 20 || true
+        "$HOST_BIN" --replay-case "$WORK_DIR/cases.bin" --case-id "$FIRST_CID" --out "$WORK_DIR/triage_single.bin" || true
+        "$HOST_BIN" --replay-case "$WORK_DIR/cases.bin" --prefix-end "$FIRST_CID" --out "$WORK_DIR/triage_prefix.bin" || true
+        run_qemu_custom() {
+            local initrd="$1" out="$2" stats="$3"
+            shift 3
+            rm -f "$out" "$stats"
+            set +e
+            env "$@" Y2KBOX_FP_PATH_STATS=1 Y2KBOX_FP_PATH_STATS_FILE="$stats"                 timeout 120 "$QEMU_BIN" -L "$PCBIOS_DIR" -accel tcg -cpu xp-p4 -m 256                 -display none -monitor none -serial none -no-reboot                 -device isa-debug-exit,iobase=0xf4,iosize=0x04                 -kernel "$WORK_DIR/fpu_guest.bin" -initrd "$initrd"                 -chardev "file,id=d,path=$out" -device isa-debugcon,iobase=0x402,chardev=d >/dev/null 2>&1
+            set -e
+        }
+        run_qemu_custom "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_soft.bin" "$WORK_DIR/ts_soft.st" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
+        run_qemu_custom "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_x87.bin"  "$WORK_DIR/ts_x87.st"  Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
+        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_single.bin" "$WORK_DIR/ts_soft.bin" "$WORK_DIR/ts_x87.bin" --label triage-single-x87 || true
+        run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_soft.st" Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
+        run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87.bin"  "$WORK_DIR/tp_x87.st"  Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
+        run_qemu_custom "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87_2.bin" "$WORK_DIR/tp_x87_2.st" Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
+        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_x87.bin" --label triage-prefix-x87-run1 || true
+        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_soft.bin" "$WORK_DIR/tp_x87_2.bin" --label triage-prefix-x87-run2 || true
+        "$HOST_BIN" --compare-stage2 "$WORK_DIR/triage_prefix.bin" "$WORK_DIR/tp_x87.bin" "$WORK_DIR/tp_x87_2.bin" --label triage-prefix-x87-r1-vs-r2 || true
+        if command -v objdump >/dev/null 2>&1; then
+            echo "--- objdump x86_hx87_sync_sw / hx87_prepare_cold / helper_fsqrt ---"
+            objdump -d --disassemble=x86_hx87_sync_sw --disassemble=hx87_prepare_cold --disassemble=helper_fsqrt "$QEMU_BIN" 2>/dev/null | head -n 140 || true
+        fi
+    fi
+    exit 1
+fi
 
 T_QEMU_SEC=$((SECONDS - T_QEMU_START))
 T_TOTAL=$((SECONDS - T_START))
