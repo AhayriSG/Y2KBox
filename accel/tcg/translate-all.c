@@ -248,13 +248,33 @@ static int setjmp_gen_code(CPUArchState *env, TranslationBlock *tb,
 
     CPUState *cs = env_cpu(env);
     tcg_ctx->cpu = cs;
-    cs->cc->tcg_ops->translate_code(cs, tb, max_insns, pc, host_pc);
-
-    assert(tb->size != 0);
-    tcg_ctx->cpu = NULL;
-    *max_insns = tb->icount;
-
-    return tcg_gen_code(tcg_ctx, tb, pc);
+    {
+        uint16_t _s0 = 0, _s1 = 0, _s2 = 0;
+        const char *_tv = getenv("Y2KBOX_HX87_TRACE");
+        bool _tr = (_tv && _tv[0] == '1');
+#if defined(__x86_64__)
+        if (_tr) asm volatile("fnstsw %0" : "=a"(_s0));
+#endif
+        cs->cc->tcg_ops->translate_code(cs, tb, max_insns, pc, host_pc);
+#if defined(__x86_64__)
+        if (_tr) asm volatile("fnstsw %0" : "=a"(_s1));
+#endif
+        assert(tb->size != 0);
+        tcg_ctx->cpu = NULL;
+        *max_insns = tb->icount;
+        int _rc = tcg_gen_code(tcg_ctx, tb, pc);
+#if defined(__x86_64__)
+        if (_tr) {
+            asm volatile("fnstsw %0" : "=a"(_s2));
+            if (_s0 != _s1 || _s1 != _s2) {
+                fprintf(stderr, "CE_TRACE gen_code    pc=0x%08" PRIx64 " s0=%04x s1=%04x s2=%04x rc=%d\n",
+                        (uint64_t)pc, _s0, _s1, _s2, _rc);
+                fflush(stderr);
+            }
+        }
+#endif
+        return _rc;
+    }
 }
 
 /* Called with mmap_lock held for user mode emulation.  */
