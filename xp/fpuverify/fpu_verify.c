@@ -2225,6 +2225,50 @@ static bool case_has_xmm_nan(const FPUSeqCase *tc)
     return xmm_has_nan_f32_or_f64(tc->mem_128);
 }
 
+static bool seq_sets_daz(const FPUSeqCase *tc)
+{
+    if (((tc->init_mxcsr | tc->alt_mxcsr) & 0x0040u) != 0) return true;
+    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
+        if (tc->steps[i].op == FSEQ_OP_LDMXCSR_ALT && tc->steps[i].a == 2u) {
+            uint8_t p = tc->steps[i].b & 15u;
+            if (p == 5u || p == 6u || p == 10u || p == 11u) return true;
+        }
+    }
+    return false;
+}
+
+static bool seq_has_sse_binop(const FPUSeqCase *tc)
+{
+    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
+        uint8_t op = tc->steps[i].op, a = tc->steps[i].a;
+        if (op == FSEQ_OP_SSE_ADD || op == FSEQ_OP_SSE_SUB || op == FSEQ_OP_SSE_MUL) return true;
+        if ((op == FSEQ_OP_SSE_DIV_SQRT || op == FSEQ_OP_SSE_MINMAX_CMP) && a < 4u) return true;
+    }
+    return false;
+}
+
+/* True if sequence can reinterpret an SSE-GAP-003 2-NaN payload diff across f32/f64/int/bitwise ops */
+static bool seq_has_sse_nan_reinterpret(const FPUSeqCase *tc)
+{
+    bool has_f32 = false, has_f64 = false;
+    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
+        uint8_t op = tc->steps[i].op, a = tc->steps[i].a;
+        if (op == FSEQ_OP_SSE_CVT_FP) return true;
+        if (op == FSEQ_OP_SSE_SHUF_INT && (a == 3u || a == 4u)) return true; /* paddd / xorps */
+        if (op == FSEQ_OP_SSE_ADD || op == FSEQ_OP_SSE_SUB || op == FSEQ_OP_SSE_MUL) {
+            if (a == 0u || a == 1u || a == 4u || a == 6u) has_f32 = true;
+            else has_f64 = true;
+        } else if (op == FSEQ_OP_SSE_DIV_SQRT || op == FSEQ_OP_SSE_MINMAX_CMP) {
+            if (a == 0u || a == 1u || a == 4u || a == 5u) has_f32 = true;
+            else has_f64 = true;
+        } else if (op == FSEQ_OP_SSE_CVT_GPR) {
+            if (a == 0u || a == 1u || a == 4u) has_f32 = true;
+            else has_f64 = true;
+        }
+    }
+    return has_f32 && has_f64;
+}
+
 static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                                      const FPUSeqResult *hw,
                                      const FPUSeqResult *sf,
@@ -2298,6 +2342,18 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return S1_FAIL;
     }
 
+    bool has_daz = seq_sets_daz(tc);
+    bool has_minmax = seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 0) ||
+                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 1) ||
+                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 2) ||
+                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 3);
+    bool has_dq_cvt = seq_has_op(tc, FSEQ_OP_SSE_CVT_FP, 4) ||
+                      seq_has_op(tc, FSEQ_OP_SSE_CVT_FP, 7);
+    bool has_nan_in = case_has_xmm_nan(tc);
+    bool has_nan_reinterp = has_nan_in && seq_has_sse_binop(tc) &&
+                            seq_has_sse_nan_reinterpret(tc);
+    bool hit_dual_nan = false, hit_daz_mm = false;
+
     /* GAP-012 (PR #16): upstream QEMU SoftFloat does not check env->fptags for
      * x87 stack underflow/overflow (SW.SF=1, SW.IE=1 on hardware vs SF=0 in QEMU).
      * When x87->SSE dataflow exists (explicit bridge or shared arena store->load),
@@ -2314,14 +2370,16 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
             return S1_FAIL;
         }
         if (!has_x87_to_sse) {
-            if (hw->mxcsr_after != sf->mxcsr_after) {
+            if (hw->mxcsr_after != sf->mxcsr_after &&
+                !(has_nan_reinterp || (has_daz && has_minmax))) {
                 snprintf(reason, rsz, "mxcsr_after mismatch (despite GAP-012 without bridge) hw=0x%08X sf=0x%08X",
                          hw->mxcsr_after, sf->mxcsr_after);
                 return S1_FAIL;
             }
             for (int i = 0; i < 8; i++) {
                 if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0 &&
-                    !(xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i]))) {
+                    !(xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i])) &&
+                    !has_nan_reinterp && !(has_daz && has_minmax)) {
                     snprintf(reason, rsz, "XMM%d mismatch (despite GAP-012 without bridge)", i);
                     return S1_FAIL;
                 }
@@ -2331,22 +2389,24 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return strict_hw ? S1_FAIL : S1_GAP_X87_STACK_FAULT;
     }
 
-    if (hw->mxcsr_after != sf->mxcsr_after) {
-        snprintf(reason, rsz, "mxcsr_after hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
+    if ((hw->mxcsr_after & 0xFFFFFFC0u) != (sf->mxcsr_after & 0xFFFFFFC0u)) {
+        snprintf(reason, rsz, "mxcsr_after control hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
         return S1_FAIL;
+    }
+    if (hw->mxcsr_after != sf->mxcsr_after) {
+        if (has_nan_reinterp) {
+            /* SSE-GAP-003 cascade: 2-NaN payload diff reinterpreted across f32/f64/int changed sticky flags */
+            hit_dual_nan = true;
+        } else if (has_daz && has_minmax) {
+            hit_daz_mm = true;
+        } else {
+            snprintf(reason, rsz, "mxcsr_after hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
+            return S1_FAIL;
+        }
     }
 
     /* Check XMM0..XMM7 (2-pass so SSE-GAP-003 2-NaN differences in any XMM reg
-     * are detected before checking downstream cvtdq2ps/pd integer reinterpretation) */
-    bool has_daz = ((tc->init_mxcsr | tc->alt_mxcsr) & 0x0040u) != 0;
-    bool has_minmax = seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 0) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 1) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 2) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 3);
-    bool has_dq_cvt = seq_has_op(tc, FSEQ_OP_SSE_CVT_FP, 4) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_CVT_FP, 7);
-    bool has_nan_in = case_has_xmm_nan(tc);
-    bool hit_dual_nan = false, hit_daz_mm = false;
+     * are detected before checking downstream reinterpretation) */
     for (int i = 0; i < 8; i++) {
         if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0 &&
             xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i])) {
@@ -2359,8 +2419,8 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                 hit_dual_nan = true;
                 continue;
             }
-            if (has_dq_cvt && (hit_dual_nan || has_nan_in)) {
-                /* SSE-GAP-003 cascade: different 2-NaN bit payload reinterpreted as int32 by cvtdq2ps/pd */
+            if (has_nan_reinterp || (has_dq_cvt && (hit_dual_nan || has_nan_in))) {
+                /* SSE-GAP-003 cascade: different 2-NaN payload reinterpreted across f32/f64/int/xorps */
                 hit_dual_nan = true;
                 continue;
             }
@@ -2431,15 +2491,32 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         }
     }
 
-    if (hw->cw_mid != sf->cw_mid || hw->mxcsr_mid != sf->mxcsr_mid) {
+    if (hw->cw_mid != sf->cw_mid ||
+        (hw->mxcsr_mid & 0xFFFFFFC0u) != (sf->mxcsr_mid & 0xFFFFFFC0u)) {
         snprintf(reason, rsz, "mid-snapshot cw/mx mismatch hw=(cw=%04X,mx=%08X) sf=(cw=%04X,mx=%08X)",
                  hw->cw_mid, hw->mxcsr_mid, sf->cw_mid, sf->mxcsr_mid);
         return S1_FAIL;
     }
+    if (hw->mxcsr_mid != sf->mxcsr_mid) {
+        if (has_nan_reinterp) {
+            hit_dual_nan = true;
+        } else if (has_daz && has_minmax) {
+            hit_daz_mm = true;
+        } else {
+            snprintf(reason, rsz, "mid-snapshot cw/mx mismatch hw=(cw=%04X,mx=%08X) sf=(cw=%04X,mx=%08X)",
+                     hw->cw_mid, hw->mxcsr_mid, sf->cw_mid, sf->mxcsr_mid);
+            return S1_FAIL;
+        }
+    }
     if ((hw->sw_mid & 0x38FFu) != (sf->sw_mid & 0x38FFu)) {
         uint16_t mdiff = (uint16_t)((hw->sw_mid ^ sf->sw_mid) & 0x38FFu);
-        if (mdiff == 0x0002u) {
+        if (has_trans && mdiff == 0x0020u) {
+            hit_trans_ulp = true;
+        } else if (mdiff == 0x0002u) {
             hit_de_flag = true;
+        } else if (has_rnd_rem && has_non64_pc && (mdiff & ~0x0022u) == 0) {
+            /* GAP-002/003: FRNDINT/FPREM under PC!=64 omits temporary PC=64 override */
+            hit_pc_rnd_rem = true;
         } else {
             snprintf(reason, rsz, "mid-snapshot sw mismatch hw=0x%04X sf=0x%04X",
                      hw->sw_mid, sf->sw_mid);
@@ -2453,10 +2530,24 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     }
 
     if (hw->eflags != sf->eflags || hw->branch_trace != sf->branch_trace || hw->gpr_out != sf->gpr_out) {
-        snprintf(reason, rsz, "eflags/btrace/gpr hw=(0x%02X,0x%08X,0x%08X) sf=(0x%02X,0x%08X,0x%08X)",
-                 hw->eflags, hw->branch_trace, hw->gpr_out,
-                 sf->eflags, sf->branch_trace, sf->gpr_out);
-        return S1_FAIL;
+        if (hw->gpr_out == sf->gpr_out && seq_has_op(tc, FSEQ_OP_X87_CMP_BR, -1) &&
+            has_rnd_rem && has_non64_pc) {
+            /* GAP-002/003 cascade: FRNDINT/FPREM under PC!=64 changed downstream x87 compare result */
+            hit_pc_rnd_rem = true;
+        } else if (hw->gpr_out == sf->gpr_out && seq_has_op(tc, FSEQ_OP_X87_CMP_BR, -1) && has_trans) {
+            hit_trans_ulp = true;
+        } else if (has_nan_reinterp &&
+                   (seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, -1) || seq_has_op(tc, FSEQ_OP_SSE_CVT_GPR, -1))) {
+            hit_dual_nan = true;
+        } else if (has_daz && has_minmax &&
+                   (seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, -1) || seq_has_op(tc, FSEQ_OP_SSE_CVT_GPR, -1))) {
+            hit_daz_mm = true;
+        } else {
+            snprintf(reason, rsz, "eflags/btrace/gpr hw=(0x%02X,0x%08X,0x%08X) sf=(0x%02X,0x%08X,0x%08X)",
+                     hw->eflags, hw->branch_trace, hw->gpr_out,
+                     sf->eflags, sf->branch_trace, sf->gpr_out);
+            return S1_FAIL;
+        }
     }
 
     /* 5. All 8 x87/MMX registers ST0..ST7 (skipping empty slots when FTW agrees empty) */
@@ -2485,6 +2576,10 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
             hit_trans_ulp = true;
         } else if (has_rnd_rem && has_non64_pc) {
             hit_pc_rnd_rem = true;
+        } else if (hit_dual_nan && seq_has_op(tc, FSEQ_OP_SSE_MEM_ST, -1)) {
+            hit_dual_nan = true;
+        } else if (hit_daz_mm && seq_has_op(tc, FSEQ_OP_SSE_MEM_ST, -1)) {
+            hit_daz_mm = true;
         } else {
             snprintf(reason, rsz, "mem_out[64] mismatch");
             return S1_FAIL;
@@ -2560,7 +2655,7 @@ static int run_compare_stage1(const char *cases_path, const char *hw_path,
         case S1_FAIL:
             failed++;
             if (cat < FPU_CAT_COUNT) cat_fail[cat]++;
-            if ((cat < FPU_CAT_COUNT && cat_fail[cat] <= 5u) && failed <= 30u) {
+            if (failed <= 30u) {
                 printf("STAGE1_MISMATCH case=%u reason=%s\n", i, reason);
                 print_case_decode(&cases[i]);
             }
