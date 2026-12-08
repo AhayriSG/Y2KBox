@@ -7,6 +7,44 @@ Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it buildin
 
 ## 0. If you are a new AI/human taking over (2 minutes)
 
+### CI Baseline and Known-Gap Review — Mandatory Before New Work
+
+Before starting any new contribution, implementation task, PR, or commit series, inspect the latest relevant GitHub Actions results on `main` and the current verification summaries.
+
+Do not begin implementation based only on an old handoff, previous conversation, or remembered test results. The CI results are the current evidence of what is passing, what is failing, what is skipped, and which architectural discrepancies remain acknowledged.
+
+At the beginning of each new task:
+
+1. Inspect the latest successful and failed GitHub Actions runs relevant to the proposed work.
+2. Read the actual verification summaries and artifacts, not just the overall green/red workflow badge.
+3. Record the current known upstream QEMU gaps, their classifications and case counts.
+4. Identify which verification stages ran, which were skipped, and the hardware provenance of the reference results.
+5. Review the relevant native fast-path versus software-fallback comparisons and per-operation execution counts where available.
+6. Explicitly acknowledge this baseline in the implementation plan or coding-agent prompt before changing code.
+
+### Additional requirements for TCG and FPU optimization work
+
+Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat fallbacks, or related execution state:
+
+- Understand the current Stage 1 hardware-reference discrepancies affecting the operations being changed.
+- Understand the current Stage 2 fast-path versus software-fallback equivalence results.
+- Preserve existing known-gap classifications and regression cases unless an independently verified architectural fix justifies changing them.
+- Do not mistake agreement between two QEMU execution paths for proof of correctness against physical hardware.
+- Measure native fast-path execution counts to establish that the optimization is actually exercised.
+- Compare the changed binary against the same binary with the relevant optimization disabled, rather than relying on historical benchmark results.
+- Check for interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
+
+### During implementation and before merging
+
+- Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
+- Investigate new failures and newly classified gaps rather than silently accepting them.
+- Never weaken tests, remove known-gap cases, or alter hardware-reference expectations merely to obtain green CI.
+- Record newly discovered discrepancies with reproducible evidence and explicit classifications.
+- Before merging, inspect the final head commit's actual workflow conclusions and verification summaries. A skipped, unavailable, or unexecuted stage must never be reported as a pass.
+
+The objective is to ensure every new contribution starts with an accurate understanding of the current architectural and performance baseline, and that subsequent changes improve it without hiding existing problems.
+
+
 1. Read `AGENTS.md` first. For onboarding, read only sections 0-3 of this file,
    the task-heading/status overview in `TASKS.md`, and the complete entry for the
    task you will claim or continue. Read `WORKLOAD_ACTIVE_SESSION.md` and
