@@ -60,8 +60,9 @@ The objective is to ensure every new contribution starts with an accurate unders
    standing authorization for relevant, bounded benchmark/A-B work; all other
    agents need explicit authorization. Claude's configured status hook reports pushed CI/Codacy results on a later prompt; Gemini/Codex sessions must finish without polling and leave result review to the owner or a later session.
 3. **Owner/maintainer agent workflow:** work directly on `main`, commit small,
-   and push often. Do not create branches or pull requests for this authorized
-   maintainer workflow. Before every write, fetch the latest `main` and the exact
+   and push often. Do not create branches or pull requests on your own initiative for
+   this authorized maintainer workflow; create one only when the owner explicitly asks
+   for it (the owner may also open a pull request himself). Before every write, fetch the latest `main` and the exact
    target file; verify the HEAD and file blob SHA, and abort/reapply if either has
    moved. Never force-push. This is not the workflow for external contributors.
 4. Checkpoint proactively; do not wait until the execution budget is nearly exhausted.
@@ -75,7 +76,9 @@ The normal workflow is sequential handoff between agents (for example, Claude to
 
 ## 1. Project aim and non-negotiable constraints (owner decisions)
 
-* **Only Windows XP 32-bit guests.** Binary: `qemu-system-i386` only. No 64-bit guests.
+* **Only Windows XP 32-bit guests.** Target: `qemu-system-i386` only; the shipped product executable is
+  `y2kbox` (`y2kbox.exe` on Windows), built from that target with the SDL2 + Dear ImGui frontend.
+  `qemu-system-i386` remains the headless binary used by CI checks. No 64-bit guests.
 * **Guest hardware is fixed** (owner decisions, 2026-11-14):
   - guest RAM **2048 MB, set automatically, NOT user-configurable** (no RAM option at all,
     no 3.5 GB mode, no above-4G / 64-bit-hole logic);
@@ -139,7 +142,7 @@ The normal workflow is sequential handoff between agents (for example, Claude to
 * Delete unrelated QEMU code freely as long as the Windows XP-32 guest continues to work
   under Windows TCG and Linux KVM product builds/runtime remain functional. Linux KVM is
   mandatory for the Linux product; Linux TCG is not a supported fallback.
-* Later (not now): own SDL2 + Dear ImGui frontend (T12), with Dear ImGui as the chosen primary UI. Do not start a wxWidgets implementation in parallel; reconsider alternatives only if a concrete blocker emerges.
+* Own SDL2 + Dear ImGui frontend (T12): implemented, with Dear ImGui as the chosen primary UI (see T12 in `TASKS.md`).
 
 ## 2. Current state snapshot (update when it changes)
 
@@ -218,11 +221,11 @@ requirements. The product explicitly disables `vhost_kernel`, `vhost_user`,
 queues. The optional `efi-virtio.rom` request was removed because this BIOS-based XP
 product does not ship a UEFI PXE ROM. Keep Linux KVM and Windows TCG policies unchanged.
 
-Keep **PIIX IDE** and **RTL8139** enabled as independent fallbacks. The future T12
-SDL2 + Dear ImGui frontend should expose independent network-adapter and system-disk-controller
-selectors, with VirtIO Net and VirtIO Block as their defaults. The CD-ROM is deliberately
+Keep **PIIX IDE** and **RTL8139** enabled as independent fallbacks. A later frontend
+enhancement (outside the implemented T12 milestone, which exposes no virtual-hardware selectors)
+should expose independent network-adapter and system-disk-controller selectors, with VirtIO Net and VirtIO Block as their defaults. The CD-ROM is deliberately
 separate: retain the existing **PIIX IDE CD-ROM** as the default, preserving its optical
-drive emulation behavior. T12 may offer an optional **VirtIO SCSI CD-ROM** choice after
+drive emulation behavior. That enhancement may offer an optional **VirtIO SCSI CD-ROM** choice after
 the SCSI device implementation and XP driver path are restored and validated; do not
 enable VirtIO SCSI in the current Block/Net restoration.
 
@@ -561,7 +564,7 @@ replacement artifact is verified to launch without them.
   * **Windows (`CONFIG_WIN32`):** `vmware_vga_dxvk_wsi.c` creates a hidden `WS_POPUP | WS_DISABLED` `"STATIC"`
     `HWND` (`"Win32"`), and `vmware_vga_dxvk.c` loads `"d3d9.dll"` / `"d3d11.dll"` via `LoadLibraryA` with
     `D3D_DRIVER_TYPE_WARP` fallback on D3D11 (working with inbox Windows Direct3D or optional DXVK Windows DLLs
-    placed beside `qemu-system-i386.exe`).
+    placed beside `y2kbox.exe`).
   * **Headless benchmark safety:** `vmsvga3d_renderer_realize()` skips 3D backend init when `-display none` is
     active (`display_backend_active == false`) unless Y2KBox diagnostics (`-y2kboxdebugmode simple|on`) or `Y2KBOX_3D_HEADLESS` is set.
 * Risks: single small upstream; D3D9 is the ceiling for the XP driver (no DX10+); D3D8 and DirectDraw/D3D7
@@ -1028,7 +1031,7 @@ always part of the product. The debug-mode setting is nevertheless separate
 from device declaration: select diagnostics with `-y2kboxdebugmode off|simple|on`
 (default: `off`), independently of `-device vmvga`. The levels select disabled,
 compact capture, and full selected event logging. This is the command-line equivalent
-of the future T12 SDL2 + Dear ImGui frontend's **Debug: On/Off** setting. It enables diagnostic
+of the implemented T12 SDL2 + Dear ImGui frontend's **Diagnostic Logging** setting. It enables diagnostic
 capabilities but does not start continuous output. Do not use
 `-device vmvga,debug=on`; keep device creation and debug configuration separate.
 
