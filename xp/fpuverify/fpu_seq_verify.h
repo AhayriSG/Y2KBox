@@ -48,6 +48,7 @@
 #define FPU_CASE_CHECK_CANARIES  (1u << 4) /* Verify 64-byte leading/trailing canaries */
 #define FPU_CASE_METAMORPHIC     (1u << 5) /* Paired metamorphic / invariant test */
 #define FPU_CASE_EXPECT_EXACT_SW (1u << 6) /* Enforce defined SW/MXCSR bits strictly */
+#define FPU_CASE_STACK_STRICT    (1u << 7) /* Enforce strict HW match on x87 stack-fault regression */
 
 /* Arena page selection modes (mem_mode) */
 typedef enum FpuMemMode {

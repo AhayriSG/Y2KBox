@@ -280,10 +280,19 @@ if [ -n "$SUMMARY_MD" ]; then
         echo "- **CPU Provenance:** \`$CPU_LINE\`"
         echo "- **Corpus:** \`$GEN_LINE\`"
         echo "- **Native Runner:** \`$HW_LINE\` (\`${T_HW_SEC}s\`)"
-        echo "- **Stage 0 Self-Validation:** \`$SV_LINE\`"
+        echo "- **Stage 0 Self-Validation:** \`$(echo "$SV_LINE" | grep '^STAGE0_SELF_VALIDATE')\`"
+        if echo "$SV_LINE" | grep -q '^STAGE0_VERIFIER_SELF_TEST'; then
+            echo "- **Stage 0 Verifier Self-Test:** \`$(echo "$SV_LINE" | grep '^STAGE0_VERIFIER_SELF_TEST')\`"
+        fi
         echo "- **Stage 1 (HW vs SoftFloat):** \`$(echo "$S1_OUT" | grep '^STAGE1_SUMMARY')\`"
         if echo "$S1_OUT" | grep -q '^STAGE1_MMX_STRICT'; then
             echo "- **MMX Architectural Regressions (Strict HW):** \`$(echo "$S1_OUT" | grep '^STAGE1_MMX_STRICT')\`"
+        fi
+        if echo "$S1_OUT" | grep -q '^STAGE1_STACK_STRICT'; then
+            echo "- **x87 Stack Underflow/Overflow Regressions (Strict HW):** \`$(echo "$S1_OUT" | grep '^STAGE1_STACK_STRICT')\`"
+        fi
+        if echo "$S1_OUT" | grep -q '^STAGE1_STACK_MODEL'; then
+            echo "- **Independent x87 Stack Model Validation:** \`$(echo "$S1_OUT" | grep '^STAGE1_STACK_MODEL')\`"
         fi
         if echo "$S1_OUT" | grep -q '^STAGE1_KNOWN_GAPS'; then
             echo "- **Stage 1 Known Upstream QEMU Gaps:** \`$(echo "$S1_OUT" | grep '^STAGE1_KNOWN_GAPS')\`"
