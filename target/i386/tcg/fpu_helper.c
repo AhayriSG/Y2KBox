@@ -133,6 +133,18 @@ static inline floatx80 double_to_floatx80(CPUX86State *env, double a)
     return float64_to_floatx80(u.f64, &env->fp_status);
 }
 
+static void fpu_update_es_b(CPUX86State *env)
+{
+    if (env->fpus & (~env->fpuc & FPUC_EM)) {
+        env->fpus |= FPUS_SE | FPUS_B;
+    } else {
+        env->fpus &= ~(FPUS_SE | FPUS_B);
+#if !defined(CONFIG_USER_ONLY)
+        cpu_clear_ignne();
+#endif
+    }
+}
+
 static void fpu_set_exception(CPUX86State *env, int mask)
 {
     env->fpus |= mask;
@@ -2559,6 +2571,7 @@ void HELPER(fldcw)(CPUX86State *env, uint32_t val)
 {
     x86_hx87_sync_sw(env);
     cpu_set_fpuc(env, val);
+    fpu_update_es_b(env);
 }
 
 void HELPER(fclex)(CPUX86State *env)
@@ -4496,8 +4509,12 @@ void HELPER(fstenv)(CPUX86State *env, target_ulong ptr, int data32)
 
     access_prepare(&ac, env, ptr, 14 << data32, MMU_DATA_STORE, GETPC());
     do_fstenv(&ac, ptr, data32);
-    /* IA-32 FNSTENV/FSTENV masks all x87 exceptions after saving the environment. */
+    /*
+     * IA-32 FNSTENV/FSTENV masks all x87 exceptions after saving the
+     * environment, which also clears SW.ES and SW.B.
+     */
     cpu_set_fpuc(env, env->fpuc | 0x3f);
+    fpu_update_es_b(env);
 }
 
 static void cpu_set_fpus(CPUX86State *env, uint16_t fpus)
