@@ -202,3 +202,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 ## Session 180
 
 - **Session 180 — PR #22 MMX architectural fixes and extended FPU verification in standard CI:** permanent MMX exponent-fill and precise-fault fixes; Windows x64 host-x87 longjmp state synchronization; 49,993-case extended FPU interaction tier promoted to standard Linux/Windows PR and main CI; strict MMX hardware regressions pass 20/20. See Session 180 in `WORKLOG.md` for implementation details, full platform results, remaining known gaps, and skipped optional Northwood/nightly jobs.
+
+## Session 181
+- **Session 181 — PR #23 x87 stack underflow/overflow fixes and FPU verifier hardening:** implemented architectural masked/unmasked x87 stack underflow and overflow semantics (`#IS`, `SW.IE|SW.SF|SW.C1`, `#PF`-before-`#IS`, `FFREE`/`FINCSTP`/`FDECSTP` `C1` clearing) across inline TCG, host-x87, and SoftFloat; removed `GAP-012`/`GAP-008` short-circuit and exemptions; added 19-case verifier self-test, independent `STAGE1_STACK_MODEL` (`10,882/10,882`, `fp=0 fn=0`), `94` strict `fpuverify` stack regressions (`50,087` extended cases), and `+137` `x87verify` stack regressions (`36,677` cases). `GAP-012=0` and `GAP-008=0` with `0` failures and 100% Stage 2 host-x87/SoftFloat equivalence on Linux and Windows CI. See Session 181 in `WORKLOG.md`.
