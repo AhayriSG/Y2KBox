@@ -1389,6 +1389,7 @@ void HELPER(fincstp)(CPUX86State *env)
 void HELPER(ffree_STN)(CPUX86State *env, int st_index)
 {
     env->fptags[(env->fpstt + st_index) & 7] = 1;
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 void HELPER(fmov_ST0_FT0)(CPUX86State *env)

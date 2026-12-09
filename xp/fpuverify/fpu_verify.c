@@ -1491,6 +1491,7 @@ static void gen_x87_stack_fault_suite(CaseVec *v, uint64_t seed)
         { FSEQ_OP_X87_UNARY, 1 }, /* fchs */
         { FSEQ_OP_X87_UNARY, 2 }, /* fabs */
         { FSEQ_OP_X87_STACK, 0 }, /* fxch st1 */
+        { FSEQ_OP_X87_STACK, 6 }, /* ffree st0 */
         { FSEQ_OP_X87_STACK, 7 }, /* fincstp */
         { FSEQ_OP_X87_STACK, 8 }, /* fdecstp */
     };
@@ -1501,6 +1502,17 @@ static void gen_x87_stack_fault_suite(CaseVec *v, uint64_t seed)
         case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0); /* fld1 -> overflow (SF=1, C1=1) */
         case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);  /* sw_mid has SF=1, C1=1 */
         case_add_step(&c, c1_clear_ops[i].op, c1_clear_ops[i].a, 0); /* clears C1=0 */
+        cv_push(v, &c);
+    }
+
+    /* 8b. Overflow sets C1=1, then valid FCOMI/FUCOMI MUST preserve C1=1 */
+    for (uint8_t ca = 0; ca < 2; ca++) {
+        case_init_default(&c, FPU_CAT_MIX_STACK_ARITH, seed);
+        c.flags |= FPU_CASE_STACK_STRICT;
+        c.init_x87_depth = 8;
+        case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0); /* fld1 -> overflow (SF=1, C1=1) */
+        case_add_step(&c, FSEQ_OP_X87_CMP_BR, ca, 0); /* fcomi/fucomi preserves C1=1 */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
         cv_push(v, &c);
     }
 
@@ -2478,6 +2490,8 @@ typedef struct X87StackModel {
     bool sf_live;
     bool last_c1_from_of;
     bool last_c1_may_roundup;
+    bool mid_last_c1_from_of;
+    bool mid_last_c1_may_roundup;
 } X87StackModel;
 
 static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87StackModel *out)
@@ -2518,6 +2532,11 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                 if (a == 0u) cw = tc->alt_x87_cw;
                 else if (a == 1u) cw = tc->init_x87_cw;
                 else cw = cw_presets[b & 15u];
+                break;
+
+            case FSEQ_OP_SNAP_MID:
+                out->mid_last_c1_from_of = out->last_c1_from_of;
+                out->mid_last_c1_may_roundup = out->last_c1_may_roundup;
                 break;
 
             case FSEQ_OP_FNCLEX:
@@ -2628,8 +2647,10 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
                     }
-                } else if (a == 6u) { /* ffree st0 */
+                } else if (a == 6u) { /* ffree st0: clears C1=0 on x86 hardware */
                     valid[ST_PHYS(0)] = false;
+                    out->last_c1_from_of = false;
+                    out->last_c1_may_roundup = false;
                 } else if (a == 7u) { /* fincstp */
                     top = (uint8_t)((top + 1u) & 7u);
                     out->last_c1_from_of = false;
@@ -2706,8 +2727,12 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[ST_PHYS(0)] = false;
                         top = (uint8_t)((top + 1u) & 7u);
                     }
-                    out->last_c1_from_of = false;
-                    out->last_c1_may_roundup = false;
+                    /* FCOMI/FUCOMI/FCOMIP/FUCOMIP (a=0..3) preserve SW.C1 on hardware;
+                     * FCOM/FTST (a=4..5) clear SW.C1=0. */
+                    if (a >= 4u) {
+                        out->last_c1_from_of = false;
+                        out->last_c1_may_roundup = false;
+                    }
                 }
                 break;
             }
@@ -3009,15 +3034,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         intel_mmx_store_pf_top0 = true;
     }
 
-    if ((!intel_mmx_store_pf_top0 && hw->top_after != sf->top_after) ||
-        hw->ftw_after != sf->ftw_after || hw->tw_after != sf->tw_after) {
-        snprintf(reason, rsz, "x87 top/tw/ftw hw=(%u,0x%04X,0x%02X) sf=(%u,0x%04X,0x%02X)",
-                 hw->top_after, hw->tw_after, hw->ftw_after,
-                 sf->top_after, sf->tw_after, sf->ftw_after);
-        return S1_FAIL;
-    }
-
-    /* Defined SW bits: TOP[13:11] | ES[7] | SF[6] | PE..IE[5:0]; plus C1[9] when SF=1 */
     bool has_trans = seq_has_op(tc, FSEQ_OP_X87_UNARY, 6) || seq_has_op(tc, FSEQ_OP_X87_UNARY, 7);
     bool has_rnd_rem = seq_has_op(tc, FSEQ_OP_X87_UNARY, 3) || seq_has_op(tc, FSEQ_OP_X87_UNARY, 5);
     bool has_fscale = seq_has_op(tc, FSEQ_OP_X87_UNARY, 4);
@@ -3026,31 +3042,54 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                         seq_has_op(tc, FSEQ_OP_FLDCW_ALT, 2);
     bool hit_trans_ulp = false, hit_de_flag = false, hit_pc_rnd_rem = false;
     bool hit_fscale_nan = false, hit_c1_roundup = false;
+
+    if ((!intel_mmx_store_pf_top0 && hw->top_after != sf->top_after) ||
+        hw->ftw_after != sf->ftw_after) {
+        snprintf(reason, rsz, "x87 top/tw/ftw hw=(%u,0x%04X,0x%02X) sf=(%u,0x%04X,0x%02X)",
+                 hw->top_after, hw->tw_after, hw->ftw_after,
+                 sf->top_after, sf->tw_after, sf->ftw_after);
+        return S1_FAIL;
+    }
+    if (hw->tw_after != sf->tw_after) {
+        /* When TOP and FTW (exact empty/valid occupancy) match, a non-empty 2-bit TW tag
+         * difference (e.g. normal vs zero) can occur under GAP-002/003 (FRNDINT/FPREM PC!=64). */
+        if (has_rnd_rem && has_non64_pc) {
+            hit_pc_rnd_rem = true;
+        } else {
+            snprintf(reason, rsz, "x87 top/tw/ftw hw=(%u,0x%04X,0x%02X) sf=(%u,0x%04X,0x%02X)",
+                     hw->top_after, hw->tw_after, hw->ftw_after,
+                     sf->top_after, sf->tw_after, sf->ftw_after);
+            return S1_FAIL;
+        }
+    }
+
+    /* Defined SW bits: TOP[13:11] | ES[7] | SF[6] | PE..IE[5:0]; plus C1[9] when SF=1 */
     uint16_t sw_mask = intel_mmx_store_pf_top0 ? 0x00FFu : 0x38FFu;
     if ((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u)) {
         sw_mask |= 0x0200u;
     }
     if ((hw->sw_after & sw_mask) != (sf->sw_after & sw_mask)) {
-        uint16_t diff = (uint16_t)((hw->sw_after ^ sf->sw_after) & sw_mask);
-        /* GAP-005/009: upstream QEMU FSIN/FCOS omits SW.PE (0x0020) */
-        if (has_trans && diff == 0x0020u) {
+        uint16_t rem = (uint16_t)((hw->sw_after ^ sf->sw_after) & sw_mask);
+        /* Peel off documented out-of-scope flag bits cleanly (NEVER SF/IE/TOP/overflow-C1!) */
+        if (has_trans && (rem & 0x0020u)) {
+            rem &= (uint16_t)~0x0020u;
             hit_trans_ulp = true;
-        } else if (diff == 0x0002u) {
-            /* GAP-006: upstream QEMU SoftFloat SW.DE denormal-operand flag nuance */
+        }
+        if (rem & 0x0002u) {
+            rem &= (uint16_t)~0x0002u;
             hit_de_flag = true;
-        } else if (has_rnd_rem && has_non64_pc && (diff & ~0x003Fu) == 0) {
-            /* GAP-002/003: FRNDINT/FPREM under PC!=64 omits temporary PC=64 override
-             * (and downstream arithmetic on the differing remainder can differ in sticky flags) */
-            hit_pc_rnd_rem = true;
-        } else if (diff == 0x0200u &&
-                   (hw->sw_after & 0x0220u) == 0x0220u && (sf->sw_after & 0x0200u) == 0u &&
-                   !stk_model.last_c1_from_of && stk_model.last_c1_may_roundup) {
-            /* GAP-001 (out of scope): SW.SF remained sticky from an earlier stack fault,
-             * and a subsequent valid inexact rounding op rounded up on hardware (C1=1)
-             * while upstream QEMU SoftFloat leaves C1=0. Any C1 mismatch on a stack
-             * overflow, stack underflow, or non-rounding op still FAILS strictly! */
+        }
+        if ((rem & 0x0200u) &&
+            (hw->sw_after & 0x0220u) == 0x0220u && (sf->sw_after & 0x0200u) == 0u &&
+            !stk_model.last_c1_from_of && stk_model.last_c1_may_roundup) {
+            rem &= (uint16_t)~0x0200u;
             hit_c1_roundup = true;
-        } else {
+        }
+        if (has_rnd_rem && has_non64_pc && (rem & ~0x003Fu) == 0u) {
+            rem = 0u;
+            hit_pc_rnd_rem = true;
+        }
+        if (rem != 0u) {
             snprintf(reason, rsz, "sw_after(mask 0x%04X) hw=0x%04X sf=0x%04X",
                      sw_mask, hw->sw_after, sf->sw_after);
             return S1_FAIL;
@@ -3079,15 +3118,26 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         sw_mid_mask |= 0x0200u;
     }
     if ((hw->sw_mid & sw_mid_mask) != (sf->sw_mid & sw_mid_mask)) {
-        uint16_t mdiff = (uint16_t)((hw->sw_mid ^ sf->sw_mid) & sw_mid_mask);
-        if (has_trans && mdiff == 0x0020u) {
+        uint16_t mrem = (uint16_t)((hw->sw_mid ^ sf->sw_mid) & sw_mid_mask);
+        if (has_trans && (mrem & 0x0020u)) {
+            mrem &= (uint16_t)~0x0020u;
             hit_trans_ulp = true;
-        } else if (mdiff == 0x0002u) {
+        }
+        if (mrem & 0x0002u) {
+            mrem &= (uint16_t)~0x0002u;
             hit_de_flag = true;
-        } else if (has_rnd_rem && has_non64_pc && (mdiff & ~0x003Fu) == 0) {
-            /* GAP-002/003: FRNDINT/FPREM under PC!=64 omits temporary PC=64 override */
+        }
+        if ((mrem & 0x0200u) &&
+            (hw->sw_mid & 0x0220u) == 0x0220u && (sf->sw_mid & 0x0200u) == 0u &&
+            !stk_model.mid_last_c1_from_of && stk_model.mid_last_c1_may_roundup) {
+            mrem &= (uint16_t)~0x0200u;
+            hit_c1_roundup = true;
+        }
+        if (has_rnd_rem && has_non64_pc && (mrem & ~0x003Fu) == 0u) {
+            mrem = 0u;
             hit_pc_rnd_rem = true;
-        } else {
+        }
+        if (mrem != 0u) {
             snprintf(reason, rsz, "mid-snapshot sw mismatch hw=0x%04X sf=0x%04X",
                      hw->sw_mid, sf->sw_mid);
             return S1_FAIL;
@@ -3140,6 +3190,11 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                 /* GAP-013: upstream QEMU HELPER(fscale) unconditionally copies ST(1) on
                  * any NaN in ST(1), ignoring x87 2-NaN significand/tie-break preference for ST(0) */
                 hit_fscale_nan = true;
+                continue;
+            }
+            if (hit_dual_nan && seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, -1) &&
+                ext80_is_nan(hw->st[hw_idx]) && ext80_is_nan(sf->st[i])) {
+                /* SSE-GAP-003 cascade: different 2-NaN payload bridged from XMM -> x87 */
                 continue;
             }
             snprintf(reason, rsz, "ST(%d) mismatch (phys=%u hw_exp=%02X%02X sf_exp=%02X%02X)",
