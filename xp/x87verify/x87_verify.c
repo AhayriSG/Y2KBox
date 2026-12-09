@@ -2456,6 +2456,65 @@ static void generate_pr21_edge_cases(CaseVec *cv)
     }
 }
 
+/* Directed x87 stack underflow/overflow regression cases (masked & unmasked CW.IM=0)
+ * appended after generate_pr21_edge_cases() so all pre-existing case IDs are preserved. */
+static void generate_x87_stack_regression_cases(CaseVec *cv)
+{
+    X87TestCase tc;
+    static const uint16_t stack_cws[] = { 0x037Fu, 0x027Fu, 0x007Fu, 0x037Eu, 0x007Eu };
+
+    /* 1. OP_STACK_OVERFLOW masked & unmasked */
+    for (size_t ci = 0; ci < sizeof(stack_cws) / sizeof(stack_cws[0]); ci++) {
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = OP_STACK_OVERFLOW;
+        tc.cw = stack_cws[ci];
+        tc.flags = X87_CASE_DIRECTED;
+        make_x80(tc.op_a, 0x4000u, 0xC000000000000000ULL);
+        cv_push(cv, &tc);
+    }
+
+    /* 2. OP_STACK_UNDERFLOW modes 0..3 masked & unmasked */
+    for (uint16_t mode = 0; mode < 4; mode++) {
+        for (size_t ci = 0; ci < sizeof(stack_cws) / sizeof(stack_cws[0]); ci++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_STACK_UNDERFLOW;
+            tc.cw = stack_cws[ci];
+            tc.extra = mode;
+            tc.flags = X87_CASE_DIRECTED;
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 3. Empty-stack (X87_CASE_EMPTY_ST0) across all major x87 instruction families (masked & unmasked) */
+    static const X87OpId empty_ops[] = {
+        OP_FADD_ST0_ST1, OP_FADDP_ST1_ST0, OP_FADD_M64, OP_FADD_M32,
+        OP_FSUB_ST0_ST1, OP_FSUBP_ST1_ST0, OP_FMUL_ST0_ST1, OP_FMULP_ST1_ST0,
+        OP_FDIV_ST0_ST1, OP_FDIVP_ST1_ST0,
+        OP_FCHS, OP_FABS, OP_FSQRT, OP_FRNDINT, OP_FSIN, OP_FCOS,
+        OP_FPTAN, OP_FSINCOS, OP_FXTRACT, OP_F2XM1, OP_FYL2X, OP_FYL2XP1,
+        OP_FPATAN, OP_FSCALE, OP_FPREM, OP_FPREM1,
+        OP_FXCH_ST1, OP_FST_M32, OP_FSTP_M32, OP_FST_M64, OP_FSTP_M64,
+        OP_FIST_M16, OP_FISTP_M16, OP_FIST_M32, OP_FISTP_M32, OP_FISTP_M64,
+        OP_FBSTP,
+        OP_FCOM_ST1, OP_FUCOM_ST1, OP_FTST, OP_FCOMI_ST1, OP_FUCOMI_ST1,
+        OP_FCOMP_ST1, OP_FCOMPP, OP_FCOMP_M64, OP_FCOMP_M32,
+        OP_FUCOMP_ST1, OP_FUCOMPP, OP_FCOMIP_ST1, OP_FUCOMIP_ST1,
+        OP_FLD_ST1, OP_FLD_ST2, OP_FST_ST1, OP_FSTP_ST1, OP_FST_ST2, OP_FSTP_M80
+    };
+    for (size_t oi = 0; oi < sizeof(empty_ops) / sizeof(empty_ops[0]); oi++) {
+        for (int um = 0; um < 2; um++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = empty_ops[oi];
+            tc.cw = um ? 0x037Eu : 0x037Fu;
+            tc.flags = X87_CASE_DIRECTED | X87_CASE_EMPTY_ST0;
+            tc.mem64 = f64_bits(2.5);
+            tc.mem32 = f32_bits(1.25f);
+            tc.extra = (uint16_t)(oi & 1u);
+            cv_push(cv, &tc);
+        }
+    }
+}
+
 static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
 {
     Prng prng = { .state = seed };
@@ -3007,10 +3066,12 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         return 0; /* Bit-exact match! */
     }
 
-    /* Check if the ONLY difference is x87 SW.C1 (round-up bit) on non-FXAM/non-FPREM ops */
+    /* Check if the ONLY difference is x87 SW.C1 (round-up bit) on non-FXAM/non-FPREM/non-SF ops */
     if (st0_eq && st1_eq && mem_eq && cw_eq && tw_eq && top_eq && efl_eq && mid_eq &&
         env_eq && flt_eq &&
         tc->op_id != OP_FXAM && tc->op_id != OP_FPREM && tc->op_id != OP_FPREM1 &&
+        tc->op_id != OP_STACK_OVERFLOW && tc->op_id != OP_STACK_UNDERFLOW &&
+        (hw->sw_after & 0x0040u) == 0u && (soft->sw_after & 0x0040u) == 0u &&
         ((hw->sw_after & (sw_mask & ~0x0200u)) == (soft->sw_after & (sw_mask & ~0x0200u)))) {
         *out_gap = GAP_C1_ROUNDUP_ONLY;
         snprintf(reason, rsz, "SW.C1 round-up bit differs (hw=%u soft=%u)",
@@ -3138,20 +3199,8 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         return -1;
     }
 
-    /* GAP-012: Upstream QEMU fpu_helper.c arithmetic, store, and compare helpers omit
-     * env->fptags empty-register checks (missing stack-underflow IE|SF, unordered CCs/EFLAGS,
-     * and Indefinite QNaN write). */
-    if ((tc->op_id == OP_STACK_UNDERFLOW || (tc->flags & X87_CASE_EMPTY_ST0)) &&
-        tc->op_id != OP_FXAM &&
-        cw_eq && top_eq && flt_eq &&
-        (hw->sw_after & 0x0041u) == 0x0041u &&
-        (soft->sw_after & 0x0040u) == 0) {
-        *out_gap = GAP_STACK_UNDERFLOW_UNCHECKED;
-        snprintf(reason, rsz,
-                 "upstream QEMU omits x87 stack-underflow check on empty slot (hw SW=0x%04X soft SW=0x%04X)",
-                 hw->sw_after, soft->sw_after);
-        return 1;
-    }
+    /* GAP-012 (stack underflow) & GAP-008 (stack overflow) are now fixed in Y2KBox.
+     * Stack underflow/overflow cases MUST match hardware strictly (no gap exemption). */
 
     /* GAP-006: Non-canonical 80-bit operands (unnormals, pseudo-denormals, pseudo-inf,
      * pseudo-NaN, SNaN payload) and subnormal/NaN float32/float64 memory operands
@@ -3169,19 +3218,22 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         }
     }
 
-    /* GAP-007: Unmasked exception CW (EM != 0x3F) or reserved PC=01 (only when CW/TOP/ENV/FLT match) */
+    /* GAP-007: Unmasked exception CW (EM != 0x3F) or reserved PC=01 (only when CW/TOP/ENV/FLT match).
+     * Never exempt x87 stack overflow/underflow cases (SW.SF=1) under GAP-007. */
     if (((tc->cw & 0x3Fu) != 0x3Fu || (tc->cw & 0x0300u) == 0x0100u) &&
+        tc->op_id != OP_STACK_OVERFLOW && tc->op_id != OP_STACK_UNDERFLOW &&
+        (tc->flags & X87_CASE_EMPTY_ST0) == 0u &&
+        (hw->sw_after & 0x0040u) == 0u &&
         cw_eq && top_eq && env_eq && flt_eq) {
         *out_gap = GAP_UNMASKED_EXCP_STATE;
         snprintf(reason, rsz, "unmasked exception or reserved PC=01 state nuance");
         return 1;
     }
 
-    /* GAP-008: Stack overflow / FXAM empty-slot C1/tag nuance */
-    if (tc->op_id == OP_STACK_OVERFLOW ||
-        (tc->op_id == OP_FXAM && (tc->flags & X87_CASE_EMPTY_ST0))) {
+    /* GAP-008: Empty-slot FXAM C1/tag nuance only (OP_STACK_OVERFLOW now enforced strictly) */
+    if (tc->op_id == OP_FXAM && (tc->flags & X87_CASE_EMPTY_ST0)) {
         *out_gap = GAP_STACK_OVERFLOW_C1_TAG;
-        snprintf(reason, rsz, "stack overflow or empty-slot FXAM C1/tag behavior");
+        snprintf(reason, rsz, "empty-slot FXAM C1/tag behavior");
         return 1;
     }
 
@@ -3679,6 +3731,7 @@ int main(int argc, char **argv)
         generate_mf_cw_regression_cases(&cv);
         generate_migrated_legacy_cases(&cv);
         generate_pr21_edge_cases(&cv);
+        generate_x87_stack_regression_cases(&cv);
         n_dir += cv.len - (n_dir + n_rnd);
         if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
             free(cv.data);

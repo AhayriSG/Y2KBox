@@ -141,6 +141,77 @@ static void fpu_set_exception(CPUX86State *env, int mask)
     }
 }
 
+/*
+ * IA-32 x87 stack fault (#IS) helpers (Intel SDM Vol. 1 Section 8.5.1.1).
+ * Sets IE|SF and C1=1 (overflow) or C1=0 (underflow). Returns true when IE is
+ * masked (CW.IM == 1) so the caller should write the masked indefinite result
+ * and perform any stack push/pop; returns false when unmasked (CW.IM == 0) so
+ * destination registers, memory, and TOP remain preserved.
+ */
+static __attribute__((noinline, cold)) bool
+fpu_stack_fault(CPUX86State *env, bool is_overflow)
+{
+    if (is_overflow) {
+        env->fpus |= 0x0200; /* C1 = 1: stack overflow */
+    } else {
+        env->fpus &= ~0x0200; /* C1 = 0: stack underflow */
+    }
+    fpu_set_exception(env, FPUS_IE | FPUS_SF);
+    return (env->fpuc & FPUS_IE) != 0;
+}
+
+static __attribute__((noinline, cold)) void
+fpu_stack_overflow_push(CPUX86State *env)
+{
+    if (fpu_stack_fault(env, true)) {
+        int new_fpstt = (env->fpstt - 1) & 7;
+        env->fpstt = new_fpstt;
+        env->fpregs[new_fpstt].d = floatx80_default_nan(&env->fp_status);
+        env->fptags[new_fpstt] = 0;
+    }
+}
+
+static __attribute__((noinline, cold)) void
+fpu_stack_underflow_dest(CPUX86State *env, int dest_slot, bool do_pop)
+{
+    if (fpu_stack_fault(env, false)) {
+        env->fpregs[dest_slot].d = floatx80_default_nan(&env->fp_status);
+        env->fptags[dest_slot] = 0;
+        if (do_pop) {
+            fpop(env);
+        }
+    }
+}
+
+static __attribute__((noinline, cold)) void
+fpu_stack_fault_2out(CPUX86State *env, bool is_overflow)
+{
+    if (fpu_stack_fault(env, is_overflow)) {
+        floatx80 qnan = floatx80_default_nan(&env->fp_status);
+        int top = env->fpstt;
+        int new_top = (top - 1) & 7;
+        env->fpregs[top].d = qnan;
+        env->fptags[top] = 0;
+        env->fpstt = new_top;
+        env->fpregs[new_top].d = qnan;
+        env->fptags[new_top] = 0;
+    }
+}
+
+static inline void fpu_push_val(CPUX86State *env, floatx80 val)
+{
+    int new_fpstt = (env->fpstt - 1) & 7;
+
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
+    env->fpstt = new_fpstt;
+    env->fpregs[new_fpstt].d = val;
+    env->fptags[new_fpstt] = 0;
+    env->fpus &= ~0x0200; /* C1 = 0 */
+}
+
 void cpu_init_fp_statuses(CPUX86State *env)
 {
     /*
@@ -619,6 +690,7 @@ static inline void fx_arith_do(CPUX86State *env, int op, floatx80 *res,
         ? (fx_normal_or_zero(*a) && fx_normal(*b))
         : (fx_normal_or_zero(*a) && fx_normal_or_zero(*b));
 
+    env->fpus &= ~0x0200; /* C1 = 0 */
     if (likely(ok && hx87_prepare(env))) {
         fp_note_hx87_fast();
         switch (op) {
@@ -683,9 +755,15 @@ fx_arith_m64_slow(CPUX86State *env, int op, uint64_t val)
 
 static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
 {
-    floatx80 *a = &ST0;
+    floatx80 *a;
     bool ok;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    a = &ST0;
+    env->fpus &= ~0x0200; /* C1 = 0 */
     if (op == HX_DIV) {
         ok = fx_normal_or_zero(*a) && fx_f64_normal(val);
     } else if (op == HX_DIVR) {
@@ -766,9 +844,15 @@ fx_arith_m32_slow(CPUX86State *env, int op, uint32_t val)
 
 static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
 {
-    floatx80 *a = &ST0;
+    floatx80 *a;
     bool ok;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    a = &ST0;
+    env->fpus &= ~0x0200; /* C1 = 0 */
     if (op == HX_DIV) {
         ok = fx_normal_or_zero(*a) && fx_f32_normal(val);
     } else if (op == HX_DIVR) {
@@ -920,27 +1004,39 @@ void HELPER(fildl_FT0)(CPUX86State *env, int32_t val)
 static __attribute__((noinline, cold)) void
 fx_flds_ST0_slow(CPUX86State *env, uint32_t val)
 {
-    int old_flags = save_exception_flags(env);
+    int old_flags;
     int new_fpstt = (env->fpstt - 1) & 7;
     union {
         float32 f;
         uint32_t i;
     } u;
 
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
+    old_flags = save_exception_flags(env);
     u.i = val;
     env->fpregs[new_fpstt].d = fx_exact_conv32(env, u.f);
     env->fpstt = new_fpstt;
     env->fptags[new_fpstt] = 0; /* validate stack entry */
+    env->fpus &= ~0x0200; /* C1 = 0 */
     merge_exception_flags(env, old_flags);
 }
 
 void HELPER(flds_ST0)(CPUX86State *env, uint32_t val)
 {
+    int new_fpstt = (env->fpstt - 1) & 7;
+
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
     if (likely(!hx87_off && fx_f32_noz(val))) {
-        int new_fpstt = (env->fpstt - 1) & 7;
         env->fpregs[new_fpstt].d = fx_ld32_noz(val);
         env->fpstt = new_fpstt;
         env->fptags[new_fpstt] = 0; /* validate stack entry */
+        env->fpus &= ~0x0200; /* C1 = 0 */
         return;
     }
     fx_flds_ST0_slow(env, val);
@@ -949,27 +1045,39 @@ void HELPER(flds_ST0)(CPUX86State *env, uint32_t val)
 static __attribute__((noinline, cold)) void
 fx_fldl_ST0_slow(CPUX86State *env, uint64_t val)
 {
-    int old_flags = save_exception_flags(env);
+    int old_flags;
     int new_fpstt = (env->fpstt - 1) & 7;
     union {
         float64 f;
         uint64_t i;
     } u;
 
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
+    old_flags = save_exception_flags(env);
     u.i = val;
     env->fpregs[new_fpstt].d = fx_exact_conv64(env, u.f);
     env->fpstt = new_fpstt;
     env->fptags[new_fpstt] = 0; /* validate stack entry */
+    env->fpus &= ~0x0200; /* C1 = 0 */
     merge_exception_flags(env, old_flags);
 }
 
 void HELPER(fldl_ST0)(CPUX86State *env, uint64_t val)
 {
+    int new_fpstt = (env->fpstt - 1) & 7;
+
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
     if (likely(!hx87_off && fx_f64_noz(val))) {
-        int new_fpstt = (env->fpstt - 1) & 7;
         env->fpregs[new_fpstt].d = fx_ld64_noz(val);
         env->fpstt = new_fpstt;
         env->fptags[new_fpstt] = 0; /* validate stack entry */
+        env->fpus &= ~0x0200; /* C1 = 0 */
         return;
     }
     fx_fldl_ST0_slow(env, val);
@@ -979,10 +1087,15 @@ void HELPER(fildl_ST0)(CPUX86State *env, int32_t val)
 {
     int new_fpstt = (env->fpstt - 1) & 7;
 
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
     if (likely(!hx87_off)) {
         env->fpregs[new_fpstt].d = fx_from_i32(val);
         env->fpstt = new_fpstt;
         env->fptags[new_fpstt] = 0; /* validate stack entry */
+        env->fpus &= ~0x0200; /* C1 = 0 */
         return;
     }
     FloatX80RoundPrec old = tmp_maximise_precision(&env->fp_status);
@@ -990,19 +1103,25 @@ void HELPER(fildl_ST0)(CPUX86State *env, int32_t val)
     env->fpregs[new_fpstt].d = int32_to_floatx80(val, &env->fp_status);
     env->fpstt = new_fpstt;
     env->fptags[new_fpstt] = 0; /* validate stack entry */
+    env->fpus &= ~0x0200; /* C1 = 0 */
 
     set_floatx80_rounding_precision(old, &env->fp_status);
 }
 
 void HELPER(fildll_ST0)(CPUX86State *env, int64_t val)
 {
-    int new_fpstt;
-    FloatX80RoundPrec old = tmp_maximise_precision(&env->fp_status);
+    int new_fpstt = (env->fpstt - 1) & 7;
+    FloatX80RoundPrec old;
 
-    new_fpstt = (env->fpstt - 1) & 7;
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
+    old = tmp_maximise_precision(&env->fp_status);
     env->fpregs[new_fpstt].d = int64_to_floatx80(val, &env->fp_status);
     env->fpstt = new_fpstt;
     env->fptags[new_fpstt] = 0; /* validate stack entry */
+    env->fpus &= ~0x0200; /* C1 = 0 */
 
     set_floatx80_rounding_precision(old, &env->fp_status);
 }
@@ -1163,15 +1282,12 @@ int64_t HELPER(fisttll_ST0)(CPUX86State *env)
 
 void HELPER(fldt_ST0)(CPUX86State *env, target_ulong ptr)
 {
-    int new_fpstt;
+    floatx80 val;
     X86Access ac;
 
     access_prepare(&ac, env, ptr, 10, MMU_DATA_LOAD, GETPC());
-
-    new_fpstt = (env->fpstt - 1) & 7;
-    env->fpregs[new_fpstt].d = do_fldt(&ac, ptr);
-    env->fpstt = new_fpstt;
-    env->fptags[new_fpstt] = 0; /* validate stack entry */
+    val = do_fldt(&ac, ptr);
+    fpu_push_val(env, val);
 }
 
 void HELPER(fstt_ST0)(CPUX86State *env, target_ulong ptr)
@@ -1180,11 +1296,75 @@ void HELPER(fstt_ST0)(CPUX86State *env, target_ulong ptr)
 
     access_prepare(&ac, env, ptr, 10, MMU_DATA_STORE, GETPC());
     do_fstt(&ac, ptr, ST0);
+    env->fpus &= ~0x0200; /* C1 = 0 */
+}
+
+/*
+ * Cold path for x87 memory stores when ST(0) is empty (#IS stack underflow).
+ * kind: 0=m32f, 1=m64f, 2=m80f, 3=m16i, 4=m32i, 5=m64i, 6=m80bcd.
+ * When masked (CW.IM == 1), write the architectural indefinite value BEFORE
+ * modifying x87 SW/TOP so any memory #PF preserves x87 state atomically.
+ * When unmasked (CW.IM == 0), neither memory nor TOP is modified.
+ */
+void HELPER(fst_empty_mem)(CPUX86State *env, target_ulong ptr,
+                           int kind, int do_pop)
+{
+    if (env->fpuc & FPUS_IE) {
+        X86Access ac;
+        int i;
+
+        switch (kind) {
+        case 0: /* float32 QNaN indefinite */
+            access_prepare(&ac, env, ptr, 4, MMU_DATA_STORE, GETPC());
+            access_stl(&ac, ptr, 0xffc00000U);
+            break;
+        case 1: /* float64 QNaN indefinite */
+            access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, GETPC());
+            access_stq(&ac, ptr, 0xfff8000000000000ULL);
+            break;
+        case 2: /* floatx80 QNaN indefinite */
+            access_prepare(&ac, env, ptr, 10, MMU_DATA_STORE, GETPC());
+            do_fstt(&ac, ptr, floatx80_default_nan(&env->fp_status));
+            break;
+        case 3: /* int16 indefinite */
+            access_prepare(&ac, env, ptr, 2, MMU_DATA_STORE, GETPC());
+            access_stw(&ac, ptr, 0x8000U);
+            break;
+        case 4: /* int32 indefinite */
+            access_prepare(&ac, env, ptr, 4, MMU_DATA_STORE, GETPC());
+            access_stl(&ac, ptr, 0x80000000U);
+            break;
+        case 5: /* int64 indefinite */
+            access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, GETPC());
+            access_stq(&ac, ptr, 0x8000000000000000ULL);
+            break;
+        default: /* BCD indefinite (FFFFC000000000000000) */
+            access_prepare(&ac, env, ptr, 10, MMU_DATA_STORE, GETPC());
+            for (i = 0; i < 7; i++) {
+                access_stb(&ac, ptr + i, 0);
+            }
+            access_stb(&ac, ptr + 7, 0xc0);
+            access_stb(&ac, ptr + 8, 0xff);
+            access_stb(&ac, ptr + 9, 0xff);
+            break;
+        }
+        fpu_stack_fault(env, false);
+        if (do_pop) {
+            fpop(env);
+        }
+    } else {
+        fpu_stack_fault(env, false);
+    }
 }
 
 void HELPER(fpush)(CPUX86State *env)
 {
     fpush(env);
+}
+
+void HELPER(fpush_overflow)(CPUX86State *env)
+{
+    fpu_stack_overflow_push(env);
 }
 
 void HELPER(fpop)(CPUX86State *env)
@@ -1195,13 +1375,13 @@ void HELPER(fpop)(CPUX86State *env)
 void HELPER(fdecstp)(CPUX86State *env)
 {
     env->fpstt = (env->fpstt - 1) & 7;
-    env->fpus &= ~0x4700;
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 void HELPER(fincstp)(CPUX86State *env)
 {
     env->fpstt = (env->fpstt + 1) & 7;
-    env->fpus &= ~0x4700;
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 /* FPU move */
@@ -1209,6 +1389,7 @@ void HELPER(fincstp)(CPUX86State *env)
 void HELPER(ffree_STN)(CPUX86State *env, int st_index)
 {
     env->fptags[(env->fpstt + st_index) & 7] = 1;
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 void HELPER(fmov_ST0_FT0)(CPUX86State *env)
@@ -1226,22 +1407,92 @@ void HELPER(fmov_ST0_STN)(CPUX86State *env, int st_index)
     ST0 = ST(st_index);
 }
 
+void HELPER(fld_STN)(CPUX86State *env, int st_index)
+{
+    int src = (env->fpstt + (st_index & 7)) & 7;
+    int new_fpstt = (env->fpstt - 1) & 7;
+
+    /* Hardware checks empty source (underflow, C1=0) before occupied dest (overflow, C1=1). */
+    if (unlikely(env->fptags[src] != 0)) {
+        if (fpu_stack_fault(env, false)) {
+            env->fpstt = new_fpstt;
+            env->fpregs[new_fpstt].d = floatx80_default_nan(&env->fp_status);
+            env->fptags[new_fpstt] = 0;
+        }
+        return;
+    }
+    if (unlikely(env->fptags[new_fpstt] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
+    {
+        floatx80 val = env->fpregs[src].d;
+        env->fpstt = new_fpstt;
+        env->fpregs[new_fpstt].d = val;
+        env->fptags[new_fpstt] = 0;
+        env->fpus &= ~0x0200; /* C1 = 0 */
+    }
+}
+
+void HELPER(fcmov_underflow)(CPUX86State *env)
+{
+    fpu_stack_underflow_dest(env, env->fpstt, false);
+}
+
 void HELPER(fmov_STN_ST0)(CPUX86State *env, int st_index)
 {
-    ST(st_index) = ST0;
-    env->fptags[(env->fpstt + st_index) & 7] = 0;
+    int dest = (env->fpstt + (st_index & 7)) & 7;
+
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, dest, false);
+        return;
+    }
+    env->fpregs[dest].d = ST0;
+    env->fptags[dest] = 0;
+    env->fpus &= ~0x0200; /* C1 = 0 */
+}
+
+void HELPER(fstp_STN_ST0)(CPUX86State *env, int st_index)
+{
+    int dest = (env->fpstt + (st_index & 7)) & 7;
+
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, dest, true);
+        return;
+    }
+    env->fpregs[dest].d = ST0;
+    env->fptags[dest] = 0;
+    fpop(env);
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 void HELPER(fxchg_ST0_STN)(CPUX86State *env, int st_index)
 {
+    int s0 = env->fpstt;
+    int si = (s0 + (st_index & 7)) & 7;
     floatx80 tmp;
 
-    tmp = ST(st_index);
-    ST(st_index) = ST0;
-    ST0 = tmp;
+    if (unlikely(env->fptags[s0] != 0 || env->fptags[si] != 0)) {
+        if (fpu_stack_fault(env, false)) {
+            floatx80 qnan = floatx80_default_nan(&env->fp_status);
+            if (env->fptags[s0] != 0) {
+                env->fpregs[s0].d = qnan;
+                env->fptags[s0] = 0;
+            }
+            if (env->fptags[si] != 0) {
+                env->fpregs[si].d = qnan;
+                env->fptags[si] = 0;
+            }
+            tmp = env->fpregs[si].d;
+            env->fpregs[si].d = env->fpregs[s0].d;
+            env->fpregs[s0].d = tmp;
+        }
+        return;
+    }
 
-    env->fptags[env->fpstt] = 0;
-    env->fptags[(env->fpstt + st_index) & 7] = 0;
+    tmp = env->fpregs[si].d;
+    env->fpregs[si].d = env->fpregs[s0].d;
+    env->fpregs[s0].d = tmp;
 
     /* C1 is unconditionally cleared to 0 */
     env->fpus &= ~0x0200;
@@ -1298,57 +1549,183 @@ static inline void fx_fcomi_do(CPUX86State *env, floatx80 a, floatx80 b, bool qu
     fx_fcomi_slow(env, a, b, quiet);
 }
 
+static __attribute__((noinline, cold)) void
+fpu_fcom_underflow(CPUX86State *env, int pop_count)
+{
+    /* Unordered (C3=1, C2=1, C1=0, C0=1); pop only if CW.IM == 1 */
+    env->fpus = (env->fpus & ~0x4700) | 0x4500;
+    if (fpu_stack_fault(env, false)) {
+        while (pop_count-- > 0) {
+            fpop(env);
+        }
+    }
+}
+
+static __attribute__((noinline, cold)) void
+fpu_fcomi_underflow(CPUX86State *env, int pop_count)
+{
+    /* Unordered (ZF=1, PF=1, CF=1, OF=SF=AF=0); pop only if CW.IM == 1 */
+    CC_SRC = CC_Z | CC_P | CC_C;
+    CC_OP = CC_OP_EFLAGS;
+    if (fpu_stack_fault(env, false)) {
+        while (pop_count-- > 0) {
+            fpop(env);
+        }
+    }
+}
+
 void HELPER(fcom_ST0_FT0)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
     fx_fcom_do(env, ST0, FT0, false);
+}
+
+void HELPER(fcomp_ST0_FT0)(CPUX86State *env)
+{
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 1);
+        return;
+    }
+    fx_fcom_do(env, ST0, FT0, false);
+    fpop(env);
 }
 
 void HELPER(fucom_ST0_FT0)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
     fx_fcom_do(env, ST0, FT0, true);
 }
 
 void HELPER(fcomi_ST0_FT0)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcomi_underflow(env, 0);
+        return;
+    }
     fx_fcomi_do(env, ST0, FT0, false);
 }
 
 void HELPER(fucomi_ST0_FT0)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcomi_underflow(env, 0);
+        return;
+    }
     fx_fcomi_do(env, ST0, FT0, true);
 }
 
 void HELPER(fcom_ST0_STN)(CPUX86State *env, int st_index)
 {
-    fx_fcom_do(env, ST0, ST(st_index), false);
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
+    fx_fcom_do(env, ST0, env->fpregs[si].d, false);
 }
 
 void HELPER(fcomp_ST0_STN)(CPUX86State *env, int st_index)
 {
-    fx_fcom_do(env, ST0, ST(st_index), false);
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcom_underflow(env, 1);
+        return;
+    }
+    fx_fcom_do(env, ST0, env->fpregs[si].d, false);
     fpop(env);
 }
 
 void HELPER(fcompp_ST0_ST1)(CPUX86State *env)
 {
-    fx_fcom_do(env, ST0, ST1, false);
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        fpu_fcom_underflow(env, 2);
+        return;
+    }
+    fx_fcom_do(env, ST0, env->fpregs[s1].d, false);
     fpop(env);
     fpop(env);
 }
 
 void HELPER(fucom_ST0_STN)(CPUX86State *env, int st_index)
 {
-    fx_fcom_do(env, ST0, ST(st_index), true);
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
+    fx_fcom_do(env, ST0, env->fpregs[si].d, true);
+}
+
+void HELPER(fucomp_ST0_STN)(CPUX86State *env, int st_index)
+{
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcom_underflow(env, 1);
+        return;
+    }
+    fx_fcom_do(env, ST0, env->fpregs[si].d, true);
+    fpop(env);
+}
+
+void HELPER(fucompp_ST0_ST1)(CPUX86State *env)
+{
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        fpu_fcom_underflow(env, 2);
+        return;
+    }
+    fx_fcom_do(env, ST0, env->fpregs[s1].d, true);
+    fpop(env);
+    fpop(env);
 }
 
 void HELPER(fcomi_ST0_STN)(CPUX86State *env, int st_index)
 {
-    fx_fcomi_do(env, ST0, ST(st_index), false);
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcomi_underflow(env, 0);
+        return;
+    }
+    fx_fcomi_do(env, ST0, env->fpregs[si].d, false);
+}
+
+void HELPER(fcomip_ST0_STN)(CPUX86State *env, int st_index)
+{
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcomi_underflow(env, 1);
+        return;
+    }
+    fx_fcomi_do(env, ST0, env->fpregs[si].d, false);
+    fpop(env);
 }
 
 void HELPER(fucomi_ST0_STN)(CPUX86State *env, int st_index)
 {
-    fx_fcomi_do(env, ST0, ST(st_index), true);
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcomi_underflow(env, 0);
+        return;
+    }
+    fx_fcomi_do(env, ST0, env->fpregs[si].d, true);
+}
+
+void HELPER(fucomip_ST0_STN)(CPUX86State *env, int st_index)
+{
+    int si = (env->fpstt + (st_index & 7)) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[si] != 0)) {
+        fpu_fcomi_underflow(env, 1);
+        return;
+    }
+    fx_fcomi_do(env, ST0, env->fpregs[si].d, true);
+    fpop(env);
 }
 
 static __attribute__((noinline, cold)) void
@@ -1371,8 +1748,13 @@ fx_fcoms_slow(CPUX86State *env, uint32_t val)
 
 void HELPER(fcoms_ST0)(CPUX86State *env, uint32_t val)
 {
-    floatx80 a = ST0;
+    floatx80 a;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
+    a = ST0;
     if (likely(!hx87_off && fx_normal_or_zero(a) && fx_f32_noz(val))) {
         FloatRelation ret = fx_cmp_noz_fast(a, fx_ld32_noz(val));
         env->fpus = (env->fpus & ~0x4700) | fcom_ccval[ret + 1];
@@ -1383,6 +1765,10 @@ void HELPER(fcoms_ST0)(CPUX86State *env, uint32_t val)
 
 void HELPER(fcomps_ST0)(CPUX86State *env, uint32_t val)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 1);
+        return;
+    }
     HELPER(fcoms_ST0)(env, val);
     fpop(env);
 }
@@ -1407,8 +1793,13 @@ fx_fcoml_slow(CPUX86State *env, uint64_t val)
 
 void HELPER(fcoml_ST0)(CPUX86State *env, uint64_t val)
 {
-    floatx80 a = ST0;
+    floatx80 a;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
+    a = ST0;
     if (likely(!hx87_off && fx_normal_or_zero(a) && fx_f64_noz(val))) {
         FloatRelation ret = fx_cmp_noz_fast(a, fx_ld64_noz(val));
         env->fpus = (env->fpus & ~0x4700) | fcom_ccval[ret + 1];
@@ -1419,82 +1810,101 @@ void HELPER(fcoml_ST0)(CPUX86State *env, uint64_t val)
 
 void HELPER(fcompl_ST0)(CPUX86State *env, uint64_t val)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 1);
+        return;
+    }
     HELPER(fcoml_ST0)(env, val);
     fpop(env);
 }
 
+static inline void fx_arith_st0_ft0(CPUX86State *env, int op, bool rev)
+{
+    floatx80 *p;
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    p = &ST0;
+    fx_arith_do(env, op, p, rev ? &FT0 : p, rev ? p : &FT0);
+}
+
 void HELPER(fadd_ST0_FT0)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_ADD, p, p, &FT0);
+    fx_arith_st0_ft0(env, HX_ADD, false);
 }
 
 void HELPER(fmul_ST0_FT0)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_MUL, p, p, &FT0);
+    fx_arith_st0_ft0(env, HX_MUL, false);
 }
 
 void HELPER(fsub_ST0_FT0)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_SUB, p, p, &FT0);
+    fx_arith_st0_ft0(env, HX_SUB, false);
 }
 
 void HELPER(fsubr_ST0_FT0)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_SUB, p, &FT0, p);
+    fx_arith_st0_ft0(env, HX_SUB, true);
 }
 
 void HELPER(fdiv_ST0_FT0)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_DIV, p, p, &FT0);
+    fx_arith_st0_ft0(env, HX_DIV, false);
 }
 
 void HELPER(fdivr_ST0_FT0)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_DIV, p, &FT0, p);
+    fx_arith_st0_ft0(env, HX_DIV, true);
 }
 
 /* fused fp operations between ST0 and STN */
 
+static inline void fx_arith_st0_stn(CPUX86State *env, int op, int st_index,
+                                    bool rev)
+{
+    int s0 = env->fpstt;
+    int si = (s0 + (st_index & 7)) & 7;
+    floatx80 *p0, *pi;
+
+    if (unlikely(env->fptags[s0] != 0 || env->fptags[si] != 0)) {
+        fpu_stack_underflow_dest(env, s0, false);
+        return;
+    }
+    p0 = &env->fpregs[s0].d;
+    pi = &env->fpregs[si].d;
+    fx_arith_do(env, op, p0, rev ? pi : p0, rev ? p0 : pi);
+}
+
 void HELPER(fadd_ST0_STN)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_ADD, p, p, &ST(st_index));
+    fx_arith_st0_stn(env, HX_ADD, st_index, false);
 }
 
 void HELPER(fmul_ST0_STN)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_MUL, p, p, &ST(st_index));
+    fx_arith_st0_stn(env, HX_MUL, st_index, false);
 }
 
 void HELPER(fsub_ST0_STN)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_SUB, p, p, &ST(st_index));
+    fx_arith_st0_stn(env, HX_SUB, st_index, false);
 }
 
 void HELPER(fsubr_ST0_STN)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_SUB, p, &ST(st_index), p);
+    fx_arith_st0_stn(env, HX_SUB, st_index, true);
 }
 
 void HELPER(fdiv_ST0_STN)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_DIV, p, p, &ST(st_index));
+    fx_arith_st0_stn(env, HX_DIV, st_index, false);
 }
 
 void HELPER(fdivr_ST0_STN)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST0;
-    fx_arith_do(env, HX_DIV, p, &ST(st_index), p);
+    fx_arith_st0_stn(env, HX_DIV, st_index, true);
 }
 
 /* fused fp operations between ST0 and float32 memory operand */
@@ -1563,112 +1973,117 @@ void HELPER(fdivrl_ST0)(CPUX86State *env, uint64_t val)
 
 /* fp operations between STN and ST0 */
 
+static inline void fx_arith_stn_st0(CPUX86State *env, int op, int st_index,
+                                    bool rev, bool do_pop)
+{
+    int s0 = env->fpstt;
+    int si = (s0 + (st_index & 7)) & 7;
+    floatx80 *p0, *pi;
+
+    if (unlikely(env->fptags[s0] != 0 || env->fptags[si] != 0)) {
+        fpu_stack_underflow_dest(env, si, do_pop);
+        return;
+    }
+    p0 = &env->fpregs[s0].d;
+    pi = &env->fpregs[si].d;
+    fx_arith_do(env, op, pi, rev ? p0 : pi, rev ? pi : p0);
+    if (do_pop) {
+        fpop(env);
+    }
+}
+
 void HELPER(fadd_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_ADD, p, p, &ST0);
+    fx_arith_stn_st0(env, HX_ADD, st_index, false, false);
 }
 
 void HELPER(fmul_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_MUL, p, p, &ST0);
+    fx_arith_stn_st0(env, HX_MUL, st_index, false, false);
 }
 
 void HELPER(fsub_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_SUB, p, p, &ST0);
+    fx_arith_stn_st0(env, HX_SUB, st_index, false, false);
 }
 
 void HELPER(fsubr_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_SUB, p, &ST0, p);
+    fx_arith_stn_st0(env, HX_SUB, st_index, true, false);
 }
 
 void HELPER(fdiv_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_DIV, p, p, &ST0);
+    fx_arith_stn_st0(env, HX_DIV, st_index, false, false);
 }
 
 void HELPER(fdivr_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_DIV, p, &ST0, p);
+    fx_arith_stn_st0(env, HX_DIV, st_index, true, false);
 }
 
 /* fused popping fp operations between STN and ST0 */
 
 void HELPER(faddp_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_ADD, p, p, &ST0);
-    fpop(env);
+    fx_arith_stn_st0(env, HX_ADD, st_index, false, true);
 }
 
 void HELPER(fmulp_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_MUL, p, p, &ST0);
-    fpop(env);
+    fx_arith_stn_st0(env, HX_MUL, st_index, false, true);
 }
 
 void HELPER(fsubp_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_SUB, p, p, &ST0);
-    fpop(env);
+    fx_arith_stn_st0(env, HX_SUB, st_index, false, true);
 }
 
 void HELPER(fsubrp_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_SUB, p, &ST0, p);
-    fpop(env);
+    fx_arith_stn_st0(env, HX_SUB, st_index, true, true);
 }
 
 void HELPER(fdivp_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_DIV, p, p, &ST0);
-    fpop(env);
+    fx_arith_stn_st0(env, HX_DIV, st_index, false, true);
 }
 
 void HELPER(fdivrp_STN_ST0)(CPUX86State *env, int st_index)
 {
-    floatx80 *p = &ST(st_index);
-    fx_arith_do(env, HX_DIV, p, &ST0, p);
-    fpop(env);
+    fx_arith_stn_st0(env, HX_DIV, st_index, true, true);
 }
 
 /* misc FPU operations */
 void HELPER(fchs_ST0)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
     ST0 = floatx80_chs(ST0);
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 void HELPER(fabs_ST0)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
     ST0 = floatx80_abs(ST0);
+    env->fpus &= ~0x0200; /* C1 = 0 */
 }
 
 void HELPER(fld1_ST0)(CPUX86State *env)
 {
-    ST0 = floatx80_one;
+    fpu_push_val(env, floatx80_one);
 }
 
 void HELPER(fldl2t_ST0)(CPUX86State *env)
 {
-    switch (env->fpuc & FPU_RC_MASK) {
-    case FPU_RC_UP:
-        ST0 = floatx80_l2t_u;
-        break;
-    default:
-        ST0 = floatx80_l2t;
-        break;
-    }
+    fpu_push_val(env, (env->fpuc & FPU_RC_MASK) == FPU_RC_UP ?
+                      floatx80_l2t_u : floatx80_l2t);
 }
 
 void HELPER(fldl2e_ST0)(CPUX86State *env)
@@ -1676,10 +2091,10 @@ void HELPER(fldl2e_ST0)(CPUX86State *env)
     switch (env->fpuc & FPU_RC_MASK) {
     case FPU_RC_DOWN:
     case FPU_RC_CHOP:
-        ST0 = floatx80_l2e_d;
+        fpu_push_val(env, floatx80_l2e_d);
         break;
     default:
-        ST0 = floatx80_l2e;
+        fpu_push_val(env, floatx80_l2e);
         break;
     }
 }
@@ -1689,10 +2104,10 @@ void HELPER(fldpi_ST0)(CPUX86State *env)
     switch (env->fpuc & FPU_RC_MASK) {
     case FPU_RC_DOWN:
     case FPU_RC_CHOP:
-        ST0 = floatx80_pi_d;
+        fpu_push_val(env, floatx80_pi_d);
         break;
     default:
-        ST0 = floatx80_pi;
+        fpu_push_val(env, floatx80_pi);
         break;
     }
 }
@@ -1702,10 +2117,10 @@ void HELPER(fldlg2_ST0)(CPUX86State *env)
     switch (env->fpuc & FPU_RC_MASK) {
     case FPU_RC_DOWN:
     case FPU_RC_CHOP:
-        ST0 = floatx80_lg2_d;
+        fpu_push_val(env, floatx80_lg2_d);
         break;
     default:
-        ST0 = floatx80_lg2;
+        fpu_push_val(env, floatx80_lg2);
         break;
     }
 }
@@ -1715,17 +2130,17 @@ void HELPER(fldln2_ST0)(CPUX86State *env)
     switch (env->fpuc & FPU_RC_MASK) {
     case FPU_RC_DOWN:
     case FPU_RC_CHOP:
-        ST0 = floatx80_ln2_d;
+        fpu_push_val(env, floatx80_ln2_d);
         break;
     default:
-        ST0 = floatx80_ln2;
+        fpu_push_val(env, floatx80_ln2);
         break;
     }
 }
 
 void HELPER(fldz_ST0)(CPUX86State *env)
 {
-    ST0 = floatx80_zero;
+    fpu_push_val(env, floatx80_zero);
 }
 
 void HELPER(fldz_FT0)(CPUX86State *env)
@@ -1842,12 +2257,15 @@ void HELPER(fbld_ST0)(CPUX86State *env, target_ulong ptr)
         v = access_ldb(&ac, ptr + i);
         val = (val * 100) + ((v >> 4) * 10) + (v & 0xf);
     }
+    if (unlikely(env->fptags[(env->fpstt - 1) & 7] == 0)) {
+        fpu_stack_overflow_push(env);
+        return;
+    }
     tmp = int64_to_floatx80(val, &env->fp_status);
     if (access_ldb(&ac, ptr + 9) & 0x80) {
         tmp = floatx80_chs(tmp);
     }
-    fpush(env);
-    ST0 = tmp;
+    fpu_push_val(env, tmp);
 }
 
 void HELPER(fbst_ST0)(CPUX86State *env, target_ulong ptr)
@@ -1894,6 +2312,7 @@ void HELPER(fbst_ST0)(CPUX86State *env, target_ulong ptr)
     while (mem_ref < mem_end) {
         access_stb(&ac, mem_ref++, 0);
     }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     merge_exception_flags(env, old_flags);
 }
 
@@ -2127,6 +2546,11 @@ static const struct f2xm1_data f2xm1_table[65] = {
 
 void HELPER(f2xm1)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     uint64_t sig = extractFloatx80Frac(ST0);
     int32_t exp = extractFloatx80Exp(ST0);
@@ -2288,8 +2712,20 @@ void HELPER(f2xm1)(CPUX86State *env)
 
 void HELPER(fptan)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
+    double fptemp;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_fault_2out(env, false);
+        return;
+    }
+    if (unlikely(env->fptags[(env->fpstt - 1) & 7] == 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_fault_2out(env, true);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
+    fptemp = floatx80_to_double(env, ST0);
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
@@ -2360,6 +2796,12 @@ static const struct fpatan_data fpatan_table[9] = {
 
 void HELPER(fpatan)(CPUX86State *env)
 {
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        fpu_stack_underflow_dest(env, s1, true);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     uint64_t arg0_sig = extractFloatx80Frac(ST0);
     int32_t arg0_exp = extractFloatx80Exp(ST0);
@@ -2807,6 +3249,15 @@ static inline void fpush_fxtract(CPUX86State *env)
 
 void HELPER(fxtract)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_fault_2out(env, false);
+        return;
+    }
+    if (unlikely(env->fptags[(env->fpstt - 1) & 7] == 0)) {
+        fpu_stack_fault_2out(env, true);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     CPU_LDoubleU temp;
 
@@ -2856,6 +3307,12 @@ void HELPER(fxtract)(CPUX86State *env)
 
 static void helper_fprem_common(CPUX86State *env, bool mod)
 {
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
     int old_flags = save_exception_flags(env);
     uint64_t quotient;
     CPU_LDoubleU temp0, temp1;
@@ -3052,6 +3509,12 @@ static void helper_fyl2x_common(CPUX86State *env, floatx80 arg, int32_t *exp,
 
 void HELPER(fyl2xp1)(CPUX86State *env)
 {
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        fpu_stack_underflow_dest(env, s1, true);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     uint64_t arg0_sig = extractFloatx80Frac(ST0);
     int32_t arg0_exp = extractFloatx80Exp(ST0);
@@ -3150,6 +3613,12 @@ void HELPER(fyl2xp1)(CPUX86State *env)
 
 void HELPER(fyl2x)(CPUX86State *env)
 {
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        fpu_stack_underflow_dest(env, s1, true);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     uint64_t arg0_sig = extractFloatx80Frac(ST0);
     int32_t arg0_exp = extractFloatx80Exp(ST0);
@@ -3308,8 +3777,14 @@ static __attribute__((noinline, cold)) void fx_sqrt_slow(CPUX86State *env)
 
 void HELPER(fsqrt)(CPUX86State *env)
 {
-    floatx80 *p = &ST0;
+    floatx80 *p;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
+    p = &ST0;
     if (likely(!hx87_off)) {
         if (likely(fx_normal(*p) && !(p->high & 0x8000) && hx87_prepare(env))) {
             fp_note_hx87_fast();
@@ -3327,8 +3802,20 @@ void HELPER(fsqrt)(CPUX86State *env)
 
 void HELPER(fsincos)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
+    double fptemp;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_fault_2out(env, false);
+        return;
+    }
+    if (unlikely(env->fptags[(env->fpstt - 1) & 7] == 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_fault_2out(env, true);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
+    fptemp = floatx80_to_double(env, ST0);
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
@@ -3342,6 +3829,11 @@ void HELPER(fsincos)(CPUX86State *env)
 
 void HELPER(frndint)(CPUX86State *env)
 {
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     ST0 = floatx80_round_to_int(ST0, &env->fp_status);
     merge_exception_flags(env, old_flags);
@@ -3349,6 +3841,12 @@ void HELPER(frndint)(CPUX86State *env)
 
 void HELPER(fscale)(CPUX86State *env)
 {
+    int s1 = (env->fpstt + 1) & 7;
+    if (unlikely(env->fptags[env->fpstt] != 0 || env->fptags[s1] != 0)) {
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
     int old_flags = save_exception_flags(env);
     if (floatx80_invalid_encoding(ST1, &env->fp_status) ||
         floatx80_invalid_encoding(ST0, &env->fp_status)) {
@@ -3400,8 +3898,15 @@ void HELPER(fscale)(CPUX86State *env)
 
 void HELPER(fsin)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
+    double fptemp;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
+    fptemp = floatx80_to_double(env, ST0);
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
@@ -3413,8 +3918,15 @@ void HELPER(fsin)(CPUX86State *env)
 
 void HELPER(fcos)(CPUX86State *env)
 {
-    double fptemp = floatx80_to_double(env, ST0);
+    double fptemp;
 
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        env->fpus &= ~0x0400; /* C2 = 0 */
+        fpu_stack_underflow_dest(env, env->fpstt, false);
+        return;
+    }
+    env->fpus &= ~0x0200; /* C1 = 0 */
+    fptemp = floatx80_to_double(env, ST0);
     if ((fptemp > MAXTAN) || (fptemp < -MAXTAN)) {
         env->fpus |= 0x400;
     } else {
