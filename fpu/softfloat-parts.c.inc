@@ -363,7 +363,8 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
             switch (fmt->exp_max_kind) {
             case float_expmax_ieee:
                 flags |= float_flag_overflow;
-                if (get_float_rebias_overflow(s)) {
+                if (get_float_rebias_overflow(s) &&
+                    exp - fmt->exp_re_bias < exp_max) {
                     exp -= fmt->exp_re_bias;
                 } else if (overflow_norm) {
                     flags |= float_flag_inexact;
@@ -403,9 +404,9 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
             }
         }
         fracN(shr)(p, frac_shift);
-    } else if (unlikely(get_float_rebias_underflow(s))) {
-        flags |= float_flag_underflow;
-        exp += fmt->exp_re_bias;
+    } else if (unlikely(get_float_rebias_underflow(s)) &&
+               exp + fmt->exp_re_bias > 0) {
+        bool is_tiny = get_tininess_before_rounding(s) || exp < 0;
         if (p->frac_lo & round_mask) {
             flags |= float_flag_inexact;
             if (fracN(addi)(p, p, inc)) {
@@ -415,6 +416,10 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
             }
             p->frac_lo &= ~round_mask;
         }
+        if (is_tiny || exp <= 0) {
+            flags |= float_flag_underflow;
+            exp += fmt->exp_re_bias;
+        }
         fracN(shr)(p, frac_shift);
     } else if (get_flush_to_zero(s) && get_ftz_before_rounding(s)) {
         flags |= float_flag_output_denormal_flushed;
@@ -422,7 +427,12 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
         exp = 0;
         fracN(clear)(p);
     } else {
-        bool is_tiny = get_tininess_before_rounding(s) || exp < 0;
+        bool is_tiny;
+        if (unlikely(get_float_rebias_underflow(s))) {
+            exp += fmt->exp_re_bias;
+            flags |= float_flag_underflow;
+        }
+        is_tiny = get_tininess_before_rounding(s) || exp < 0;
         bool has_pseudo_denormals = fmt->has_explicit_bit &&
             (get_floatx80_behaviour(s) & floatx80_pseudo_denormal_valid);
 
@@ -857,18 +867,19 @@ FloatPartsN partsN(div)(const FloatPartsN *a, const FloatPartsN *b,
  * Floating point remainder, per IEC/IEEE, or modulus.
  */
 static FloatPartsN *partsN(modrem)(FloatPartsN *a, FloatPartsN *b,
-                                   uint64_t *mod_quot, float_status *s)
+                                   bool mod, uint64_t *quot_out,
+                                   float_status *s)
 {
     int ab_mask = float_cmask(a->cls) | float_cmask(b->cls);
 
     if (likely(cmask_is_only_normals(ab_mask))) {
         record_denormals_used(ab_mask, s);
-        fracN(modrem)(a, b, mod_quot);
+        fracN(modrem)(a, b, mod, quot_out);
         return a;
     }
 
-    if (mod_quot) {
-        *mod_quot = 0;
+    if (quot_out) {
+        *quot_out = 0;
     }
 
     /* All the NaN cases */

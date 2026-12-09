@@ -1905,11 +1905,13 @@ static void gen_fldl_ST0(TCGv_i64 val)
     gen_set_label(l_done);
 }
 
-static void gen_fsts_ST0(TCGv_i32 res)
+static void gen_fsts_mem(DisasContext *s, bool do_pop)
 {
     TCGLabel *l_zero_or_slow = gen_new_label();
+    TCGLabel *l_store = gen_new_label();
     TCGLabel *l_slow = gen_new_label();
     TCGLabel *l_done = gen_new_label();
+    TCGv_i32 res = tcg_temp_new_i32();
     TCGv_i32 stt = tcg_temp_new_i32();
     TCGv_ptr ptr = tcg_temp_new_ptr();
     TCGv_i32 high = tcg_temp_new_i32();
@@ -1925,7 +1927,7 @@ static void gen_fsts_ST0(TCGv_i32 res)
 
     /*
      * Exact normal float32 fast path (zero rounding, zero exceptions,
-     * independent of RC/PC):
+     * independent of RC/PC and exception masks):
      *   16257 <= exp <= 16510 (unbiased [-126, 127])
      *   low bit 63 == 1 (normal) and low bits 39..0 == 0 (exact in float32)
      */
@@ -1945,26 +1947,35 @@ static void gen_fsts_ST0(TCGv_i32 res)
     tcg_gen_andi_i32(tmp, high, 0x8000);
     tcg_gen_shli_i32(tmp, tmp, 16);
     tcg_gen_or_i32(res, res, tmp);
-    tcg_gen_br(l_done);
+    tcg_gen_br(l_store);
 
     gen_set_label(l_zero_or_slow);
     /* Signed zero: exp == 0 && low == 0 */
     tcg_gen_brcondi_i32(TCG_COND_NE, exp, 0, l_slow);
     tcg_gen_brcondi_i64(TCG_COND_NE, low, 0, l_slow);
     tcg_gen_shli_i32(res, high, 16);
+
+    gen_set_label(l_store);
+    tcg_gen_qemu_st_i32(res, s->A0, s->mem_index, MO_LEUL);
+    if (do_pop) {
+        gen_fpop();
+    }
+    gen_fpu_clear_c1();
     tcg_gen_br(l_done);
 
     gen_set_label(l_slow);
-    gen_helper_fsts_ST0(res, tcg_env);
+    gen_helper_fsts_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
 
     gen_set_label(l_done);
 }
 
-static void gen_fstl_ST0(TCGv_i64 res)
+static void gen_fstl_mem(DisasContext *s, bool do_pop)
 {
     TCGLabel *l_zero_or_slow = gen_new_label();
+    TCGLabel *l_store = gen_new_label();
     TCGLabel *l_slow = gen_new_label();
     TCGLabel *l_done = gen_new_label();
+    TCGv_i64 res = tcg_temp_new_i64();
     TCGv_i32 stt = tcg_temp_new_i32();
     TCGv_ptr ptr = tcg_temp_new_ptr();
     TCGv_i32 high = tcg_temp_new_i32();
@@ -1980,7 +1991,7 @@ static void gen_fstl_ST0(TCGv_i64 res)
 
     /*
      * Exact normal float64 fast path (zero rounding, zero exceptions,
-     * independent of RC/PC):
+     * independent of RC/PC and exception masks):
      *   15361 <= exp <= 17406 (unbiased [-1022, 1023])
      *   low bit 63 == 1 (normal) and low bits 10..0 == 0 (exact in float64)
      */
@@ -2001,7 +2012,7 @@ static void gen_fstl_ST0(TCGv_i64 res)
     tcg_gen_extu_i32_i64(tmp64, tmp);
     tcg_gen_shli_i64(tmp64, tmp64, 48);
     tcg_gen_or_i64(res, res, tmp64);
-    tcg_gen_br(l_done);
+    tcg_gen_br(l_store);
 
     gen_set_label(l_zero_or_slow);
     /* Signed zero: exp == 0 && low == 0 */
@@ -2009,10 +2020,17 @@ static void gen_fstl_ST0(TCGv_i64 res)
     tcg_gen_brcondi_i64(TCG_COND_NE, low, 0, l_slow);
     tcg_gen_extu_i32_i64(res, high);
     tcg_gen_shli_i64(res, res, 48);
+
+    gen_set_label(l_store);
+    tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
+    if (do_pop) {
+        gen_fpop();
+    }
+    gen_fpu_clear_c1();
     tcg_gen_br(l_done);
 
     gen_set_label(l_slow);
-    gen_helper_fstl_ST0(res, tcg_env);
+    gen_helper_fstl_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
 
     gen_set_label(l_done);
 }
@@ -3386,14 +3404,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 TCGLabel *l_done = gen_new_label();
                 bool do_pop = ((op & 7) == 3);
                 gen_brcond_st0_empty(l_empty);
-                t32 = tcg_temp_new_i32();
-                gen_fsts_ST0(t32);
-                tcg_gen_qemu_st_i32(t32, s->A0,
-                                    s->mem_index, MO_LEUL);
-                if (do_pop) {
-                    gen_fpop();
-                }
-                gen_fpu_clear_c1();
+                gen_fsts_mem(s, do_pop);
                 tcg_gen_br(l_done);
                 gen_set_label(l_empty);
                 gen_helper_fst_empty_mem(tcg_env, s->A0,
@@ -3430,14 +3441,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 TCGLabel *l_done = gen_new_label();
                 bool do_pop = ((op & 7) == 3);
                 gen_brcond_st0_empty(l_empty);
-                t64 = tcg_temp_new_i64();
-                gen_fstl_ST0(t64);
-                tcg_gen_qemu_st_i64(t64, s->A0,
-                                    s->mem_index, MO_LEUQ);
-                if (do_pop) {
-                    gen_fpop();
-                }
-                gen_fpu_clear_c1();
+                gen_fstl_mem(s, do_pop);
                 tcg_gen_br(l_done);
                 gen_set_label(l_empty);
                 gen_helper_fst_empty_mem(tcg_env, s->A0,
