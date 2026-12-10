@@ -3298,9 +3298,13 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                 continue;
             }
 
-            if (hit_dual_nan && seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, -1) &&
-                ext80_is_nan(hw->st[hw_idx]) && ext80_is_nan(sf->st[i])) {
-                /* SSE-GAP-003 cascade: different 2-NaN payload bridged from XMM -> x87 */
+            if (hit_dual_nan &&
+                (seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, 2) ||
+                 seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, 3)) &&
+                ((ext80_is_nan(hw->st[hw_idx]) && ext80_is_nan(sf->st[i])) ||
+                 has_nan_reinterp)) {
+                /* SSE-GAP-003 cascade: 2-NaN payload diff (or cross-width f32/f64
+                 * reinterpreted NaN payload) bridged from XMM -> x87 */
                 continue;
             }
             snprintf(reason, rsz, "ST(%d) mismatch (phys=%u hw_exp=%02X%02X sf_exp=%02X%02X)",
