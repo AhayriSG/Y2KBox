@@ -560,6 +560,7 @@ def classify_run(
                 "name": r.get("name"),
                 "category": r.get("category"),
                 "status": r.get("status"),
+                "sum": r.get("sum"),
                 "ms": r.get("ms"),
                 "total_ms": r.get("total_ms"),
                 "reason": r.get("reason"),
@@ -602,12 +603,22 @@ def compare_modes(
         if m["run_status"] not in ("SKIPPED_NO_KVM", "INFRASTRUCTURE_ERROR", "TIMEOUT")
     ]
     if len(active) < 2:
-        return {"compared_modes": [m["mode"] for m in active], "divergences": []}
+        return {
+            "compared_modes": [m["mode"] for m in active],
+            "divergence_count": 0,
+            "divergences": [],
+            "tcg_checksum_compared": False,
+            "tcg_checksum_divergences": [],
+        }
 
     by_mode: dict[str, dict[str, str]] = {}
+    sum_by_mode: dict[str, dict[str, str | None]] = {}
     for m in active:
         by_mode[m["mode"]] = {
             r["name"]: r["status"] for r in m.get("selected_results", [])
+        }
+        sum_by_mode[m["mode"]] = {
+            r["name"]: r.get("sum") for r in m.get("selected_results", [])
         }
 
     divergences: list[dict[str, Any]] = []
@@ -616,10 +627,25 @@ def compare_modes(
         if len(set(statuses.values())) > 1:
             divergences.append({"workload": name, "statuses": statuses})
 
+    tcg_checksum_compared = False
+    tcg_checksum_divergences: list[dict[str, Any]] = []
+    if "tcg-softfloat" in sum_by_mode and "tcg-combined" in sum_by_mode:
+        tcg_checksum_compared = True
+        for name in selected_order:
+            sf_sum = sum_by_mode["tcg-softfloat"].get(name)
+            cb_sum = sum_by_mode["tcg-combined"].get(name)
+            if sf_sum != cb_sum:
+                tcg_checksum_divergences.append(
+                    {"workload": name, "tcg-softfloat": sf_sum, "tcg-combined": cb_sum}
+                )
+
     return {
         "compared_modes": list(by_mode.keys()),
         "divergence_count": len(divergences),
         "divergences": divergences,
+        "tcg_checksum_compared": tcg_checksum_compared,
+        "tcg_checksum_divergence_count": len(tcg_checksum_divergences),
+        "tcg_checksum_divergences": tcg_checksum_divergences,
     }
 
 
@@ -629,15 +655,25 @@ def _pick_ephemeral_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _send_hmp_quit(port: int, timeout_s: float = 3.0) -> bool:
+def _send_qmp_quit(port: int, timeout_s: float = 5.0) -> bool:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=timeout_s) as sock:
             sock.settimeout(timeout_s)
-            sock.sendall(b"quit\r\n")
+            rfile = sock.makefile("rb")
+            greeting = rfile.readline()
+            if not greeting:
+                return False
+            sock.sendall(b'{"execute": "qmp_capabilities"}\r\n')
+            cap_reply = rfile.readline()
+            if not cap_reply:
+                return False
+            sock.sendall(b'{"execute": "quit"}\r\n')
+            # Wait for QEMU QMP ack so quit is queued before closing the socket
             try:
-                sock.recv(1024)
+                rfile.readline()
             except OSError:
                 pass
+            rfile.close()
         return True
     except OSError:
         return False
@@ -714,6 +750,8 @@ def run_qemu_mode(
             "-display",
             "none",
             "-monitor",
+            "none",
+            "-qmp",
             f"tcp:127.0.0.1:{hmp_port},server=on,wait=off",
             "-serial",
             f"file:{serial_log.resolve().as_posix()}",
@@ -781,8 +819,8 @@ def run_qemu_mode(
                 time.sleep(0.1)
 
             if proc.poll() is None:
-                if done_seen and _send_hmp_quit(hmp_port, timeout_s=3.0):
-                    shutdown_method = "monitor_quit"
+                if done_seen and _send_qmp_quit(hmp_port, timeout_s=5.0):
+                    shutdown_method = "qmp_quit"
                     try:
                         exit_code = proc.wait(timeout=10.0)
                     except subprocess.TimeoutExpired:
@@ -939,6 +977,12 @@ def render_markdown_summary(report: dict[str, Any]) -> str:
             for d in divs:
                 vals = " | ".join(d["statuses"][k] for k in comp["compared_modes"])
                 lines.append(f"| `{d['workload']}` | {vals} |")
+        if comp.get("tcg_checksum_compared"):
+            cdivs = comp.get("tcg_checksum_divergences", [])
+            lines.append("")
+            lines.append(
+                f"TCG SoftFloat vs Combined checksum (`sum`) divergences: **{len(cdivs)}**."
+            )
         lines.append("")
 
     # Per-mode category breakdown and non-PASS details

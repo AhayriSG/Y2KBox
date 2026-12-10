@@ -256,18 +256,18 @@ class RunCpuburnTests(unittest.TestCase):
             "mode": "tcg-softfloat",
             "run_status": "PASS",
             "selected_results": [
-                {"name": "int_alu", "status": "PASS"},
-                {"name": "fpu_arith", "status": "PASS"},
-                {"name": "mmx_alu", "status": "PASS"},
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "PASS", "sum": "22222222"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
             ],
         }
         m2 = {
             "mode": "tcg-combined",
             "run_status": "FAIL",
             "selected_results": [
-                {"name": "int_alu", "status": "PASS"},
-                {"name": "fpu_arith", "status": "FAIL"},
-                {"name": "mmx_alu", "status": "PASS"},
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "FAIL", "sum": "deadbeef"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
             ],
         }
         m3 = {"mode": "kvm", "run_status": "SKIPPED_NO_KVM", "selected_results": []}
@@ -276,6 +276,8 @@ class RunCpuburnTests(unittest.TestCase):
         self.assertEqual(diff["compared_modes"], ["tcg-softfloat", "tcg-combined"])
         self.assertEqual(diff["divergence_count"], 1)
         self.assertEqual(diff["divergences"][0]["workload"], "fpu_arith")
+        self.assertTrue(diff["tcg_checksum_compared"])
+        self.assertEqual(diff["tcg_checksum_divergence_count"], 1)
 
     def test_manifest_and_pin_files_load_cleanly(self) -> None:
         pin = rc.load_pin_file(SCRIPT_DIR / "UPSTREAM_PIN")
