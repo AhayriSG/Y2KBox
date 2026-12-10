@@ -3009,6 +3009,24 @@ static bool seq_has_sse_nan_reinterpret(const FPUSeqCase *tc)
     return has_f32 && has_f64;
 }
 
+static bool seq_has_sse_bridge_then_overwrite(const FPUSeqCase *tc)
+{
+    bool bridged = false;
+    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
+        uint8_t op = tc->steps[i].op, a = tc->steps[i].a;
+        if (op == FSEQ_OP_SSE_X87_BRIDGE && (a == 2u || a == 3u)) {
+            bridged = true;
+        } else if (bridged &&
+                   (op == FSEQ_OP_SSE_ADD || op == FSEQ_OP_SSE_SUB ||
+                    op == FSEQ_OP_SSE_MUL || op == FSEQ_OP_SSE_DIV_SQRT ||
+                    op == FSEQ_OP_SSE_MINMAX_CMP || op == FSEQ_OP_SSE_CVT_FP ||
+                    op == FSEQ_OP_SSE_SHUF_INT || op == FSEQ_OP_SSE_MEM_LD)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool seq_has_cmp_br_b1(const FPUSeqCase *tc)
 {
     for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
@@ -3305,6 +3323,13 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                  has_nan_reinterp)) {
                 /* SSE-GAP-003 cascade: 2-NaN payload diff (or cross-width f32/f64
                  * reinterpreted NaN payload) bridged from XMM -> x87 */
+                continue;
+            }
+            if (has_nan_reinterp && (hw->mxcsr_after & 1u) != 0u &&
+                seq_has_sse_bridge_then_overwrite(tc)) {
+                /* SSE-GAP-003 cascade bridged XMM -> x87 before a later SSE op
+                 * overwrote/saturated XMM0 identically on HW and QEMU */
+                hit_dual_nan = true;
                 continue;
             }
             snprintf(reason, rsz, "ST(%d) mismatch (phys=%u hw_exp=%02X%02X sf_exp=%02X%02X)",
