@@ -103,6 +103,9 @@ if [ "$STAGE" != "hw-only" ]; then
     nasm -fbin "$X87_DIR/sse2_isolation_probe.asm" -o "$WORK_DIR/sse2_isolation_probe.bin"
 fi
 
+echo "=== [Stage 0: Verifier Self-Test] Proving Stage 1 rejects SSE-GAP-001..005 regressions ==="
+"$HOST_BIN" --verifier-self-test
+
 echo "=== [Pre-flight] Host CPU Identity & Hardware Provenance ==="
 CPU_INFO="$("$HOST_BIN" --cpu-info | tr -d '\r')" || {
     echo "run_sse_verify: UNAVAILABLE — host CPU does not expose physical SSE/SSE2 hardware" >&2
