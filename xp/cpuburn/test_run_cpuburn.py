@@ -271,7 +271,8 @@ class RunCpuburnTests(unittest.TestCase):
             ],
         }
         m3 = {"mode": "kvm", "run_status": "SKIPPED_NO_KVM", "selected_results": []}
-        diff = rc.compare_modes([m1, m2, m3], MINI_WORKLOADS["selected"])
+        m4 = {"mode": "broken", "run_status": "INFRASTRUCTURE_ERROR", "selected_results": []}
+        diff = rc.compare_modes([m1, m2, m3, m4], MINI_WORKLOADS["selected"])
         self.assertEqual(diff["compared_modes"], ["tcg-softfloat", "tcg-combined"])
         self.assertEqual(diff["divergence_count"], 1)
         self.assertEqual(diff["divergences"][0]["workload"], "fpu_arith")

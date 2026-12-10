@@ -62,6 +62,9 @@ jobs:
         env:
           INPUT_TIMEOUT: ${{ github.event.inputs.timeout_seconds }}
         run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm || true
+          fi
           timeout_s="${INPUT_TIMEOUT:-300}"
           python3 xp/cpuburn/run_cpuburn.py \
             --qemu build/qemu-system-i386 \

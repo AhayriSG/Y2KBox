@@ -596,7 +596,11 @@ def classify_run(
 def compare_modes(
     mode_results: list[dict[str, Any]], selected_order: list[str]
 ) -> dict[str, Any]:
-    active = [m for m in mode_results if m["run_status"] != "SKIPPED_NO_KVM"]
+    active = [
+        m
+        for m in mode_results
+        if m["run_status"] not in ("SKIPPED_NO_KVM", "INFRASTRUCTURE_ERROR", "TIMEOUT")
+    ]
     if len(active) < 2:
         return {"compared_modes": [m["mode"] for m in active], "divergences": []}
 
@@ -701,8 +705,6 @@ def run_qemu_mode(
             accel,
             "-cpu",
             workloads["target_cpu"],
-            "-smp",
-            "1",
             "-m",
             str(memory_mb),
             "-drive",
