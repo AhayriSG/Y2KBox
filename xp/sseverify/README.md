@@ -101,19 +101,19 @@ Audit against QEMU's `target/i386/tcg/decode-new.c.inc`, `emit.c.inc`, `ops_sse.
 | Microarchitectural hints (`MOVNT*` write-combining, `PREFETCH*` cache residency, `SFENCE`/`LFENCE`/`MFENCE` multi-core weak ordering) | `MOVNT*` -> normal aligned/unaligned stores; `PREFETCH*` -> `NOP`; fences -> `tcg_gen_mb` | Single-vCPU TCG differential testing cannot observe cache hierarchy or inter-core memory reordering; tests verify legal decode, architectural memory values, alignment `#GP` faults, non-faulting hints, and register/`EFLAGS`/`MXCSR` preservation. |
 | Physical Pentium 4 Northwood execution in hosted CI | Hosted GitHub Actions runners are virtualized modern x86-64 CPUs | Hosted CI verifies `modern-x86-virtualized` silicon and 32-bit IA-32 Northwood binary/ISA build safety; physical Northwood execution requires a real self-hosted Northwood machine (`--require-northwood`). |
 
-## Documented Upstream QEMU SoftFloat/TCG Stage 1 Gaps
+## Resolved Stage 1 SSE/SSE2 Architectural Gaps (PR #26)
 
-Stage 1 empirically identified **5 narrow upstream QEMU SoftFloat/TCG architectural gaps**
-(all confirmed directly in QEMU's source code and tracked with tight per-lane predicates;
-passing `--strict-hw` turns all 5 into Stage 1 failures):
+All **5 former upstream QEMU SoftFloat/TCG SSE/SSE2 gaps** (`507` baseline CI cases) were
+fixed in Y2KBox and their Stage 1 exemptions have been **removed** (regressions now
+hard-fail Stage 1 and are guarded by Stage 0 `--verifier-self-test`, `13/13`):
 
-| ID | CI Cases | Root Cause in Upstream QEMU |
-|---|---:|---|
-| `SSE-GAP-001` | 4 | `HELPER(ldmxcsr)` (`target/i386/tcg/fpu_helper.c:4375`) does not validate reserved high MXCSR bits or raise `#GP(0)`. |
-| `SSE-GAP-002` | 7 | Upstream QEMU TCG never delivers unmasked `#XM` (vector 19) traps; it records sticky MXCSR flags only. |
-| `SSE-GAP-003` | 304 | Upstream QEMU `target/i386/tcg/fpu_helper.c:181` contains an explicit `TODO` setting `set_float_2nan_prop_rule(float_2nan_prop_x87, &env->sse_status)` (x87 larger-significand rule) instead of `float_2nan_prop_ab` (SSE/SSE2 first-operand rule per Intel SDM Vol. 1 §4.8.3.5). |
-| `SSE-GAP-004` | 20 | Upstream QEMU `target/i386/ops_sse.h:523-526` `FPU_MIN`/`FPU_MAX` returns the raw un-flushed subnormal operand when `MXCSR.DAZ=1` instead of flushing subnormal inputs to `±0.0`. |
-| `SSE-GAP-005` | 172 | Upstream QEMU `target/i386/ops_sse.h:1080-1126` `RCP*`/`RSQRT*` evaluates exact `float32_div`/`float32_sqrt` without flushing subnormal source inputs to `±0.0` -> `±Inf` (Intel SDM Vol. 2). |
+| ID | Baseline CI Cases | Post-PR #26 | Fix Summary |
+|---|---:|---:|---|
+| `SSE-GAP-001` | 4 | **0** | Validated reserved MXCSR bits (`31:16` against `SSE_MXCSR_MASK=0x0000FFFF`) before state mutation in `HELPER(ldmxcsr)`, `HELPER(fxrstor)`, and `HELPER(xrstor)`, raising `#GP(0)`. |
+| `SSE-GAP-002` | 7 | **0** | Implemented unmasked SIMD FP `#XM(19)` (or `#UD(6)` when `CR4.OSXMMEXCPT=0`) with two-phase pre/post precedence, `UM=0` overriding `FTZ=1`, exact significand-only `PE` under unmasked overflow/underflow rebiasing, XMM/MMX/GPR/EFLAGS destination preservation, and x87->MMX state entry before `CVT*2PI`/`CVTPI2P*`. |
+| `SSE-GAP-003` | 304 | **0** | Switched `env->sse_status` from `float_2nan_prop_x87` to `float_2nan_prop_ab` (first-operand NaN rule), leaving x87/MMX unchanged. |
+| `SSE-GAP-004` | 20 | **0** | Flushed denormal inputs to signed zero under `MXCSR.DAZ=1` before IEEE comparison and operand selection in `MIN*`/`MAX*` helpers. |
+| `SSE-GAP-005` | 172 | **0** | Flushed subnormal inputs (regardless of `DAZ`) and `|x| >= 2^126` reciprocal underflows to signed zero using a clean SoftFloat status in `RCP*`/`RSQRT*` without mutating MXCSR sticky flags. |
 
 ## Verified Per-Operation Native Host-SSE2 Fast-Path Accounting (`--tier ci`)
 
@@ -167,8 +167,8 @@ reported separately and never counted as native fast-path executions (`sse_fast`
 | **Linux x86-64 CI** (`Intel Xeon Platinum 8573C`, KVM, `modern-x86-virtualized`) | PASS (180 ops, 0 post-SSE2; IA-32 full link 0 PIC relocs) | PASS (`hx87`/`sse` independent) | **PASS** (19,395 exact/12b + 507 gaps, 0 failed; `gp=13 xm=7 mf=26`) | `exact_diffs=0, approx_diffs=0` | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=0`; all 12 native ops 67–89 hits each) | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=1858`) |
 | **Windows x64 UCRT64 CI** (`Intel Xeon Platinum 8573C`, Hyper-V, `modern-x86-virtualized`) | PASS (180 ops, 0 post-SSE2) | PASS (`hx87`/`sse` independent) | **PASS** (19,395 exact/12b + 507 gaps, 0 failed; `gp=13 xm=7 mf=26`) | `exact_diffs=0, approx_diffs=0` | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=0`; all 12 native ops 67–89 hits each) | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=1858`) |
 
-Checked-in hardware reference corpus: `xp/sseverify/references/intel_f6_m85_s4_xeon8173m_ci.json`
-(`Intel(R) Xeon(R) Platinum 8173M`, Family 6 Model 85 Stepping 4).
+Checked-in hardware reference corpus: `xp/sseverify/references/intel_f6_m85_s7_xeon8273cl_ci.json`
+(`Intel(R) Xeon(R) Platinum 8273CL`, Family 6 Model 85 Stepping 7, `21,449` `--tier ci` cases).
 
 ## Developer Usage
 
@@ -199,3 +199,13 @@ bash xp/sseverify/run_sse_verify.sh build --stage hw-only --require-northwood \
 PR #21 appended `generate_pr21_edge_cases()` after all existing PR #17 cases (preserving every historical `case_id` and the 64-byte binary schema):
 - **+1,228 directed edge cases** (`19,902 -> 21,130` total CI cases): f32/f64 `±1 ULP` halfway, subnormal, and overflow edges across all 4 rounding modes plus `FTZ`, `DAZ`, and `FTZ|DAZ`; `INT32_MIN/MAX ± 0.5/1` conversion boundary checks across 4 RCs; and f64->f32 narrowing representability edges.
 - Cross-unit interaction, 4-page memory-boundary (`#PF`/`#GP`/canaries), long numerical sequences, metamorphic pairs, and deterministic randomized sequence verification live in `xp/fpuverify/`.
+
+## PR #26 SSE/SSE2 Architectural Correctness Expansion & Hardening
+
+PR #26 appended `generate_pr25_sse_regression_cases()` after `generate_pr21_edge_cases()` (preserving all `21,130` historical `case_id`s and the 64-byte binary schema):
+
+- **+319 permanent directed regression cases** (`21,130 -> 21,449` total `--tier ci` cases: `10,789` directed + `10,660` random): universally reserved MXCSR `#GP(0)` patterns (avoiding AMD `MisalignSSE` bit 17), unmasked `#XM(19)` across `OM`/`UM`/`FTZ+UM`/`PM` and packed precedence, `SSE-GAP-003` dual-NaN payload selection across all 16 FP arithmetic ops, `SSE-GAP-004` `DAZ=1` `MIN*`/`MAX*` subnormal-vs-zero grids, and `SSE-GAP-005` `RCP*`/`RSQRT*` subnormal/overflow/NaN/unmasked-MXCSR preservation matrices.
+- **Stage 0 Verifier Self-Test (`--verifier-self-test`):** 13 checks run automatically in `run_sse_verify.sh` Stage 0 pre-flight proving Stage 1 hard-fails on regressions of `SSE-GAP-001..005`, destination corruption on `#GP`/`#XM`, MXCSR flag/control drift, and EFLAGS mismatches.
+- **Verified CI Results (`--tier ci`, `b27d28c`):**
+  - Linux (`Intel Xeon 6975P-C`, KVM, `modern-x86-virtualized`): `STAGE0_VERIFIER_SELF_TEST 13/13`, Stage 1 **`21,449/21,449` pass (`known_gaps=0`, `failed=0`, `gp=19 xm=14 mf=26`)**, `REF_COMPARE exact_diffs=0 approx_diffs=0`, Stage 2 & 2b **`21,449/21,449`** (`sse_fast=985` / `908` per-op 12/12 nonzero, `hx87_fast=1,978`, `fnv1a64=0x9292e70abeffba0a`).
+  - Windows (`AMD EPYC 9V45`, Hyper-V, `modern-x86-virtualized`): `STAGE0_VERIFIER_SELF_TEST 13/13`, Stage 1 **`21,449/21,449` pass (`known_gaps=0`, `failed=0`, `gp=19 xm=14 mf=26`)**, `REF_COMPARE exact_diffs=0 approx_diffs=4`, Stage 2 & 2b **`21,449/21,449`** (`sse_fast=985` / `908` per-op 12/12 nonzero, `hx87_fast=1,978`, `fnv1a64=0x9292e70abeffba0a`).

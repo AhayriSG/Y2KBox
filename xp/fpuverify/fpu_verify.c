@@ -572,7 +572,7 @@ static void gen_stage0_self_validation(CaseVec *v, uint64_t seed)
     cv_push(v, &c);
 
     /* SV-13: Positive #XM: Unmasked SSE2 divsd by zero (MXCSR=0x1D80, ZM unmasked)
-     * Native HW raises #XM; QEMU SoftFloat exhibits documented SSE-GAP-002 (sets ZE only). */
+     * Both native HW and QEMU SoftFloat must raise #XM (PR #25 fixed SSE-GAP-002). */
     case_init_default(&c, FPU_CAT_SELF_VALIDATE, seed);
     c.flags |= FPU_CASE_SELF_TEST | FPU_CASE_ISOLATE_HOST;
     c.init_mxcsr = 0x00001D80u;
@@ -1755,6 +1755,224 @@ static void gen_pr24_x87_arch_suite(CaseVec *v, uint64_t seed)
     cv_push(v, &c);
 }
 
+/* ============================================================================
+ * PR #25 Directed SSE/SSE2 Architectural Correctness Regression Suite
+ *   Covers: SSE-GAP-001 (reserved MXCSR #GP), SSE-GAP-002 (unmasked #XM across
+ *   arithmetic, packed pre-comp vs post-comp precedence, OM/UM rebias/FTZ,
+ *   conversions, compares, MMX/x87 transitions, non-trapping sticky flags),
+ *   SSE-GAP-003 (2-NaN first-operand propagation + XMM->x87/cross-width),
+ *   and SSE-GAP-004 (DAZ=1 MIN/MAX + store).
+ *   Appended after random cases in --gen-cases to preserve historical case_ids.
+ * ============================================================================ */
+static void gen_pr25_sse_arch_suite(CaseVec *v, uint64_t seed)
+{
+    FPUSeqCase c;
+
+    /* A. SSE-GAP-001: Reserved-bit LDMXCSR -> #GP(0) preserving XMM, MXCSR, and x87 */
+    static const uint32_t res_mxcsr[4] = {
+        0x00011F80u, 0x00010000u, 0x80001F80u, 0xFFFF1F80u
+    };
+    for (int i = 0; i < 4; i++) {
+        case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250000u + (uint64_t)i);
+        c.flags |= FPU_CASE_ISOLATE_HOST;
+        c.init_mxcsr = 0x00001F80u;
+        c.alt_mxcsr  = res_mxcsr[i];
+        c.init_x87_depth = 2;
+        f64_to_ext80(3.5, c.init_st[0]);
+        f64_to_ext80(-1.25, c.init_st[1]);
+        xmm_set_f32x4(c.init_xmm[0], 1.0f, 2.0f, 3.0f, 4.0f);
+        xmm_set_f32x4(c.init_xmm[1], 3.0f, 7.0f, 11.0f, 13.0f);
+        c.expected_fault = FPU_FAULT_GP;
+        if (i == 0) {
+            /* Set sticky PE via divps, snapshot mid, then fault on reserved LDMXCSR */
+            case_add_step(&c, FSEQ_OP_SSE_DIV_SQRT, 0, 0); /* divps xmm0, xmm1 */
+            case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
+        }
+        case_add_step(&c, FSEQ_OP_LDMXCSR_ALT, 0, 0); /* ldmxcsr alt_mxcsr -> #GP */
+        cv_push(v, &c);
+    }
+
+    /* B1. SSE-GAP-002: Unmasked #XM across DIVPS, ADDPS (DE vs PE precedence), MULPS (OM, UM+FTZ) */
+    /* B1a: DIVPS ZM=0 -> #XM, preserves XMM0 and x87 */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250100u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001D80u; /* ZM=0 */
+    c.init_x87_depth = 2;
+    f64_to_ext80(2.25, c.init_st[0]);
+    f64_to_ext80(-8.5, c.init_st[1]);
+    xmm_set_f32x4(c.init_xmm[0], 1.0f, 2.0f, 3.0f, 4.0f);
+    xmm_set_f32x4(c.init_xmm[1], 2.0f, 0.0f, 4.0f, 5.0f);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_DIV_SQRT, 0, 0); /* divps xmm0, xmm1 */
+    cv_push(v, &c);
+
+    /* B1b: ADDPS packed pre-comp (DE) vs post-comp (PE) precedence: DM=0, PM=0 -> DE only! */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250101u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00000E80u; /* DM=0, PM=0 */
+    xmm_set_u32x4(c.init_xmm[0], 0x3F800000u, 0x00000001u, 0x40000000u, 0x40400000u);
+    xmm_set_u32x4(c.init_xmm[1], 0x34000000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_ADD, 0, 0); /* addps xmm0, xmm1 -> lane0 PE, lane1 DE */
+    cv_push(v, &c);
+
+    /* B1c: MULPS OM=0 overflow -> #XM with OE, dest preserved */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250102u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001B80u; /* OM=0 */
+    xmm_set_u32x4(c.init_xmm[0], 0x7F000000u, 0x3F800000u, 0x40000000u, 0x40400000u);
+    xmm_set_u32x4(c.init_xmm[1], 0x40000000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_MUL, 0, 0); /* mulps xmm0, xmm1 */
+    cv_push(v, &c);
+
+    /* B1d: MULPS UM=0 + FTZ=1 (0x9780): unmasked UM=0 MUST override FTZ and raise #XM! */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250103u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00009780u; /* FTZ=1, UM=0 */
+    xmm_set_u32x4(c.init_xmm[0], 0x00800000u, 0x3F800000u, 0x40000000u, 0x40400000u);
+    xmm_set_u32x4(c.init_xmm[1], 0x3F000000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_MUL, 0, 0); /* mulps xmm0, xmm1 */
+    cv_push(v, &c);
+
+    /* B2. SSE-GAP-002: CVTSD2SS severe overflow/underflow exact vs inexact (rebias significand) */
+    static const struct { uint32_t mxcsr; uint64_t val; } cvtsd2ss_cases[4] = {
+        { 0x00001B80u, 0x5F30000000000000ULL }, /* OM=0, 2^500 exact -> OE only */
+        { 0x00001B80u, 0x5F30000000000001ULL }, /* OM=0, (1+2^-52)*2^500 -> OE|PE */
+        { 0x00001780u, 0x20B0000000000000ULL }, /* UM=0, 2^-500 exact -> UE only */
+        { 0x00001780u, 0x20B0000000000001ULL }, /* UM=0, (1+2^-52)*2^-500 -> UE|PE */
+    };
+    for (int i = 0; i < 4; i++) {
+        case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250200u + (uint64_t)i);
+        c.flags |= FPU_CASE_ISOLATE_HOST;
+        c.init_mxcsr = cvtsd2ss_cases[i].mxcsr;
+        xmm_set_u64x2(c.init_xmm[4], cvtsd2ss_cases[i].val, 0x3FF0000000000000ULL);
+        xmm_set_u32x4(c.init_xmm[5], 0xDEADBEEFu, 0x11223344u, 0x55667788u, 0x99AABBCCu);
+        c.expected_fault = FPU_FAULT_XM;
+        case_add_step(&c, FSEQ_OP_SSE_CVT_FP, 3, 0); /* cvtsd2ss xmm5, xmm4 */
+        cv_push(v, &c);
+    }
+
+    /* B3. SSE-GAP-002: COMISS / UCOMISD #XM preserves EFLAGS; CVTSS2SI / CVTPS2DQ preserve GPR/XMM */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250300u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001F00u; /* IM=0 */
+    xmm_set_u32x4(c.init_xmm[0], 0x7F800001u, 0x3F800000u, 0x40000000u, 0x40400000u); /* sNaN */
+    xmm_set_f32x4(c.init_xmm[1], 1.0f, 2.0f, 3.0f, 4.0f);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_MINMAX_CMP, 4, 0); /* comiss xmm0, xmm1 */
+    cv_push(v, &c);
+
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250301u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001F00u; /* IM=0 */
+    xmm_set_u64x2(c.init_xmm[0], 0x7FF0000000000001ULL, 0x3FF0000000000000ULL); /* sNaN */
+    xmm_set_f64x2(c.init_xmm[1], 1.0, 2.0);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_MINMAX_CMP, 7, 0); /* ucomisd xmm0, xmm1 */
+    cv_push(v, &c);
+
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250302u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001F00u; /* IM=0 */
+    xmm_set_u32x4(c.init_xmm[0], 0x7FC00001u, 0x3F800000u, 0x40000000u, 0x40400000u); /* qNaN */
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_CVT_GPR, 0, 0); /* cvtss2si eax, xmm0 */
+    cv_push(v, &c);
+
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250303u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001F00u; /* IM=0 */
+    xmm_set_u32x4(c.init_xmm[0], 0x3F800000u, 0x7FC00001u, 0x40000000u, 0x40400000u);
+    xmm_set_u32x4(c.init_xmm[2], 0xCAFEBABEu, 0x12345678u, 0x9ABCDEF0u, 0x0F1E2D3Cu);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_SSE_CVT_FP, 5, 0); /* cvtps2dq xmm2, xmm0 */
+    cv_push(v, &c);
+
+    /* B4. SSE-GAP-002 + MMX/x87 transition: CVTPS2PI / CVTPD2PI #XM must enter MMX (TOP=0, FTW=0xFF)
+     * while preserving MM0 payload! */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250400u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001F00u; /* IM=0 */
+    c.init_x87_depth = 2;
+    f64_to_ext80(1.5, c.init_st[0]);
+    f64_to_ext80(-2.5, c.init_st[1]);
+    xmm_set_u32x4(c.init_xmm[0], 0x7FC00001u, 0x3F800000u, 0x40000000u, 0x40400000u);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, 1, 0); /* cvtps2pi mm0, xmm0 */
+    cv_push(v, &c);
+
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250401u);
+    c.flags |= FPU_CASE_ISOLATE_HOST;
+    c.init_mxcsr = 0x00001F00u; /* IM=0 */
+    c.init_x87_depth = 2;
+    f64_to_ext80(3.25, c.init_st[0]);
+    f64_to_ext80(4.75, c.init_st[1]);
+    xmm_set_u64x2(c.init_xmm[1], 0x7FF8000000000001ULL, 0x3FF0000000000000ULL);
+    c.expected_fault = FPU_FAULT_XM;
+    case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, 4, 0); /* cvtpd2pi mm0, xmm1 */
+    cv_push(v, &c);
+
+    /* B5. Non-trapping control: pre-existing sticky PE with PM=0 on exact ADDPS must NOT trap */
+    case_init_default(&c, FPU_CAT_EXCP_RECOVERY, seed + 0x250500u);
+    c.init_mxcsr = 0x00000FA0u; /* PM=0, PE=1 already set */
+    xmm_set_f32x4(c.init_xmm[0], 1.0f, 2.0f, 3.0f, 4.0f);
+    xmm_set_f32x4(c.init_xmm[1], 5.0f, 6.0f, 7.0f, 8.0f);
+    c.expected_fault = FPU_FAULT_NONE;
+    case_add_step(&c, FSEQ_OP_SSE_ADD, 0, 0); /* addps xmm0, xmm1 (exact) */
+    cv_push(v, &c);
+
+    /* C. SSE-GAP-003: 2-NaN first-operand selection across PS/PD + XMM->x87 bridge & reinterp */
+    for (int op = 0; op < 4; op++) {
+        case_init_default(&c, FPU_CAT_MIX_SSE_X87_CVT, seed + 0x250600u + (uint64_t)op);
+        c.init_mxcsr = 0x00001F80u;
+        c.init_x87_depth = 1;
+        f64_to_ext80(1.0, c.init_st[0]);
+        /* dst has smaller payload than src: SSE MUST pick dst, x87 would pick src */
+        xmm_set_u32x4(c.init_xmm[0], 0x7FC00001u, 0xFFC00002u, 0x7F800003u, 0x7FC00004u);
+        xmm_set_u32x4(c.init_xmm[1], 0x7FC000FFu, 0x7FC000EEu, 0x7FC000DDu, 0x7F8000CCu);
+        if (op == 0) case_add_step(&c, FSEQ_OP_SSE_ADD, 0, 0);      /* addps */
+        else if (op == 1) case_add_step(&c, FSEQ_OP_SSE_SUB, 0, 0); /* subps */
+        else if (op == 2) case_add_step(&c, FSEQ_OP_SSE_MUL, 0, 0); /* mulps */
+        else case_add_step(&c, FSEQ_OP_SSE_DIV_SQRT, 0, 0);         /* divps */
+        case_add_step(&c, FSEQ_OP_SSE_X87_BRIDGE, 2, 0);            /* xmm0->f32->x87 */
+        case_add_step(&c, FSEQ_OP_SSE_MEM_ST, 0, 0);                /* movaps store */
+        cv_push(v, &c);
+    }
+    for (int op = 0; op < 4; op++) {
+        case_init_default(&c, FPU_CAT_MIX_SSE_X87_CVT, seed + 0x250610u + (uint64_t)op);
+        c.init_mxcsr = 0x00001F80u;
+        c.init_x87_depth = 1;
+        f64_to_ext80(1.0, c.init_st[0]);
+        xmm_set_u64x2(c.init_xmm[0], 0x7FF8000000000001ULL, 0x7FF0000000000003ULL);
+        xmm_set_u64x2(c.init_xmm[1], 0x7FF80000000000FFULL, 0x7FF80000000000EEULL);
+        if (op == 0) case_add_step(&c, FSEQ_OP_SSE_ADD, 2, 0);      /* addpd */
+        else if (op == 1) case_add_step(&c, FSEQ_OP_SSE_SUB, 2, 0); /* subpd */
+        else if (op == 2) case_add_step(&c, FSEQ_OP_SSE_MUL, 2, 0); /* mulpd */
+        else case_add_step(&c, FSEQ_OP_SSE_DIV_SQRT, 2, 0);         /* divpd */
+        case_add_step(&c, FSEQ_OP_SSE_X87_BRIDGE, 3, 0);            /* xmm0->f64->x87 */
+        case_add_step(&c, FSEQ_OP_SSE_MEM_ST, 0, 0);                /* movaps store */
+        cv_push(v, &c);
+    }
+
+    /* D. SSE-GAP-004: DAZ=1 MINPS/MAXPS/MINPD/MAXPD with subnormals vs +-0.0 + store */
+    for (int mm = 0; mm < 4; mm++) {
+        case_init_default(&c, FPU_CAT_MIX_SSE_MXCSR, seed + 0x250700u + (uint64_t)mm);
+        c.init_mxcsr = 0x00001FC0u; /* DAZ=1 */
+        if (mm < 2) {
+            xmm_set_u32x4(c.init_xmm[0], 0x00000001u, 0x80000001u, 0x00000000u, 0x80000000u);
+            xmm_set_u32x4(c.init_xmm[1], 0x80000000u, 0x00000000u, 0x00000001u, 0x80000001u);
+        } else {
+            xmm_set_u64x2(c.init_xmm[0], 0x0000000000000001ULL, 0x8000000000000001ULL);
+            xmm_set_u64x2(c.init_xmm[1], 0x8000000000000000ULL, 0x0000000000000000ULL);
+        }
+        case_add_step(&c, FSEQ_OP_SSE_MINMAX_CMP, (uint8_t)mm, 0);
+        case_add_step(&c, FSEQ_OP_SSE_MEM_ST, 0, 0);
+        cv_push(v, &c);
+    }
+}
+
 static void gen_random_sequences(CaseVec *v, uint32_t count, uint64_t seed)
 {
     static const uint16_t masked_cws[12] = {
@@ -2520,27 +2738,18 @@ static int run_self_validation(const char *cases_path, const char *hw_path, cons
                 }
             }
             if (ok && sr) {
-                if (tc->expected_fault == FPU_FAULT_XM) {
-                    /* Upstream QEMU SoftFloat SSE-GAP-002: either raises #XM or sets unmasked sticky flag */
-                    uint32_t unmasked = (~(tc->init_mxcsr >> 7)) & 0x3Fu;
-                    if (sr->fault_class != FPU_FAULT_XM &&
-                        !(sr->fault_class == FPU_FAULT_NONE && (sr->mxcsr_after & unmasked) != 0)) {
-                        ok = false; why = "qemu neither raised #XM nor set unmasked MXCSR flag";
-                    }
-                } else {
-                    if (sr->fault_class != tc->expected_fault) {
-                        ok = false; why = "qemu guest fault_class != expected_fault";
-                    }
-                    if (ok && (tc->expected_fault == FPU_FAULT_PF_NP_READ ||
-                               tc->expected_fault == FPU_FAULT_PF_NP_WRITE ||
-                               tc->expected_fault == FPU_FAULT_PF_RO_WRITE)) {
-                        uint32_t exp_err = (tc->expected_pf_present ? 1u : 0u) |
-                                           (tc->expected_pf_write ? 2u : 0u);
-                        if (sr->raw_fault_vec_or_sig != 14u ||
-                            sr->raw_fault_addr_off != tc->expected_cr2_off ||
-                            (sr->raw_fault_err & 3u) != exp_err) {
-                            ok = false; why = "qemu #PF CR2 or error code mismatch";
-                        }
+                if (sr->fault_class != tc->expected_fault) {
+                    ok = false; why = "qemu guest fault_class != expected_fault";
+                }
+                if (ok && (tc->expected_fault == FPU_FAULT_PF_NP_READ ||
+                           tc->expected_fault == FPU_FAULT_PF_NP_WRITE ||
+                           tc->expected_fault == FPU_FAULT_PF_RO_WRITE)) {
+                    uint32_t exp_err = (tc->expected_pf_present ? 1u : 0u) |
+                                       (tc->expected_pf_write ? 2u : 0u);
+                    if (sr->raw_fault_vec_or_sig != 14u ||
+                        sr->raw_fault_addr_off != tc->expected_cr2_off ||
+                        (sr->raw_fault_err & 3u) != exp_err) {
+                        ok = false; why = "qemu #PF CR2 or error code mismatch";
                     }
                 }
             }
@@ -2614,22 +2823,6 @@ static bool ext80_within_ulp(const uint8_t a[10], const uint8_t b[10], uint64_t 
     if (ea != eb) return false;
     uint64_t diff = (sa >= sb) ? (sa - sb) : (sb - sa);
     return diff <= max_ulp;
-}
-
-static bool xmm_has_nan_f32_or_f64(const uint8_t x[16])
-{
-    for (int i = 0; i < 4; i++) {
-        uint32_t u;
-        memcpy(&u, x + i * 4, 4);
-        if ((u & 0x7F800000u) == 0x7F800000u && (u & 0x007FFFFFu) != 0) return true;
-    }
-    for (int i = 0; i < 2; i++) {
-        uint64_t u;
-        memcpy(&u, x + i * 8, 8);
-        if ((u & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL &&
-            (u & 0x000FFFFFFFFFFFFFULL) != 0) return true;
-    }
-    return false;
 }
 
 typedef enum S1Verdict {
@@ -2957,76 +3150,6 @@ done:
     return;
 }
 
-static bool case_has_xmm_nan(const FPUSeqCase *tc)
-{
-    for (int i = 0; i < 8; i++) {
-        if (xmm_has_nan_f32_or_f64(tc->init_xmm[i])) return true;
-    }
-    return xmm_has_nan_f32_or_f64(tc->mem_128);
-}
-
-static bool seq_sets_daz(const FPUSeqCase *tc)
-{
-    if (((tc->init_mxcsr | tc->alt_mxcsr) & 0x0040u) != 0) return true;
-    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
-        if (tc->steps[i].op == FSEQ_OP_LDMXCSR_ALT && tc->steps[i].a == 2u) {
-            uint8_t p = tc->steps[i].b & 15u;
-            if (p == 5u || p == 6u || p == 10u || p == 11u) return true;
-        }
-    }
-    return false;
-}
-
-static bool seq_has_sse_binop(const FPUSeqCase *tc)
-{
-    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
-        uint8_t op = tc->steps[i].op, a = tc->steps[i].a;
-        if (op == FSEQ_OP_SSE_ADD || op == FSEQ_OP_SSE_SUB || op == FSEQ_OP_SSE_MUL) return true;
-        if ((op == FSEQ_OP_SSE_DIV_SQRT || op == FSEQ_OP_SSE_MINMAX_CMP) && a < 4u) return true;
-    }
-    return false;
-}
-
-/* True if sequence can reinterpret an SSE-GAP-003 2-NaN payload diff across f32/f64/int/bitwise ops */
-static bool seq_has_sse_nan_reinterpret(const FPUSeqCase *tc)
-{
-    bool has_f32 = false, has_f64 = false;
-    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
-        uint8_t op = tc->steps[i].op, a = tc->steps[i].a;
-        if (op == FSEQ_OP_SSE_CVT_FP) return true;
-        if (op == FSEQ_OP_SSE_SHUF_INT && (a == 3u || a == 4u)) return true; /* paddd / xorps */
-        if (op == FSEQ_OP_SSE_ADD || op == FSEQ_OP_SSE_SUB || op == FSEQ_OP_SSE_MUL) {
-            if (a == 0u || a == 1u || a == 4u || a == 6u) has_f32 = true;
-            else has_f64 = true;
-        } else if (op == FSEQ_OP_SSE_DIV_SQRT || op == FSEQ_OP_SSE_MINMAX_CMP) {
-            if (a == 0u || a == 1u || a == 4u || a == 5u) has_f32 = true;
-            else has_f64 = true;
-        } else if (op == FSEQ_OP_SSE_CVT_GPR) {
-            if (a == 0u || a == 1u || a == 4u) has_f32 = true;
-            else has_f64 = true;
-        }
-    }
-    return has_f32 && has_f64;
-}
-
-static bool seq_has_sse_bridge_then_overwrite(const FPUSeqCase *tc)
-{
-    bool bridged = false;
-    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
-        uint8_t op = tc->steps[i].op, a = tc->steps[i].a;
-        if (op == FSEQ_OP_SSE_X87_BRIDGE && (a == 2u || a == 3u)) {
-            bridged = true;
-        } else if (bridged &&
-                   (op == FSEQ_OP_SSE_ADD || op == FSEQ_OP_SSE_SUB ||
-                    op == FSEQ_OP_SSE_MUL || op == FSEQ_OP_SSE_DIV_SQRT ||
-                    op == FSEQ_OP_SSE_MINMAX_CMP || op == FSEQ_OP_SSE_CVT_FP ||
-                    op == FSEQ_OP_SSE_SHUF_INT || op == FSEQ_OP_SSE_MEM_LD)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool seq_has_cmp_br_b1(const FPUSeqCase *tc)
 {
     for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
@@ -3035,15 +3158,6 @@ static bool seq_has_cmp_br_b1(const FPUSeqCase *tc)
         }
     }
     return false;
-}
-
-static bool ext80_is_nan(const uint8_t b[10])
-{
-    uint64_t mant;
-    uint16_t exp;
-    memcpy(&mant, b, 8);
-    memcpy(&exp, b + 8, 2);
-    return (exp & 0x7FFFu) == 0x7FFFu && (mant & 0x7FFFFFFFFFFFFFFFULL) != 0ULL;
 }
 
 static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
@@ -3077,21 +3191,9 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return S1_FAIL;
     }
 
-    /* 3. Fault class comparison (with strictly scoped SSE-GAP-001 & SSE-GAP-002) */
+    /* 3. Fault class comparison — PR #25 fixed SSE-GAP-001 (#GP on reserved LDMXCSR)
+     * and SSE-GAP-002 (#XM on unmasked SIMD FP exceptions); both are strictly enforced. */
     if (hw->fault_class != sf->fault_class) {
-        if (tc->expected_fault == FPU_FAULT_GP &&
-            seq_has_op(tc, FSEQ_OP_LDMXCSR_ALT, 2) &&
-            sf->fault_class == FPU_FAULT_NONE) {
-            snprintf(reason, rsz, "SSE-GAP-001: upstream QEMU HELPER(ldmxcsr) does not raise #GP on reserved bits");
-            return strict_hw ? S1_FAIL : S1_GAP_LDMXCSR_GP;
-        }
-        if (tc->expected_fault == FPU_FAULT_XM && sf->fault_class == FPU_FAULT_NONE) {
-            uint32_t unmasked = (~(tc->init_mxcsr >> 7)) & 0x3Fu;
-            if ((sf->mxcsr_after & unmasked) != 0) {
-                snprintf(reason, rsz, "SSE-GAP-002: upstream QEMU TCG does not deliver #XM(19) trap");
-                return strict_hw ? S1_FAIL : S1_GAP_UNMASKED_XM;
-            }
-        }
         snprintf(reason, rsz, "fault_class mismatch hw=%s(%s) sf=%s(%s)",
                  fault_name(hw->fault_class), origin_name(hw->env_origin),
                  fault_name(sf->fault_class), origin_name(sf->env_origin));
@@ -3120,65 +3222,20 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return S1_FAIL;
     }
 
-    bool has_daz = seq_sets_daz(tc);
-    bool has_minmax = seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 0) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 1) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 2) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, 3);
-    bool has_dq_cvt = seq_has_op(tc, FSEQ_OP_SSE_CVT_FP, 4) ||
-                      seq_has_op(tc, FSEQ_OP_SSE_CVT_FP, 7);
-    bool has_nan_in = case_has_xmm_nan(tc);
-    bool has_nan_reinterp = has_nan_in && seq_has_sse_binop(tc) &&
-                            seq_has_sse_nan_reinterpret(tc);
-    bool hit_dual_nan = false, hit_daz_mm = false;
-
     /* x87 stack underflow/overflow (formerly GAP-012) is now implemented in Y2KBox.
-     * NO short-circuit is permitted here: all stack-fault cases MUST pass full
-     * Stage 1 verification across ST0..ST7, SW (including SF/IE/C1/TOP), TW, FTW,
-     * TOP, mid snapshots, EFLAGS, branch_trace, gpr_out, XMM0..7, MXCSR, and mem_out. */
+     * PR #25 also fixed SSE-GAP-003 (2-NaN first-operand propagation) and SSE-GAP-004
+     * (DAZ=1 MIN/MAX); MXCSR and XMM0..7 are strictly enforced with zero SSE exemptions. */
     X87StackModel stk_model;
     simulate_x87_stack_model(tc, (hw->fault_class != FPU_FAULT_NONE) ? (int)hw->fault_step : -1,
                              &stk_model);
 
-    if ((hw->mxcsr_after & 0xFFFFFFC0u) != (sf->mxcsr_after & 0xFFFFFFC0u)) {
-        snprintf(reason, rsz, "mxcsr_after control hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
+    if (hw->mxcsr_after != sf->mxcsr_after) {
+        snprintf(reason, rsz, "mxcsr_after hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
         return S1_FAIL;
     }
-    if (hw->mxcsr_after != sf->mxcsr_after) {
-        if (has_nan_reinterp) {
-            /* SSE-GAP-003 cascade: 2-NaN payload diff reinterpreted across f32/f64/int changed sticky flags */
-            hit_dual_nan = true;
-        } else if (has_daz && has_minmax) {
-            hit_daz_mm = true;
-        } else {
-            snprintf(reason, rsz, "mxcsr_after hw=0x%08X sf=0x%08X", hw->mxcsr_after, sf->mxcsr_after);
-            return S1_FAIL;
-        }
-    }
 
-    /* Check XMM0..XMM7 (2-pass so SSE-GAP-003 2-NaN differences in any XMM reg
-     * are detected before checking downstream reinterpretation) */
-    for (int i = 0; i < 8; i++) {
-        if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0 &&
-            xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i])) {
-            hit_dual_nan = true;
-        }
-    }
     for (int i = 0; i < 8; i++) {
         if (memcmp(hw->xmm[i], sf->xmm[i], 16) != 0) {
-            if (xmm_has_nan_f32_or_f64(hw->xmm[i]) && xmm_has_nan_f32_or_f64(sf->xmm[i])) {
-                hit_dual_nan = true;
-                continue;
-            }
-            if (has_nan_reinterp || (has_dq_cvt && (hit_dual_nan || has_nan_in))) {
-                /* SSE-GAP-003 cascade: different 2-NaN payload reinterpreted across f32/f64/int/xorps */
-                hit_dual_nan = true;
-                continue;
-            }
-            if (has_daz && has_minmax) {
-                hit_daz_mm = true;
-                continue;
-            }
             snprintf(reason, rsz, "XMM%d mismatch", i);
             return S1_FAIL;
         }
@@ -3241,22 +3298,10 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         }
     }
 
-    if (hw->cw_mid != sf->cw_mid ||
-        (hw->mxcsr_mid & 0xFFFFFFC0u) != (sf->mxcsr_mid & 0xFFFFFFC0u)) {
+    if (hw->cw_mid != sf->cw_mid || hw->mxcsr_mid != sf->mxcsr_mid) {
         snprintf(reason, rsz, "mid-snapshot cw/mx mismatch hw=(cw=%04X,mx=%08X) sf=(cw=%04X,mx=%08X)",
                  hw->cw_mid, hw->mxcsr_mid, sf->cw_mid, sf->mxcsr_mid);
         return S1_FAIL;
-    }
-    if (hw->mxcsr_mid != sf->mxcsr_mid) {
-        if (has_nan_reinterp) {
-            hit_dual_nan = true;
-        } else if (has_daz && has_minmax) {
-            hit_daz_mm = true;
-        } else {
-            snprintf(reason, rsz, "mid-snapshot cw/mx mismatch hw=(cw=%04X,mx=%08X) sf=(cw=%04X,mx=%08X)",
-                     hw->cw_mid, hw->mxcsr_mid, sf->cw_mid, sf->mxcsr_mid);
-            return S1_FAIL;
-        }
     }
     uint16_t sw_mid_mask = 0x38FFu;
     if ((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u)) {
@@ -3291,12 +3336,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                          (hw->gpr_out == sf->gpr_out || seq_has_cmp_br_b1(tc));
         if (cmp_br_ok && has_trans) {
             hit_trans_ulp = true;
-        } else if (has_nan_reinterp &&
-                   (seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, -1) || seq_has_op(tc, FSEQ_OP_SSE_CVT_GPR, -1))) {
-            hit_dual_nan = true;
-        } else if (has_daz && has_minmax &&
-                   (seq_has_op(tc, FSEQ_OP_SSE_MINMAX_CMP, -1) || seq_has_op(tc, FSEQ_OP_SSE_CVT_GPR, -1))) {
-            hit_daz_mm = true;
         } else {
             snprintf(reason, rsz, "eflags/btrace/gpr hw=(0x%02X,0x%08X,0x%08X) sf=(0x%02X,0x%08X,0x%08X)",
                      hw->eflags, hw->branch_trace, hw->gpr_out,
@@ -3316,22 +3355,6 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                 continue;
             }
 
-            if (hit_dual_nan &&
-                (seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, 2) ||
-                 seq_has_op(tc, FSEQ_OP_SSE_X87_BRIDGE, 3)) &&
-                ((ext80_is_nan(hw->st[hw_idx]) && ext80_is_nan(sf->st[i])) ||
-                 has_nan_reinterp)) {
-                /* SSE-GAP-003 cascade: 2-NaN payload diff (or cross-width f32/f64
-                 * reinterpreted NaN payload) bridged from XMM -> x87 */
-                continue;
-            }
-            if (has_nan_reinterp && (hw->mxcsr_after & 1u) != 0u &&
-                seq_has_sse_bridge_then_overwrite(tc)) {
-                /* SSE-GAP-003 cascade bridged XMM -> x87 before a later SSE op
-                 * overwrote/saturated XMM0 identically on HW and QEMU */
-                hit_dual_nan = true;
-                continue;
-            }
             snprintf(reason, rsz, "ST(%d) mismatch (phys=%u hw_exp=%02X%02X sf_exp=%02X%02X)",
                      i, phys, hw->st[hw_idx][9], hw->st[hw_idx][8], sf->st[i][9], sf->st[i][8]);
             return S1_FAIL;
@@ -3342,23 +3365,10 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     if (memcmp(hw->mem_out, sf->mem_out, 64) != 0) {
         if (has_trans) {
             hit_trans_ulp = true;
-        } else if (hit_dual_nan && seq_has_op(tc, FSEQ_OP_SSE_MEM_ST, -1)) {
-            hit_dual_nan = true;
-        } else if (hit_daz_mm && seq_has_op(tc, FSEQ_OP_SSE_MEM_ST, -1)) {
-            hit_daz_mm = true;
         } else {
             snprintf(reason, rsz, "mem_out[64] mismatch");
             return S1_FAIL;
         }
-    }
-
-    if (hit_dual_nan) {
-        snprintf(reason, rsz, "SSE-GAP-003: upstream QEMU 2-NaN propagation rule");
-        return strict_hw ? S1_FAIL : S1_GAP_DUAL_NAN;
-    }
-    if (hit_daz_mm) {
-        snprintf(reason, rsz, "SSE-GAP-004: upstream QEMU DAZ min/max");
-        return strict_hw ? S1_FAIL : S1_GAP_DAZ_MINMAX;
     }
 
     if (hit_trans_ulp) {
@@ -3559,6 +3569,60 @@ static int run_verifier_self_test(void)
         mut = b_g13;
         ext80_set_raw(mut.st[0], 0xC000000000000001ULL, 0xFFFFu);
         CHECK_VST("pr24_fscale_2nan_fails", &tc_g13, b_g13, mut, S1_FAIL);
+
+        /* PR #25: Former fpuverify SSE-GAP-001..004 MUST hard-fail (S1_FAIL), never exempt */
+        /* 24: Former fpuverify SSE-GAP-001 (reserved LDMXCSR missing #GP) */
+        FPUSeqCase tc_s1;
+        case_init_default(&tc_s1, FPU_CAT_EXCP_RECOVERY, 0x25000001ULL);
+        tc_s1.expected_fault = FPU_FAULT_GP;
+        case_add_step(&tc_s1, FSEQ_OP_LDMXCSR_ALT, 2, 15);
+        FPUSeqResult b_s1 = b_g2;
+        b_s1.cw_before = 0x037Fu; b_s1.cw_after = 0x037Fu;
+        b_s1.sw_after = 0x0000u; b_s1.tw_after = 0xFFFFu; b_s1.ftw_after = 0x00u;
+        b_s1.fault_class = FPU_FAULT_GP; b_s1.fault_step = 0;
+        mut = b_s1;
+        mut.fault_class = FPU_FAULT_NONE;
+        CHECK_VST("pr25_ldmxcsr_gp_fails", &tc_s1, b_s1, mut, S1_FAIL);
+
+        /* 25: Former fpuverify SSE-GAP-002 (unmasked SSE missing #XM) */
+        FPUSeqCase tc_s2;
+        case_init_default(&tc_s2, FPU_CAT_EXCP_RECOVERY, 0x25000002ULL);
+        tc_s2.init_mxcsr = 0x00001D80u;
+        tc_s2.expected_fault = FPU_FAULT_XM;
+        case_add_step(&tc_s2, FSEQ_OP_SSE_DIV_SQRT, 3, 0);
+        FPUSeqResult b_s2 = b_s1;
+        b_s2.mxcsr_before = 0x00001D80u; b_s2.mxcsr_after = 0x00001D84u;
+        b_s2.fault_class = FPU_FAULT_XM; b_s2.fault_step = 0;
+        mut = b_s2;
+        mut.fault_class = FPU_FAULT_NONE;
+        CHECK_VST("pr25_unmasked_xm_fails", &tc_s2, b_s2, mut, S1_FAIL);
+
+        /* 26: Former fpuverify SSE-GAP-003 (2-NaN x87 larger-significand selection) */
+        FPUSeqCase tc_s3;
+        case_init_default(&tc_s3, FPU_CAT_MIX_SSE_MXCSR, 0x25000003ULL);
+        xmm_set_u32x4(tc_s3.init_xmm[0], 0x7FC00001u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+        xmm_set_u32x4(tc_s3.init_xmm[1], 0x7FC000FFu, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+        case_add_step(&tc_s3, FSEQ_OP_SSE_ADD, 0, 0);
+        FPUSeqResult b_s3 = b_s1;
+        b_s3.fault_class = FPU_FAULT_NONE;
+        xmm_set_u32x4(b_s3.xmm[0], 0x7FC00001u, 0x40000000u, 0x40000000u, 0x40000000u);
+        mut = b_s3;
+        xmm_set_u32x4(mut.xmm[0], 0x7FC000FFu, 0x40000000u, 0x40000000u, 0x40000000u);
+        CHECK_VST("pr25_dual_nan_fails", &tc_s3, b_s3, mut, S1_FAIL);
+
+        /* 27: Former fpuverify SSE-GAP-004 (DAZ=1 MINPS subnormal mismatch) */
+        FPUSeqCase tc_s4;
+        case_init_default(&tc_s4, FPU_CAT_MIX_SSE_MXCSR, 0x25000004ULL);
+        tc_s4.init_mxcsr = 0x00001FC0u;
+        xmm_set_u32x4(tc_s4.init_xmm[0], 0x00000001u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+        xmm_set_u32x4(tc_s4.init_xmm[1], 0x80000000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+        case_add_step(&tc_s4, FSEQ_OP_SSE_MINMAX_CMP, 0, 0);
+        FPUSeqResult b_s4 = b_s3;
+        b_s4.mxcsr_before = 0x00001FC0u; b_s4.mxcsr_after = 0x00001FC0u;
+        xmm_set_u32x4(b_s4.xmm[0], 0x80000000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+        mut = b_s4;
+        xmm_set_u32x4(mut.xmm[0], 0x00000001u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+        CHECK_VST("pr25_daz_minmax_fails", &tc_s4, b_s4, mut, S1_FAIL);
     }
 
 #undef CHECK_VST
@@ -4042,10 +4106,13 @@ int main(int argc, char **argv)
             uint64_t s_i = seed + (uint64_t)es * 0x9E3779B97F4A7C15ULL;
             gen_random_sequences(&v, rand_per_seed, s_i);
         }
+        uint32_t random_cnt = v.count - directed_cnt;
+        gen_pr25_sse_arch_suite(&v, seed);
+        directed_cnt = v.count - random_cnt;
 
         write_case_file(out_path, &v, seed);
         printf("GEN_CASES_OK tier=%s seed=0x%016" PRIx64 " extra_seeds=%u directed=%u random=%u total=%u\n",
-               tier, seed, extra_seeds, directed_cnt, v.count - directed_cnt, v.count);
+               tier, seed, extra_seeds, directed_cnt, random_cnt, v.count);
         free(v.items);
         return 0;
     }

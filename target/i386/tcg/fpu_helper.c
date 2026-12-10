@@ -247,21 +247,16 @@ void cpu_init_fp_statuses(CPUX86State *env)
      */
     set_float_2nan_prop_rule(float_2nan_prop_x87, &env->fp_status);
     /*
-     * TODO: These are incorrect: the x86 Software Developer's Manual vol 1
-     * section 4.8.3.5 "Operating on SNaNs and QNaNs" says that the
-     * "larger significand" behaviour is only used for x87 FPU operations.
-     * For SSE the required behaviour is to always return the first NaN,
-     * which is float_2nan_prop_ab.
+     * Intel SDM Vol. 1 Section 4.8.3.5 "Operating on SNaNs and QNaNs":
+     * For SSE/SSE2 binary floating-point instructions, when both operands
+     * are NaNs, the first (destination) operand's NaN is returned (quietened
+     * if SNaN), which is float_2nan_prop_ab.
      *
-     * mmx_status is used only for the AMD 3DNow! instructions, which
-     * are documented in the "3DNow! Technology Manual" as not supporting
-     * NaNs or infinities as inputs. The result of passing two NaNs is
-     * documented as "undefined", so we can do what we choose.
-     * (Strictly there is some behaviour we don't implement correctly
-     * for these "unsupported" NaN and Inf values, like "NaN * 0 == 0".)
+     * mmx_status is used only for AMD 3DNow! instructions; keep its rule
+     * unchanged.
      */
     set_float_2nan_prop_rule(float_2nan_prop_x87, &env->mmx_status);
-    set_float_2nan_prop_rule(float_2nan_prop_x87, &env->sse_status);
+    set_float_2nan_prop_rule(float_2nan_prop_ab, &env->sse_status);
     /*
      * Only SSE has multiply-add instructions. In the SDM Section 14.5.2
      * "Fused-Multiply-ADD (FMA) Numeric Behavior" the NaN handling is
@@ -4646,13 +4641,15 @@ static void do_xsave_fpu(X86Access *ac, target_ulong ptr)
     }
 }
 
+#define SSE_MXCSR_MASK      0x0000ffffu
+
 static void do_xsave_mxcsr(X86Access *ac, target_ulong ptr)
 {
     CPUX86State *env = ac->env;
 
     update_mxcsr_from_sse_status(env);
     access_stl(ac, ptr + XO(legacy.mxcsr), env->mxcsr);
-    access_stl(ac, ptr + XO(legacy.mxcsr_mask), 0x0000ffff);
+    access_stl(ac, ptr + XO(legacy.mxcsr_mask), SSE_MXCSR_MASK);
 }
 
 static void do_xsave_sse(X86Access *ac, target_ulong ptr)
@@ -5039,6 +5036,13 @@ void HELPER(fxrstor)(CPUX86State *env, target_ulong ptr)
 
     access_prepare(&ac, env, ptr, sizeof(X86LegacyXSaveArea),
                    MMU_DATA_LOAD, ra);
+    if (env->cr[4] & CR4_OSFXSR_MASK) {
+        uint32_t mxcsr = access_ldl(&ac, ptr + offsetof(X86XSaveArea,
+                                                        legacy.mxcsr));
+        if (unlikely(mxcsr & ~SSE_MXCSR_MASK)) {
+            raise_exception_ra(env, EXCP0D_GPF, ra);
+        }
+    }
     do_fxrstor(&ac, ptr);
 }
 
@@ -5159,6 +5163,14 @@ void HELPER(xrstor)(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
     if (size < size_ext) {
         /* TODO: See if existing page probe has covered extra size. */
         access_prepare(&ac, env, ptr, size_ext, MMU_DATA_LOAD, ra);
+    }
+
+    if (rfbm & XSTATE_SSE_MASK) {
+        uint32_t mxcsr = access_ldl(&ac, ptr + offsetof(X86XSaveArea,
+                                                        legacy.mxcsr));
+        if (unlikely(mxcsr & ~SSE_MXCSR_MASK)) {
+            raise_exception_ra(env, EXCP0D_GPF, ra);
+        }
     }
 
     do_xrstor(&ac, ptr, rfbm, xstate_bv);
@@ -5326,6 +5338,9 @@ void HELPER(xsetbv)(CPUX86State *env, uint32_t ecx, uint64_t mask)
 /* XXX: optimize by storing fptt and fptags in the static cpu state */
 
 #define SSE_DAZ             0x0040
+#define SSE_MXCSR_OM        0x0400
+#define SSE_MXCSR_UM        0x0800
+#define SSE_MXCSR_EXCP_MASK 0x1f80
 #define SSE_RC_SHIFT        13
 #define SSE_RC_MASK         (3 << SSE_RC_SHIFT)
 #define SSE_FZ              0x8000
@@ -5334,6 +5349,8 @@ void update_mxcsr_status(CPUX86State *env)
 {
     uint32_t mxcsr = env->mxcsr;
     int rnd_type;
+    bool om = (mxcsr & SSE_MXCSR_OM) != 0;
+    bool um = (mxcsr & SSE_MXCSR_UM) != 0;
 
     /* set rounding mode */
     rnd_type = (mxcsr & SSE_RC_MASK) >> SSE_RC_SHIFT;
@@ -5351,21 +5368,33 @@ void update_mxcsr_status(CPUX86State *env)
     /* set denormals are zero */
     set_flush_inputs_to_zero((mxcsr & SSE_DAZ) ? 1 : 0, &env->sse_status);
 
-    /* set flush to zero */
-    set_flush_to_zero((mxcsr & SSE_FZ) ? 1 : 0, &env->sse_status);
+    /*
+     * Intel SDM Vol. 1 Sec. 10.2.3.3: Flush-to-zero (FTZ) only applies when
+     * underflow is masked (UM=1). When OM=0 or UM=0, enable SoftFloat exponent
+     * rebiasing so exactness (PE) reflects unbounded-exponent significand
+     * rounding rather than masked overflow saturation or denormal shifting.
+     */
+    set_flush_to_zero(((mxcsr & SSE_FZ) && um) ? 1 : 0, &env->sse_status);
+    set_float_rebias_overflow(!om, &env->sse_status);
+    set_float_rebias_underflow(!um, &env->sse_status);
+}
+
+static inline uint32_t sse_softfloat_flags_to_mxcsr(int flags)
+{
+    return (flags & float_flag_invalid ? FPUS_IE : 0) |
+           (flags & float_flag_input_denormal_used ? FPUS_DE : 0) |
+           (flags & float_flag_divbyzero ? FPUS_ZE : 0) |
+           (flags & float_flag_overflow ? FPUS_OE : 0) |
+           (flags & float_flag_underflow ? FPUS_UE : 0) |
+           (flags & float_flag_inexact ? FPUS_PE : 0) |
+           (flags & float_flag_output_denormal_flushed ? FPUS_UE | FPUS_PE :
+            0);
 }
 
 void update_mxcsr_from_sse_status(CPUX86State *env)
 {
     int flags = get_float_exception_flags(&env->sse_status);
-    env->mxcsr |= ((flags & float_flag_invalid ? FPUS_IE : 0) |
-                   (flags & float_flag_input_denormal_used ? FPUS_DE : 0) |
-                   (flags & float_flag_divbyzero ? FPUS_ZE : 0) |
-                   (flags & float_flag_overflow ? FPUS_OE : 0) |
-                   (flags & float_flag_underflow ? FPUS_UE : 0) |
-                   (flags & float_flag_inexact ? FPUS_PE : 0) |
-                   (flags & float_flag_output_denormal_flushed ? FPUS_UE | FPUS_PE :
-                    0));
+    env->mxcsr |= sse_softfloat_flags_to_mxcsr(flags);
 }
 
 void HELPER(update_mxcsr)(CPUX86State *env)
@@ -5375,6 +5404,9 @@ void HELPER(update_mxcsr)(CPUX86State *env)
 
 void HELPER(ldmxcsr)(CPUX86State *env, uint32_t val)
 {
+    if (unlikely(val & ~SSE_MXCSR_MASK)) {
+        raise_exception_ra(env, EXCP0D_GPF, GETPC());
+    }
     cpu_set_mxcsr(env, val);
 }
 
@@ -5503,6 +5535,144 @@ static inline __m128i sse_f64x2_bad_mul(__m128i v)
     return sse_f64x2_bad_range(v, 514, 1533);
 }
 #endif
+
+static inline bool sse_has_unmasked_excp(const CPUX86State *env)
+{
+    return (env->mxcsr & SSE_MXCSR_EXCP_MASK) != SSE_MXCSR_EXCP_MASK;
+}
+
+static __attribute__((noinline, cold)) void
+sse_raise_xm_if_unmasked(CPUX86State *env, int old_flags, uintptr_t ra)
+{
+    int new_sf = get_float_exception_flags(&env->sse_status);
+    uint32_t new_mx = sse_softfloat_flags_to_mxcsr(new_sf);
+    uint32_t unmasked = (~(env->mxcsr >> 7)) & 0x3fu;
+    uint32_t pre_mx = new_mx & (FPUS_IE | FPUS_DE | FPUS_ZE);
+
+    if (unlikely((pre_mx & unmasked) != 0)) {
+        /*
+         * Intel SDM Vol. 1 Sec. 4.9.2 & 11.5.1: Pre-computation SIMD
+         * exceptions (IE/DE/ZE) take precedence over post-computation
+         * exceptions (OE/UE/PE) across all lanes of packed instructions.
+         * Record only pre-computation flags from this instruction and
+         * preserve the destination operand.
+         */
+        int pre_sf = new_sf & (float_flag_invalid |
+                               float_flag_input_denormal_used |
+                               float_flag_divbyzero);
+        set_float_exception_flags(old_flags | pre_sf, &env->sse_status);
+        update_mxcsr_from_sse_status(env);
+        raise_exception_ra(env,
+                           (env->cr[4] & CR4_OSXMMEXCPT_MASK) ?
+                           EXCP13_XM : EXCP06_ILLOP,
+                           ra);
+    }
+
+    set_float_exception_flags(old_flags | new_sf, &env->sse_status);
+
+    if (unlikely((new_mx & unmasked) != 0)) {
+        update_mxcsr_from_sse_status(env);
+        raise_exception_ra(env,
+                           (env->cr[4] & CR4_OSXMMEXCPT_MASK) ?
+                           EXCP13_XM : EXCP06_ILLOP,
+                           ra);
+    }
+}
+
+/*
+ * Intel SDM Vol. 2 MINPS/MINSS/MINPD/MINSD and MAXPS/MAXSS/MAXPD/MAXSD:
+ * When MXCSR.DAZ=1, denormal source operands are flushed to signed zero
+ * BEFORE comparison and BEFORE selecting the operand to return.
+ */
+static inline float32 sse_fpu_min32(float32 a, float32 b, float_status *s)
+{
+    if (unlikely(get_flush_inputs_to_zero(s))) {
+        if (float32_is_denormal(a)) {
+            a = float32_set_sign(float32_zero, float32_is_neg(a));
+        }
+        if (float32_is_denormal(b)) {
+            b = float32_set_sign(float32_zero, float32_is_neg(b));
+        }
+    }
+    return float32_lt(a, b, s) ? a : b;
+}
+
+static inline float32 sse_fpu_max32(float32 a, float32 b, float_status *s)
+{
+    if (unlikely(get_flush_inputs_to_zero(s))) {
+        if (float32_is_denormal(a)) {
+            a = float32_set_sign(float32_zero, float32_is_neg(a));
+        }
+        if (float32_is_denormal(b)) {
+            b = float32_set_sign(float32_zero, float32_is_neg(b));
+        }
+    }
+    return float32_lt(b, a, s) ? a : b;
+}
+
+static inline float64 sse_fpu_min64(float64 a, float64 b, float_status *s)
+{
+    if (unlikely(get_flush_inputs_to_zero(s))) {
+        if (float64_is_denormal(a)) {
+            a = float64_set_sign(float64_zero, float64_is_neg(a));
+        }
+        if (float64_is_denormal(b)) {
+            b = float64_set_sign(float64_zero, float64_is_neg(b));
+        }
+    }
+    return float64_lt(a, b, s) ? a : b;
+}
+
+static inline float64 sse_fpu_max64(float64 a, float64 b, float_status *s)
+{
+    if (unlikely(get_flush_inputs_to_zero(s))) {
+        if (float64_is_denormal(a)) {
+            a = float64_set_sign(float64_zero, float64_is_neg(a));
+        }
+        if (float64_is_denormal(b)) {
+            b = float64_set_sign(float64_zero, float64_is_neg(b));
+        }
+    }
+    return float64_lt(b, a, s) ? a : b;
+}
+
+/*
+ * Intel SDM Vol. 2 RCPPS/RCPSS and RSQRTPS/RSQRTSS:
+ * Source denormals are always treated as signed zero (+/-0.0 -> +/-Inf),
+ * subnormal reciprocal outputs flush to signed zero, and MXCSR flags/rounding
+ * are never affected or consulted.
+ */
+static inline float32 sse_rcp_f32(float32 a, const CPUX86State *env)
+{
+    float_status st = env->sse_status;
+
+    st.float_exception_flags = 0;
+    st.float_rounding_mode = float_round_nearest_even;
+    st.flush_inputs_to_zero = 0;
+    st.flush_to_zero = 1;
+    st.rebias_overflow = 0;
+    st.rebias_underflow = 0;
+    if (float32_is_denormal(a)) {
+        a = float32_set_sign(float32_zero, float32_is_neg(a));
+    }
+    return float32_div(float32_one, a, &st);
+}
+
+static inline float32 sse_rsqrt_f32(float32 a, const CPUX86State *env)
+{
+    float_status st = env->sse_status;
+
+    st.float_exception_flags = 0;
+    st.float_rounding_mode = float_round_nearest_even;
+    st.flush_inputs_to_zero = 0;
+    st.flush_to_zero = 0;
+    st.rebias_overflow = 0;
+    st.rebias_underflow = 0;
+    if (float32_is_denormal(a)) {
+        a = float32_set_sign(float32_zero, float32_is_neg(a));
+    }
+    return float32_div(float32_one, float32_sqrt(a, &st), &st);
+}
 
 #define SHIFT 0
 #include "ops_sse.h"

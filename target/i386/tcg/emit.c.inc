@@ -2322,34 +2322,40 @@ static void gen_CRC32(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_CVTPI2Px(DisasContext *s, X86DecodedInsn *decode)
 {
+    if (!decode->op[2].has_ea) {
+        gen_helper_enter_mmx(tcg_env);
+    }
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvtpi2pd(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvtpi2ps(tcg_env, OP_PTR0, OP_PTR2);
     }
-    if (!decode->op[2].has_ea) {
-        gen_helper_enter_mmx(tcg_env);
-    }
 }
 
 static void gen_CVTPx2PI(DisasContext *s, X86DecodedInsn *decode)
 {
+    /*
+     * Memory operand loads happen in decode-new.c.inc before decode.e.gen,
+     * so #PF still precedes enter_mmx, while an unmasked #XM during the
+     * conversion observes the architectural x87-to-MMX transition (TOP=0,
+     * FTW=all-valid) without overwriting the MMX register or its exponent.
+     */
+    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvtpd2pi(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvtps2pi(tcg_env, OP_PTR0, OP_PTR2);
     }
-    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_CVTTPx2PI(DisasContext *s, X86DecodedInsn *decode)
 {
+    gen_helper_enter_mmx(tcg_env);
     if (s->prefix & PREFIX_DATA) {
         gen_helper_cvttpd2pi(tcg_env, OP_PTR0, OP_PTR2);
     } else {
         gen_helper_cvttps2pi(tcg_env, OP_PTR0, OP_PTR2);
     }
-    gen_helper_enter_mmx(tcg_env);
 }
 
 static void gen_CWD(DisasContext *s, X86DecodedInsn *decode)

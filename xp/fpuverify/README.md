@@ -54,15 +54,20 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
   - Removed Stage 1 exemptions for `fpuverify GAP-002/003` (`FRNDINT`/`FPREM` under `PC!=64`), `fpuverify GAP-006` (`SW.DE` denormal flag), `fpuverify GAP-007` (unmasked `#MF` destination/stack overwrite), and `fpuverify GAP-013` (`FSCALE` 2-NaN tie-break), dropping all four to `0` (`49,806` strict passes / `313` remaining known upstream gaps / `0` failures on `--tier extended`).
   - Expanded `STAGE0_VERIFIER_SELF_TEST` from `19` to `23` (`+4` negative tests verifying that `GAP-002/003`, `GAP-006`, `GAP-007`, and `GAP-013` regressions now hard-fail with `S1_FAIL`) and appended `+32` directed multi-instruction x87 regressions (`50,087 -> 50,119` total extended cases: `439` directed + `49,680` random).
   - Remaining documented known gaps in `--tier extended` (`313` total): `fpuverify GAP-001(c1_roundup)` (`167`, up from `115` because `52` cases previously masked by higher-priority `GAP-002/003` and `GAP-006` now pass every check except `SW.C1`), `fpuverify GAP-005/009(trans)` (`4`), and out-of-scope `SSE-GAP-001..003` (`142`: `1` `LDMXCSR`, `2` `#XM`, `139` dual-NaN including cross-width XMM->x87 bridged cascades).
+- **Remaining SSE/SSE2 Architectural Correctness Regressions & Hardening (PR #26):**
+  - Removed all Stage 1 exemptions for `fpuverify SSE-GAP-001` (reserved `LDMXCSR` `#GP`), `SSE-GAP-002` (unmasked `#XM`), `SSE-GAP-003` (2-NaN first-operand propagation + XMM->x87/cross-width cascades), and `SSE-GAP-004` (`DAZ=1` `MIN`/`MAX`), dropping all four to **`0`** (`49,979` strict passes / `171` remaining known x87 gaps / `0` failures on `--tier extended`).
+  - Tightened `SV-13` in `STAGE0_SELF_VALIDATE` (`16/16`) to strictly require `#XM` on QEMU SoftFloat; expanded `STAGE0_VERIFIER_SELF_TEST` from `23` to `27` (`+4` negative tests proving `SSE-GAP-001..004` regressions now hard-fail with `S1_FAIL`).
+  - Appended `+31` directed PR #26 SSE/cross-unit regressions after the random loop (`50,119 -> 50,150` total extended cases: `470` directed + `49,680` random, preserving all `0..50,118` historical `case_id`s).
+  - Remaining documented known gaps in `--tier extended` (`171` total, **0 SSE gaps**): `fpuverify GAP-001(c1_roundup)` (`167`) and `fpuverify GAP-005/009(trans)` (`4`).
 - **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (~50k cases) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~199k cases by default).
 
 ## Usage & Reproducing / Minimizing Failures
 
 ```bash
-# Run Stage 0 verifier self-test standalone (23 negative comparator checks)
+# Run Stage 0 verifier self-test standalone (27 negative comparator checks)
 build/fpuverify-work/fpu_verify --verifier-self-test
 
-# Run standard PR CI extended tier locally (50,119 cases)
+# Run standard PR CI extended tier locally (50,150 cases)
 bash xp/fpuverify/run_fpu_verify.sh build --tier extended
 
 # Run nightly (10k) or extended (50k large deterministic stress campaign)

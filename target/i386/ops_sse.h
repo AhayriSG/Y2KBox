@@ -468,6 +468,19 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             Reg *d, Reg *v, Reg *s)                                     \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float32 tmp[2 << SHIFT];                                    \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                tmp[i] = F(32, v->ZMM_S(i), s->ZMM_S(i));               \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());          \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_S(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 2 << SHIFT; i++) {                              \
             d->ZMM_S(i) = F(32, v->ZMM_S(i), s->ZMM_S(i));              \
         }                                                               \
@@ -477,6 +490,19 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             Reg *d, Reg *v, Reg *s)                                     \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float64 tmp[1 << SHIFT];                                    \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                tmp[i] = F(64, v->ZMM_D(i), s->ZMM_D(i));               \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());          \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_D(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 1 << SHIFT; i++) {                              \
             d->ZMM_D(i) = F(64, v->ZMM_D(i), s->ZMM_D(i));              \
         }                                                               \
@@ -490,6 +516,18 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     void HELPER(name ## ss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float32 r;                                                  \
+            set_float_exception_flags(0, &env->sse_status);             \
+            r = F(32, v->ZMM_S(0), s->ZMM_S(0));                        \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());          \
+            d->ZMM_S(0) = r;                                            \
+            for (i = 1; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_L(i) = v->ZMM_L(i);                              \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         d->ZMM_S(0) = F(32, v->ZMM_S(0), s->ZMM_S(0));                  \
         for (i = 1; i < 2 << SHIFT; i++) {                              \
             d->ZMM_L(i) = v->ZMM_L(i);                                  \
@@ -499,6 +537,18 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     void HELPER(name ## sd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float64 r;                                                  \
+            set_float_exception_flags(0, &env->sse_status);             \
+            r = F(64, v->ZMM_D(0), s->ZMM_D(0));                        \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());          \
+            d->ZMM_D(0) = r;                                            \
+            for (i = 1; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_Q(i) = v->ZMM_Q(i);                              \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         d->ZMM_D(0) = F(64, v->ZMM_D(0), s->ZMM_D(0));                  \
         for (i = 1; i < 1 << SHIFT; i++) {                              \
             d->ZMM_Q(i) = v->ZMM_Q(i);                                  \
@@ -521,18 +571,31 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
  * (NaN, anything) and (anything, NaN) return the second argument.
  */
 #define FPU_MIN(size, a, b)                                     \
-    (float ## size ## _lt(a, b, &env->sse_status) ? (a) : (b))
+    sse_fpu_min ## size(a, b, &env->sse_status)
 #define FPU_MAX(size, a, b)                                     \
-    (float ## size ## _lt(b, a, &env->sse_status) ? (a) : (b))
+    sse_fpu_max ## size(a, b, &env->sse_status)
 
 #if defined(__x86_64__) && defined(__SSE2__)
 #if SHIFT == 1
 #define SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)        \
     static __attribute__((noinline, cold)) void                         \
     glue(sse_slow_ ## name ## ps, SUFFIX)(CPUX86State *env,             \
-            Reg *d, Reg *v, Reg *s)                                     \
+            Reg *d, Reg *v, Reg *s, uintptr_t ra)                       \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float32 tmp[2 << SHIFT];                                    \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                tmp[i] = F(32, v->ZMM_S(i), s->ZMM_S(i));               \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, ra);               \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_S(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 2 << SHIFT; i++) {                              \
             d->ZMM_S(i) = F(32, v->ZMM_S(i), s->ZMM_S(i));              \
         }                                                               \
@@ -556,14 +619,27 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             }                                                           \
         }                                                               \
         fp_note_sse_soft();                                             \
-        glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s);            \
+        glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s, GETPC());   \
     }                                                                   \
                                                                         \
     static __attribute__((noinline, cold)) void                         \
     glue(sse_slow_ ## name ## pd, SUFFIX)(CPUX86State *env,             \
-            Reg *d, Reg *v, Reg *s)                                     \
+            Reg *d, Reg *v, Reg *s, uintptr_t ra)                       \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float64 tmp[1 << SHIFT];                                    \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                tmp[i] = F(64, v->ZMM_D(i), s->ZMM_D(i));               \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, ra);               \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_D(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 1 << SHIFT; i++) {                              \
             d->ZMM_D(i) = F(64, v->ZMM_D(i), s->ZMM_D(i));              \
         }                                                               \
@@ -587,15 +663,28 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             }                                                           \
         }                                                               \
         fp_note_sse_soft();                                             \
-        glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s);            \
+        glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s, GETPC());   \
     }
 #else
 #define SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)        \
     static __attribute__((noinline, cold)) void                         \
     glue(sse_slow_ ## name ## ps, SUFFIX)(CPUX86State *env,             \
-            Reg *d, Reg *v, Reg *s)                                     \
+            Reg *d, Reg *v, Reg *s, uintptr_t ra)                       \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float32 tmp[2 << SHIFT];                                    \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                tmp[i] = F(32, v->ZMM_S(i), s->ZMM_S(i));               \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, ra);               \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_S(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 2 << SHIFT; i++) {                              \
             d->ZMM_S(i) = F(32, v->ZMM_S(i), s->ZMM_S(i));              \
         }                                                               \
@@ -626,14 +715,27 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             }                                                           \
         }                                                               \
         fp_note_sse_soft();                                             \
-        glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s);            \
+        glue(sse_slow_ ## name ## ps, SUFFIX)(env, d, v, s, GETPC());   \
     }                                                                   \
                                                                         \
     static __attribute__((noinline, cold)) void                         \
     glue(sse_slow_ ## name ## pd, SUFFIX)(CPUX86State *env,             \
-            Reg *d, Reg *v, Reg *s)                                     \
+            Reg *d, Reg *v, Reg *s, uintptr_t ra)                       \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float64 tmp[1 << SHIFT];                                    \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                tmp[i] = F(64, v->ZMM_D(i), s->ZMM_D(i));               \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, ra);               \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_D(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 1 << SHIFT; i++) {                              \
             d->ZMM_D(i) = F(64, v->ZMM_D(i), s->ZMM_D(i));              \
         }                                                               \
@@ -664,7 +766,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             }                                                           \
         }                                                               \
         fp_note_sse_soft();                                             \
-        glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s);            \
+        glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s, GETPC());   \
     }
 #endif
 
@@ -673,9 +775,22 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)            \
                                                                         \
     static __attribute__((noinline, cold)) void                         \
-    sse_slow_ ## name ## ss(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
+    sse_slow_ ## name ## ss(CPUX86State *env, Reg *d, Reg *v, Reg *s,   \
+                            uintptr_t ra)                               \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float32 r;                                                  \
+            set_float_exception_flags(0, &env->sse_status);             \
+            r = F(32, v->ZMM_S(0), s->ZMM_S(0));                        \
+            sse_raise_xm_if_unmasked(env, old_flags, ra);               \
+            d->ZMM_S(0) = r;                                            \
+            for (i = 1; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_L(i) = v->ZMM_L(i);                              \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         d->ZMM_S(0) = F(32, v->ZMM_S(0), s->ZMM_S(0));                  \
         for (i = 1; i < 2 << SHIFT; i++) {                              \
             d->ZMM_L(i) = v->ZMM_L(i);                                  \
@@ -705,13 +820,26 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             return;                                                     \
         }                                                               \
         fp_note_sse_soft();                                             \
-        sse_slow_ ## name ## ss(env, d, v, s);                          \
+        sse_slow_ ## name ## ss(env, d, v, s, GETPC());                 \
     }                                                                   \
                                                                         \
     static __attribute__((noinline, cold)) void                         \
-    sse_slow_ ## name ## sd(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
+    sse_slow_ ## name ## sd(CPUX86State *env, Reg *d, Reg *v, Reg *s,   \
+                            uintptr_t ra)                               \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            float64 r;                                                  \
+            set_float_exception_flags(0, &env->sse_status);             \
+            r = F(64, v->ZMM_D(0), s->ZMM_D(0));                        \
+            sse_raise_xm_if_unmasked(env, old_flags, ra);               \
+            d->ZMM_D(0) = r;                                            \
+            for (i = 1; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_Q(i) = v->ZMM_Q(i);                              \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         d->ZMM_D(0) = F(64, v->ZMM_D(0), s->ZMM_D(0));                  \
         for (i = 1; i < 1 << SHIFT; i++) {                              \
             d->ZMM_Q(i) = v->ZMM_Q(i);                                  \
@@ -741,7 +869,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             return;                                                     \
         }                                                               \
         fp_note_sse_soft();                                             \
-        sse_slow_ ## name ## sd(env, d, v, s);                          \
+        sse_slow_ ## name ## sd(env, d, v, s, GETPC());                 \
     }
 #else
 #define SSE_HELPER_S_FAST(name, F, SAFE32, SAFE64, BAD32V, BAD64V, MM_PS, MM_PD, MM_SS, MM_SD) \
@@ -772,6 +900,19 @@ SSE_HELPER_S(max, FPU_MAX)
 void glue(HELPER(sqrtps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 tmp[2 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 2 << SHIFT; i++) {
+            tmp[i] = float32_sqrt(s->ZMM_S(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 2 << SHIFT; i++) {
+            d->ZMM_S(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 0; i < 2 << SHIFT; i++) {
         d->ZMM_S(i) = float32_sqrt(s->ZMM_S(i), &env->sse_status);
     }
@@ -780,6 +921,19 @@ void glue(HELPER(sqrtps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 void glue(HELPER(sqrtpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 tmp[1 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 1 << SHIFT; i++) {
+            tmp[i] = float64_sqrt(s->ZMM_D(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 1 << SHIFT; i++) {
+            d->ZMM_D(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 0; i < 1 << SHIFT; i++) {
         d->ZMM_D(i) = float64_sqrt(s->ZMM_D(i), &env->sse_status);
     }
@@ -789,6 +943,18 @@ void glue(HELPER(sqrtpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 void HELPER(sqrtss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = float32_sqrt(s->ZMM_S(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_S(0) = r;
+        for (i = 1; i < 2 << SHIFT; i++) {
+            d->ZMM_L(i) = v->ZMM_L(i);
+        }
+        return;
+    }
     d->ZMM_S(0) = float32_sqrt(s->ZMM_S(0), &env->sse_status);
     for (i = 1; i < 2 << SHIFT; i++) {
         d->ZMM_L(i) = v->ZMM_L(i);
@@ -798,6 +964,18 @@ void HELPER(sqrtss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 void HELPER(sqrtsd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = float64_sqrt(s->ZMM_D(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_D(0) = r;
+        for (i = 1; i < 1 << SHIFT; i++) {
+            d->ZMM_Q(i) = v->ZMM_Q(i);
+        }
+        return;
+    }
     d->ZMM_D(0) = float64_sqrt(s->ZMM_D(0), &env->sse_status);
     for (i = 1; i < 1 << SHIFT; i++) {
         d->ZMM_Q(i) = v->ZMM_Q(i);
@@ -809,6 +987,19 @@ void HELPER(sqrtsd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 void glue(HELPER(cvtps2pd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 tmp[1 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 1 << SHIFT; i++) {
+            tmp[i] = float32_to_float64(s->ZMM_S(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 1 << SHIFT; i++) {
+            d->ZMM_D(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 1 << SHIFT; --i >= 0; ) {
         d->ZMM_D(i) = float32_to_float64(s->ZMM_S(i), &env->sse_status);
     }
@@ -817,6 +1008,22 @@ void glue(HELPER(cvtps2pd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 void glue(HELPER(cvtpd2ps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 tmp[1 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 1 << SHIFT; i++) {
+            tmp[i] = float64_to_float32(s->ZMM_D(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 1 << SHIFT; i++) {
+            d->ZMM_S(i) = tmp[i];
+        }
+        for (i >>= 1; i < 1 << SHIFT; i++) {
+            d->Q(i) = 0;
+        }
+        return;
+    }
     for (i = 0; i < 1 << SHIFT; i++) {
          d->ZMM_S(i) = float64_to_float32(s->ZMM_D(i), &env->sse_status);
     }
@@ -858,6 +1065,18 @@ void glue(HELPER(cvtps2ph), SUFFIX)(CPUX86State *env, Reg *d, Reg *s, int mode)
 void HELPER(cvtss2sd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = float32_to_float64(s->ZMM_S(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_D(0) = r;
+        for (i = 1; i < 1 << SHIFT; i++) {
+            d->ZMM_Q(i) = v->ZMM_Q(i);
+        }
+        return;
+    }
     d->ZMM_D(0) = float32_to_float64(s->ZMM_S(0), &env->sse_status);
     for (i = 1; i < 1 << SHIFT; i++) {
         d->ZMM_Q(i) = v->ZMM_Q(i);
@@ -867,6 +1086,18 @@ void HELPER(cvtss2sd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 void HELPER(cvtsd2ss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = float64_to_float32(s->ZMM_D(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_S(0) = r;
+        for (i = 1; i < 2 << SHIFT; i++) {
+            d->ZMM_L(i) = v->ZMM_L(i);
+        }
+        return;
+    }
     d->ZMM_S(0) = float64_to_float32(s->ZMM_D(0), &env->sse_status);
     for (i = 1; i < 2 << SHIFT; i++) {
         d->ZMM_L(i) = v->ZMM_L(i);
@@ -878,6 +1109,19 @@ void HELPER(cvtsd2ss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 void glue(HELPER(cvtdq2ps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 tmp[2 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 2 << SHIFT; i++) {
+            tmp[i] = int32_to_float32(s->ZMM_L(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 2 << SHIFT; i++) {
+            d->ZMM_S(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 0; i < 2 << SHIFT; i++) {
         d->ZMM_S(i) = int32_to_float32(s->ZMM_L(i), &env->sse_status);
     }
@@ -886,6 +1130,19 @@ void glue(HELPER(cvtdq2ps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 void glue(HELPER(cvtdq2pd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 tmp[1 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 1 << SHIFT; i++) {
+            tmp[i] = int32_to_float64(s->ZMM_L(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 1 << SHIFT; i++) {
+            d->ZMM_D(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 1 << SHIFT; --i >= 0; ) {
         int32_t l = s->ZMM_L(i);
         d->ZMM_D(i) = int32_to_float64(l, &env->sse_status);
@@ -895,34 +1152,92 @@ void glue(HELPER(cvtdq2pd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 #if SHIFT == 1
 void HELPER(cvtpi2ps)(CPUX86State *env, ZMMReg *d, MMXReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 r0, r1;
+        set_float_exception_flags(0, &env->sse_status);
+        r0 = int32_to_float32(s->MMX_L(0), &env->sse_status);
+        r1 = int32_to_float32(s->MMX_L(1), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_S(0) = r0;
+        d->ZMM_S(1) = r1;
+        return;
+    }
     d->ZMM_S(0) = int32_to_float32(s->MMX_L(0), &env->sse_status);
     d->ZMM_S(1) = int32_to_float32(s->MMX_L(1), &env->sse_status);
 }
 
 void HELPER(cvtpi2pd)(CPUX86State *env, ZMMReg *d, MMXReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 r0, r1;
+        set_float_exception_flags(0, &env->sse_status);
+        r0 = int32_to_float64(s->MMX_L(0), &env->sse_status);
+        r1 = int32_to_float64(s->MMX_L(1), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_D(0) = r0;
+        d->ZMM_D(1) = r1;
+        return;
+    }
     d->ZMM_D(0) = int32_to_float64(s->MMX_L(0), &env->sse_status);
     d->ZMM_D(1) = int32_to_float64(s->MMX_L(1), &env->sse_status);
 }
 
 void HELPER(cvtsi2ss)(CPUX86State *env, ZMMReg *d, uint32_t val)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = int32_to_float32(val, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_S(0) = r;
+        return;
+    }
     d->ZMM_S(0) = int32_to_float32(val, &env->sse_status);
 }
 
 void HELPER(cvtsi2sd)(CPUX86State *env, ZMMReg *d, uint32_t val)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = int32_to_float64(val, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_D(0) = r;
+        return;
+    }
     d->ZMM_D(0) = int32_to_float64(val, &env->sse_status);
 }
 
 #ifdef TARGET_X86_64
 void HELPER(cvtsq2ss)(CPUX86State *env, ZMMReg *d, uint64_t val)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float32 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = int64_to_float32(val, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_S(0) = r;
+        return;
+    }
     d->ZMM_S(0) = int64_to_float32(val, &env->sse_status);
 }
 
 void HELPER(cvtsq2sd)(CPUX86State *env, ZMMReg *d, uint64_t val)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        float64 r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = int64_to_float64(val, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->ZMM_D(0) = r;
+        return;
+    }
     d->ZMM_D(0) = int64_to_float64(val, &env->sse_status);
 }
 #endif
@@ -967,6 +1282,19 @@ WRAP_FLOATCONV(int64_t, float64_to_int64_round_to_zero, float64, INT64_MIN)
 void glue(HELPER(cvtps2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t tmp[2 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 2 << SHIFT; i++) {
+            tmp[i] = x86_float32_to_int32(s->ZMM_S(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 2 << SHIFT; i++) {
+            d->ZMM_L(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 0; i < 2 << SHIFT; i++) {
         d->ZMM_L(i) = x86_float32_to_int32(s->ZMM_S(i), &env->sse_status);
     }
@@ -975,6 +1303,22 @@ void glue(HELPER(cvtps2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 void glue(HELPER(cvtpd2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t tmp[1 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 1 << SHIFT; i++) {
+            tmp[i] = x86_float64_to_int32(s->ZMM_D(i), &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 1 << SHIFT; i++) {
+            d->ZMM_L(i) = tmp[i];
+        }
+        for (i >>= 1; i < 1 << SHIFT; i++) {
+            d->Q(i) = 0;
+        }
+        return;
+    }
     for (i = 0; i < 1 << SHIFT; i++) {
         d->ZMM_L(i) = x86_float64_to_int32(s->ZMM_D(i), &env->sse_status);
     }
@@ -986,34 +1330,88 @@ void glue(HELPER(cvtpd2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 #if SHIFT == 1
 void HELPER(cvtps2pi)(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r0, r1;
+        set_float_exception_flags(0, &env->sse_status);
+        r0 = x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
+        r1 = x86_float32_to_int32(s->ZMM_S(1), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->MMX_L(0) = r0;
+        d->MMX_L(1) = r1;
+        return;
+    }
     d->MMX_L(0) = x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
     d->MMX_L(1) = x86_float32_to_int32(s->ZMM_S(1), &env->sse_status);
 }
 
 void HELPER(cvtpd2pi)(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r0, r1;
+        set_float_exception_flags(0, &env->sse_status);
+        r0 = x86_float64_to_int32(s->ZMM_D(0), &env->sse_status);
+        r1 = x86_float64_to_int32(s->ZMM_D(1), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->MMX_L(0) = r0;
+        d->MMX_L(1) = r1;
+        return;
+    }
     d->MMX_L(0) = x86_float64_to_int32(s->ZMM_D(0), &env->sse_status);
     d->MMX_L(1) = x86_float64_to_int32(s->ZMM_D(1), &env->sse_status);
 }
 
 int32_t HELPER(cvtss2si)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float32_to_int32(s->ZMM_S(0), &env->sse_status);
 }
 
 int32_t HELPER(cvtsd2si)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float64_to_int32(s->ZMM_D(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float64_to_int32(s->ZMM_D(0), &env->sse_status);
 }
 
 #ifdef TARGET_X86_64
 int64_t HELPER(cvtss2sq)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int64_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float32_to_int64(s->ZMM_S(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float32_to_int64(s->ZMM_S(0), &env->sse_status);
 }
 
 int64_t HELPER(cvtsd2sq)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int64_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float64_to_int64(s->ZMM_D(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float64_to_int64(s->ZMM_D(0), &env->sse_status);
 }
 #endif
@@ -1023,6 +1421,20 @@ int64_t HELPER(cvtsd2sq)(CPUX86State *env, ZMMReg *s)
 void glue(HELPER(cvttps2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t tmp[2 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 2 << SHIFT; i++) {
+            tmp[i] = x86_float32_to_int32_round_to_zero(s->ZMM_S(i),
+                                                        &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 2 << SHIFT; i++) {
+            d->ZMM_L(i) = tmp[i];
+        }
+        return;
+    }
     for (i = 0; i < 2 << SHIFT; i++) {
         d->ZMM_L(i) = x86_float32_to_int32_round_to_zero(s->ZMM_S(i),
                                                          &env->sse_status);
@@ -1032,6 +1444,23 @@ void glue(HELPER(cvttps2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 void glue(HELPER(cvttpd2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
     int i;
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t tmp[1 << SHIFT];
+        set_float_exception_flags(0, &env->sse_status);
+        for (i = 0; i < 1 << SHIFT; i++) {
+            tmp[i] = x86_float64_to_int32_round_to_zero(s->ZMM_D(i),
+                                                        &env->sse_status);
+        }
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        for (i = 0; i < 1 << SHIFT; i++) {
+            d->ZMM_L(i) = tmp[i];
+        }
+        for (i >>= 1; i < 1 << SHIFT; i++) {
+            d->Q(i) = 0;
+        }
+        return;
+    }
     for (i = 0; i < 1 << SHIFT; i++) {
         d->ZMM_L(i) = x86_float64_to_int32_round_to_zero(s->ZMM_D(i),
                                                          &env->sse_status);
@@ -1044,34 +1473,88 @@ void glue(HELPER(cvttpd2dq), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 #if SHIFT == 1
 void HELPER(cvttps2pi)(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r0, r1;
+        set_float_exception_flags(0, &env->sse_status);
+        r0 = x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
+        r1 = x86_float32_to_int32_round_to_zero(s->ZMM_S(1), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->MMX_L(0) = r0;
+        d->MMX_L(1) = r1;
+        return;
+    }
     d->MMX_L(0) = x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
     d->MMX_L(1) = x86_float32_to_int32_round_to_zero(s->ZMM_S(1), &env->sse_status);
 }
 
 void HELPER(cvttpd2pi)(CPUX86State *env, MMXReg *d, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r0, r1;
+        set_float_exception_flags(0, &env->sse_status);
+        r0 = x86_float64_to_int32_round_to_zero(s->ZMM_D(0), &env->sse_status);
+        r1 = x86_float64_to_int32_round_to_zero(s->ZMM_D(1), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        d->MMX_L(0) = r0;
+        d->MMX_L(1) = r1;
+        return;
+    }
     d->MMX_L(0) = x86_float64_to_int32_round_to_zero(s->ZMM_D(0), &env->sse_status);
     d->MMX_L(1) = x86_float64_to_int32_round_to_zero(s->ZMM_D(1), &env->sse_status);
 }
 
 int32_t HELPER(cvttss2si)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float32_to_int32_round_to_zero(s->ZMM_S(0), &env->sse_status);
 }
 
 int32_t HELPER(cvttsd2si)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int32_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float64_to_int32_round_to_zero(s->ZMM_D(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float64_to_int32_round_to_zero(s->ZMM_D(0), &env->sse_status);
 }
 
 #ifdef TARGET_X86_64
 int64_t HELPER(cvttss2sq)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int64_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float32_to_int64_round_to_zero(s->ZMM_S(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float32_to_int64_round_to_zero(s->ZMM_S(0), &env->sse_status);
 }
 
 int64_t HELPER(cvttsd2sq)(CPUX86State *env, ZMMReg *s)
 {
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        int64_t r;
+        set_float_exception_flags(0, &env->sse_status);
+        r = x86_float64_to_int64_round_to_zero(s->ZMM_D(0), &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+        return r;
+    }
     return x86_float64_to_int64_round_to_zero(s->ZMM_D(0), &env->sse_status);
 }
 #endif
@@ -1079,25 +1562,17 @@ int64_t HELPER(cvttsd2sq)(CPUX86State *env, ZMMReg *s)
 
 void glue(HELPER(rsqrtps), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
-    int old_flags = get_float_exception_flags(&env->sse_status);
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_S(i) = float32_div(float32_one,
-                                  float32_sqrt(s->ZMM_S(i), &env->sse_status),
-                                  &env->sse_status);
+        d->ZMM_S(i) = sse_rsqrt_f32(s->ZMM_S(i), env);
     }
-    set_float_exception_flags(old_flags, &env->sse_status);
 }
 
 #if SHIFT == 1
 void HELPER(rsqrtss)(CPUX86State *env, ZMMReg *d, ZMMReg *v, ZMMReg *s)
 {
-    int old_flags = get_float_exception_flags(&env->sse_status);
     int i;
-    d->ZMM_S(0) = float32_div(float32_one,
-                              float32_sqrt(s->ZMM_S(0), &env->sse_status),
-                              &env->sse_status);
-    set_float_exception_flags(old_flags, &env->sse_status);
+    d->ZMM_S(0) = sse_rsqrt_f32(s->ZMM_S(0), env);
     for (i = 1; i < 2 << SHIFT; i++) {
         d->ZMM_L(i) = v->ZMM_L(i);
     }
@@ -1106,24 +1581,20 @@ void HELPER(rsqrtss)(CPUX86State *env, ZMMReg *d, ZMMReg *v, ZMMReg *s)
 
 void glue(HELPER(rcpps), SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
 {
-    int old_flags = get_float_exception_flags(&env->sse_status);
     int i;
     for (i = 0; i < 2 << SHIFT; i++) {
-        d->ZMM_S(i) = float32_div(float32_one, s->ZMM_S(i), &env->sse_status);
+        d->ZMM_S(i) = sse_rcp_f32(s->ZMM_S(i), env);
     }
-    set_float_exception_flags(old_flags, &env->sse_status);
 }
 
 #if SHIFT == 1
 void HELPER(rcpss)(CPUX86State *env, ZMMReg *d, ZMMReg *v, ZMMReg *s)
 {
-    int old_flags = get_float_exception_flags(&env->sse_status);
     int i;
-    d->ZMM_S(0) = float32_div(float32_one, s->ZMM_S(0), &env->sse_status);
+    d->ZMM_S(0) = sse_rcp_f32(s->ZMM_S(0), env);
     for (i = 1; i < 2 << SHIFT; i++) {
         d->ZMM_L(i) = v->ZMM_L(i);
     }
-    set_float_exception_flags(old_flags, &env->sse_status);
 }
 #endif
 
@@ -1239,6 +1710,19 @@ void glue(HELPER(addsubpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
                                              Reg *d, Reg *v, Reg *s)    \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            uint32_t tmp[2 << SHIFT];                                   \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                tmp[i] = C(F(32, v->ZMM_S(i), s->ZMM_S(i))) ? -1 : 0;   \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());          \
+            for (i = 0; i < 2 << SHIFT; i++) {                          \
+                d->ZMM_L(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 2 << SHIFT; i++) {                              \
             d->ZMM_L(i) = C(F(32, v->ZMM_S(i), s->ZMM_S(i))) ? -1 : 0;  \
         }                                                               \
@@ -1248,6 +1732,19 @@ void glue(HELPER(addsubpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
                                              Reg *d, Reg *v, Reg *s)    \
     {                                                                   \
         int i;                                                          \
+        if (unlikely(sse_has_unmasked_excp(env))) {                     \
+            int old_flags = get_float_exception_flags(&env->sse_status);\
+            uint64_t tmp[1 << SHIFT];                                   \
+            set_float_exception_flags(0, &env->sse_status);             \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                tmp[i] = C(F(64, v->ZMM_D(i), s->ZMM_D(i))) ? -1 : 0;   \
+            }                                                           \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());          \
+            for (i = 0; i < 1 << SHIFT; i++) {                          \
+                d->ZMM_Q(i) = tmp[i];                                   \
+            }                                                           \
+            return;                                                     \
+        }                                                               \
         for (i = 0; i < 1 << SHIFT; i++) {                              \
             d->ZMM_Q(i) = C(F(64, v->ZMM_D(i), s->ZMM_D(i))) ? -1 : 0;  \
         }                                                               \
@@ -1259,6 +1756,18 @@ void glue(HELPER(addsubpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
     void HELPER(name ## ss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)       \
     {                                                                       \
         int i;                                                              \
+        if (unlikely(sse_has_unmasked_excp(env))) {                         \
+            int old_flags = get_float_exception_flags(&env->sse_status);    \
+            uint32_t r;                                                     \
+            set_float_exception_flags(0, &env->sse_status);                 \
+            r = C(F(32, v->ZMM_S(0), s->ZMM_S(0))) ? -1 : 0;                \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());              \
+            d->ZMM_L(0) = r;                                                \
+            for (i = 1; i < 2 << SHIFT; i++) {                              \
+                d->ZMM_L(i) = v->ZMM_L(i);                                  \
+            }                                                               \
+            return;                                                         \
+        }                                                                   \
         d->ZMM_L(0) = C(F(32, v->ZMM_S(0), s->ZMM_S(0))) ? -1 : 0;          \
         for (i = 1; i < 2 << SHIFT; i++) {                                  \
             d->ZMM_L(i) = v->ZMM_L(i);                                      \
@@ -1268,6 +1777,18 @@ void glue(HELPER(addsubpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
     void HELPER(name ## sd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)       \
     {                                                                       \
         int i;                                                              \
+        if (unlikely(sse_has_unmasked_excp(env))) {                         \
+            int old_flags = get_float_exception_flags(&env->sse_status);    \
+            uint64_t r;                                                     \
+            set_float_exception_flags(0, &env->sse_status);                 \
+            r = C(F(64, v->ZMM_D(0), s->ZMM_D(0))) ? -1 : 0;                \
+            sse_raise_xm_if_unmasked(env, old_flags, GETPC());              \
+            d->ZMM_Q(0) = r;                                                \
+            for (i = 1; i < 1 << SHIFT; i++) {                              \
+                d->ZMM_Q(i) = v->ZMM_Q(i);                                  \
+            }                                                               \
+            return;                                                         \
+        }                                                                   \
         d->ZMM_Q(0) = C(F(64, v->ZMM_D(0), s->ZMM_D(0))) ? -1 : 0;          \
         for (i = 1; i < 1 << SHIFT; i++) {                                  \
             d->ZMM_Q(i) = v->ZMM_Q(i);                                      \
@@ -1347,7 +1868,14 @@ void HELPER(ucomiss)(CPUX86State *env, Reg *d, Reg *s)
 
     s0 = d->ZMM_S(0);
     s1 = s->ZMM_S(0);
-    ret = float32_compare_quiet(s0, s1, &env->sse_status);
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        set_float_exception_flags(0, &env->sse_status);
+        ret = float32_compare_quiet(s0, s1, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+    } else {
+        ret = float32_compare_quiet(s0, s1, &env->sse_status);
+    }
     CC_SRC = comis_eflags[ret + 1];
     CC_OP = CC_OP_EFLAGS;
 }
@@ -1359,7 +1887,14 @@ void HELPER(comiss)(CPUX86State *env, Reg *d, Reg *s)
 
     s0 = d->ZMM_S(0);
     s1 = s->ZMM_S(0);
-    ret = float32_compare(s0, s1, &env->sse_status);
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        set_float_exception_flags(0, &env->sse_status);
+        ret = float32_compare(s0, s1, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+    } else {
+        ret = float32_compare(s0, s1, &env->sse_status);
+    }
     CC_SRC = comis_eflags[ret + 1];
     CC_OP = CC_OP_EFLAGS;
 }
@@ -1371,7 +1906,14 @@ void HELPER(ucomisd)(CPUX86State *env, Reg *d, Reg *s)
 
     d0 = d->ZMM_D(0);
     d1 = s->ZMM_D(0);
-    ret = float64_compare_quiet(d0, d1, &env->sse_status);
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        set_float_exception_flags(0, &env->sse_status);
+        ret = float64_compare_quiet(d0, d1, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+    } else {
+        ret = float64_compare_quiet(d0, d1, &env->sse_status);
+    }
     CC_SRC = comis_eflags[ret + 1];
     CC_OP = CC_OP_EFLAGS;
 }
@@ -1383,7 +1925,14 @@ void HELPER(comisd)(CPUX86State *env, Reg *d, Reg *s)
 
     d0 = d->ZMM_D(0);
     d1 = s->ZMM_D(0);
-    ret = float64_compare(d0, d1, &env->sse_status);
+    if (unlikely(sse_has_unmasked_excp(env))) {
+        int old_flags = get_float_exception_flags(&env->sse_status);
+        set_float_exception_flags(0, &env->sse_status);
+        ret = float64_compare(d0, d1, &env->sse_status);
+        sse_raise_xm_if_unmasked(env, old_flags, GETPC());
+    } else {
+        ret = float64_compare(d0, d1, &env->sse_status);
+    }
     CC_SRC = comis_eflags[ret + 1];
     CC_OP = CC_OP_EFLAGS;
 }

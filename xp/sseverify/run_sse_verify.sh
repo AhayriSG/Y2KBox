@@ -103,6 +103,9 @@ if [ "$STAGE" != "hw-only" ]; then
     nasm -fbin "$X87_DIR/sse2_isolation_probe.asm" -o "$WORK_DIR/sse2_isolation_probe.bin"
 fi
 
+echo "=== [Stage 0: Verifier Self-Test] Proving Stage 1 rejects SSE-GAP-001..005 regressions ==="
+"$HOST_BIN" --verifier-self-test
+
 echo "=== [Pre-flight] Host CPU Identity & Hardware Provenance ==="
 CPU_INFO="$("$HOST_BIN" --cpu-info | tr -d '\r')" || {
     echo "run_sse_verify: UNAVAILABLE — host CPU does not expose physical SSE/SSE2 hardware" >&2
@@ -331,7 +334,7 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage1" ]; then
     "$HOST_BIN" "${CMP1_ARGS[@]}"
 
     # Cross-check against checked-in CI reference JSON when using default CI corpus
-    BASE_REF="$HERE/references/intel_f6_m85_s4_xeon8173m_ci.json"
+    BASE_REF="$HERE/references/intel_f6_m85_s7_xeon8273cl_ci.json"
     if [ "$TIER" = "ci" ] && [ -z "$TRIALS" ] && [ -z "$OP_FILTER" ] && [ -z "$CASE_ID" ] && \
        [ "$SEED" = "0x59324B4253534501" ] && [ -f "$BASE_REF" ]; then
         REF_CMP_ARGS=(--compare-ref "$BASE_REF" "$HW_JSON")
