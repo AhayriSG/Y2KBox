@@ -366,6 +366,16 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
                 if (get_float_rebias_overflow(s) &&
                     exp - fmt->exp_re_bias < exp_max) {
                     exp -= fmt->exp_re_bias;
+                } else if (get_float_rebias_overflow(s) &&
+                           !fmt->has_explicit_bit) {
+                    /*
+                     * Unmasked SIMD overflow (MXCSR.OM=0) delivers #XM without
+                     * writing the destination; PE reflects only whether the
+                     * unbounded-exponent significand rounding above was inexact.
+                     */
+                    p->cls = float_class_inf;
+                    exp = exp_max;
+                    fracN(clear)(p);
                 } else if (overflow_norm) {
                     flags |= float_flag_inexact;
                     exp = exp_max - 1;
@@ -405,7 +415,7 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
         }
         fracN(shr)(p, frac_shift);
     } else if (unlikely(get_float_rebias_underflow(s)) &&
-               exp + fmt->exp_re_bias > 0) {
+               (exp + fmt->exp_re_bias > 0 || !fmt->has_explicit_bit)) {
         bool is_tiny = get_tininess_before_rounding(s) || exp < 0;
         if (p->frac_lo & round_mask) {
             flags |= float_flag_inexact;
@@ -418,9 +428,17 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
         }
         if (is_tiny || exp <= 0) {
             flags |= float_flag_underflow;
-            exp += fmt->exp_re_bias;
+            if (exp + fmt->exp_re_bias > 0) {
+                exp += fmt->exp_re_bias;
+                fracN(shr)(p, frac_shift);
+            } else {
+                p->cls = float_class_zero;
+                exp = 0;
+                fracN(clear)(p);
+            }
+        } else {
+            fracN(shr)(p, frac_shift);
         }
-        fracN(shr)(p, frac_shift);
     } else if (get_flush_to_zero(s) && get_ftz_before_rounding(s)) {
         flags |= float_flag_output_denormal_flushed;
         p->cls = float_class_zero;

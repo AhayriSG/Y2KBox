@@ -4497,6 +4497,7 @@ const char *x86_exception_name(int excp)
         [EXCP10_COPR]       = "COPR",
         [EXCP11_ALGN]       = "ALGN",
         [EXCP12_MCHK]       = "MCHK",
+        [EXCP13_XM]         = "XM",
         [EXCP_VMEXIT]       = "VMEXIT",
         [EXCP_SYSCALL]      = "SYSCALL",
         [EXCP_VSYSCALL]     = "VSYSCALL",
