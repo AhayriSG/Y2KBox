@@ -1888,7 +1888,8 @@ static void generate_pr25_sse_regression_cases(CaseVec *cv)
     /* 1. SSE-GAP-001: additional reserved MXCSR bit patterns */
     {
         static const uint32_t res_patterns[] = {
-            0x00010000u, 0x00020000u, 0x00080000u,
+            /* Avoid bit 17 alone (0x00020000): AMD EPYC defines it as MisalignSSE (MXCSR_MASK=0x0002FFFF) */
+            0x00010000u, 0x00040000u, 0x00080000u,
             0x40000000u, 0xFFFF0000u, 0x00019FC0u,
         };
         for (size_t i = 0; i < sizeof(res_patterns) / sizeof(res_patterns[0]); i++) {
