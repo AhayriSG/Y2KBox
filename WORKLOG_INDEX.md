@@ -224,3 +224,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 187
 - **Session 187 — HANDOFF Section 9 development-reference refresh:** added the virtual GPU adapter compatibility list; documented the strict required `cpuburn-test` CI integration; added PCGamingWiki retail-disc copy-protection references; renamed the non-QEMU x86 emulator subsection; added EmuSyne as a GeForce 3 research reference while excluding its Windows Hypervisor Platform backend; and clarified that xbased is another OG Xbox emulator. Documentation-only, committed directly to `main`.
+
+## Session 188
+- **Session 188 — HANDOFF Section 9 graphics and copy-protection references:** added Bochs GeForce (2D implemented, 3D WIP), ClassicMac ATI Radeon R100 for Mac OS X, and DOSBox-X's SecuROM discussion. Documentation-only, committed directly to `main`.

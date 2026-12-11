@@ -241,3 +241,8 @@
 - Added the Virtual GPU Adapter Compatibility List and documented the pinned cpuburn-test upstream suite, local `xp/cpuburn/` integration, and strict required CI stage.
 - Added PCGamingWiki as a per-game retail-disc copy-protection reference; renamed the “Misc x86 emulation” category to “Non-QEMU-based x86 emulators”; added EmuSyne as a GeForce 3 emulation research reference while explicitly excluding its Windows Hypervisor Platform backend; and clarified xbased as another OG Xbox emulator.
 - Documentation/reference-only; no code, workflow, or test changes.
+
+
+### Session 188 — HANDOFF Section 9 graphics and copy-protection references
+- Added Bochs GeForce implementation and its current 2D-done/3D-WIP status, ClassicMac ATI Radeon R100 for Mac OS X, and the DOSBox-X SecuROM discussion.
+- Documentation/reference-only; no code or CI changes.

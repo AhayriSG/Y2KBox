@@ -3091,3 +3091,9 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 
 - Updated `HANDOFF.md` Section 9 directly on `main` (no PR): added the virtual GPU adapter compatibility list; documented the pinned `solskogen/cpuburn-test` suite, Y2KBox's `xp/cpuburn/` integration, and its strict required five-configuration CI stage; added PCGamingWiki as a per-game retail-disc copy-protection reference; renamed “Misc x86 emulation” to “Non-QEMU-based x86 emulators”; added EmuSyne with an explicit note that its Windows Hypervisor Platform backend is out of scope while its GeForce 3 emulation is a research reference; and changed xbased's description to “another OG Xbox emulator.”
 - No source code, CI workflows, verification behavior, or task status changed. Documentation/reference-only update; no builds or tests were necessary or run.
+
+
+### Session 188 — Add GeForce, Radeon R100, and SecuROM references
+
+- Extended `HANDOFF.md` Section 9 references with the Bochs GeForce implementation (noting 2D is implemented and 3D remains WIP), ClassicMac's ATI Radeon R100 work for Mac OS X, and the DOSBox-X SecuROM discussion.
+- Documentation/reference-only; no source code, workflows, or verification behavior changed. No build or CI run was necessary.

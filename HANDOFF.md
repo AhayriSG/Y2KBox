@@ -939,6 +939,8 @@ Non-QEMU-based x86 emulators
   https://github.com/bochs-emu/Bochs/pull/574 - guest GL on an emulated GPU.
 
 3D: VMware SVGA3D (primary plan)
+* Bochs GeForce implementation: https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc - GeForce emulation reference; 2D functionality is implemented while 3D remains work in progress, so use it to track implementation scope rather than assume complete 3D support.
+* ClassicMac ATI Radeon R100 for Mac OS X: https://github.com/amcchord/ClassicMac/tree/main/ati - reference implementation/research for ATI Radeon R100-era graphics support in the ClassicMac project.
 * Virtual GPU Adapter Compatibility List: https://emulation.gametechwiki.com/index.php/Virtual_GPU_Adapter_Compatibility_List - reference for identifying virtual GPU adapters and their guest/host compatibility characteristics.
 * qemu-vmvga: https://github.com/qemus/qemu-vmvga - VMware SVGA II/SVGA3D device for QEMU with DXVK rendering
   (section 8a). Also useful: open-vm-tools / Mesa `svga3d_*.h` headers (already in the overlay).
@@ -1013,6 +1015,7 @@ CD-ROM, BIN/CUE parsing, and disc-drive behavior
 * Disc-drive emulation overview: https://emulation.gametechwiki.com/index.php/Disc_Drive_emulation
 
 Copy-protection compatibility references
+* SecuROM discussion in DOSBox-X: https://github.com/joncampbell123/dosbox-x/issues/211 - community and developer discussion relevant to understanding SecuROM behavior and DOSBox-family compatibility research; treat it as discussion/reference material, not proof of implemented support.
 * PCGamingWiki: https://www.pcgamingwiki.com/ - individual game pages often document retail-disc copy-protection systems and disc-check requirements. Use the specific game's page as a per-title reference and verify details against the actual release/region where relevant.
 * Copy protection overview: https://emulation.gametechwiki.com/index.php/Copy_protection - general overview of optical-disc copy-protection systems and their behavior.
 * Hypervisor and virtualization detection mechanisms: https://emulation.gametechwiki.com/index.php/Hypervisors#Virtualization_Detection_Mechanisms - broader compatibility research covering CPUID/hypervisor signatures, synthetic MSRs, timing discrepancies, descriptor-table and instruction-behavior checks, virtual-device artifacts, and related detection techniques. Relevant when investigating software that detects or rejects virtualized/emulated environments; this is not itself an optical-disc copy-protection implementation.
