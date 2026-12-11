@@ -3057,3 +3057,31 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `HANDOFF.md`: Updated Section 7 CI pipeline & manual reference bullets to replace retired `xp/bench/x87cmp.sh` wording with active `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/` suites, and added subsection `### Independent CPU Verification — cpuburn-test (experimental)` covering the three-layer CI architecture, pinned upstream details, coverage boundaries, verified run `48577062927` results, the 4 unfixed upstream QEMU TCG discrepancies, host provenance, and `FPUPROBE` vs `Y2KBOX_FP_PATH_STATS` evidence, pointing to `xp/cpuburn/README.md`.
   - `WORKLOG.md`, `WORKLOG_INDEX.md`, `WORKLOAD_ACTIVE_SESSION.md`: Recorded Session 185 consistently.
 - **Scope:** Documentation-only; no QEMU code, `xp/cpuburn/` implementation, workflow files, or `TASKS.md` modified; PR #27 remains open and unmerged for maintainer review.
+
+### Session 186 — PR #27: Fix 4 i386 TCG architectural gaps and promote `cpuburn-test` to strict required CI
+
+- **Branch / PR:** `ci/cpuburn-test-prototype` (PR #27, base `main` @ `ef51685b2400f33dcf82bfa1da62d839a6bd6faf`; remains open and unmerged).
+- **QEMU i386 TCG architectural fixes (`86ae820`, `78f1cee`):**
+  1. `pg_pse36_permissions`: `target/i386/tcg/system/excp_helper.c` (`do_fault_rsvd`) now sets `PG_ERROR_RSVD_MASK | PG_ERROR_P_MASK` so reserved-bit `#PF` on present entries reports `P=1` (`0x0d`/`0x0f`/`0x09`/`0x0b`).
+  2. `priority_segment_page`: `target/i386/{cpu.h,cpu.c,helper.c,helper.h,tcg/excp_helper.c,tcg/translate.c}` added `HF_SEGLIM_MASK` (bit 31, zero overhead for flat 4 GiB RW `DS`/`ES`/`SS`), `a0_seg`/`t0_seg` tracking, inline fast-path `gen_check_seg_limit()`, and `helper_seg_check()` enforcing protected-mode segment bounds/rights (`#GP(0)` / `#SS(0)`) before paging (`#PF`) and `#AC`.
+  3. `pm_alignment_check` & `priority_alignment_page`: `target/i386/{cpu.h,cpu.c,helper.c,helper.h,tcg/excp_helper.c,tcg/translate.c,tcg/decode-new.c.inc}` added `HF_AM_MASK` (bit 30, mirroring `CR0.AM`), `AC_CHECK(s)` (`CPL==3 && CR0.AM && EFLAGS.AC`), `gen_check_ac()`, and `helper_raise_ac()` (`#AC(17), err=0`) after segment checks and before paging, preserving aligned `#PF`, `SGDT`/`SIDT` `A0+2` 2-byte alignment, and SSE `MO_ALIGN_16` `#GP(0)`.
+- **Dedicated regression coverage (`86ae820`, `1b710cd`):**
+  - Added `xp/bench/tcg_arch_test.asm` (25 bare-metal protected-mode + paging + ring-3 cases `'A'`–`'Y'`, verifying all 4 architectural fixes, full `#PF`/`#GP`/`#SS`/`#AC` error codes, boundary and negative controls; fixed `TSS.ESP0` stack overlap in `1b710cd` and added catch-all unexpected-vector handler + `timeout 30` guard in `build.yml`).
+  - Wired `tcg_arch_test.asm` into `build.yml` `linux` Checks (TCG + KVM) and `windows` Checks (TCG).
+- **Strict required CI promotion (`5336baf`, `1b710cd`):**
+  - Extended `xp/cpuburn/run_cpuburn.py` with `evaluate_strict_gates()`, `--strict`, and `--require-kvm`; expanded `xp/cpuburn/test_run_cpuburn.py` to `12/12` passing unit tests.
+  - Promoted `cpuburn-test` into `.github/workflows/build.yml` (`cpuburn-image`, `cpuburn-linux`, `cpuburn-windows` with `--strict`, no `continue-on-error`, failure-safe artifact uploads) using staged `qemu-system-i386-linux` and `qemu-system-i386-windows` artifacts; deleted `.github/workflows/cpuburn-prototype.yml`.
+- **Verified CI results on `1b710cd55ea7c803ee1353656d3b501cc280ce46`:**
+  - **`build` (PR run `48757874832`)**: **all 6 jobs `completed/success`** (`changes`, `cpuburn-image`, `linux` including `tcg_arch_test` TCG+KVM + `x87verify` + `sseverify` + `fpuverify`, `windows` including `tcg_arch_test` TCG + `x87verify` + `sseverify` + `fpuverify`, `cpuburn-linux`, `cpuburn-windows`).
+  - **`x87-fpu-verification` (run `48757875123`)**: `completed/success`.
+  - **`sse-sse2-verification` (run `48757874961`)**: `completed/success`.
+  - **Inspected artifact `cpuburn-verification-linux` (`16506868523`, hosted virtualized `Intel(R) Xeon(R) 6975P-C`, `is_physical_pentium4_northwood=false`, `/dev/kvm accessible`, floppy SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`):**
+    - `kvm`: **90/90 PASS** (`0` fail/fault/skip/missing, `9.053s`).
+    - `tcg-softfloat`: **90/90 PASS** (`0` fail/fault/skip/missing, `hx87_fast=0, hx87_soft=232469, sse_fast=0, sse_soft=0`, `6.427s`).
+    - `tcg-combined`: **90/90 PASS** (`0` fail/fault/skip/missing, `hx87_fast=219633, hx87_soft=12836, sse_fast=0, sse_soft=0`, `6.421s`).
+    - `strict_evaluation.passed=True`, `violation_count=0`, `0` cross-mode status divergences, `0` TCG checksum divergences.
+  - **Inspected artifact `cpuburn-verification-windows` (`16510086335`, hosted virtualized `Windows 2025Server`, `AMD64 Family 26 Model 2 Stepping 1`, `is_physical_pentium4_northwood=false`):**
+    - `tcg-softfloat`: **90/90 PASS** (`0` fail/fault/skip/missing, `hx87_fast=0, hx87_soft=232469, sse_fast=0, sse_soft=0`, `6.422s`).
+    - `tcg-combined`: **90/90 PASS** (`0` fail/fault/skip/missing, `hx87_fast=219633, hx87_soft=12836, sse_fast=0, sse_soft=0`, `6.157s`).
+    - `strict_evaluation.passed=True`, `violation_count=0`, `0` status divergences, `0` checksum divergences.
+- **Documentation updates:** Updated `HANDOFF.md` Section 7, `xp/cpuburn/README.md`, `WORKLOG.md`, `WORKLOG_INDEX.md`, `WORKLOAD_ACTIVE_SESSION.md`, and PR #27 description to reflect strict required CI enforcement and verified `90/90` results.

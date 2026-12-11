@@ -1,9 +1,9 @@
-# Y2KBox `cpuburn-test` Independent CPU Verification Prototype
+# Y2KBox `cpuburn-test` Independent CPU Verification Stage
 
-This directory contains an **additional, independent, non-blocking experimental CPU verification prototype** integrating upstream [`solskogen/cpuburn-test`](https://github.com/solskogen/cpuburn-test) against Y2KBox's `qemu-system-i386` (`-cpu xp-p4`).
+This directory contains Y2KBox's **strict, required independent CPU/system verification stage** integrating upstream [`solskogen/cpuburn-test`](https://github.com/solskogen/cpuburn-test) against Y2KBox's `qemu-system-i386` (`-cpu xp-p4`) inside `.github/workflows/build.yml`.
 
 > **Scope & Contract:**
-> - This prototype **supplements** — and does **not** replace or weaken — `xp/x87verify/`, `xp/sseverify/`, `xp/fpuverify/`, or `.github/workflows/build.yml`.
+> - This suite **supplements** — and does **not** replace or weaken — `xp/x87verify/`, `xp/sseverify/`, `xp/fpuverify/`, or the bare-metal checks in `.github/workflows/build.yml`.
 > - Y2KBox retains its target CPU contract: 32-bit IA-32 Intel Pentium 4 Northwood (`-cpu xp-p4`, Family 15, Model 2, Stepping 9), SSE/SSE2 maximum (no SSE3+/AVX), single virtual CPU, Windows XP SP3 target.
 > - Hosted CI runners (x86-64 Intel Xeon / AMD EPYC VMs) are **not** physical Pentium 4 Northwood silicon. Host/KVM runs on CI are recorded with full host CPU provenance (`is_physical_pentium4_northwood: false`) and never claimed as Northwood silicon validation.
 
@@ -20,7 +20,7 @@ Defined in [`UPSTREAM_PIN`](UPSTREAM_PIN) (never floats on upstream `main`):
 | Upstream version | `0.1.0` |
 | Upstream license | MIT License (`Copyright (c) 2026 Christer Solskogen`) |
 
-The upstream source is fetched and verified at build time rather than vendored directly into the Y2KBox tree.
+The upstream source is fetched and verified at build time rather than vendored or patched inside the Y2KBox tree.
 
 ---
 
@@ -44,6 +44,8 @@ The script:
 
 ## 3. Running & Parsing Under Y2KBox
 
+Strict CI invocation (Linux KVM + TCG):
+
 ```bash
 python3 xp/cpuburn/run_cpuburn.py \
   --qemu build/qemu-system-i386 \
@@ -52,10 +54,25 @@ python3 xp/cpuburn/run_cpuburn.py \
   --modes tcg-softfloat tcg-combined kvm \
   --memory 64 \
   --timeout 300 \
+  --strict \
   --output-dir build/cpuburn-results
 ```
 
-Unit tests for the parser, classifier, stats verifier, and cross-mode diff:
+Strict CI invocation (Windows TCG):
+
+```bash
+python3 xp/cpuburn/run_cpuburn.py \
+  --qemu build/qemu-system-i386.exe \
+  --pcbios pc-bios \
+  --image build/cpuburn-image/floppy.img \
+  --modes tcg-softfloat tcg-combined \
+  --memory 64 \
+  --timeout 300 \
+  --strict \
+  --output-dir build/cpuburn-results
+```
+
+Unit tests for the parser, classifier, stats verifier, cross-mode diff, and strict CI gates (`12/12` tests):
 
 ```bash
 python3 -m unittest discover -s xp/cpuburn -p 'test_*.py' -v
@@ -79,11 +96,16 @@ qemu-system-i386 -L <pc-bios> -machine pc -accel <tcg|kvm> -cpu xp-p4 -m 64 \
   - `tcg-softfloat`: `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1 Y2KBOX_FP_PATH_STATS=1`
   - `tcg-hx87`: `Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1 Y2KBOX_FP_PATH_STATS=1`
   - `tcg-combined`: `Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0 Y2KBOX_FP_PATH_STATS=1`
-  - `kvm`: `-accel kvm` on Linux when `/dev/kvm` is accessible; otherwise records explicit `SKIPPED_NO_KVM` (never faked or counted as pass).
+  - `kvm`: `-accel kvm` on Linux when `/dev/kvm` is accessible; otherwise records explicit `SKIPPED_NO_KVM` (treated as a hard failure under `--strict` / `--require-kvm`, never faked or counted as pass).
 
-### Result Classification & Policy
+### Strict CI Enforcement & Classification Policy
 
 - **No global percentage-pass threshold.** Every single workload outcome is preserved individually in `results.json` and `summary.md`, alongside untouched raw `*.serial.log`, `*.qemu.stderr.log`, and `*.fp_stats.txt` artifacts.
+- **Strict `--strict` gates (`build.yml`):**
+  1. Every requested execution mode must finish with `run_status == PASS` (`90/90` selected pass, `0` fail, `0` fault, `0` skip, `0` missing).
+  2. When `kvm` is requested, `SKIPPED_NO_KVM` fails the job (`--require-kvm` implied by `--strict`).
+  3. Any mode with native host-x87 enabled (`tcg-combined`, `tcg-hx87`) must report `hx87_fast > 0` in `Y2KBOX_FP_PATH_STATS`.
+  4. Cross-mode status divergences must be `0`, and `tcg-softfloat` vs `tcg-combined` checksum (`sum`) divergences must be `0`.
 - **Distinct terminal states:** `PASS`, `FAIL`, `FAULT`, `INCOMPLETE_SKIP` (`SKIP` on any selected workload is **never** treated as `PASS`), `TIMEOUT`, `INFRASTRUCTURE_ERROR` (missing `DONE`, premature QEMU exit/crash, `FATAL` guest line, `SUMMARY` count mismatch against parsed `TEST` lines, missing selected workloads, or missing/inconsistent `Y2KBOX_FP_PATH_STATS`), and `SKIPPED_NO_KVM`.
 - **Harness-injected `cpu_model_contract`:** Upstream `cpuburn-test` unconditionally runs `cpu_model_contract` even when `ONLY` omits it. Because upstream `src/cpu_models.h` models 86Box i486 through Pentium II / Celeron Mendocino / VIA C3 Samuel and does not include Intel Family 15 Model 2 (`xp-p4`), `cpu_model_contract` deterministically emits `SKIP (model_contract_unavailable)`. The runner reports this record separately under `harness_injected` while requiring 100% of the 90 explicitly selected `ONLY` records to execute without `SKIP`.
 
@@ -91,7 +113,7 @@ qemu-system-i386 -L <pc-bios> -machine pc -accel <tcg|kvm> -cpu xp-p4 -m 64 \
 
 Guest `FPUPROBE` only evaluates `1/3` at 64-bit precision (checking the low 11 significand bits) and `FSIN` at `2^62 - 38912`. That distinguishes 53-bit host-`double` FPU emulators (`backend=host`) from 80-bit extended-precision backends (`backend=softfloat` under TCG, `backend=native` under KVM). Because both Y2KBox SoftFloat (`Y2KBOX_NO_HX87=1`) and Y2KBox's native host-x87 fast path (`Y2KBOX_NO_HX87=0`) produce full 80-bit results under TCG, guest `FPUPROBE` reports the exact same `backend=softfloat (fsin=exact_reduction)` in both modes.
 
-Proving whether Y2KBox actually executed its native host-x87 fast path therefore relies strictly on QEMU's `Y2KBOX_FP_PATH_STATS=1` runtime counters (`hx87_fast` vs `hx87_soft`), which `run_cpuburn.py` parses and verifies on every TCG run.
+Proving whether Y2KBox actually executed its native host-x87 fast path therefore relies strictly on QEMU's `Y2KBOX_FP_PATH_STATS=1` runtime counters (`hx87_fast` vs `hx87_soft`), which `run_cpuburn.py --strict` parses and enforces on every TCG run.
 
 ---
 
@@ -115,29 +137,33 @@ Defined in [`workloads.json`](workloads.json):
 
 ---
 
-## 5. Observed Prototype Results & Genuine QEMU TCG Findings
+## 5. Fixed QEMU i386 TCG Gaps & Verified Strict CI Results
 
-Verified on GitHub Actions workflow `.github/workflows/cpuburn-prototype.yml` (run `48573349952`, commit `f271a0d`, floppy SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`):
+The initial PR #27 integration exposed four upstream QEMU i386 TCG architectural discrepancies (all four passed on Linux KVM and failed identically on Linux and Windows TCG). All four were fixed in QEMU i386 TCG and locked down with a dedicated 25-case bare-metal regression suite (`xp/bench/tcg_arch_test.asm`, run on Linux TCG, Linux KVM, and Windows TCG in `.github/workflows/build.yml`):
+
+1. **`pg_pse36_permissions`:** Fixed `target/i386/tcg/system/excp_helper.c` (`do_fault_rsvd`) to set `PG_ERROR_RSVD_MASK | PG_ERROR_P_MASK` so reserved-bit `#PF` on present entries reports `P=1` (`0x0d`/`0x0f`/`0x09`/`0x0b`).
+2. **`priority_segment_page`:** Added protected-mode segment limit and access-rights checks (`HF_SEGLIM_MASK` fast path + `helper_seg_check` raising `#GP(0)` / `#SS(0)`) ahead of paging translation (`#PF`) and `#AC`, with zero translation overhead for standard flat 4 GiB RW `DS`/`ES`/`SS` segments.
+3. **`pm_alignment_check` & `priority_alignment_page`:** Added ring-3 alignment checking (`HF_AM_MASK` tracking `CR0.AM` combined with `HF_AC_MASK` and `CPL == 3 -> #AC(17), err=0`) after segment checks and before paging, preserving aligned `#PF` and SSE `MO_ALIGN_16` `#GP(0)` behavior.
+
+Verified on `.github/workflows/build.yml` (run `48757874832`, commit `1b710cd55e`, floppy SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`):
 
 | Platform & Host (NOT physical Northwood) | Mode | Selected (90) | `FAULT` / `SKIP` | `FPUPROBE` | `Y2KBOX_FP_PATH_STATS` | Elapsed |
 | --- | --- | --- | --- | --- | --- | --- |
-| Linux (`AMD EPYC 9V74`, virtualized) | `tcg-softfloat` | 86 pass / 4 fail | 0 / 0 | `softfloat (exact_reduction)` | `en=0 fast=0 soft=232469` | 6.9s |
-| Linux (`AMD EPYC 9V74`, virtualized) | `tcg-combined` | 86 pass / 4 fail | 0 / 0 | `softfloat (exact_reduction)` | `en=1 fast=219633 soft=12836` | 6.8s |
-| Linux (`AMD EPYC 9V74`, `/dev/kvm`) | `kvm` | **90 pass / 0 fail** | 0 / 0 | `native (x87_pi66)` | n/a | 6.3s |
-| Windows (`Windows 2025Server`, `AMD64 F25 M1 S1`) | `tcg-softfloat` | 86 pass / 4 fail | 0 / 0 | `softfloat (exact_reduction)` | `en=0 fast=0 soft=232469` | 9.8s |
-| Windows (`Windows 2025Server`, `AMD64 F25 M1 S1`) | `tcg-combined` | 86 pass / 4 fail | 0 / 0 | `softfloat (exact_reduction)` | `en=1 fast=219633 soft=12836` | 9.0s |
+| Linux (`Intel(R) Xeon(R) 6975P-C`, virtualized) | `tcg-softfloat` | **90 pass / 0 fail** | 0 / 0 | `softfloat (exact_reduction)` | `en=0 fast=0 soft=232469` | 6.4s |
+| Linux (`Intel(R) Xeon(R) 6975P-C`, virtualized) | `tcg-combined` | **90 pass / 0 fail** | 0 / 0 | `softfloat (exact_reduction)` | `en=1 fast=219633 soft=12836` | 6.4s |
+| Linux (`Intel(R) Xeon(R) 6975P-C`, `/dev/kvm`) | `kvm` | **90 pass / 0 fail** | 0 / 0 | `native (x87_pi66)` | n/a | 9.1s |
+| Windows (`Windows 2025Server`, `AMD64 F26 M2 S1`) | `tcg-softfloat` | **90 pass / 0 fail** | 0 / 0 | `softfloat (exact_reduction)` | `en=0 fast=0 soft=232469` | 6.4s |
+| Windows (`Windows 2025Server`, `AMD64 F26 M2 S1`) | `tcg-combined` | **90 pass / 0 fail** | 0 / 0 | `softfloat (exact_reduction)` | `en=1 fast=219633 soft=12836` | 6.2s |
 
-- **100% PASS across all integer (`14/14`), x87 (`34/34`), MMX (`10/10`), and CPUID/CR (`2/2`) workloads** on Linux TCG, Windows TCG, and Linux KVM, with **`0` status divergences and `0` checksum (`sum`) divergences** between `tcg-softfloat` and `tcg-combined`, and **`0` diffs** between Linux and Windows TCG.
+- **100% (`90/90`) PASS across every supported CI execution configuration**, with **`0` status divergences and `0` checksum (`sum`) divergences** across `tcg-softfloat` and `tcg-combined`, and bit-identical `Y2KBOX_FP_PATH_STATS` across Linux and Windows.
 - `sse_fast=0 / sse_soft=0` confirms `cpuburn-test` does **not** exercise SSE/SSE2 floating-point instructions (those remain covered by `xp/sseverify/` and `xp/fpuverify/`).
-- **4 genuine upstream QEMU i386 TCG architectural gaps surfaced** (all 4 pass on Linux KVM and fail identically on Linux and Windows TCG; left unmodified in this prototype PR and tracked for separate scoped follow-up PRs):
-  1. **`pg_pse36_permissions` (genuine QEMU i386 TCG bug):** `target/i386/tcg/system/excp_helper.c:495-497` (`do_fault_rsvd`) sets `error_code = PG_ERROR_RSVD_MASK` (`0x08`) without `PG_ERROR_P_MASK` (`0x01`), producing `#PF` error code `0x0c` instead of architectural `0x0d` (`RSVD|U|P`) on a present PSE-36 PDE with reserved bit 21 set.
-  2. **`priority_segment_page` (upstream QEMU i386 TCG limitation):** On a byte-granular DPL3 data segment (`DS`/`FS`) whose access exceeds the segment limit inside a non-present page, IA-32 hardware (and KVM) checks segment limits before paging and raises `#GP(0)`; QEMU i386 TCG omits flat/data-segment limit checks before softmmu translation and raises `#PF(4)`.
-  3. **`pm_alignment_check` & `priority_alignment_page` (known upstream QEMU i386 TCG limitation):** QEMU i386 TCG does not enforce ring-3 alignment checking (`CR0.AM=1 && EFLAGS.AC=1 && CPL==3 -> #AC(17)`).
 
 ---
 
-## 6. Recommendation
+## 6. Required CI Integration (`.github/workflows/build.yml`)
 
-Keep `xp/cpuburn/` and `.github/workflows/cpuburn-prototype.yml` as an **additional, non-blocking experimental/manual verification stage** (or nightly regression check once/if follow-up PRs resolve the targeted QEMU TCG gaps):
-- **Value demonstrated:** Fast (~7–10s per mode), deterministic, OS-free, reproducible floppy build, bit-exact Linux/Windows TCG parity, independently verifies integer, x87, MMX, protected-mode, privilege/gate/task-switch/V86/SYSENTER, instruction-restart, and paging behavior, and already caught a real upstream QEMU `#PF` `RSVD|P` error-code bug (`excp_helper.c:496`).
-- **Why not promote to a blocking PR gate yet:** It contains 4 known upstream QEMU TCG architectural failures (`#AC`, segment-limit-before-`#PF`, and `do_fault_rsvd` missing `P`), does not test SSE/SSE2 floating-point, and runs on hosted x86-64 VMs rather than physical Pentium 4 Northwood hardware.
+`cpuburn-test` is wired directly into the required `build` workflow (replacing the retired `.github/workflows/cpuburn-prototype.yml`):
+
+- **`cpuburn-image`:** Runs `xp/cpuburn/test_run_cpuburn.py` (`12/12`) and builds/uploads the deterministic `cpuburn-floppy-image` artifact.
+- **`cpuburn-linux`:** Depends on `linux` (staged `qemu-system-i386-linux` artifact) + `cpuburn-image`, runs `run_cpuburn.py --strict --modes tcg-softfloat tcg-combined kvm`, uploads `cpuburn-verification-linux` (always uploaded on failure too for diagnosis), and fails the `build` workflow on any strict-gate violation.
+- **`cpuburn-windows`:** Depends on `windows` (staged `qemu-system-i386-windows` console executable + UCRT64 runtime DLLs + `pc-bios/`) + `cpuburn-image`, runs `run_cpuburn.py --strict --modes tcg-softfloat tcg-combined`, uploads `cpuburn-verification-windows`, and fails the `build` workflow on any strict-gate violation.
