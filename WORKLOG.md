@@ -3085,3 +3085,9 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
     - `tcg-combined`: **90/90 PASS** (`0` fail/fault/skip/missing, `hx87_fast=219633, hx87_soft=12836, sse_fast=0, sse_soft=0`, `6.157s`).
     - `strict_evaluation.passed=True`, `violation_count=0`, `0` status divergences, `0` checksum divergences.
 - **Documentation updates:** Updated `HANDOFF.md` Section 7, `xp/cpuburn/README.md`, `WORKLOG.md`, `WORKLOG_INDEX.md`, `WORKLOAD_ACTIVE_SESSION.md`, and PR #27 description to reflect strict required CI enforcement and verified `90/90` results.
+
+
+### Session 187 — Update HANDOFF.md Section 9 development references
+
+- Updated `HANDOFF.md` Section 9 directly on `main` (no PR): added the virtual GPU adapter compatibility list; documented the pinned `solskogen/cpuburn-test` suite, Y2KBox's `xp/cpuburn/` integration, and its strict required five-configuration CI stage; added PCGamingWiki as a per-game retail-disc copy-protection reference; renamed “Misc x86 emulation” to “Non-QEMU-based x86 emulators”; added EmuSyne with an explicit note that its Windows Hypervisor Platform backend is out of scope while its GeForce 3 emulation is a research reference; and changed xbased's description to “another OG Xbox emulator.”
+- No source code, CI workflows, verification behavior, or task status changed. Documentation/reference-only update; no builds or tests were necessary or run.

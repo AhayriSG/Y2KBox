@@ -932,12 +932,14 @@ QEMU-based x86 emulation
   require measurements or regression tests before adapting anything.
 
 
-Misc x86 emulation
-* xbased (same focus as xemu): https://github.com/crazyriddler/xbased
+Non-QEMU-based x86 emulators
+* xbased (another OG Xbox emulator): https://github.com/crazyriddler/xbased
+* EmuSyne: https://github.com/raddad772/emusyne - includes GeForce 3 emulation, which is an interesting GPU-compatibility research reference. It uses Windows Hypervisor Platform; Y2KBox does not use or target that virtualization platform, so this is a GPU-emulation reference only, not a candidate execution backend.
 * Bochs PR "Improve glxgears support for GeForce":
   https://github.com/bochs-emu/Bochs/pull/574 - guest GL on an emulated GPU.
 
 3D: VMware SVGA3D (primary plan)
+* Virtual GPU Adapter Compatibility List: https://emulation.gametechwiki.com/index.php/Virtual_GPU_Adapter_Compatibility_List - reference for identifying virtual GPU adapters and their guest/host compatibility characteristics.
 * qemu-vmvga: https://github.com/qemus/qemu-vmvga - VMware SVGA II/SVGA3D device for QEMU with DXVK rendering
   (section 8a). Also useful: open-vm-tools / Mesa `svga3d_*.h` headers (already in the overlay).
 
@@ -987,6 +989,9 @@ Guest-side 3D stacks for old Windows (alternatives / building blocks)
   https://github.com/arehnman/yttrium-virtio-gpu
 
 
+CPU verification and CI references
+* `solskogen/cpuburn-test`: https://github.com/solskogen/cpuburn-test - pinned upstream CPU/system test suite used by Y2KBox's independent cpuburn verification stage (`xp/cpuburn/`). Y2KBox builds a reproducible bootable floppy and runs 90 selected accuracy workloads covering integer, x87, MMX, protected-mode exceptions, paging/memory, and CPU/system behavior. The strict required stage is part of `.github/workflows/build.yml` and must pass in Linux KVM, Linux TCG SoftFloat/Combined, and Windows TCG SoftFloat/Combined configurations. It complements, and does not replace, `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/`; cpuburn itself does not provide SSE/SSE2 architectural verification. See `xp/cpuburn/README.md` for workload selection, reporting, and host-provenance details.
+
 EAX and legacy 3D-audio compatibility
 * PCGamingWiki, "List of games that support EAX": https://www.pcgamingwiki.com/wiki/List_of_games_that_support_EAX - starting compatibility list for identifying Windows-era games that advertise Environmental Audio Extensions (EAX) support; verify each game's actual EAX version, requirements, and behavior before using it as a test case.
 * **86Box future reference:** 86Box may implement EAX-capable sound-card emulation in the near future. No such implementation is assumed to exist here. Defer T30 until concrete upstream code or a release is available, then inspect its card model, EAX coverage, guest drivers, and tests as a reference for Y2KBox research.
@@ -1008,6 +1013,7 @@ CD-ROM, BIN/CUE parsing, and disc-drive behavior
 * Disc-drive emulation overview: https://emulation.gametechwiki.com/index.php/Disc_Drive_emulation
 
 Copy-protection compatibility references
+* PCGamingWiki: https://www.pcgamingwiki.com/ - individual game pages often document retail-disc copy-protection systems and disc-check requirements. Use the specific game's page as a per-title reference and verify details against the actual release/region where relevant.
 * Copy protection overview: https://emulation.gametechwiki.com/index.php/Copy_protection - general overview of optical-disc copy-protection systems and their behavior.
 * Hypervisor and virtualization detection mechanisms: https://emulation.gametechwiki.com/index.php/Hypervisors#Virtualization_Detection_Mechanisms - broader compatibility research covering CPUID/hypervisor signatures, synthetic MSRs, timing discrepancies, descriptor-table and instruction-behavior checks, virtual-device artifacts, and related detection techniques. Relevant when investigating software that detects or rejects virtualized/emulated environments; this is not itself an optical-disc copy-protection implementation.
 * 86Box SafeDisc emulation change: https://github.com/86Box/86Box/commit/8944c920aee2ee631af530cab53f57b9753e1e3b - implementation reference reported to support SafeDisc protections through version 2.8; relevant research for T20 BIN/CUE compatibility, not evidence that Y2KBox already supports SafeDisc.
