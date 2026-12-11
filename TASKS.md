@@ -291,8 +291,10 @@ details, and measurements are indexed under TCG performance in `WORKLOG_INDEX.md
   Northwood-targeted assembly audit; hosted CI still does not constitute physical
   Pentium 4 Northwood validation. This verification work does not establish a
   general application performance gain. Do not expand host-x87 fast paths without
-  representative XP workload evidence. See WORKLOG Sessions 77 and 178 and
-  `xp/x87verify/README.md`.
+  representative XP workload evidence. The two remaining x87 precision gap
+  families (`GAP-001` C1 round-up bit and `GAP-005` 80-bit `FSIN`/`FCOS`/`FSINCOS`/`FPTAN`
+  precision) are tracked in **T31** below. See WORKLOG Sessions 77, 178, 181–183,
+  and `xp/x87verify/README.md`.
 * **T13b call/ret and TB lookup: IN PROGRESS.** Sessions 78-79 enlarged and optimized
   the jump cache, made flush O(1), and added a zero-frame fast lookup path. Session 147
   revisited T13b after `061028.log` showed indirect TB lookup at 16.83% (`helper_lookup_tb_ptr_state`
@@ -765,3 +767,11 @@ Investigate a path to support Environmental Audio Extensions (EAX) in Windows XP
 * Assess whether the implementation or its design can inform a Y2KBox-compatible approach. Review licensing and architectural fit before considering any code reuse; do not assume 86Box code can be copied without review.
 * **Research only:** no sound-card replacement, new device, guest driver change, code port, or implementation is authorized by this task. Any implementation proposal requires a separate scope and explicit owner approval.
 * **DoD:** after a concrete 86Box implementation is available, provide an evidence-based feasibility assessment covering EAX versions/features, XP driver compatibility, guest API behavior, candidate games, licensing, performance, and a proposed validation plan. Recommend implementation, a narrower target, or no further work.
+
+## T31 (P1) Remaining x87 precision gaps (GAP-001 + GAP-005) — ✅ DONE (PR #28)
+**Status:** DONE on PR #28 (`fix/x87-residual-precision-gaps`, open pending review/merge; verified on hosted Linux & Windows CI runs `48778158175`, `48778158156`, `48778158204` with `GAP-001=0`, `GAP-005=0`, `0` known gaps across `x87verify` `37,859/37,859`, `fpuverify` `50,170/50,170`, `sseverify` `21,449/21,449`, and `cpuburn-test` `90/90`; physical Pentium 4 Northwood silicon validation remains a separate hardware-validation step)
+Address the two remaining documented x87 precision gap families in one focused PR without expanding into unrelated x87, MMX, SSE/SSE2, or general TCG cleanup:
+* **GAP-001 (`softfloat_c1_roundup_bit`):** Track and surface the x87 status-word `C1` round-up bit across SoftFloat rounding/precision/conversion paths and the native host-x87 fast path (`xp/x87verify/` baseline: `4,319` Intel / `4,328` AMD; `xp/fpuverify/` extended baseline: `167`).
+* **GAP-005 (`fsin_fcos_fsincos_fptan_double_and_pc`):** Replace 53-bit host-`double` `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` helpers with deterministic 80-bit SoftFloat extended-precision evaluation and architectural 66-bit `pi` argument reduction (`xp/x87verify/` baseline: `1,079`; `xp/fpuverify/` extended baseline: `4`).
+* **Verification & hardware-provenance contract:** Retain strict hardware-reference verification (`xp/x87verify/`, `xp/fpuverify/`, `xp/sseverify/`), native host-x87 fast-path verification (`Y2KBOX_FP_PATH_STATS` + Stage 2 equivalence), and strict required `cpuburn-test` verification across Linux and Windows CI. Physical Pentium 4 Northwood execution remains a separate hardware-validation requirement; modern hosted virtualized CI runners must never be described as physical Northwood testing.
+* **DoD:** Directed regressions added in `xp/x87verify/` and `xp/fpuverify/` (preserving historical case IDs); strict hardware-reference comparison passes on Linux and Windows CI with `GAP-001` and `GAP-005` resolved, `0` unexpected failures, `100%` Stage 2 fast-path equivalence, native host-x87 exercised, `xp/sseverify/` clean, and `cpuburn-test` `90/90` PASS across all required configurations.

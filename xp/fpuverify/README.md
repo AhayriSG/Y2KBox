@@ -59,15 +59,20 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
   - Tightened `SV-13` in `STAGE0_SELF_VALIDATE` (`16/16`) to strictly require `#XM` on QEMU SoftFloat; expanded `STAGE0_VERIFIER_SELF_TEST` from `23` to `27` (`+4` negative tests proving `SSE-GAP-001..004` regressions now hard-fail with `S1_FAIL`).
   - Appended `+31` directed PR #26 SSE/cross-unit regressions after the random loop (`50,119 -> 50,150` total extended cases: `470` directed + `49,680` random, preserving all `0..50,118` historical `case_id`s).
   - Remaining documented known gaps in `--tier extended` (`171` total, **0 SSE gaps**): `fpuverify GAP-001(c1_roundup)` (`167`) and `fpuverify GAP-005/009(trans)` (`4`).
+- **Remaining x87 Precision Regressions & Hardening (PR #28):**
+  - Removed the final Stage 1 exemptions for `fpuverify GAP-001(c1_roundup)` and `fpuverify GAP-005/009(trans)`, actively enforced `SW.C1` on all non-transcendental rounding sequences (both `sw_after` and `sw_mid`) and `SW.C2` on `FSIN`/`FCOS` sequences, and tightened finite-inexact transcendental tolerance from `8192` to `<= 2` extended ULPs.
+  - Expanded `STAGE0_VERIFIER_SELF_TEST` from `27` to `29` (`+2` negative tests proving `GAP-001` missing `SW.C1` and `GAP-005` 53-bit `FSIN` deviation now hard-fail with `S1_FAIL`).
+  - Appended `+20` directed PR #28 precision regressions after PR #26 (`50,150 -> 50,170` total extended cases: `490` directed + `49,680` random, preserving all `0..50,149` historical `case_id`s).
+  - Hosted Linux and Windows CI (`--tier extended`) now achieve **`50,170 / 50,170` Stage 1 pass, `0` known gaps, `0` failures**, and **`50,170 / 50,170` bit-exact Stage 2 equivalence** across all 4 configs (`x87-fast` `hx87_fast=155,713`, `sse2-fast` `sse_fast=15,797`, `combined`, and `deterministic-replay`).
 - **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (~50k cases) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~199k cases by default).
 
 ## Usage & Reproducing / Minimizing Failures
 
 ```bash
-# Run Stage 0 verifier self-test standalone (27 negative comparator checks)
+# Run Stage 0 verifier self-test standalone (29 negative comparator checks)
 build/fpuverify-work/fpu_verify --verifier-self-test
 
-# Run standard PR CI extended tier locally (50,150 cases)
+# Run standard PR CI extended tier locally (50,170 cases)
 bash xp/fpuverify/run_fpu_verify.sh build --tier extended
 
 # Run nightly (10k) or extended (50k large deterministic stress campaign)

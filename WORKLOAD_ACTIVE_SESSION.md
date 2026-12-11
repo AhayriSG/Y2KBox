@@ -256,3 +256,8 @@
 ### Session 190 — HANDOFF real-GPU reference subsection correction
 - Moved the four physical-GPU emulation research references (cat7/qemu RV350, ES40-emu Radeon 7500/RV200, Bochs GeForce, and ClassicMac Radeon R100) from **3D: VMware SVGA3D (primary plan)** to **Real-GPU emulation route (alternative/third 3D idea)**. Link text and technical descriptions were preserved.
 - Documentation-only; no code, workflow, or test changes.
+
+### Session 191 — T31: Remaining x87 precision gaps (GAP-001 + GAP-005) — PR #28
+- Implemented `GAP-001` (`float_flag_round_up` in SoftFloat + `fnstsw` C1 capture in `hx87` fast paths + `translate.c` `FIST*` fix) and `GAP-005` (deterministic 80-bit SoftFloat `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` with exact 66-bit `pi/2` argument reduction and Q0.128 Horner evaluation, zero host `libm`) on open PR #28 (`fix/x87-residual-precision-gaps`).
+- Tightened `xp/x87verify/` (+992 regressions -> `37,859`, preserving `0..36,866`) and `xp/fpuverify/` (strict `SW.C1`/`SW.C2`, `<= 2` ULP trig, `STAGE0_VERIFIER_SELF_TEST 29/29`, +20 regressions -> `50,170`, preserving `0..50,149`), removing all remaining `GAP-001` and `GAP-005` exemptions.
+- Verified PR #28 CI green across Linux (Intel Xeon 6975P-C & AMD EPYC 9V74) and Windows (AMD EPYC 9V74): `x87verify` `37,859/37,859` (`0` known gaps), `fpuverify` `50,170/50,170` (`0` known gaps), `sseverify` `21,449/21,449` (`0` gaps), `cpuburn-test` `90/90` PASS, 100% Stage 2 fast-path equivalence (`hx87_fast > 0`). Physical Pentium 4 Northwood silicon validation remains separate.
