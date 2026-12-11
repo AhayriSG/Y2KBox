@@ -256,3 +256,7 @@
 ### Session 190 — HANDOFF real-GPU reference subsection correction
 - Moved the four physical-GPU emulation research references (cat7/qemu RV350, ES40-emu Radeon 7500/RV200, Bochs GeForce, and ClassicMac Radeon R100) from **3D: VMware SVGA3D (primary plan)** to **Real-GPU emulation route (alternative/third 3D idea)**. Link text and technical descriptions were preserved.
 - Documentation-only; no code, workflow, or test changes.
+
+### Session 191 — T31: Remaining x87 precision gaps (GAP-001 + GAP-005) [in progress]
+- Created PR branch `fix/x87-residual-precision-gaps` from `origin/main` (`63e7bde2c1`) and added `T31` (`IN PROGRESS`) to `TASKS.md` covering `GAP-001` (`softfloat_c1_roundup_bit`) and `GAP-005` (`fsin_fcos_fsincos_fptan_double_and_pc`) together in one focused PR, keeping physical Pentium 4 Northwood validation distinct from modern hosted CI.
+- Verified baseline `build` run `48768481839` (`b7eef6049d`, all 6 jobs `success`): `x87verify` `GAP-001=4,319` (Intel) / `4,328` (AMD), `GAP-005=1,079`; `fpuverify` `GAP-001=167`, `GAP-005/009=4`; `sseverify` `0` gaps; `cpuburn-test` `90/90` PASS across all 5 configs.

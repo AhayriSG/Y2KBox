@@ -3108,3 +3108,13 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 ### Session 190 — Correct placement of real-GPU emulation references
 - Moved the cat7/qemu RV350, ES40-emu Radeon 7500/RV200, Bochs GeForce, and ClassicMac Radeon R100 references out of `3D: VMware SVGA3D (primary plan)` and into `Real-GPU emulation route (alternative/third 3D idea)` in `HANDOFF.md`. Their descriptions and links are unchanged; this is a subsection-placement correction only.
 - Documentation-only; no code, workflow, or test changes.
+
+### Session 191 — T31: Remaining x87 precision gaps (GAP-001 C1 round-up + GAP-005 80-bit trig) [in progress]
+
+- **Base commit:** `main` @ `63e7bde2c15e87b49321605ad552080e9f75d675` (branch `fix/x87-residual-precision-gaps`).
+- **Verified baseline CI (`build` run `48768481839`, `b7eef6049d`, all 6 jobs `success`, followed by docs-only `c36b703..63e7bde`):**
+  - `xp/x87verify/` (`36,867` cases): Linux (`Intel Xeon 6975P-C`, virtualized) `GAP-001=4,319`, `GAP-005=1,079`, `0` unexpected failures; Windows (`AMD EPYC 9V74`, virtualized) `GAP-001=4,328`, `GAP-005=1,079`, `0` unexpected failures; Stage 2 `36,867/36,867` exact.
+  - `xp/fpuverify/` (`50,150` extended cases): Linux & Windows `49,979` pass, `171` known gaps (`GAP-001=167`, `GAP-005/009=4`, all other gaps `0`), `0` failures; Stage 2 `50,150/50,150` exact.
+  - `xp/sseverify/` (`21,449` cases): `21,449/21,449` pass, `0` known gaps, `0` failures.
+  - `cpuburn-test`: `90/90` PASS across Linux KVM, Linux TCG SoftFloat/Combined, and Windows TCG SoftFloat/Combined (`hx87_fast=219,633`, `hx87_soft=12,836`, `sse_fast=0`, `0` divergences).
+- **Roadmap update:** Added `T31` to `TASKS.md` tracking `GAP-001` and `GAP-005` together in one focused PR (`IN PROGRESS`; neither gap marked resolved yet; physical Pentium 4 Northwood validation explicitly separated from modern hosted CI).

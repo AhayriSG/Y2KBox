@@ -234,3 +234,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 190
 - **Session 190 — Correct placement of real-GPU emulation references:** moved the cat7/qemu RV350, ES40-emu Radeon 7500/RV200, Bochs GeForce, and ClassicMac Radeon R100 references from the VMware SVGA3D primary-plan subsection to the Real-GPU emulation route subsection in HANDOFF.md. Documentation-only; no code or CI changes.
+
+## Session 191
+- **Session 191 — T31 remaining x87 precision gaps (`GAP-001` C1 round-up + `GAP-005` 80-bit `FSIN`/`FCOS`/`FSINCOS`/`FPTAN`) [in progress]:** recorded baseline CI run `48768481839` (`x87verify` `GAP-001=4,319` Intel / `4,328` AMD, `GAP-005=1,079`; `fpuverify` `GAP-001=167`, `GAP-005/009=4`; `sseverify` `0` gaps; `cpuburn-test` `90/90` PASS) and added `T31` (`IN PROGRESS`) to `TASKS.md` on branch `fix/x87-residual-precision-gaps`. See Session 191 in `WORKLOG.md`.
