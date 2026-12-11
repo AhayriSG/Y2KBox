@@ -5834,7 +5834,7 @@ void x86_update_hflags(CPUX86State *env)
     ~( HF_CPL_MASK | HF_PE_MASK | HF_MP_MASK | HF_EM_MASK | \
        HF_TS_MASK | HF_TF_MASK | HF_VM_MASK | HF_IOPL_MASK | \
        HF_OSFXSR_MASK | HF_LMA_MASK | HF_CS32_MASK | \
-       HF_SS32_MASK | HF_CS64_MASK | HF_ADDSEG_MASK |
+       HF_SS32_MASK | HF_CS64_MASK | HF_ADDSEG_MASK | \
        HF_AM_MASK | HF_SEGLIM_MASK)
 
     hflags = env->hflags & HFLAG_COPY_MASK;
