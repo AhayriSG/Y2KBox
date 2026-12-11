@@ -3131,3 +3131,10 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
     - `cpuburn-test` strict verification: **`90/90` PASS** across Linux KVM, Linux TCG SoftFloat/Combined, and Windows TCG SoftFloat/Combined (`0` fail, `0` fault, `0` skip, `0` divergences).
   - `x87-fpu-verification` run `48778158156` (`Intel Xeon 6975P-C`, virtualized): **`37,859/37,859` pass, `0` known gaps, `0` unexpected failures**; Stage 2 `37,859/37,859` bit-identical.
   - `sse-sse2-verification` run `48778158204`: **`21,449/21,449` pass, `0` known gaps, `0` failures**.
+
+### Session 192 — T31 / PR #28 merged: final x87 precision gaps resolved
+- **Merge:** PR [#28](https://github.com/AhayriSG/Y2KBox/pull/28) was merged on 2026-12-11. Final PR head: `be68011f14b0b88852e36f3ea9a78187b5b33247`; merge commit and verified `main` HEAD: `8ea771474341577aee438f74528862324c98dbe6`.
+- **Owner runtime validation:** the owner tested the latest PR #28 build in Windows XP and reported no regressions.
+- **Final-head CI:** build run `48780463139` passed all 6/6 jobs; x87/FPU verification run `48780463153` passed; SSE/SSE2 verification run `48780463120` passed. Results: `xp/x87verify/` `37,859/37,859` with `GAP-001=0`, `GAP-005=0`, and zero unexpected failures; `xp/fpuverify/` extended `50,170/50,170` with zero known gaps/failures; `xp/sseverify/` `21,449/21,449` with zero gaps/failures; strict `cpuburn-test` `90/90` across all five required execution configurations with zero fail/fault/skip/divergence. Stage 2 host-x87/SoftFloat equivalence passed and native `hx87_fast` execution was nonzero.
+- **Roadmap:** T31 is now recorded as merged and DONE; its previous “open pending review/merge” status is superseded. Physical Pentium 4 Northwood silicon validation remains outstanding and is not inferred from modern hosted CI.
+- **Scope:** documentation/status correction only; no source, test, or workflow changes and no additional CI run triggered.

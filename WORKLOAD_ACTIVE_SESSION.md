@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. The ten sessions below are the latest ten entries currently recorded in `WORKLOG.md` (Sessions 121–130).
+> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 183–192; older context above is retained for continuity.
 
 ## How to use this file
 
@@ -261,3 +261,9 @@
 - Implemented `GAP-001` (`float_flag_round_up` in SoftFloat + `fnstsw` C1 capture in `hx87` fast paths + `translate.c` `FIST*` fix) and `GAP-005` (deterministic 80-bit SoftFloat `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` with exact 66-bit `pi/2` argument reduction and Q0.128 Horner evaluation, zero host `libm`) on open PR #28 (`fix/x87-residual-precision-gaps`).
 - Tightened `xp/x87verify/` (+992 regressions -> `37,859`, preserving `0..36,866`) and `xp/fpuverify/` (strict `SW.C1`/`SW.C2`, `<= 2` ULP trig, `STAGE0_VERIFIER_SELF_TEST 29/29`, +20 regressions -> `50,170`, preserving `0..50,149`), removing all remaining `GAP-001` and `GAP-005` exemptions.
 - Verified PR #28 CI green across Linux (Intel Xeon 6975P-C & AMD EPYC 9V74) and Windows (AMD EPYC 9V74): `x87verify` `37,859/37,859` (`0` known gaps), `fpuverify` `50,170/50,170` (`0` known gaps), `sseverify` `21,449/21,449` (`0` gaps), `cpuburn-test` `90/90` PASS, 100% Stage 2 fast-path equivalence (`hx87_fast > 0`). Physical Pentium 4 Northwood silicon validation remains separate.
+
+### Session 192 — T31 / PR #28 merged
+- PR #28 merged 2026-12-11; `main` is at merge commit `8ea771474341577aee438f74528862324c98dbe6` (final PR head `be68011f14b0b88852e36f3ea9a78187b5b33247`).
+- Owner tested the latest PR build in Windows XP and reported no regressions.
+- Final-head CI passed: build `48780463139` (6/6 jobs), x87/FPU `48780463153`, SSE/SSE2 `48780463120`; x87verify `37,859/37,859`, fpuverify `50,170/50,170`, sseverify `21,449/21,449`, cpuburn-test `90/90`, zero known gaps/failures. Physical Pentium 4 Northwood testing remains outstanding.
+- T31 is merged and DONE; documentation/status-only follow-up.
