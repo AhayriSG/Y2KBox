@@ -768,8 +768,8 @@ Investigate a path to support Environmental Audio Extensions (EAX) in Windows XP
 * **Research only:** no sound-card replacement, new device, guest driver change, code port, or implementation is authorized by this task. Any implementation proposal requires a separate scope and explicit owner approval.
 * **DoD:** after a concrete 86Box implementation is available, provide an evidence-based feasibility assessment covering EAX versions/features, XP driver compatibility, guest API behavior, candidate games, licensing, performance, and a proposed validation plan. Recommend implementation, a narrower target, or no further work.
 
-## T31 (P1) Remaining x87 precision gaps (GAP-001 + GAP-005) — 🟡 IN PROGRESS
-**Status:** IN PROGRESS (branch `fix/x87-residual-precision-gaps`, base `63e7bde2c1`; neither gap is resolved until implementation and strict CI verification pass)
+## T31 (P1) Remaining x87 precision gaps (GAP-001 + GAP-005) — ✅ DONE (PR #28)
+**Status:** DONE on PR #28 (`fix/x87-residual-precision-gaps`, open pending review/merge; verified on hosted Linux & Windows CI runs `48778158175`, `48778158156`, `48778158204` with `GAP-001=0`, `GAP-005=0`, `0` known gaps across `x87verify` `37,859/37,859`, `fpuverify` `50,170/50,170`, `sseverify` `21,449/21,449`, and `cpuburn-test` `90/90`; physical Pentium 4 Northwood silicon validation remains a separate hardware-validation step)
 Address the two remaining documented x87 precision gap families in one focused PR without expanding into unrelated x87, MMX, SSE/SSE2, or general TCG cleanup:
 * **GAP-001 (`softfloat_c1_roundup_bit`):** Track and surface the x87 status-word `C1` round-up bit across SoftFloat rounding/precision/conversion paths and the native host-x87 fast path (`xp/x87verify/` baseline: `4,319` Intel / `4,328` AMD; `xp/fpuverify/` extended baseline: `167`).
 * **GAP-005 (`fsin_fcos_fsincos_fptan_double_and_pc`):** Replace 53-bit host-`double` `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` helpers with deterministic 80-bit SoftFloat extended-precision evaluation and architectural 66-bit `pi` argument reduction (`xp/x87verify/` baseline: `1,079`; `xp/fpuverify/` extended baseline: `4`).
