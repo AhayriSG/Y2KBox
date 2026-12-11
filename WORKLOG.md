@@ -3036,3 +3036,24 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
       2. `priority_segment_page`: upstream QEMU i386 TCG omits data-segment limit enforcement prior to paging translation (`#PF(4)` instead of architectural `#GP(0)`).
       3. `pm_alignment_check` & `priority_alignment_page`: upstream QEMU i386 TCG does not enforce ring-3 alignment checking (`CR0.AM=1 && EFLAGS.AC=1 && CPL==3 -> #AC(17)`).
   - **Not executed:** Physical Intel Pentium 4 Northwood silicon hardware run (no physical Northwood runner available); live Windows XP guest testing.
+
+## Session 185 — PR #27 Documentation Follow-up: Extend `HANDOFF.md` Section 7 with `cpuburn-test` CI Verification Summary
+- **Date:** 2026-12-11
+- **Branch / PR:** `ci/cpuburn-test-prototype` (PR #27, open & unmerged; documentation-only follow-up on top of `e19f57546abb21abe72ae9327c30f5ea44d1b1d0`).
+- **Objective:** Extend `HANDOFF.md` Section 7 ("Standard Checks & CI Verification (Token-Optimized)") to document the three-layer CI/verification architecture (standard required CI in `.github/workflows/build.yml`, additional experimental non-blocking verification in `.github/workflows/cpuburn-prototype.yml`, and physical Northwood verification only when executed on physical Northwood hardware) and update stale references to the retired `xp/bench/x87cmp.sh` differential test (retired in PR #18).
+- **Verified final-head PR #27 CI evidence (`e19f57546abb21abe72ae9327c30f5ea44d1b1d0`):**
+  - **`cpuburn-test-prototype` run `48577062927`** (`completed/success`):
+    - Artifact `cpuburn-floppy-image` (`16420920376`): pinned `solskogen/cpuburn-test` @ `e11c7ecb583094b32e9ae7c5c0fbdb01cc44c20b` (`v0.1.0`, MIT), `90` selected workloads, `SUITE=accuracy ROUNDS=1 HEAVY_SCALE=1`, `1,474,560` bytes, SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`.
+    - Artifact `cpuburn-prototype-linux` (`16420153799`, job `149260318890`, `completed/success`, hosted virtualized `AMD EPYC 9V45 96-Core Processor`, `is_physical_pentium4_northwood=false`, `/dev/kvm accessible`):
+      - `kvm`: `90/90` PASS (`0` FAIL, `0` FAULT, `0` selected SKIP, `6.344s`, `FPUPROBE=native (fsin=x87_pi66)`).
+      - `tcg-softfloat`: `86/90` PASS, `4` FAIL, `0` FAULT, `0` selected SKIP (`5.625s`, `FPUPROBE=softfloat (fsin=exact_reduction)`, `Y2KBOX_FP_PATH_STATS`: `hx87_fast=0, hx87_soft=232469, sse_fast=0, sse_soft=0`).
+      - `tcg-combined`: `86/90` PASS, `4` FAIL, `0` FAULT, `0` selected SKIP (`5.624s`, `FPUPROBE=softfloat (fsin=exact_reduction)`, `Y2KBOX_FP_PATH_STATS`: `hx87_fast=219633, hx87_soft=12836, sse_fast=0, sse_soft=0`, `0` status/checksum divergences vs `tcg-softfloat`).
+    - Artifact `cpuburn-prototype-windows` (`16421218099`, job `149262519875`, `completed/success`, hosted virtualized `Windows 2025Server`, `Intel64 Family 6 Model 106 Stepping 6, GenuineIntel`, `is_physical_pentium4_northwood=false`):
+      - `tcg-softfloat`: `86/90` PASS, `4` FAIL, `0` FAULT, `0` selected SKIP (`9.26s`, `hx87_fast=0, hx87_soft=232469, sse_fast=0, sse_soft=0`).
+      - `tcg-combined`: `86/90` PASS, `4` FAIL, `0` FAULT, `0` selected SKIP (`8.525s`, `hx87_fast=219633, hx87_soft=12836, sse_fast=0, sse_soft=0`, `0` status/checksum divergences vs `tcg-softfloat`).
+    - All 4 TCG failures (`pg_pse36_permissions`, `priority_segment_page`, `pm_alignment_check`, `priority_alignment_page`) match the previously reported findings identically and pass on Linux KVM; only runner host CPU allocation and wall-clock durations differed from earlier run `48573349952` (`f271a0d`).
+  - **`build` run `48577063004`** (`completed/success`): `changes` (`149260321547`), `linux` (`149260482164`), and `windows` (`149260482416`) all passed.
+- **Changes (documentation-only):**
+  - `HANDOFF.md`: Updated Section 7 CI pipeline & manual reference bullets to replace retired `xp/bench/x87cmp.sh` wording with active `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/` suites, and added subsection `### Independent CPU Verification — cpuburn-test (experimental)` covering the three-layer CI architecture, pinned upstream details, coverage boundaries, verified run `48577062927` results, the 4 unfixed upstream QEMU TCG discrepancies, host provenance, and `FPUPROBE` vs `Y2KBOX_FP_PATH_STATS` evidence, pointing to `xp/cpuburn/README.md`.
+  - `WORKLOG.md`, `WORKLOG_INDEX.md`, `WORKLOAD_ACTIVE_SESSION.md`: Recorded Session 185 consistently.
+- **Scope:** Documentation-only; no QEMU code, `xp/cpuburn/` implementation, workflow files, or `TASKS.md` modified; PR #27 remains open and unmerged for maintainer review.

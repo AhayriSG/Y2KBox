@@ -449,10 +449,11 @@ idempotent (`git checkout` touched files first).
   distinguish local results from CI. Never claim CI passed based on a local
   build. Review the complete diff and never knowingly push broken or internally
   inconsistent changes. Before pausing an incomplete task, follow the checkpoint and handoff sequence in section 0 above. Update `HANDOFF.md` only for lasting decisions, constraints, or important current-state facts; keep task status in `TASKS.md`, chronological evidence in `WORKLOG.md`, and the concise recent-session context in `WORKLOAD_ACTIVE_SESSION.md`. If there is no safe checkpoint, leave broken/unverified changes unpushed and state exactly what remains to be recovered or verified.
-- **CI pipeline (`.github/workflows/build.yml`):** Linux CI builds the Linux KVM product and runs accelerator-policy,
-  functional, x87 differential, packaging, and smoke checks; it does not run TCG performance benchmarks.
-  Windows CI builds the TCG product and runs functional checks plus the x87 differential test
-  (`xp/bench/x87cmp.sh`), then packages and smoke-tests the artifact. The completed T13d SSE2
+- **CI pipeline — standard required CI (`.github/workflows/build.yml`):** Linux CI builds the Linux KVM product and
+  Windows CI builds the TCG product. Both run boot/CPUID/memory-op functional checks, the established
+  architectural verification suites (`xp/x87verify/run_x87_verify.sh`, `xp/sseverify/run_sse_verify.sh`, and
+  `xp/fpuverify/run_fpu_verify.sh`, superseding the legacy `xp/bench/x87cmp.sh` harness retired in PR #18),
+  packaging, and packaged-layout smoke tests; they do not run TCG performance benchmarks. The completed T13d SSE2
   and T13a FST A/B measurements are historical results; they are no longer repeated on every
   artifact build. Keep their benchmark sources/scripts for deliberate manual A/B runs when
   evaluating future performance changes.
@@ -480,8 +481,47 @@ idempotent (`git checkout` touched files first).
       ./qemu-system-i386 -L pc-bios -accel tcg -display none -monitor none -serial none \
         -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d     # "Found 2 cpu(s)", "Booting from ..."
       nasm -fbin xp/bench/vectest.asm -o vectest.img   # run with isa-debug-exit + debugcon, expect "OK"
-      xp/bench/x87cmp.sh build 2000                    # all 30 operations identical
+      bash xp/x87verify/run_x87_verify.sh build        # x87 Stage 1 HW vs SoftFloat + Stage 2 host-x87 vs SoftFloat
+      bash xp/sseverify/run_sse_verify.sh build        # SSE/SSE2 Stage 1 HW vs SoftFloat + Stage 2 host-SSE2 vs SoftFloat
+      bash xp/fpuverify/run_fpu_verify.sh build --tier extended  # unified x87/MMX/SSE/SSE2 verification
       xp/bench/perf.py QEMU PCBIOS                     # performance (local build/benchmark execution: Gemini 4 Neon only under standing authorization; every other agent needs explicit owner authorization)
+
+### Independent CPU Verification — `cpuburn-test` (experimental)
+
+Y2KBox's verification architecture has three distinct layers:
+1. **Standard required CI (`.github/workflows/build.yml`):** Linux and Windows product builds plus the established `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/` suites.
+2. **Additional experimental verification (`.github/workflows/cpuburn-prototype.yml`):** non-blocking independent CPU/system verification introduced in PR #27. It is **not** a required PR merge gate and does not replace or weaken `build.yml` or the established x87/SSE/FPU suites.
+3. **Physical Northwood verification:** valid only when a real, correctly identified physical Pentium 4 Northwood machine is available and the relevant job actually executes. A skipped or unavailable physical Northwood job is never reported as a pass.
+
+- **Prototype overview (see [`xp/cpuburn/README.md`](xp/cpuburn/README.md) for full details):**
+  - Integrates upstream `solskogen/cpuburn-test` pinned at `e11c7ecb583094b32e9ae7c5c0fbdb01cc44c20b` (`v0.1.0`, MIT) via `xp/cpuburn/` (`UPSTREAM_PIN`, `workloads.json`, `build_cpuburn_image.sh`, `run_cpuburn.py`, `test_run_cpuburn.py`) and `.github/workflows/cpuburn-prototype.yml`.
+  - Builds a reproducible 1.44 MiB accuracy-mode floppy image (`SUITE=accuracy ROUNDS=1 HEAVY_SCALE=1`, no guest OS, no hard disk; verified SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`) and executes **90 curated accuracy workloads** under Y2KBox's fixed Pentium 4 Northwood-class `-cpu xp-p4` contract (1 vCPU) covering integer (`14`), x87 (`34`), MMX (`10`, including SSE1 `mmx_extended`), protected-mode exceptions/priority/restart (`20`), paging/memory (`10`), and CPUID/CR (`2`).
+  - Captures raw COM1 serial logs, performs a clean QMP shutdown after `DONE`, verifies `Y2KBOX_FP_PATH_STATS`, and preserves explicit per-run and per-workload outcomes (`PASS`, `FAIL`, `FAULT`, `INCOMPLETE_SKIP`, `TIMEOUT`, `INFRASTRUCTURE_ERROR`, `SKIPPED_NO_KVM`). No aggregate pass-percentage threshold is used, and a `SKIP` is never treated as a `PASS` (upstream's unconditionally executed `cpu_model_contract` `SKIP (model_contract_unavailable)` for Family 15 Model 2 is tracked separately as `harness_injected`).
+- **Coverage boundary:** `cpuburn-test` is a complementary independent CPU/system verification source. It does **not** verify SSE/SSE2 floating-point (`xp/sseverify/` remains authoritative) and is **not** a complete x87 transcendental precision certification suite (`xp/x87verify/` and `xp/fpuverify/` remain required).
+- **Verified PR #27 final-head CI results** (`e19f57546a`, `cpuburn-test-prototype` run `48577062927`, alongside green `build` run `48577063004`):
+
+  | Environment (hosted virtualized x86-64 — NOT physical Northwood) | Selected workloads (90) | Notes |
+  | --- | --- | --- |
+  | Linux KVM (`AMD EPYC 9V45`, `/dev/kvm`) | `90/90` PASS (`0` FAIL, `0` FAULT, `0` SKIP) | Modern host KVM reference, not physical Northwood |
+  | Linux TCG (`AMD EPYC 9V45`, `tcg-softfloat` & `tcg-combined`) | `86/90` PASS, `4` FAIL (`0` FAULT, `0` SKIP) | `0` status/checksum divergences between TCG modes |
+  | Windows TCG (`Windows 2025Server`, `Intel64 F6 M106 S6`, `tcg-softfloat` & `tcg-combined`) | `86/90` PASS, `4` FAIL (`0` FAULT, `0` SKIP) | `0` status/checksum divergences between TCG modes |
+
+  The 4 identical TCG failures (all PASS on Linux KVM) are existing upstream QEMU i386 TCG architectural discrepancies exposed by the additional coverage — not `cpuburn-test` harness errors or PR #27 regressions — and remain unfixed as candidates for separate, narrowly scoped follow-up PRs:
+  1. `pg_pse36_permissions` — reserved-bit `#PF` error code omits `PG_ERROR_P_MASK` (`0x0c` vs `0x0d`, `target/i386/tcg/system/excp_helper.c`).
+  2. `priority_segment_page` — segment-limit `#GP(0)` vs non-present-page `#PF(4)` exception priority.
+  3. `pm_alignment_check` — missing ring-3 `#AC(17)` alignment-check exception.
+  4. `priority_alignment_page` — `#AC(17)` vs page-fault priority (unaligned ring-3 access completes without trapping).
+- **Host provenance:** All hosted CI runners are virtualized modern x86-64 environments (`is_physical_pentium4_northwood: false`). Neither Linux KVM (`90/90`) nor Linux/Windows TCG is a physical Pentium 4 Northwood hardware reference; no physical Northwood execution was performed.
+- **Native x87 fast-path evidence (`FPUPROBE` vs `Y2KBOX_FP_PATH_STATS`):** Guest `FPUPROBE` reports `softfloat (fsin=exact_reduction)` for both `tcg-softfloat` and `tcg-combined` because both produce 80-bit results under TCG; `FPUPROBE` alone cannot distinguish the internal native host-x87 fast path from SoftFloat fallback. QEMU's internal `Y2KBOX_FP_PATH_STATS` counters (identical on Linux and Windows in run `48577062927`) provide the path evidence:
+
+  | Counter | `tcg-softfloat` | `tcg-combined` |
+  | --- | ---: | ---: |
+  | `hx87_fast` | `0` | `219,633` |
+  | `hx87_soft` | `232,469` | `12,836` |
+  | `sse_fast` | `0` | `0` |
+  | `sse_soft` | `0` | `0` |
+
+  This demonstrates native host-x87 fast-path execution in `tcg-combined` with bit-identical checksums against `tcg-softfloat`, while `sse_fast=0` / `sse_soft=0` confirms `cpuburn-test` does not verify native SSE/SSE2 fast paths.
 
 ### SDL runtime packaging (Windows)
 
