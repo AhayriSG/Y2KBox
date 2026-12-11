@@ -1973,6 +1973,88 @@ static void gen_pr25_sse_arch_suite(CaseVec *v, uint64_t seed)
     }
 }
 
+/* PR #28 directed precision suite (appended after gen_pr25_sse_arch_suite to preserve case_ids 0..50149):
+ *   A. GAP-001: SW.C1 round-up set/clear across hx87 fast-path, SoftFloat, FST/FISTP, SNAP_MID + SSE2
+ *   B. GAP-005: 80-bit FSIN/FCOS under PC=24/53/64, 66-bit pi reduction (2^62-38912), C2=1 (2^63) + SSE2 */
+static void gen_pr28_precision_suite(CaseVec *v, uint64_t seed)
+{
+    FPUSeqCase c;
+    static const uint16_t pc_cws[3] = { 0x007Fu, 0x027Fu, 0x037Fu }; /* PC=24, 53, 64 (RN) */
+    static const uint16_t rc_cws[4] = { 0x037Fu, 0x077Fu, 0x0B7Fu, 0x0F7Fu }; /* RN, RD, RU, RZ */
+
+    /* A. GAP-001: C1 round-up on fast-path FDIV/FADD/FMUL + SNAP_MID + SSE2 + exact clear */
+    for (int ri = 0; ri < 4; ri++) {
+        case_init_default(&c, FPU_CAT_MIX_RC_SWITCH, seed + 0x280100u + (uint64_t)ri);
+        c.init_x87_depth = 3;
+        c.init_x87_cw = rc_cws[ri];
+        f64_to_ext80(1.0, c.init_st[0]);
+        f64_to_ext80(3.0, c.init_st[1]);
+        f64_to_ext80(2.0, c.init_st[2]);
+        case_add_step(&c, FSEQ_OP_X87_FDIV, 0, 0);     /* 1/3 -> C1 depends on RC (hx87 fast path) */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);     /* verify mid SW.C1 */
+        case_add_step(&c, FSEQ_OP_SSE_ADD, 2, 0);      /* SSE2 must preserve x87 SW.C1 */
+        case_add_step(&c, FSEQ_OP_X87_MEM_ST, 0, 0);   /* fst m64 (hx87 fast path C1) */
+        cv_push(v, &c);
+
+        /* Set C1=1 then clear via exact op + verify */
+        case_init_default(&c, FPU_CAT_MIX_ARITH_FIST, seed + 0x280200u + (uint64_t)ri);
+        c.init_x87_depth = 3;
+        c.init_x87_cw = rc_cws[ri];
+        f64_to_ext80(1.5, c.init_st[0]);
+        f64_to_ext80(2.5, c.init_st[1]);
+        f64_to_ext80(1.0, c.init_st[2]);
+        case_add_step(&c, FSEQ_OP_X87_MEM_ST, 7, 0);   /* fistp m32 of 1.5 (C1 depends on RC) */
+        case_add_step(&c, FSEQ_OP_SNAP_MID, 0, 0);
+        case_add_step(&c, FSEQ_OP_SSE_MUL, 0, 0);
+        case_add_step(&c, FSEQ_OP_X87_UNARY, 3, 0);    /* frndint(2.5) */
+        cv_push(v, &c);
+    }
+
+    /* B. GAP-005: 80-bit FSIN/FCOS across PC=24/53/64 on 80-bit distinguishing input + SSE2 */
+    for (int op = 6; op <= 7; op++) {
+        for (int pi = 0; pi < 3; pi++) {
+            case_init_default(&c, FPU_CAT_MIX_PC_SWITCH, seed + 0x280300u + (uint64_t)(op * 8 + pi));
+            c.init_x87_depth = 2;
+            c.init_x87_cw = pc_cws[pi];
+            ext80_set_raw(c.init_st[0], 0x8000000000000100ULL, 0x3FFFu); /* 1.0 + 2^-55 */
+            f64_to_ext80(1.5, c.init_st[1]);
+            case_add_step(&c, FSEQ_OP_X87_UNARY, (uint8_t)op, 0); /* fsin or fcos */
+            case_add_step(&c, FSEQ_OP_SSE_ADD, 2, 0);
+            cv_push(v, &c);
+        }
+
+        /* Large 66-bit pi argument reduction (2^62 - 38912) */
+        case_init_default(&c, FPU_CAT_MIX_FAST_SOFT, seed + 0x280400u + (uint64_t)op);
+        c.init_x87_depth = 2;
+        c.init_x87_cw = 0x037Fu;
+        ext80_set_raw(c.init_st[0], 0xFFFFFFFFFFFD6000ULL, 0x403Du); /* 2^62 - 38912 */
+        f64_to_ext80(2.0, c.init_st[1]);
+        case_add_step(&c, FSEQ_OP_X87_UNARY, (uint8_t)op, 0);
+        case_add_step(&c, FSEQ_OP_SSE_MUL, 2, 0);
+        cv_push(v, &c);
+
+        /* Out-of-range |x| = 2^63 -> C2=1, C1=0, ST0 unchanged */
+        case_init_default(&c, FPU_CAT_MIX_FAST_SOFT, seed + 0x280500u + (uint64_t)op);
+        c.init_x87_depth = 2;
+        c.init_x87_cw = 0x037Fu;
+        ext80_set_raw(c.init_st[0], 0x8000000000000000ULL, 0x403Eu); /* +2^63 */
+        f64_to_ext80(2.0, c.init_st[1]);
+        case_add_step(&c, FSEQ_OP_X87_UNARY, (uint8_t)op, 0);
+        case_add_step(&c, FSEQ_OP_SSE_ADD, 0, 0);
+        cv_push(v, &c);
+
+        /* Exact ±0.0 -> PE=0, C2=0, C1=0 */
+        case_init_default(&c, FPU_CAT_MIX_FAST_SOFT, seed + 0x280600u + (uint64_t)op);
+        c.init_x87_depth = 2;
+        c.init_x87_cw = 0x037Fu;
+        ext80_set_raw(c.init_st[0], 0x0000000000000000ULL, 0x8000u); /* -0.0 */
+        f64_to_ext80(2.0, c.init_st[1]);
+        case_add_step(&c, FSEQ_OP_X87_UNARY, (uint8_t)op, 0);
+        case_add_step(&c, FSEQ_OP_SSE_ADD, 0, 0);
+        cv_push(v, &c);
+    }
+}
+
 static void gen_random_sequences(CaseVec *v, uint32_t count, uint64_t seed)
 {
     static const uint16_t masked_cws[12] = {
@@ -2952,7 +3034,9 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     if (im_masked) valid[ST_PHYS(0)] = true;
                 } else {
                     out->last_c1_from_of = false;
-                    out->last_c1_may_roundup = (a != 1u && a != 2u); /* fchs/fabs never round */
+                    /* fsqrt(0)/frndint(3)/fscale(4) set C1=round-up; fchs(1)/fabs(2) clear C1=0;
+                     * fprem(5) sets C1=q0; fsin(6)/fcos(7) are transcendentals. */
+                    out->last_c1_may_roundup = (a == 0u || a == 3u || a == 4u);
                 }
                 break;
             }
@@ -3103,14 +3187,23 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                 break;
             }
 
+            case FSEQ_OP_X87_ENV_RT:
+                out->last_c1_from_of = false;
+                out->last_c1_may_roundup = false;
+                break;
+
             case FSEQ_OP_MMX_ALU:
             case FSEQ_OP_MMX_XMM_CVT:
                 top = 0u;
                 for (int k = 0; k < 8; k++) valid[k] = true;
+                out->last_c1_from_of = false;
+                out->last_c1_may_roundup = false;
                 break;
 
             case FSEQ_OP_EMMS:
                 for (int k = 0; k < 8; k++) valid[k] = false;
+                out->last_c1_from_of = false;
+                out->last_c1_may_roundup = false;
                 break;
 
             case FSEQ_OP_SSE_X87_BRIDGE:
@@ -3150,15 +3243,6 @@ done:
     return;
 }
 
-static bool seq_has_cmp_br_b1(const FPUSeqCase *tc)
-{
-    for (uint16_t i = 0; i < tc->step_count && i < FPU_MAX_STEPS; i++) {
-        if (tc->steps[i].op == FSEQ_OP_X87_CMP_BR && (tc->steps[i].b & 1u) != 0u) {
-            return true;
-        }
-    }
-    return false;
-}
 
 static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
                                      const FPUSeqResult *hw,
@@ -3262,8 +3346,8 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         intel_mmx_store_pf_top0 = true;
     }
 
+    (void)strict_hw; /* PR #28 resolved the final remaining GAP-001 and GAP-005 exemptions: all checks are strict. */
     bool has_trans = seq_has_op(tc, FSEQ_OP_X87_UNARY, 6) || seq_has_op(tc, FSEQ_OP_X87_UNARY, 7);
-    bool hit_trans_ulp = false, hit_c1_roundup = false;
 
     if ((!intel_mmx_store_pf_top0 && hw->top_after != sf->top_after) ||
         hw->ftw_after != sf->ftw_after || hw->tw_after != sf->tw_after) {
@@ -3273,29 +3357,21 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return S1_FAIL;
     }
 
-    /* Defined SW bits: TOP[13:11] | ES[7] | SF[6] | PE..IE[5:0]; plus C1[9] when SF=1 */
+    /* Defined SW bits: TOP[13:11] | ES[7] | SF[6] | PE..IE[5:0];
+     * plus C2[10] on FSIN/FCOS sequences;
+     * plus C1[9] when SF=1 OR when the last x87 op defines C1 round-up (PR #28 GAP-001 enforcement). */
     uint16_t sw_mask = intel_mmx_store_pf_top0 ? 0x00FFu : 0x38FFu;
-    if ((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u)) {
+    if (has_trans) {
+        sw_mask |= 0x0400u;
+    }
+    if ((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u) ||
+        (!has_trans && stk_model.last_c1_may_roundup && hw->fault_class == FPU_FAULT_NONE)) {
         sw_mask |= 0x0200u;
     }
     if ((hw->sw_after & sw_mask) != (sf->sw_after & sw_mask)) {
-        uint16_t rem = (uint16_t)((hw->sw_after ^ sf->sw_after) & sw_mask);
-        /* Peel off documented out-of-scope flag bits cleanly (NEVER SF/IE/TOP/overflow-C1!) */
-        if (has_trans && (rem & 0x0022u)) {
-            rem &= (uint16_t)~0x0022u;
-            hit_trans_ulp = true;
-        }
-        if ((rem & 0x0200u) &&
-            (hw->sw_after & 0x0220u) == 0x0220u && (sf->sw_after & 0x0200u) == 0u &&
-            !stk_model.last_c1_from_of && stk_model.last_c1_may_roundup) {
-            rem &= (uint16_t)~0x0200u;
-            hit_c1_roundup = true;
-        }
-        if (rem != 0u) {
-            snprintf(reason, rsz, "sw_after(mask 0x%04X) hw=0x%04X sf=0x%04X",
-                     sw_mask, hw->sw_after, sf->sw_after);
-            return S1_FAIL;
-        }
+        snprintf(reason, rsz, "sw_after(mask 0x%04X) hw=0x%04X sf=0x%04X",
+                 sw_mask, hw->sw_after, sf->sw_after);
+        return S1_FAIL;
     }
 
     if (hw->cw_mid != sf->cw_mid || hw->mxcsr_mid != sf->mxcsr_mid) {
@@ -3304,26 +3380,17 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
         return S1_FAIL;
     }
     uint16_t sw_mid_mask = 0x38FFu;
-    if ((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u)) {
+    if (has_trans) {
+        sw_mid_mask |= 0x0400u;
+    }
+    if ((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u) ||
+        (!has_trans && stk_model.mid_last_c1_may_roundup)) {
         sw_mid_mask |= 0x0200u;
     }
     if ((hw->sw_mid & sw_mid_mask) != (sf->sw_mid & sw_mid_mask)) {
-        uint16_t mrem = (uint16_t)((hw->sw_mid ^ sf->sw_mid) & sw_mid_mask);
-        if (has_trans && (mrem & 0x0022u)) {
-            mrem &= (uint16_t)~0x0022u;
-            hit_trans_ulp = true;
-        }
-        if ((mrem & 0x0200u) &&
-            (hw->sw_mid & 0x0220u) == 0x0220u && (sf->sw_mid & 0x0200u) == 0u &&
-            !stk_model.mid_last_c1_from_of && stk_model.mid_last_c1_may_roundup) {
-            mrem &= (uint16_t)~0x0200u;
-            hit_c1_roundup = true;
-        }
-        if (mrem != 0u) {
-            snprintf(reason, rsz, "mid-snapshot sw mismatch hw=0x%04X sf=0x%04X",
-                     hw->sw_mid, sf->sw_mid);
-            return S1_FAIL;
-        }
+        snprintf(reason, rsz, "mid-snapshot sw(mask 0x%04X) mismatch hw=0x%04X sf=0x%04X",
+                 sw_mid_mask, hw->sw_mid, sf->sw_mid);
+        return S1_FAIL;
     }
     if (hw->tw_mid != sf->tw_mid) {
         snprintf(reason, rsz, "mid-snapshot tw mismatch hw=%04X sf=%04X",
@@ -3332,29 +3399,27 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     }
 
     if (hw->eflags != sf->eflags || hw->branch_trace != sf->branch_trace || hw->gpr_out != sf->gpr_out) {
-        bool cmp_br_ok = seq_has_op(tc, FSEQ_OP_X87_CMP_BR, -1) &&
-                         (hw->gpr_out == sf->gpr_out || seq_has_cmp_br_b1(tc));
-        if (cmp_br_ok && has_trans) {
-            hit_trans_ulp = true;
-        } else {
-            snprintf(reason, rsz, "eflags/btrace/gpr hw=(0x%02X,0x%08X,0x%08X) sf=(0x%02X,0x%08X,0x%08X)",
-                     hw->eflags, hw->branch_trace, hw->gpr_out,
-                     sf->eflags, sf->branch_trace, sf->gpr_out);
-            return S1_FAIL;
-        }
+        snprintf(reason, rsz, "eflags/btrace/gpr hw=(0x%02X,0x%08X,0x%08X) sf=(0x%02X,0x%08X,0x%08X)",
+                 hw->eflags, hw->branch_trace, hw->gpr_out,
+                 sf->eflags, sf->branch_trace, sf->gpr_out);
+        return S1_FAIL;
     }
 
     /* 5. All 8 x87/MMX registers ST0..ST7 (skipping empty slots when FTW agrees empty) */
+    bool trans_finite_inexact = has_trans &&
+                                ((hw->sw_after & 0x0020u) != 0u) &&
+                                ((sf->sw_after & 0x0020u) != 0u) &&
+                                ((hw->sw_after & 0x0401u) == 0u) &&
+                                ((sf->sw_after & 0x0401u) == 0u) &&
+                                (hw->fault_class == FPU_FAULT_NONE);
     for (int i = 0; i < 8; i++) {
         uint8_t phys = (uint8_t)((sf->top_after + i) & 7u);
         if (((sf->ftw_after >> phys) & 1u) == 0u) continue; /* Both sides agree slot is empty */
         uint8_t hw_idx = intel_mmx_store_pf_top0 ? (uint8_t)((phys - hw->top_after) & 7u) : (uint8_t)i;
         if (memcmp(hw->st[hw_idx], sf->st[i], 10) != 0) {
-            if (has_trans && ext80_within_ulp(hw->st[hw_idx], sf->st[i], 8192u)) {
-                hit_trans_ulp = true;
-                continue;
+            if (trans_finite_inexact && ext80_within_ulp(hw->st[hw_idx], sf->st[i], 2u)) {
+                continue; /* Architecturally compliant 80-bit transcendental (<= 2 extended ULPs) */
             }
-
             snprintf(reason, rsz, "ST(%d) mismatch (phys=%u hw_exp=%02X%02X sf_exp=%02X%02X)",
                      i, phys, hw->st[hw_idx][9], hw->st[hw_idx][8], sf->st[i][9], sf->st[i][8]);
             return S1_FAIL;
@@ -3363,21 +3428,8 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
 
     /* 6. Output memory window (64 bytes) */
     if (memcmp(hw->mem_out, sf->mem_out, 64) != 0) {
-        if (has_trans) {
-            hit_trans_ulp = true;
-        } else {
-            snprintf(reason, rsz, "mem_out[64] mismatch");
-            return S1_FAIL;
-        }
-    }
-
-    if (hit_trans_ulp) {
-        snprintf(reason, rsz, "GAP-005/009: upstream QEMU FSIN/FCOS 53-bit double / missing SW.PE");
-        return strict_hw ? S1_FAIL : S1_GAP_TRANS_ULP;
-    }
-    if (hit_c1_roundup) {
-        snprintf(reason, rsz, "GAP-001: upstream QEMU SoftFloat omits SW.C1 round-up on post-SF inexact op");
-        return strict_hw ? S1_FAIL : S1_GAP_X87_C1_ROUNDUP;
+        snprintf(reason, rsz, "mem_out[64] mismatch");
+        return S1_FAIL;
     }
     if (intel_mmx_store_pf_top0 && out_intel_mmx_pf_quirk) {
         *out_intel_mmx_pf_quirk = true;
@@ -3623,6 +3675,39 @@ static int run_verifier_self_test(void)
         mut = b_s4;
         xmm_set_u32x4(mut.xmm[0], 0x00000001u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
         CHECK_VST("pr25_daz_minmax_fails", &tc_s4, b_s4, mut, S1_FAIL);
+
+        /* PR #28: Former fpuverify GAP-001 (SW.C1 round-up) and GAP-005 (FSIN/FCOS 53-bit double)
+         * MUST hard-fail (S1_FAIL), never silently exempt! */
+        /* 28: Former fpuverify GAP-001 (missing SW.C1=1 on inexact FADD) */
+        FPUSeqCase tc_g1;
+        case_init_default(&tc_g1, FPU_CAT_MIX_RC_SWITCH, 0x28000001ULL);
+        tc_g1.init_x87_depth = 2;
+        tc_g1.init_x87_cw = 0x0B7Fu; /* PC=64, RC=RU */
+        case_add_step(&tc_g1, FSEQ_OP_X87_FDIV, 0, 0);
+        FPUSeqResult b_g1 = b_g2;
+        b_g1.cw_before = 0x0B7Fu; b_g1.cw_after = 0x0B7Fu;
+        b_g1.sw_after = 0x0220u; /* C1=1, PE=1 */
+        b_g1.tw_after = 0xFFF0u; b_g1.ftw_after = 0x03u;
+        f64_to_ext80(1.0 / 3.0, b_g1.st[0]);
+        f64_to_ext80(3.0, b_g1.st[1]);
+        mut = b_g1;
+        mut.sw_after = 0x0020u; /* C1=0 -> MUST hard-fail! */
+        CHECK_VST("pr28_c1_roundup_fails", &tc_g1, b_g1, mut, S1_FAIL);
+
+        /* 29: Former fpuverify GAP-005 (FSIN/FCOS > 2 extended ULPs / missing SW.PE) */
+        FPUSeqCase tc_g5;
+        case_init_default(&tc_g5, FPU_CAT_MIX_FAST_SOFT, 0x28000005ULL);
+        tc_g5.init_x87_depth = 1;
+        tc_g5.init_x87_cw = 0x037Fu;
+        case_add_step(&tc_g5, FSEQ_OP_X87_UNARY, 6, 0); /* fsin */
+        FPUSeqResult b_g5 = b_g2;
+        b_g5.cw_before = 0x037Fu; b_g5.cw_after = 0x037Fu;
+        b_g5.sw_after = 0x0020u; /* PE=1, C2=0 */
+        b_g5.tw_after = 0xFFFCu; b_g5.ftw_after = 0x01u;
+        ext80_set_raw(b_g5.st[0], 0xD76AA47848677021ULL, 0x3FFEu);
+        mut = b_g5;
+        ext80_set_raw(mut.st[0], 0xD76AA47848677000ULL, 0x3FFEu); /* 33 ULP error -> MUST hard-fail! */
+        CHECK_VST("pr28_trig_double_fails", &tc_g5, b_g5, mut, S1_FAIL);
     }
 
 #undef CHECK_VST
@@ -4108,6 +4193,7 @@ int main(int argc, char **argv)
         }
         uint32_t random_cnt = v.count - directed_cnt;
         gen_pr25_sse_arch_suite(&v, seed);
+        gen_pr28_precision_suite(&v, seed);
         directed_cnt = v.count - random_cnt;
 
         write_case_file(out_path, &v, seed);

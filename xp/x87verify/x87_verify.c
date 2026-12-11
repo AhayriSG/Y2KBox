@@ -237,10 +237,10 @@ static const X87OpMeta OP_META[OP_COUNT] = {
     { OP_FPREM1,  "fprem1",  CMP_CLASS_EXACT, 0, 0, 0, X87_CC_ALL, 1, 0, 0, 0 },
 
     /* Transcendentals & scaling */
-    { OP_FSIN,    "fsin",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0, 0 },
-    { OP_FCOS,    "fcos",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0, 0 },
-    { OP_FSINCOS, "fsincos", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0, 0 },
-    { OP_FPTAN,   "fptan",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C2, 1, 0, 0, 0 },
+    { OP_FSIN,    "fsin",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1 | X87_CC_C2, 1, 0, 0, 0 },
+    { OP_FCOS,    "fcos",    CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1 | X87_CC_C2, 1, 0, 0, 0 },
+    { OP_FSINCOS, "fsincos", CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1 | X87_CC_C2, 1, 0, 0, 0 },
+    { OP_FPTAN,   "fptan",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1 | X87_CC_C2, 1, 0, 0, 0 },
     { OP_FPATAN,  "fpatan",  CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 0, 0, 0, 0 },
     { OP_F2XM1,   "f2xm1",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 1, 0, 0, 0 },
     { OP_FYL2X,   "fyl2x",   CMP_CLASS_TRANSCENDENTAL_ULP, 0, 0, 0, X87_CC_C1, 0, 0, 0, 0 },
@@ -2765,6 +2765,239 @@ static void generate_pr24_arch_regression_cases(CaseVec *cv)
     }
 }
 
+/* PR #28 directed precision regression suite (appended after PR #24 to preserve historical case_ids):
+ *   1. GAP-001: x87 SW.C1 round-up bit across FADD/FSUB/FMUL/FDIV/FSQRT/FRNDINT/FSCALE/FST/FISTP/FBSTP,
+ *      all 3 PCs (24/53/64) x 4 RCs (RN/RD/RU/RZ), pos/neg, tie-to-even up/down, exact (C1=0),
+ *      masked overflow (±Inf C1=1 vs ±MAX C1=0), masked subnormal underflow, and unmasked #O/#U.
+ *   2. GAP-005: 80-bit SoftFloat FSIN/FCOS/FSINCOS/FPTAN with 66-bit pi argument reduction,
+ *      53-bit vs 80-bit distinguishing inputs across all 3 PCs x 4 RCs, boundary reduction
+ *      (pi/2, pi, 3pi/2, 2pi, 2^20, 2^40, 2^62, 2^62-38912, 2^63-0.5, ±2^63 C2=1, 2^100 C2=1),
+ *      sign symmetry, special values (±0, ±Inf, QNaN, SNaN, unnormal, subnormals, pseudo-denormal),
+ *      and unmasked #D/#I/#U. */
+static void generate_pr28_precision_regression_cases(CaseVec *cv)
+{
+    X87TestCase tc;
+    static const uint16_t pcs[3] = { 0x0000u, 0x0200u, 0x0300u }; /* PC=24, 53, 64 */
+    static const uint16_t rcs[4] = { 0x0000u, 0x0400u, 0x0800u, 0x0C00u }; /* RN, RD, RU, RZ */
+
+    /* 1A. GAP-001: Binary arithmetic & FSQRT C1 round-up across PC x RC (fast-path + SoftFloat) */
+    {
+        static const struct { uint16_t op; EdgeX80 a; EdgeX80 b; } c1_bin[] = {
+            /* 1.0 + 2^-63 (RN tie-even down -> C1=0; RU -> C1=1) and (1+2^-63)+2^-64 (tie-even up -> C1=1) */
+            { OP_FADD_ST0_ST1, { 0x3FFFu, 0x8000000000000000ULL }, { 0x3FC0u, 0x8000000000000000ULL } },
+            { OP_FADD_ST0_ST1, { 0x3FFFu, 0x8000000000000001ULL }, { 0x3FBFu, 0x8000000000000000ULL } },
+            /* Negative tie-to-even up/down (magnitude rounding!) */
+            { OP_FADD_ST0_ST1, { 0xBFFFu, 0x8000000000000000ULL }, { 0xBFC0u, 0x8000000000000000ULL } },
+            { OP_FADD_ST0_ST1, { 0xBFFFu, 0x8000000000000001ULL }, { 0xBFBFu, 0x8000000000000000ULL } },
+            /* Exact addition -> C1=0 across all RCs */
+            { OP_FADD_ST0_ST1, { 0x3FFFu, 0x8000000000000000ULL }, { 0x4000u, 0x8000000000000000ULL } },
+            /* 1/3 (RN rounds down C1=0, RU rounds up C1=1) and 2/3 (RN rounds up C1=1, RD rounds down C1=0) */
+            { OP_FDIV_ST0_ST1, { 0x3FFFu, 0x8000000000000000ULL }, { 0x4000u, 0xC000000000000000ULL } },
+            { OP_FDIV_ST0_ST1, { 0x4000u, 0x8000000000000000ULL }, { 0x4000u, 0xC000000000000000ULL } },
+            { OP_FDIV_ST0_ST1, { 0xBFFFu, 0x8000000000000000ULL }, { 0x4000u, 0xC000000000000000ULL } },
+            { OP_FDIV_ST0_ST1, { 0xC000u, 0x8000000000000000ULL }, { 0x4000u, 0xC000000000000000ULL } },
+            /* Multiplication inexact (pos & neg) and masked overflow (±Inf C1=1 vs ±MAX C1=0) */
+            { OP_FMUL_ST0_ST1, { 0x3FFFu, 0x8000000000000003ULL }, { 0x3FFFu, 0x8000000000000005ULL } },
+            { OP_FMUL_ST0_ST1, { 0xBFFFu, 0x8000000000000003ULL }, { 0x3FFFu, 0x8000000000000005ULL } },
+            { OP_FMUL_ST0_ST1, { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, { 0x4000u, 0x8000000000000000ULL } },
+            { OP_FMUL_ST0_ST1, { 0xFFFEu, 0xFFFFFFFFFFFFFFFFULL }, { 0x4000u, 0x8000000000000000ULL } },
+            /* Masked subnormal underflow (round-up vs round-down) */
+            { OP_FMUL_ST0_ST1, { 0x0001u, 0x8000000000000003ULL }, { 0x3FFEu, 0x8000000000000000ULL } },
+            { OP_FMUL_ST0_ST1, { 0x8001u, 0x8000000000000003ULL }, { 0x3FFEu, 0x8000000000000000ULL } },
+            /* FSQRT(2), FSQRT(3), FSQRT(4 exact) */
+            { OP_FSQRT,        { 0x4000u, 0x8000000000000000ULL }, { 0x3FFFu, 0x8000000000000000ULL } },
+            { OP_FSQRT,        { 0x4000u, 0xC000000000000000ULL }, { 0x3FFFu, 0x8000000000000000ULL } },
+            { OP_FSQRT,        { 0x4001u, 0x8000000000000000ULL }, { 0x3FFFu, 0x8000000000000000ULL } },
+        };
+        for (size_t i = 0; i < sizeof(c1_bin) / sizeof(c1_bin[0]); i++) {
+            for (int pi = 0; pi < 3; pi++) {
+                for (int ri = 0; ri < 4; ri++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = c1_bin[i].op;
+                    tc.cw = (uint16_t)(0x007Fu | pcs[pi] | rcs[ri]);
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, c1_bin[i].a.se, c1_bin[i].a.sig);
+                    make_x80(tc.op_b, c1_bin[i].b.se, c1_bin[i].b.sig);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+    }
+
+    /* 1B. GAP-001: FRNDINT, FSCALE, FST/FSTP m32/m64, FISTP m16/m32/m64, FBSTP C1 across all 4 RCs */
+    {
+        static const EdgeX80 round_inputs[] = {
+            { 0x3FFEu, 0x8000000000000000ULL }, /* +0.5 (tie-even -> 0, C1=0) */
+            { 0xBFFEu, 0x8000000000000000ULL }, /* -0.5 */
+            { 0x3FFFu, 0xC000000000000000ULL }, /* +1.5 (tie-even -> 2, C1=1) */
+            { 0xBFFFu, 0xC000000000000000ULL }, /* -1.5 (tie-even -> -2, C1=1) */
+            { 0x4000u, 0xA000000000000000ULL }, /* +2.5 (tie-even -> 2, C1=0) */
+            { 0xC000u, 0xA000000000000000ULL }, /* -2.5 (tie-even -> -2, C1=0) */
+            { 0x3FFFu, 0xA000000000000000ULL }, /* +1.25 */
+            { 0xBFFFu, 0xE000000000000000ULL }, /* -1.75 */
+            { 0x4001u, 0xA000000000000000ULL }, /* +5.0 exact -> C1=0 */
+            { 0x5000u, 0x8000000000000000ULL }, /* huge overflow -> FISTP/FBSTP #I, C1=0 */
+        };
+        static const uint16_t int_ops[] = {
+            OP_FRNDINT, OP_FISTP_M16, OP_FISTP_M32, OP_FISTP_M64, OP_FBSTP
+        };
+        for (size_t oi = 0; oi < sizeof(int_ops) / sizeof(int_ops[0]); oi++) {
+            for (size_t xi = 0; xi < sizeof(round_inputs) / sizeof(round_inputs[0]); xi++) {
+                for (int ri = 0; ri < 4; ri++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = int_ops[oi];
+                    tc.cw = (uint16_t)(0x037Fu | rcs[ri]);
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, round_inputs[xi].se, round_inputs[xi].sig);
+                    make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* FST/FSTP m32/m64: fast-path normal (round-up vs down), exact, subnormal, masked overflow */
+        static const EdgeX80 store_inputs[] = {
+            { 0x3FFFu, 0x8000008000000000ULL }, /* f32 exact half-ULP tie-even down */
+            { 0x3FFFu, 0x8000018000000000ULL }, /* f32 exact half-ULP tie-even up */
+            { 0xBFFFu, 0x8000018000000000ULL }, /* neg f32 tie-even up */
+            { 0x3FFFu, 0x8000000000000400ULL }, /* f64 exact half-ULP tie-even down */
+            { 0x3FFFu, 0x8000000000000C00ULL }, /* f64 exact half-ULP tie-even up */
+            { 0xBFFFu, 0x8000000000000C00ULL }, /* neg f64 tie-even up */
+            { 0x3FFFu, 0x8000000000000000ULL }, /* +1.0 exact */
+            { 0x0000u, 0x0000000000000000ULL }, /* +0.0 exact */
+            { 0x3F80u, 0x8000018000000000ULL }, /* f32 subnormal round-up */
+            { 0x3C00u, 0x8000000000000C00ULL }, /* f64 subnormal round-up */
+            { 0x5000u, 0x8000000000000000ULL }, /* +overflow (±Inf C1=1 vs ±MAX C1=0) */
+            { 0xD000u, 0x8000000000000000ULL }, /* -overflow */
+        };
+        static const uint16_t st_ops[] = { OP_FST_M32, OP_FSTP_M32, OP_FST_M64, OP_FSTP_M64 };
+        for (size_t oi = 0; oi < sizeof(st_ops) / sizeof(st_ops[0]); oi++) {
+            for (size_t xi = 0; xi < sizeof(store_inputs) / sizeof(store_inputs[0]); xi++) {
+                for (int ri = 0; ri < 4; ri++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = st_ops[oi];
+                    tc.cw = (uint16_t)(0x037Fu | rcs[ri]);
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, store_inputs[xi].se, store_inputs[xi].sig);
+                    make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* FSCALE C1 on subnormal round-up/down and overflow */
+        static const struct { EdgeX80 a; EdgeX80 b; } fscale_c1[] = {
+            { { 0x0001u, 0x8000000000000003ULL }, { 0xBFFFu, 0x8000000000000000ULL } }, /* *2^-1 subnorm */
+            { { 0x8001u, 0x8000000000000003ULL }, { 0xBFFFu, 0x8000000000000000ULL } }, /* neg *2^-1 subnorm */
+            { { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, { 0x3FFFu, 0x8000000000000000ULL } }, /* *2^+1 overflow */
+            { { 0xFFFEu, 0xFFFFFFFFFFFFFFFFULL }, { 0x3FFFu, 0x8000000000000000ULL } }, /* neg overflow */
+        };
+        for (size_t i = 0; i < sizeof(fscale_c1) / sizeof(fscale_c1[0]); i++) {
+            for (int ri = 0; ri < 4; ri++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_FSCALE;
+                tc.cw = (uint16_t)(0x037Fu | rcs[ri]);
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, fscale_c1[i].a.se, fscale_c1[i].a.sig);
+                make_x80(tc.op_b, fscale_c1[i].b.se, fscale_c1[i].b.sig);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 2. GAP-005: 80-bit FSIN/FCOS/FSINCOS/FPTAN precision, PC independence, 66-bit pi reduction, specials */
+    {
+        static const uint16_t trig_ops[4] = { OP_FSIN, OP_FCOS, OP_FSINCOS, OP_FPTAN };
+
+        /* 2A. 80-bit vs 53-bit distinguishing inputs across all 3 PCs x 4 RCs */
+        static const EdgeX80 trig_pc_inputs[] = {
+            { 0x3FFFu, 0x8000000000000100ULL }, /* 1.0 + 2^-55 (invisible to double!) */
+            { 0xBFFFu, 0x8000000000000100ULL }, /* -(1.0 + 2^-55) */
+            { 0x3FFEu, 0xC90FDAA22168C235ULL }, /* ~pi/4 (full 64-bit) */
+            { 0x3FFFu, 0xC90FDAA22168C235ULL }, /* ~pi/2 (near-zero cos, huge tan) */
+            { 0x4000u, 0xC90FDAA22168C235ULL }, /* ~pi (near-zero sin & tan) */
+        };
+        for (int oi = 0; oi < 4; oi++) {
+            for (size_t xi = 0; xi < sizeof(trig_pc_inputs) / sizeof(trig_pc_inputs[0]); xi++) {
+                for (int pi = 0; pi < 3; pi++) {
+                    for (int ri = 0; ri < 4; ri++) {
+                        memset(&tc, 0, sizeof(tc));
+                        tc.op_id = trig_ops[oi];
+                        tc.cw = (uint16_t)(0x007Fu | pcs[pi] | rcs[ri]);
+                        tc.flags = X87_CASE_DIRECTED;
+                        make_x80(tc.op_a, trig_pc_inputs[xi].se, trig_pc_inputs[xi].sig);
+                        make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                        cv_push(cv, &tc);
+                    }
+                }
+            }
+        }
+
+        /* 2B. Argument reduction boundaries (small, quadrant multiples, large up to 2^63-0.5, out-of-range >= 2^63)
+         *     plus specials (±0, ±Inf, QNaN, SNaN, unnormal, ±min_subnormal, pseudo-denormal, min_normal) */
+        static const EdgeX80 trig_edge_inputs[] = {
+            { 0x0000u, 0x0000000000000000ULL }, /* +0.0 */
+            { 0x8000u, 0x0000000000000000ULL }, /* -0.0 */
+            { 0x0000u, 0x0000000000000001ULL }, /* +min_subnormal */
+            { 0x8000u, 0x0000000000000001ULL }, /* -min_subnormal */
+            { 0x0000u, 0x8000000000000001ULL }, /* pseudo-denormal */
+            { 0x0001u, 0x8000000000000000ULL }, /* +min_normal (2^-16382) */
+            { 0x3FBFu, 0x8000000000000000ULL }, /* +2^-64 */
+            { 0xBFBFu, 0x8000000000000000ULL }, /* -2^-64 */
+            { 0x3FDCu, 0x8000000000000000ULL }, /* +2^-35 */
+            { 0xBFDCu, 0x8000000000000000ULL }, /* -2^-35 */
+            { 0x4001u, 0x96CBE3F9990E91A8ULL }, /* ~3*pi/2 */
+            { 0xC001u, 0x96CBE3F9990E91A8ULL }, /* -3*pi/2 */
+            { 0x4001u, 0xC90FDAA22168C235ULL }, /* ~2*pi */
+            { 0x4013u, 0x8000000000000000ULL }, /* 2^20 */
+            { 0x4027u, 0x8000000000000000ULL }, /* 2^40 */
+            { 0x403Du, 0x8000000000000000ULL }, /* +2^62 */
+            { 0xC03Du, 0x8000000000000000ULL }, /* -2^62 */
+            { 0x403Du, 0xFFFFFFFFFFFD6000ULL }, /* 2^62 - 38912 (FPUPROBE classic) */
+            { 0x403Du, 0xFFFFFFFFFFFFFFFFULL }, /* 2^63 - 0.5 (largest in-range) */
+            { 0xC03Du, 0xFFFFFFFFFFFFFFFFULL }, /* -(2^63 - 0.5) */
+            { 0x403Eu, 0x8000000000000000ULL }, /* +2^63 (out-of-range -> C2=1) */
+            { 0xC03Eu, 0x8000000000000000ULL }, /* -2^63 (out-of-range -> C2=1) */
+            { 0x4063u, 0x8000000000000000ULL }, /* +2^100 (out-of-range -> C2=1) */
+            { 0x7FFFu, 0x8000000000000000ULL }, /* +Inf -> #I, QNaN Indef */
+            { 0xFFFFu, 0x8000000000000000ULL }, /* -Inf -> #I, QNaN Indef */
+            { 0x7FFFu, 0xC000000000000123ULL }, /* +QNaN */
+            { 0x7FFFu, 0x8000000000000123ULL }, /* +SNaN -> #I, silenced */
+            { 0x3FFFu, 0x0000000000000001ULL }, /* unsupported unnormal -> #I, QNaN Indef */
+        };
+        for (int oi = 0; oi < 4; oi++) {
+            for (size_t xi = 0; xi < sizeof(trig_edge_inputs) / sizeof(trig_edge_inputs[0]); xi++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = trig_ops[oi];
+                tc.cw = 0x037Fu;
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, trig_edge_inputs[xi].se, trig_edge_inputs[xi].sig);
+                make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                cv_push(cv, &tc);
+            }
+        }
+
+        /* 2C. Unmasked exceptions on FSIN/FCOS/FSINCOS/FPTAN (#D, #I, #U) */
+        static const struct { uint16_t cw; EdgeX80 a; } trig_um[] = {
+            { 0x037Du, { 0x0000u, 0x0000000000000001ULL } }, /* DM=0 on subnormal */
+            { 0x037Eu, { 0x7FFFu, 0x8000000000000000ULL } }, /* IM=0 on +Inf */
+            { 0x037Eu, { 0x7FFFu, 0x8000000000000001ULL } }, /* IM=0 on SNaN */
+            { 0x036Fu, { 0x0000u, 0x0000000000000001ULL } }, /* UM=0 on subnormal (rebias +24576 on sin/tan) */
+        };
+        for (int oi = 0; oi < 4; oi++) {
+            for (size_t i = 0; i < sizeof(trig_um) / sizeof(trig_um[0]); i++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = trig_ops[oi];
+                tc.cw = trig_um[i].cw;
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, trig_um[i].a.se, trig_um[i].a.sig);
+                make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                cv_push(cv, &tc);
+            }
+        }
+    }
+}
+
 static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
 {
     Prng prng = { .state = seed };
@@ -3302,48 +3535,41 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         return 0; /* Bit-exact match! */
     }
 
-    /* Check if the ONLY difference is x87 SW.C1 (round-up bit) on non-FXAM/non-FPREM/non-SF ops */
-    if (st0_eq && st1_eq && mem_eq && cw_eq && tw_eq && top_eq && efl_eq && mid_eq &&
-        env_eq && flt_eq &&
-        tc->op_id != OP_FXAM && tc->op_id != OP_FPREM && tc->op_id != OP_FPREM1 &&
-        tc->op_id != OP_STACK_OVERFLOW && tc->op_id != OP_STACK_UNDERFLOW &&
-        (hw->sw_after & 0x0040u) == 0u && (soft->sw_after & 0x0040u) == 0u &&
-        ((hw->sw_after & (sw_mask & ~0x0200u)) == (soft->sw_after & (sw_mask & ~0x0200u)))) {
-        *out_gap = GAP_C1_ROUNDUP_ONLY;
-        snprintf(reason, rsz, "SW.C1 round-up bit differs (hw=%u soft=%u)",
-                 (hw->sw_after >> 9) & 1, (soft->sw_after >> 9) & 1);
-        return 1;
-    }
-
-    /* Transcendental ULP check for full-extended SoftFloat transcendentals (<= 2 extended ULPs).
-     * PR #24 resolved x87verify GAP-009 (denormal DE + exact PE on F2XM1/FYL2X), so PE and DE
-     * must now match hardware strictly (only SW.C1 round-up bit may differ under GAP-001). */
-    if (tc->op_id == OP_FPATAN || tc->op_id == OP_F2XM1 ||
-        tc->op_id == OP_FYL2X || tc->op_id == OP_FYL2XP1) {
-        bool comp = false;
-        uint64_t ulp = x80_ulp_distance(hw->st0, soft->st0, &comp);
+    /* PR #28 resolved x87verify GAP-001 (SW.C1 round-up bit) and GAP-005 (80-bit FSIN/FCOS/FSINCOS/FPTAN).
+     * All EXACT ops must match SW.C1 and every other architectural bit strictly (zero GAP-001 exemption).
+     * For finite, inexact transcendental outputs (PE=1, C2=0, IE=0), IA-32 hardware itself permits <= 2 extended
+     * ULPs and Intel vs AMD silicon disagree on SW.C1; exact/special/out-of-range transcendental outputs (PE=0,
+     * C2=1, IE=1, or faulted) must still match bit-for-bit including SW.C1 above. */
+    if (m->cmp_class == CMP_CLASS_TRANSCENDENTAL_ULP) {
+        bool finite_inexact = ((hw->sw_after & 0x0020u) != 0u) &&
+                              ((soft->sw_after & 0x0020u) != 0u) &&
+                              ((hw->sw_after & 0x0401u) == 0u) &&
+                              ((soft->sw_after & 0x0401u) == 0u) &&
+                              !hw->faulted && !soft->faulted;
         bool core_sw_eq = ((hw->sw_after & (sw_mask & ~0x0200u)) ==
                            (soft->sw_after & (sw_mask & ~0x0200u)));
-        if (cw_eq && tw_eq && top_eq && st1_eq && env_eq && flt_eq &&
-            comp && ulp <= 2 && core_sw_eq) {
-            return 0; /* Architecturally compliant (<= 2 extended ULPs, exact flags)! */
+        if (finite_inexact && cw_eq && tw_eq && top_eq && env_eq && flt_eq && core_sw_eq) {
+            if (tc->op_id == OP_FSINCOS) {
+                bool comp0 = false, comp1 = false;
+                uint64_t ulp0 = x80_ulp_distance(hw->st0, soft->st0, &comp0);
+                uint64_t ulp1 = x80_ulp_distance(hw->st1, soft->st1, &comp1);
+                if (comp0 && ulp0 <= 2 && comp1 && ulp1 <= 2) {
+                    return 0; /* Architecturally compliant (<= 2 extended ULPs on cos & sin, exact flags) */
+                }
+            } else if (tc->op_id == OP_FPTAN) {
+                bool comp1 = false;
+                uint64_t ulp1 = x80_ulp_distance(hw->st1, soft->st1, &comp1);
+                if (st0_eq && comp1 && ulp1 <= 2) {
+                    return 0; /* Architecturally compliant (exact ST0=+1.0, <= 2 extended ULPs on tan, exact flags) */
+                }
+            } else {
+                bool comp0 = false;
+                uint64_t ulp0 = x80_ulp_distance(hw->st0, soft->st0, &comp0);
+                if (st1_eq && comp0 && ulp0 <= 2) {
+                    return 0; /* Architecturally compliant (<= 2 extended ULPs, exact flags) */
+                }
+            }
         }
-    }
-
-    /* Remaining documented baseline gaps after PR #23 & PR #24:
-     *   - x87verify GAP-001: SW.C1 round-up bit (handled above; deferred to preserve lazy-SW fast path)
-     *   - x87verify GAP-005: FSIN/FCOS/FSINCOS/FPTAN 53-bit double trig (deferred to dedicated 80-bit trig work)
-     * Resolved gaps now enforced strictly (hard-fail on any regression):
-     *   GAP-002 (FRNDINT), GAP-003 (FPREM/FPREM1), GAP-004 (FBLD), GAP-006 (denormal DE / 2-NaN),
-     *   GAP-007 (unmasked exception state), GAP-008/012 (stack), GAP-009 (FPATAN/F2XM1/FYL2X/FYL2XP1),
-     *   GAP-011 (FPREM1 quotient bits), GAP-013 (FNSTENV CW|=0x3F), GAP-014 (exact subnormal underflow). */
-
-    /* x87verify GAP-005: HELPER(fsin/fcos/fsincos/fptan) uses host double + double_to_floatx80 without PC=64 */
-    if (tc->op_id == OP_FSIN || tc->op_id == OP_FCOS ||
-        tc->op_id == OP_FSINCOS || tc->op_id == OP_FPTAN) {
-        *out_gap = GAP_TRIG_DOUBLE_OR_PC;
-        snprintf(reason, rsz, "QEMU SoftFloat trig uses 53-bit double + PC-dependent conversion");
-        return 1;
     }
 
     if (!flt_eq) {
@@ -3863,6 +4089,7 @@ int main(int argc, char **argv)
         generate_pr21_edge_cases(&cv);
         generate_x87_stack_regression_cases(&cv);
         generate_pr24_arch_regression_cases(&cv);
+        generate_pr28_precision_regression_cases(&cv);
         n_dir += cv.len - (n_dir + n_rnd);
         if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
             free(cv.data);
