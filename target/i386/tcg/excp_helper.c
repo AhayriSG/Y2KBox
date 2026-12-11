@@ -42,6 +42,49 @@ G_NORETURN void HELPER(raise_gpf)(CPUX86State *env)
     raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
 }
 
+G_NORETURN void HELPER(raise_ac)(CPUX86State *env)
+{
+    raise_exception_err_ra(env, EXCP11_ALGN, 0, GETPC());
+}
+
+void HELPER(seg_check)(CPUX86State *env, int seg, target_ulong addr,
+                       int size, int is_write)
+{
+    const SegmentCache *sc = &env->segs[seg];
+    uint32_t flags = sc->flags;
+    int exc = (seg == R_SS) ? EXCP0C_STACK : EXCP0D_GPF;
+    uint32_t off;
+    uint64_t end;
+
+    if (!(flags & DESC_P_MASK) || !(flags & DESC_S_MASK)) {
+        raise_exception_err_ra(env, exc, 0, GETPC());
+    }
+
+    if (flags & DESC_CS_MASK) {
+        if (is_write || !(flags & DESC_R_MASK)) {
+            raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
+        }
+    } else {
+        if (is_write && !(flags & DESC_W_MASK)) {
+            raise_exception_err_ra(env, exc, 0, GETPC());
+        }
+    }
+
+    off = (uint32_t)(addr - sc->base);
+    end = (uint64_t)off + (uint32_t)(size - 1);
+
+    if (!(flags & DESC_CS_MASK) && (flags & DESC_E_MASK)) {
+        uint64_t upper = (flags & DESC_B_MASK) ? 0xffffffffULL : 0xffffULL;
+        if ((uint64_t)off <= (uint64_t)sc->limit || end > upper) {
+            raise_exception_err_ra(env, exc, 0, GETPC());
+        }
+    } else {
+        if (end > (uint64_t)sc->limit) {
+            raise_exception_err_ra(env, exc, 0, GETPC());
+        }
+    }
+}
+
 /*
  * Check nested exceptions and change to double or triple fault if
  * needed. It should only be called, if this is not an interrupt.

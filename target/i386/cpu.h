@@ -190,6 +190,8 @@ typedef enum X86Seg {
 #define HF_UMIP_SHIFT       27 /* CR4.UMIP */
 #define HF_AVX_EN_SHIFT     28 /* AVX Enabled (CR4+XCR0) */
 #define HF_APX_EN_SHIFT     29 /* APX Enabled (CR4+XCR0) */
+#define HF_AM_SHIFT         30 /* CR0.AM (alignment check enable) */
+#define HF_SEGLIM_SHIFT     31 /* non-flat DS/ES/SS in protected mode */
 
 #define HF_CPL_MASK          (3 << HF_CPL_SHIFT)
 #define HF_INHIBIT_IRQ_MASK  (1 << HF_INHIBIT_IRQ_SHIFT)
@@ -218,6 +220,8 @@ typedef enum X86Seg {
 #define HF_UMIP_MASK         (1 << HF_UMIP_SHIFT)
 #define HF_AVX_EN_MASK       (1 << HF_AVX_EN_SHIFT)
 #define HF_APX_EN_MASK       (1 << HF_APX_EN_SHIFT)
+#define HF_AM_MASK           (1U << HF_AM_SHIFT)
+#define HF_SEGLIM_MASK       (1U << HF_SEGLIM_SHIFT)
 
 /* hflags2 */
 
@@ -2618,6 +2622,14 @@ void cpu_clear_ignne(void);
 /* mpx_helper.c */
 void cpu_sync_bndcs_hflags(CPUX86State *env);
 
+static inline bool x86_seg_is_flat_rw(const SegmentCache *sc)
+{
+    return (sc->flags & (DESC_P_MASK | DESC_S_MASK | DESC_CS_MASK |
+                         DESC_E_MASK | DESC_W_MASK)) ==
+           (DESC_P_MASK | DESC_S_MASK | DESC_W_MASK) &&
+           sc->limit == 0xffffffffu;
+}
+
 /* this function must always be used to load data in the segment
    cache: it synchronizes the hflags with the segment cache values */
 static inline void cpu_x86_load_seg_cache(CPUX86State *env,
@@ -2649,7 +2661,7 @@ static inline void cpu_x86_load_seg_cache(CPUX86State *env,
             if ((env->hflags & HF_LMA_MASK) && (flags & DESC_L_MASK)) {
                 /* long mode */
                 env->hflags |= HF_CS32_MASK | HF_SS32_MASK | HF_CS64_MASK;
-                env->hflags &= ~(HF_ADDSEG_MASK);
+                env->hflags &= ~(HF_ADDSEG_MASK | HF_SEGLIM_MASK);
             } else
 #endif
             {
@@ -2688,8 +2700,18 @@ static inline void cpu_x86_load_seg_cache(CPUX86State *env,
                             env->segs[R_SS].base) != 0) <<
                 HF_ADDSEG_SHIFT;
         }
+        if (!(env->hflags & HF_CS64_MASK) &&
+            (env->cr[0] & CR0_PE_MASK) &&
+            !(env->eflags & VM_MASK)) {
+            if (!x86_seg_is_flat_rw(&env->segs[R_DS]) ||
+                !x86_seg_is_flat_rw(&env->segs[R_ES]) ||
+                !x86_seg_is_flat_rw(&env->segs[R_SS])) {
+                new_hflags |= HF_SEGLIM_MASK;
+            }
+        }
         env->hflags = (env->hflags &
-                       ~(HF_SS32_MASK | HF_ADDSEG_MASK)) | new_hflags;
+                       ~(HF_SS32_MASK | HF_ADDSEG_MASK | HF_SEGLIM_MASK)) |
+                      new_hflags;
     }
 }
 

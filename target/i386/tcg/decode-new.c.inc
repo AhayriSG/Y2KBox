@@ -3287,6 +3287,8 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
 
     s->pc = s->base.pc_next;
     s->override = -1;
+    s->a0_seg = -1;
+    s->t0_seg = -1;
 #ifdef TARGET_X86_64
     s->rex_r = 0;
     s->rex_x = 0;
@@ -3709,6 +3711,11 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
     }
     if (s->prefix & PREFIX_LOCK) {
         assert(decode.op[0].has_ea && !decode.op[2].has_ea);
+        unsigned lock_size = 1u << (decode.op[0].ot & MO_SIZE);
+        gen_check_seg_limit(s, s->a0_seg, s->A0, lock_size, true);
+        if (lock_size <= 8) {
+            gen_check_ac(s, s->A0, lock_size - 1);
+        }
         gen_load(s, &decode, 2, s->T1);
         decode.e.gen(s, &decode);
     } else {

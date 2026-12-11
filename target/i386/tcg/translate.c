@@ -125,6 +125,8 @@ typedef struct DisasContext {
 
     CCOp cc_op;  /* current CC operation */
     int mem_index; /* select memory access functions */
+    int a0_seg;    /* segment associated with s->A0, or -1 */
+    int t0_seg;    /* segment associated with s->T0, or -1 */
     uint32_t flags; /* all execution flags */
     int cpuid_features;
     int cpuid_ext_features;
@@ -221,6 +223,10 @@ static void xmm_cache_flush(DisasContext *s);
 #define CODE32(S) (((S)->flags & HF_CS32_MASK) != 0)
 #define SS32(S)   (((S)->flags & HF_SS32_MASK) != 0)
 #define ADDSEG(S) (((S)->flags & HF_ADDSEG_MASK) != 0)
+#define SEGLIM(S) (((S)->flags & HF_SEGLIM_MASK) != 0)
+#define AC_CHECK(S) (CPL(S) == 3 && \
+                     (((S)->flags & (HF_AM_MASK | HF_AC_MASK)) == \
+                      (HF_AM_MASK | HF_AC_MASK)))
 #endif
 #if !defined(TARGET_X86_64)
 #define CODE64(S) false
@@ -538,13 +544,95 @@ void gen_op_add_reg_im(DisasContext *s, MemOp size, int reg, int32_t val)
     gen_op_add_reg(s, size, reg, tcg_constant_tl(val));
 }
 
+static void gen_check_seg_limit(DisasContext *s, int seg, TCGv addr,
+                                int size, bool is_write)
+{
+#ifndef CONFIG_USER_ONLY
+    if (!PE(s) || VM86(s) || CODE64(s) || (s->flags & HF_SMM_MASK) ||
+        seg < 0 || seg > R_GS) {
+        return;
+    }
+    if (seg != R_CS && seg != R_FS && seg != R_GS && !SEGLIM(s)) {
+        return;
+    }
+    TCGLabel *l_slow = gen_new_label();
+    TCGLabel *l_done = gen_new_label();
+    TCGv_i32 flags = tcg_temp_new_i32();
+    TCGv_i32 lim = tcg_temp_new_i32();
+    TCGv off = tcg_temp_new();
+    TCGv_i32 off32 = tcg_temp_new_i32();
+    uint32_t fmask = DESC_P_MASK | DESC_S_MASK | DESC_CS_MASK |
+                     DESC_E_MASK | (is_write ? DESC_W_MASK : 0);
+    uint32_t fwant = DESC_P_MASK | DESC_S_MASK |
+                     (is_write ? DESC_W_MASK : 0);
+
+    tcg_gen_ld_i32(flags, tcg_env,
+                   offsetof(CPUX86State, segs[seg].flags));
+    tcg_gen_andi_i32(flags, flags, fmask);
+    tcg_gen_brcondi_i32(TCG_COND_NE, flags, fwant, l_slow);
+
+    tcg_gen_sub_tl(off, addr, cpu_seg_base[seg]);
+    tcg_gen_trunc_tl_i32(off32, off);
+    tcg_gen_ld_i32(lim, tcg_env,
+                   offsetof(CPUX86State, segs[seg].limit));
+    if (size > 1) {
+        TCGv_i32 end32 = tcg_temp_new_i32();
+        tcg_gen_addi_i32(end32, off32, size - 1);
+        tcg_gen_brcond_i32(TCG_COND_LTU, end32, off32, l_slow);
+        tcg_gen_brcond_i32(TCG_COND_GTU, end32, lim, l_slow);
+    } else {
+        tcg_gen_brcond_i32(TCG_COND_GTU, off32, lim, l_slow);
+    }
+    tcg_gen_br(l_done);
+
+    gen_set_label(l_slow);
+    gen_helper_seg_check(tcg_env, tcg_constant_i32(seg), addr,
+                         tcg_constant_i32(size),
+                         tcg_constant_i32(is_write));
+    gen_set_label(l_done);
+#endif
+}
+
+static void gen_check_ac(DisasContext *s, TCGv addr, unsigned align_mask)
+{
+#ifndef CONFIG_USER_ONLY
+    if (AC_CHECK(s) && align_mask != 0) {
+        TCGLabel *l_ok = gen_new_label();
+        TCGv tmp = tcg_temp_new();
+        tcg_gen_andi_tl(tmp, addr, align_mask);
+        tcg_gen_brcondi_tl(TCG_COND_EQ, tmp, 0, l_ok);
+        gen_helper_raise_ac(tcg_env);
+        gen_set_label(l_ok);
+    }
+#endif
+}
+
+static inline int gen_addr_seg(DisasContext *s, TCGv a0)
+{
+    return (a0 == s->A0) ? s->a0_seg : (a0 == s->T0) ? s->t0_seg : -1;
+}
+
 static inline void gen_op_ld_v(DisasContext *s, int idx, TCGv t0, TCGv a0)
 {
+    unsigned size = 1u << (idx & MO_SIZE);
+    gen_check_seg_limit(s, gen_addr_seg(s, a0), a0, size, false);
+    gen_check_ac(s, a0, size - 1);
     tcg_gen_qemu_ld_tl(t0, a0, s->mem_index, idx | MO_LE);
 }
 
 static inline void gen_op_st_v(DisasContext *s, int idx, TCGv t0, TCGv a0)
 {
+    unsigned size = 1u << (idx & MO_SIZE);
+    gen_check_seg_limit(s, gen_addr_seg(s, a0), a0, size, true);
+    gen_check_ac(s, a0, size - 1);
+    tcg_gen_qemu_st_tl(t0, a0, s->mem_index, idx | MO_LE);
+}
+
+static inline void gen_op_st_v_ac2(DisasContext *s, int idx, TCGv t0, TCGv a0)
+{
+    unsigned size = 1u << (idx & MO_SIZE);
+    gen_check_seg_limit(s, gen_addr_seg(s, a0), a0, size, true);
+    gen_check_ac(s, a0, 1);
     tcg_gen_qemu_st_tl(t0, a0, s->mem_index, idx | MO_LE);
 }
 
@@ -648,7 +736,11 @@ static void gen_lea_v_seg_dest(DisasContext *s, MemOp aflag, TCGv dest, TCGv a0,
     if (ovr_seg < 0) {
         ovr_seg = def_seg;
     }
-
+    if (dest == s->A0) {
+        s->a0_seg = ovr_seg;
+    } else if (dest == s->T0) {
+        s->t0_seg = ovr_seg;
+    }
     has_base = ovr_seg >= R_FS || (ovr_seg >= 0 && ADDSEG(s));
     easize = CODE64(s) ? MO_64 : MO_32;
 
@@ -2817,7 +2909,7 @@ static void gen_movl_seg(DisasContext *s, X86Seg seg_reg, TCGv src, bool inhibit
          * For moves to SS, the SS32 flag may change. For CODE32 only, changes
          * to SS, DS and ES may change the ADDSEG flags.
          */
-        if (seg_reg == R_SS || (CODE32(s) && seg_reg < R_FS)) {
+        if (seg_reg < R_FS) {
             s->base.is_jmp = DISAS_EOB_NEXT_FAST;
         }
     } else {
@@ -3182,7 +3274,8 @@ static void gen_jmp_rel_csize(DisasContext *s, int diff, int tb_num)
 static inline void gen_ldq_env_A0(DisasContext *s, int offset)
 {
     TCGv_i64 t = tcg_temp_new_i64();
-
+    gen_check_seg_limit(s, s->a0_seg, s->A0, 8, false);
+    gen_check_ac(s, s->A0, 7);
     tcg_gen_qemu_ld_i64(t, s->A0, s->mem_index, MO_LEUQ);
     tcg_gen_st_i64(t, tcg_env, offset);
 }
@@ -3190,7 +3283,8 @@ static inline void gen_ldq_env_A0(DisasContext *s, int offset)
 static inline void gen_stq_env_A0(DisasContext *s, int offset)
 {
     TCGv_i64 t = tcg_temp_new_i64();
-
+    gen_check_seg_limit(s, s->a0_seg, s->A0, 8, true);
+    gen_check_ac(s, s->A0, 7);
     tcg_gen_ld_i64(t, tcg_env, offset);
     tcg_gen_qemu_st_i64(t, s->A0, s->mem_index, MO_LEUQ);
 }
@@ -3206,8 +3300,10 @@ static inline void gen_ldo_env_A0(DisasContext *s, int offset, bool align)
     MemOp atom = (s->cpuid_ext_features & CPUID_EXT_AVX
                   ? MO_ATOM_IFALIGN : MO_ATOM_IFALIGN_PAIR);
     MemOp mop = MO_128 | MO_LE | atom | (align ? MO_ALIGN_16 : 0);
-    TCGv_vec t = tcg_temp_new_vec(TCG_TYPE_V128);
+    TCGv_vec t;
 
+    gen_check_seg_limit(s, s->a0_seg, s->A0, 16, false);
+    t = tcg_temp_new_vec(TCG_TYPE_V128);
     tcg_gen_qemu_ld_v128(t, s->A0, s->mem_index, mop);
     tcg_gen_st_vec(t, tcg_env, offset);
     tcg_temp_free_vec(t);
@@ -3218,8 +3314,10 @@ static inline void gen_sto_env_A0(DisasContext *s, int offset, bool align)
     MemOp atom = (s->cpuid_ext_features & CPUID_EXT_AVX
                   ? MO_ATOM_IFALIGN : MO_ATOM_IFALIGN_PAIR);
     MemOp mop = MO_128 | MO_LE | atom | (align ? MO_ALIGN_16 : 0);
-    TCGv_vec t = tcg_temp_new_vec(TCG_TYPE_V128);
+    TCGv_vec t;
 
+    gen_check_seg_limit(s, s->a0_seg, s->A0, 16, true);
+    t = tcg_temp_new_vec(TCG_TYPE_V128);
     tcg_gen_ld_vec(t, tcg_env, offset);
     tcg_gen_qemu_st_v128(t, s->A0, s->mem_index, mop);
     tcg_temp_free_vec(t);
@@ -3283,7 +3381,30 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
 
         tcg_gen_mov_tl(last_addr, ea);
         gen_lea_v_seg(s, ea, decode->mem.def_seg, s->override);
-
+        {
+            int x87_sz = 0;
+            bool x87_wr = false;
+            switch (op) {
+            case 0x00 ... 0x07: case 0x08: case 0x10 ... 0x17: case 0x18:
+                x87_sz = 4; x87_wr = false; break;
+            case 0x20 ... 0x27: case 0x28: case 0x3d:
+                x87_sz = 8; x87_wr = false; break;
+            case 0x30 ... 0x37: case 0x38: case 0x0d:
+                x87_sz = 2; x87_wr = false; break;
+            case 0x0a: case 0x0b: case 0x19: case 0x1a: case 0x1b:
+                x87_sz = 4; x87_wr = true; break;
+            case 0x29: case 0x2a: case 0x2b: case 0x3f:
+                x87_sz = 8; x87_wr = true; break;
+            case 0x0f: case 0x2f: case 0x39: case 0x3a: case 0x3b:
+                x87_sz = 2; x87_wr = true; break;
+            default:
+                break;
+            }
+            if (x87_sz > 0) {
+                gen_check_seg_limit(s, s->a0_seg, s->A0, x87_sz, x87_wr);
+                gen_check_ac(s, s->A0, x87_sz - 1);
+            }
+        }
         switch (op) {
         case 0x00 ... 0x07: /* fxxxs */
             t32 = tcg_temp_new_i32();
@@ -4017,7 +4138,7 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
              * NB: Despite a confusing description in Intel CPU documentation,
              *     all 32-bits are written regardless of operand size.
              */
-            gen_op_st_v(s, CODE64(s) + MO_32, s->T0, s->A0);
+            gen_op_st_v_ac2(s, CODE64(s) + MO_32, s->T0, s->A0);
             break;
 
         case 0xc8: /* monitor */
@@ -4072,7 +4193,7 @@ static void gen_multi0F(DisasContext *s, X86DecodedInsn *decode)
              * NB: Despite a confusing description in Intel CPU documentation,
              *     all 32-bits are written regardless of operand size.
              */
-            gen_op_st_v(s, CODE64(s) + MO_32, s->T0, s->A0);
+            gen_op_st_v_ac2(s, CODE64(s) + MO_32, s->T0, s->A0);
             break;
 
         case 0xd0: /* xgetbv */
