@@ -3103,3 +3103,8 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 
 - Added cat7/qemu's exploratory ATI RV350 work for PowerPC G4/G5 Mac OS X emulation and ES40-emu's initial Radeon 7500 (RV200) support commit to HANDOFF.md Section 9 graphics references.
 - Both are recorded as research references, not as Y2KBox-ready GPU implementations. Documentation-only; no source or CI changes.
+
+
+### Session 190 — Correct placement of real-GPU emulation references
+- Moved the cat7/qemu RV350, ES40-emu Radeon 7500/RV200, Bochs GeForce, and ClassicMac Radeon R100 references out of `3D: VMware SVGA3D (primary plan)` and into `Real-GPU emulation route (alternative/third 3D idea)` in `HANDOFF.md`. Their descriptions and links are unchanged; this is a subsection-placement correction only.
+- Documentation-only; no code, workflow, or test changes.

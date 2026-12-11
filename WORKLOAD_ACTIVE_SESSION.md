@@ -251,3 +251,8 @@
 ### Session 189 — HANDOFF Section 9 Radeon references
 - Added cat7/qemu's exploratory RV350 work for G4/G5 Mac OS X emulation and ES40-emu's initial Radeon 7500 (RV200) support commit.
 - Both are research references only, not Y2KBox-ready implementations. Documentation-only; no code or CI changes.
+
+
+### Session 190 — HANDOFF real-GPU reference subsection correction
+- Moved the four physical-GPU emulation research references (cat7/qemu RV350, ES40-emu Radeon 7500/RV200, Bochs GeForce, and ClassicMac Radeon R100) from **3D: VMware SVGA3D (primary plan)** to **Real-GPU emulation route (alternative/third 3D idea)**. Link text and technical descriptions were preserved.
+- Documentation-only; no code, workflow, or test changes.

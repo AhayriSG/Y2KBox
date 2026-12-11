@@ -939,10 +939,6 @@ Non-QEMU-based x86 emulators
   https://github.com/bochs-emu/Bochs/pull/574 - guest GL on an emulated GPU.
 
 3D: VMware SVGA3D (primary plan)
-* cat7/qemu: https://github.com/cat7/qemu - QEMU fork attempting ATI RV350 emulation for PowerPC G4/G5 Mac OS X emulation; useful as an exploratory Radeon implementation reference, not a Y2KBox-ready device.
-* ES40-emu Radeon 7500 (RV200) initial support: https://github.com/ES40-Emu/es40/commit/8a0842c214f3e83e4a7ff0bd5f763156b76c6f63 - an initial Radeon 7500/RV200 implementation in the AlphaServer ES40 emulator, useful as another early Radeon emulation reference.
-* Bochs GeForce implementation: https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc - GeForce emulation reference; 2D functionality is implemented while 3D remains work in progress, so use it to track implementation scope rather than assume complete 3D support.
-* ClassicMac ATI Radeon R100 for Mac OS X: https://github.com/amcchord/ClassicMac/tree/main/ati - reference implementation/research for ATI Radeon R100-era graphics support in the ClassicMac project.
 * Virtual GPU Adapter Compatibility List: https://emulation.gametechwiki.com/index.php/Virtual_GPU_Adapter_Compatibility_List - reference for identifying virtual GPU adapters and their guest/host compatibility characteristics.
 * qemu-vmvga: https://github.com/qemus/qemu-vmvga - VMware SVGA II/SVGA3D device for QEMU with DXVK rendering
   (section 8a). Also useful: open-vm-tools / Mesa `svga3d_*.h` headers (already in the overlay).
@@ -958,6 +954,10 @@ x87 / soft-float references (for T13a and any FPU fast path)
   was not examined in depth). Reference for comparison only.
 
 Real-GPU emulation route (alternative/third 3D idea)
+* cat7/qemu: https://github.com/cat7/qemu - QEMU fork attempting ATI RV350 emulation for PowerPC G4/G5 Mac OS X emulation; useful as an exploratory Radeon implementation reference, not a Y2KBox-ready device.
+* ES40-emu Radeon 7500 (RV200) initial support: https://github.com/ES40-Emu/es40/commit/8a0842c214f3e83e4a7ff0bd5f763156b76c6f63 - an initial Radeon 7500/RV200 implementation in the AlphaServer ES40 emulator, useful as another early Radeon emulation reference.
+* Bochs GeForce implementation: https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc - GeForce emulation reference; 2D functionality is implemented while 3D remains work in progress, so use it to track implementation scope rather than assume complete 3D support.
+* ClassicMac ATI Radeon R100 for Mac OS X: https://github.com/amcchord/ClassicMac/tree/main/ati - reference implementation/research for ATI Radeon R100-era graphics support in the ClassicMac project.
 * PCBox PR #202 "Added NVIDIA GeForce2 MX (NV11) emulation support": https://github.com/PCBox/PCBox/pull/202
   (merged; 6 files, +130/-6, on top of PCBox's NV10/Celsius emulation, Vulkan 3D; NV11 PCI ID 0x0110; stock
   NVIDIA Detonator drivers on XP give hardware T&L D3D7/8 and OpenGL; also notes a Windows XP BSOD (0x50) fix by
