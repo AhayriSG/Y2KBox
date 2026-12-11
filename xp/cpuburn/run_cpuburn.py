@@ -649,6 +649,71 @@ def compare_modes(
     }
 
 
+def evaluate_strict_gates(
+    mode_results: list[dict[str, Any]],
+    comparison: dict[str, Any],
+    *,
+    require_kvm: bool = True,
+    require_hx87_fast: bool = True,
+) -> dict[str, Any]:
+    """Evaluate strict required-CI gates across all executed modes.
+
+    In strict mode:
+    - Every requested mode must finish with run_status == 'PASS'.
+      FAIL, FAULT, INCOMPLETE_SKIP, TIMEOUT, INFRASTRUCTURE_ERROR, and
+      (when require_kvm=True) SKIPPED_NO_KVM all fail the gate.
+    - Modes with expect_hx87_enabled == 1 must record hx87_fast > 0 when
+      require_hx87_fast=True.
+    - Cross-mode comparison must report 0 status divergences and 0 TCG
+      SoftFloat-vs-Combined checksum divergences.
+    """
+    violations: list[str] = []
+    for m in mode_results:
+        mode = m.get("mode", "unknown")
+        status = m.get("run_status", "UNKNOWN")
+        if status == "SKIPPED_NO_KVM":
+            if require_kvm:
+                violations.append(
+                    f"mode={mode}: KVM was requested in strict mode but skipped ({m.get('reason', 'unknown')})"
+                )
+            continue
+        if status != "PASS":
+            sc = m.get("selected_counts", {})
+            violations.append(
+                f"mode={mode}: run_status={status} "
+                f"(pass={sc.get('pass', 0)}/{sc.get('expected', 0)}, "
+                f"fail={sc.get('fail', 0)}, fault={sc.get('fault', 0)}, "
+                f"skip={sc.get('skip', 0)}, missing={sc.get('missing', 0)})"
+            )
+        profile = MODE_PROFILES.get(mode, {})
+        if require_hx87_fast and profile.get("expect_hx87_enabled") == 1:
+            fps = m.get("fp_path_stats")
+            if fps is None or fps.get("hx87_fast", 0) <= 0:
+                violations.append(
+                    f"mode={mode}: hx87_enabled=1 expected native host-x87 fast-path hits (hx87_fast > 0), "
+                    f"got {None if fps is None else fps.get('hx87_fast')}"
+                )
+
+    div_count = comparison.get("divergence_count", 0)
+    if div_count > 0:
+        violations.append(
+            f"cross-mode status divergence(s) detected: {div_count}"
+        )
+    if comparison.get("tcg_checksum_compared") and comparison.get("tcg_checksum_divergence_count", 0) > 0:
+        violations.append(
+            f"TCG SoftFloat vs Combined checksum divergence(s) detected: "
+            f"{comparison['tcg_checksum_divergence_count']}"
+        )
+
+    return {
+        "passed": len(violations) == 0,
+        "require_kvm": require_kvm,
+        "require_hx87_fast": require_hx87_fast,
+        "violation_count": len(violations),
+        "violations": violations,
+    }
+
+
 def _pick_ephemeral_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -880,13 +945,30 @@ def render_markdown_summary(report: dict[str, Any]) -> str:
     lines: list[str] = []
     prov = report["host_provenance"]
     pin = report["upstream_pin"]
-    lines.append("## Y2KBox Independent CPU Verification Prototype (`cpuburn-test`)")
+    strict_eval = report.get("strict_evaluation")
+    strict_mode = bool(report.get("strict_mode"))
+    title_suffix = " (Strict Required Gate)" if strict_mode else ""
+    lines.append(f"## Y2KBox Independent CPU Verification (`cpuburn-test`){title_suffix}")
     lines.append("")
-    lines.append(
-        "> **Scope:** Independent, non-blocking experimental CPU verification prototype. "
-        "Does not replace `xp/x87verify/`, `xp/sseverify/`, or `xp/fpuverify/`. "
-        f"Host provenance: **{prov['provenance_note']}**."
-    )
+    if strict_mode:
+        verdict = "PASS" if (strict_eval and strict_eval.get("passed")) else "FAIL"
+        lines.append(
+            f"> **Scope:** Strict required independent CPU/system verification stage (**{verdict}**). "
+            "Supplements (does not replace) `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/`. "
+            f"Host provenance: **{prov['provenance_note']}**."
+        )
+        if strict_eval and not strict_eval.get("passed"):
+            lines.append("")
+            lines.append("### Strict Gate Violations")
+            lines.append("")
+            for v in strict_eval.get("violations", []):
+                lines.append(f"- {v}")
+    else:
+        lines.append(
+            "> **Scope:** Independent CPU/system verification stage. "
+            "Supplements (does not replace) `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/`. "
+            f"Host provenance: **{prov['provenance_note']}**."
+        )
     lines.append("")
     lines.append("### Run & Artifact Provenance")
     lines.append("")
@@ -1077,6 +1159,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parse-only", type=pathlib.Path, default=None, help="Parse an existing serial log instead of running QEMU")
     parser.add_argument("--parse-mode", default="tcg-softfloat", help="Mode label to use with --parse-only")
     parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Strict required-CI mode: require PASS on every requested mode (including KVM if requested), "
+             "hx87_fast > 0 when hx87 is enabled, and 0 cross-mode status/checksum divergences",
+    )
+    parser.add_argument(
+        "--require-kvm",
+        action="store_true",
+        help="Treat SKIPPED_NO_KVM as a hard failure when 'kvm' is in --modes",
+    )
+    parser.add_argument(
         "--fail-on-test-failure",
         action="store_true",
         help="Exit non-zero on FAIL, FAULT, or INCOMPLETE_SKIP (infra errors and timeouts always exit non-zero unless --no-fail-on-infra)",
@@ -1142,8 +1235,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             mode_results.append(res)
 
+    comparison = compare_modes(mode_results, workloads["selected"])
+    strict_eval = evaluate_strict_gates(
+        mode_results,
+        comparison,
+        require_kvm=(args.strict or args.require_kvm),
+        require_hx87_fast=args.strict,
+    )
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "strict_mode": bool(args.strict),
+        "strict_evaluation": strict_eval,
         "upstream_pin": pin,
         "target_cpu": workloads["target_cpu"],
         "image_sha256": image_sha256,
@@ -1155,7 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
             "exclusions": workloads["exclusions"],
         },
         "modes": mode_results,
-        "cross_mode_comparison": compare_modes(mode_results, workloads["selected"]),
+        "cross_mode_comparison": comparison,
     }
 
     results_json_path = args.output_dir / "results.json"
@@ -1169,13 +1271,27 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"[cpuburn] Wrote {results_json_path} and {args.output_dir / 'summary.md'}", flush=True)
 
+    if args.strict:
+        if not strict_eval["passed"]:
+            for v in strict_eval["violations"]:
+                print(f"[cpuburn] STRICT GATE FAILURE: {v}", file=sys.stderr, flush=True)
+            has_infra = any(
+                m["run_status"] in ("INFRASTRUCTURE_ERROR", "TIMEOUT", "SKIPPED_NO_KVM")
+                for m in mode_results
+            )
+            return 2 if has_infra else 1
+        return 0
+
     has_infra = any(
         m["run_status"] in ("INFRASTRUCTURE_ERROR", "TIMEOUT") for m in mode_results
+    )
+    has_kvm_skip = any(
+        m["run_status"] == "SKIPPED_NO_KVM" for m in mode_results
     )
     has_test_issue = any(
         m["run_status"] in ("FAIL", "FAULT", "INCOMPLETE_SKIP") for m in mode_results
     )
-    if has_infra and not args.no_fail_on_infra:
+    if (has_infra or (has_kvm_skip and args.require_kvm)) and not args.no_fail_on_infra:
         return 2
     if has_test_issue and args.fail_on_test_failure:
         return 1

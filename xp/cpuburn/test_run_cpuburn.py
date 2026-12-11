@@ -289,5 +289,84 @@ class RunCpuburnTests(unittest.TestCase):
         self.assertIn("cpu_model_contract", wl["harness_injected"])
 
 
+    def test_strict_gates_pass_when_all_modes_pass_and_hx87_fast_exercised(self) -> None:
+        m_sf = {
+            "mode": "tcg-softfloat",
+            "run_status": "PASS",
+            "selected_counts": {"expected": 3, "pass": 3, "fail": 0, "fault": 0, "skip": 0, "missing": 0},
+            "fp_path_stats": {"hx87_enabled": 0, "sse_fast_enabled": 0, "hx87_fast": 0, "hx87_soft": 1000, "sse_fast": 0, "sse_soft": 0},
+            "selected_results": [
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "PASS", "sum": "22222222"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
+            ],
+        }
+        m_cb = {
+            "mode": "tcg-combined",
+            "run_status": "PASS",
+            "selected_counts": {"expected": 3, "pass": 3, "fail": 0, "fault": 0, "skip": 0, "missing": 0},
+            "fp_path_stats": {"hx87_enabled": 1, "sse_fast_enabled": 1, "hx87_fast": 500, "hx87_soft": 50, "sse_fast": 0, "sse_soft": 0},
+            "selected_results": [
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "PASS", "sum": "22222222"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
+            ],
+        }
+        m_kvm = {
+            "mode": "kvm",
+            "run_status": "PASS",
+            "selected_counts": {"expected": 3, "pass": 3, "fail": 0, "fault": 0, "skip": 0, "missing": 0},
+            "fp_path_stats": None,
+            "selected_results": [
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "PASS", "sum": "22222222"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
+            ],
+        }
+        comp = rc.compare_modes([m_sf, m_cb, m_kvm], MINI_WORKLOADS["selected"])
+        ev = rc.evaluate_strict_gates([m_sf, m_cb, m_kvm], comp, require_kvm=True, require_hx87_fast=True)
+        self.assertTrue(ev["passed"])
+        self.assertEqual(ev["violation_count"], 0)
+
+    def test_strict_gates_reject_skipped_no_kvm_zero_hx87_fast_and_divergences(self) -> None:
+        m_sf = {
+            "mode": "tcg-softfloat",
+            "run_status": "PASS",
+            "selected_counts": {"expected": 3, "pass": 3, "fail": 0, "fault": 0, "skip": 0, "missing": 0},
+            "fp_path_stats": {"hx87_enabled": 0, "sse_fast_enabled": 0, "hx87_fast": 0, "hx87_soft": 1000, "sse_fast": 0, "sse_soft": 0},
+            "selected_results": [
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "PASS", "sum": "22222222"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
+            ],
+        }
+        m_cb = {
+            "mode": "tcg-combined",
+            "run_status": "PASS",
+            "selected_counts": {"expected": 3, "pass": 3, "fail": 0, "fault": 0, "skip": 0, "missing": 0},
+            "fp_path_stats": {"hx87_enabled": 1, "sse_fast_enabled": 1, "hx87_fast": 0, "hx87_soft": 1000, "sse_fast": 0, "sse_soft": 0},
+            "selected_results": [
+                {"name": "int_alu", "status": "PASS", "sum": "11111111"},
+                {"name": "fpu_arith", "status": "PASS", "sum": "deadbeef"},
+                {"name": "mmx_alu", "status": "PASS", "sum": "33333333"},
+            ],
+        }
+        m_kvm = {
+            "mode": "kvm",
+            "run_status": "SKIPPED_NO_KVM",
+            "reason": "/dev/kvm missing",
+            "selected_counts": {"expected": 3, "pass": 0, "fail": 0, "fault": 0, "skip": 0, "missing": 3},
+            "selected_results": [],
+        }
+        comp = rc.compare_modes([m_sf, m_cb, m_kvm], MINI_WORKLOADS["selected"])
+        ev = rc.evaluate_strict_gates([m_sf, m_cb, m_kvm], comp, require_kvm=True, require_hx87_fast=True)
+        self.assertFalse(ev["passed"])
+        self.assertEqual(ev["violation_count"], 3)
+        joined = "\n".join(ev["violations"])
+        self.assertIn("SKIPPED_NO_KVM" if "SKIPPED_NO_KVM" in joined else "KVM was requested", joined)
+        self.assertIn("hx87_fast > 0", joined)
+        self.assertIn("checksum divergence", joined)
+
+
 if __name__ == "__main__":
     unittest.main()
