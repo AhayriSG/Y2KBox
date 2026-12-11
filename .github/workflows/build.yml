@@ -127,6 +127,18 @@ jobs:
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=packunpacktest.img,format=raw,if=ide \
             -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee packunpacktest.out || true
           grep -q '^OK' packunpacktest.out
+          nasm -fbin ../xp/bench/tcg_arch_test.asm -o tcg_arch_test.img
+          timeout 30 ./qemu-system-i386 -L pc-bios -cpu xp-p4 -accel tcg -display none -monitor none -serial none -no-reboot \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
+            -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test.out || true
+          grep -q '^OK' tcg_arch_test.out
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            timeout 30 ./qemu-system-i386 -L pc-bios -cpu xp-p4 -accel kvm -display none -monitor none -serial none -no-reboot \
+              -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
+              -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test_kvm.out || true
+            grep -q '^OK' tcg_arch_test_kvm.out
+          fi
       - name: x87/FPU two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
         run: |
           bash xp/x87verify/check_i386_collector.sh build/i386-audit
@@ -235,6 +247,13 @@ jobs:
           name: y2kbox-linux-x86_64
           path: dist
           retention-days: 14
+      - name: Upload qemu-system-i386 for cpuburn-linux stage
+        if: needs.changes.outputs.build_artifacts == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-system-i386-linux
+          path: build/qemu-system-i386
+          retention-days: 1
 
   windows:
     needs: changes
@@ -323,6 +342,11 @@ jobs:
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=packunpacktest.img,format=raw,if=ide \
             -chardev file,id=d,path=packunpacktest.out -device isa-debugcon,iobase=0x402,chardev=d || true
           cat packunpacktest.out; grep -q '^OK' packunpacktest.out
+          nasm -fbin ../xp/bench/tcg_arch_test.asm -o tcg_arch_test.img
+          timeout 30 ./qemu-system-i386.exe -L pc-bios -cpu xp-p4 -accel tcg -display none -monitor none -serial none -no-reboot \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
+            -chardev file,id=d,path=tcg_arch_test.out -device isa-debugcon,iobase=0x402,chardev=d || true
+          cat tcg_arch_test.out; grep -q '^OK' tcg_arch_test.out
       - name: x87/FPU two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
         run: |
           bash xp/x87verify/run_x87_verify.sh build \
@@ -413,3 +437,144 @@ jobs:
           name: y2kbox-windows-x86_64
           path: dist
           retention-days: 14
+      - name: Stage qemu-system-i386.exe for cpuburn-windows stage
+        if: needs.changes.outputs.build_artifacts == 'true'
+        run: |
+          mkdir -p cpuburn-qemu-win/pc-bios
+          cp build/qemu-system-i386.exe cpuburn-qemu-win/qemu-system-i386.exe
+          cp -r dist/pc-bios/* cpuburn-qemu-win/pc-bios/
+          cp dist/*.dll cpuburn-qemu-win/
+          for dll in $(ldd build/qemu-system-i386.exe | grep -i '/ucrt64/' | awk '{print $3}' | sort -u); do
+            cp "$dll" cpuburn-qemu-win/
+          done
+      - name: Upload qemu-system-i386.exe for cpuburn-windows stage
+        if: needs.changes.outputs.build_artifacts == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-system-i386-windows
+          path: cpuburn-qemu-win
+          retention-days: 1
+
+  cpuburn-image:
+    name: cpuburn-test Image Build
+    needs: changes
+    if: needs.changes.outputs.build_artifacts == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run cpuburn runner & parser unit tests
+        run: python3 -m unittest discover -s xp/cpuburn -p 'test_*.py' -v
+      - name: Install cpuburn-test build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib libc6-dev-i386 nasm
+      - name: Build pinned cpuburn-test accuracy floppy image
+        run: |
+          bash xp/cpuburn/build_cpuburn_image.sh \
+            --work-dir build/cpuburn-image \
+            --out-image build/cpuburn-image/floppy.img
+      - name: Upload pinned cpuburn-test floppy image and manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpuburn-floppy-image
+          path: |
+            build/cpuburn-image/floppy.img
+            build/cpuburn-image/build-manifest.json
+          retention-days: 14
+
+  cpuburn-linux:
+    name: cpuburn-test Strict Verification (Linux KVM + TCG)
+    needs: [changes, linux, cpuburn-image]
+    if: needs.changes.outputs.build_artifacts == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Y2KBox qemu-system-i386 and cpuburn-test floppy image
+        uses: actions/download-artifact@v4
+        with:
+          name: qemu-system-i386-linux
+          path: build
+      - name: Download pinned cpuburn-test floppy image
+        uses: actions/download-artifact@v4
+        with:
+          name: cpuburn-floppy-image
+          path: build/cpuburn-image
+      - name: Install QEMU runtime shared libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libpixman-1-dev libfdt-dev libslirp-dev libsdl2-dev libvulkan1
+          chmod +x build/qemu-system-i386
+      - name: Run strict cpuburn-test verification (Linux tcg-softfloat, tcg-combined, kvm)
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          fi
+          python3 xp/cpuburn/run_cpuburn.py \
+            --qemu build/qemu-system-i386 \
+            --pcbios pc-bios \
+            --image build/cpuburn-image/floppy.img \
+            --modes tcg-softfloat tcg-combined kvm \
+            --memory 64 \
+            --timeout 300 \
+            --strict \
+            --output-dir build/cpuburn-results-linux \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+      - name: Upload Linux cpuburn-test logs and parsed results
+        if: always() && hashFiles('build/cpuburn-results-linux/results.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpuburn-verification-linux
+          path: |
+            build/cpuburn-results-linux/results.json
+            build/cpuburn-results-linux/summary.md
+            build/cpuburn-results-linux/*.serial.log
+            build/cpuburn-results-linux/*.qemu.stderr.log
+            build/cpuburn-results-linux/*.fp_stats.txt
+          retention-days: 30
+
+  cpuburn-windows:
+    name: cpuburn-test Strict Verification (Windows TCG)
+    needs: [changes, windows, cpuburn-image]
+    if: needs.changes.outputs.build_artifacts == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Y2KBox qemu-system-i386.exe bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: qemu-system-i386-windows
+          path: build/qemu-win
+      - name: Download pinned cpuburn-test floppy image
+        uses: actions/download-artifact@v4
+        with:
+          name: cpuburn-floppy-image
+          path: build/cpuburn-image
+      - name: Run cpuburn runner & parser unit tests (Windows)
+        run: python -m unittest discover -s xp/cpuburn -p 'test_*.py' -v
+      - name: Run strict cpuburn-test verification (Windows tcg-softfloat, tcg-combined)
+        run: |
+          python xp/cpuburn/run_cpuburn.py \
+            --qemu build/qemu-win/qemu-system-i386.exe \
+            --pcbios build/qemu-win/pc-bios \
+            --image build/cpuburn-image/floppy.img \
+            --modes tcg-softfloat tcg-combined \
+            --memory 64 \
+            --timeout 300 \
+            --strict \
+            --output-dir build/cpuburn-results-windows \
+            --summary-md "$GITHUB_STEP_SUMMARY"
+      - name: Upload Windows cpuburn-test logs and parsed results
+        if: always() && hashFiles('build/cpuburn-results-windows/results.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpuburn-verification-windows
+          path: |
+            build/cpuburn-results-windows/results.json
+            build/cpuburn-results-windows/summary.md
+            build/cpuburn-results-windows/*.serial.log
+            build/cpuburn-results-windows/*.qemu.stderr.log
+            build/cpuburn-results-windows/*.fp_stats.txt
+          retention-days: 30

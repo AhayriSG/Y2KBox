@@ -181,6 +181,18 @@ void cpu_x86_update_cr0(CPUX86State *env, uint32_t new_cr0)
     /* update FPU flags */
     env->hflags = (env->hflags & ~(HF_MP_MASK | HF_EM_MASK | HF_TS_MASK)) |
         ((new_cr0 << (HF_MP_SHIFT - 1)) & (HF_MP_MASK | HF_EM_MASK | HF_TS_MASK));
+    /* update CR0.AM and protected-mode segment limit tracking */
+    env->hflags = (env->hflags & ~HF_AM_MASK) |
+        ((new_cr0 & CR0_AM_MASK) ? HF_AM_MASK : 0);
+    if (!(env->hflags & HF_CS64_MASK) && pe_state &&
+        !(env->eflags & VM_MASK) &&
+        (!x86_seg_is_flat_rw(&env->segs[R_DS]) ||
+         !x86_seg_is_flat_rw(&env->segs[R_ES]) ||
+         !x86_seg_is_flat_rw(&env->segs[R_SS]))) {
+        env->hflags |= HF_SEGLIM_MASK;
+    } else {
+        env->hflags &= ~HF_SEGLIM_MASK;
+    }
 }
 
 /* XXX: in legacy PAE mode, generate a GPF if reserved bits are set in

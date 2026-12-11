@@ -5834,13 +5834,17 @@ void x86_update_hflags(CPUX86State *env)
     ~( HF_CPL_MASK | HF_PE_MASK | HF_MP_MASK | HF_EM_MASK | \
        HF_TS_MASK | HF_TF_MASK | HF_VM_MASK | HF_IOPL_MASK | \
        HF_OSFXSR_MASK | HF_LMA_MASK | HF_CS32_MASK | \
-       HF_SS32_MASK | HF_CS64_MASK | HF_ADDSEG_MASK)
+       HF_SS32_MASK | HF_CS64_MASK | HF_ADDSEG_MASK | \
+       HF_AM_MASK | HF_SEGLIM_MASK)
 
     hflags = env->hflags & HFLAG_COPY_MASK;
     hflags |= (env->segs[R_SS].flags >> DESC_DPL_SHIFT) & HF_CPL_MASK;
     hflags |= (env->cr[0] & CR0_PE_MASK) << (HF_PE_SHIFT - CR0_PE_SHIFT);
     hflags |= (env->cr[0] << (HF_MP_SHIFT - CR0_MP_SHIFT)) &
                 (HF_MP_MASK | HF_EM_MASK | HF_TS_MASK);
+    if (env->cr[0] & CR0_AM_MASK) {
+        hflags |= HF_AM_MASK;
+    }
     hflags |= (env->eflags & (HF_TF_MASK | HF_VM_MASK | HF_IOPL_MASK));
 
     if (env->cr[4] & CR4_OSFXSR_MASK) {
@@ -5864,6 +5868,13 @@ void x86_update_hflags(CPUX86State *env)
         } else {
             hflags |= ((env->segs[R_DS].base | env->segs[R_ES].base |
                         env->segs[R_SS].base) != 0) << HF_ADDSEG_SHIFT;
+        }
+        if ((env->cr[0] & CR0_PE_MASK) && !(env->eflags & VM_MASK)) {
+            if (!x86_seg_is_flat_rw(&env->segs[R_DS]) ||
+                !x86_seg_is_flat_rw(&env->segs[R_ES]) ||
+                !x86_seg_is_flat_rw(&env->segs[R_SS])) {
+                hflags |= HF_SEGLIM_MASK;
+            }
         }
     }
     env->hflags = hflags;

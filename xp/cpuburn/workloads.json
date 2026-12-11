@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "target_cpu": "xp-p4",
+  "target_contract": {
+    "architecture": "IA-32 (32-bit)",
+    "cpu_class": "Intel Pentium 4 Northwood (Family 15, Model 2, Stepping 9)",
+    "max_simd": "SSE/SSE2 (no SSE3+, no AVX)",
+    "vcpus": 1,
+    "target_guest_os": "Windows XP SP3"
+  },
+  "build_settings": {
+    "suite": "accuracy",
+    "rounds": 1,
+    "heavy_scale": 1
+  },
+  "harness_injected": [
+    {
+      "name": "cpu_model_contract",
+      "expected_behavior_on_xp_p4": "SKIP (model_contract_unavailable)",
+      "reason": "Upstream cpuburn-test unconditionally executes cpu_model_contract even when ONLY is set. Its src/cpu_models.h catalogue covers 86Box i486 through Pentium II / Celeron Mendocino / VIA C3 Samuel and does not contain Intel Family 15 Model 2 (Pentium 4 Northwood). The runner records this SKIP separately and never treats it as a selected-workload pass."
+    }
+  ],
+  "categories": {
+    "integer": [
+      "int_flags_boundaries",
+      "int_partial_boundaries",
+      "int_divide_state",
+      "int_alu",
+      "int_cf_consumers",
+      "int_flags_exhaustive",
+      "int_muldiv",
+      "int_shift_rot",
+      "int_bits_misc",
+      "int_cx8",
+      "int_cmov",
+      "int_bcd",
+      "int_string",
+      "int_cpuid_cr"
+    ],
+    "x87": [
+      "fpu_arith",
+      "fpu_formats",
+      "fpu_compare",
+      "fpu_round",
+      "fpu_trans",
+      "fpu_exceptions",
+      "fpu_stack",
+      "fpu_p6",
+      "fpu_fxsr",
+      "fpu_m80_move",
+      "fpu_fcomi_branch",
+      "fpu_fnstsw_sahf",
+      "fpu_fcmov",
+      "fpu_frndint",
+      "fpu_frndint_floor",
+      "fpu_const",
+      "fpu_trans_scale",
+      "fpu_init_clex",
+      "fpu_ctxsw",
+      "fpu_fdiv_pc24",
+      "fpu_fdiv_pc53",
+      "fpu_fdiv_pc64",
+      "fpu_int_conv_m16",
+      "fpu_int_conv_m32",
+      "fpu_int_conv_m64",
+      "fpu_denormal_audio",
+      "fpu_mf_ne",
+      "fpu_fwait",
+      "fprem_v9",
+      "fprem1_v9",
+      "fprem_denormal",
+      "fprem1_denormal",
+      "fprem_finite_inf",
+      "fprem1_inf_invalid"
+    ],
+    "mmx": [
+      "mmx_alu",
+      "mmx_shifts",
+      "mmx_state",
+      "mmx_alias",
+      "mmx_exc",
+      "mmx_x87_transitions",
+      "mmx_extended",
+      "mmx_shift_reg",
+      "mmx_movd_pingpong",
+      "mmx_x87_switch"
+    ],
+    "pmode_exceptions": [
+      "core_fault_watchdog_recovery",
+      "pm_exceptions",
+      "pm_alignment_check",
+      "pm_segments",
+      "pm_gates_rings",
+      "pm_task_switch",
+      "pm_v86",
+      "pm_sysenter",
+      "pm_int_nesting",
+      "pm_debug_regs",
+      "priority_segment_page",
+      "priority_alignment_page",
+      "priority_privileged_page",
+      "priority_lock_decode_page",
+      "priority_page_permissions",
+      "priority_fetch_operand",
+      "restart_pusha_popa",
+      "restart_enter_leave",
+      "restart_far_call_retf",
+      "restart_iret"
+    ],
+    "paging_memory": [
+      "pg_map_alias",
+      "pg_faults",
+      "pg_accessed_dirty",
+      "pg_global",
+      "pg_pse4m",
+      "pg_pae",
+      "pg_pse36_permissions",
+      "mem_unaligned",
+      "mem_unaligned_page_split",
+      "mem_lock"
+    ],
+    "system_cpu": [
+      "sys_cpuid_leaves",
+      "sys_cr_regs"
+    ]
+  },
+  "exclusions": [
+    {
+      "pattern": "3dnow_*",
+      "reason": "AMD-only 3DNow! / Enhanced 3DNow! extensions; out of scope for Intel Pentium 4 Northwood (xp-p4)."
+    },
+    {
+      "pattern": "cyrix_*",
+      "reason": "Cyrix/MediaGX vendor-only EMMI extensions; out of scope for Intel xp-p4."
+    },
+    {
+      "pattern": "pm_syscall, pm_rt_syscall",
+      "reason": "AMD 32-bit SYSCALL/SYSRET extension; Intel IA-32 Northwood uses SYSENTER/SYSEXIT (covered by pm_sysenter)."
+    },
+    {
+      "pattern": "cs_*, io_poll_*, pm_a20_toggle, mem_mmio_vs_ram_*",
+      "reason": "Legacy 86Box motherboard chipset, ISA port, A20 gate, and VGA VRAM polling benchmarks outside CPU correctness verification."
+    },
+    {
+      "pattern": "sys_irq_*, sys_hlt_idle, sys_apic_timer_rate, fpu_mf_irq13, heavy_apic_*",
+      "reason": "Host-scheduler-sensitive PIT/APIC interrupt rate benchmarks and pre-486 external IRQ13 FPU error wiring; xp-p4 uses native CR0.NE #MF (covered by fpu_mf_ne)."
+    },
+    {
+      "pattern": "mem_cache_ctl, mem_cache_off_loop, sys_msr_rw",
+      "reason": "Require REQ_NOHV or hardware cache-disable timing / arbitrary MSR writes that are non-architectural or explicitly gated off under hypervisors/emulators."
+    },
+    {
+      "pattern": "*_burn, *_rate*, *_footprint*, *_bandwidth, *_storm, heavy_*, rw_*, int_smc_*",
+      "reason": "Long-running throughput, soak, code-footprint, JIT, and self-modifying-code rate benchmarks unnecessary for this focused accuracy prototype."
+    }
+  ]
+}

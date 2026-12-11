@@ -1,0 +1,7 @@
+# Pinned upstream solskogen/cpuburn-test revision for Y2KBox independent CPU
+# verification prototype. Never float on upstream main/HEAD.
+UPSTREAM_REPO=https://github.com/solskogen/cpuburn-test.git
+UPSTREAM_COMMIT=e11c7ecb583094b32e9ae7c5c0fbdb01cc44c20b
+UPSTREAM_VERSION=0.1.0
+UPSTREAM_LICENSE=MIT
+UPSTREAM_COPYRIGHT="Copyright (c) 2026 Christer Solskogen"
