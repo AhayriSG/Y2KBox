@@ -67,7 +67,7 @@ stage2_start:
     xor ax, ax
     mov cx, 104 / 2
     rep stosw
-    mov dword [es:4], 0x10000       ; ESP0
+    mov dword [es:4], 0x11800       ; ESP0 (disjoint from ring-0 stack at 0x10000)
     mov word  [es:8], 0x0010        ; SS0 (ring-0 flat data)
     mov word  [es:0x66], 104        ; IOPB offset = limit + 1
 
@@ -106,6 +106,16 @@ pm32_start:
     ltr ax
 
     ; Populate IDT entries at 0x13000
+    ; Default catch-all on vectors 0..31 so any unexpected fault reports cleanly
+    xor ebx, ebx
+.init_default_idt:
+    mov eax, isr_unexpected
+    mov dl, 0x8e
+    call set_idt_gate
+    inc ebx
+    cmp ebx, 32
+    jb .init_default_idt
+
     ; Vector 12 (#SS), 13 (#GP), 14 (#PF), 17 (#AC): DPL=0 interrupt gate (0x8e)
     ; Vector 0x80 (escape from ring 3): DPL=3 interrupt gate (0xee)
     mov ebx, 12
@@ -506,7 +516,7 @@ run_ring3:
     mov dword [got_err], 0xffffffff
     mov dword [got_cr2], 0
     mov [saved_esp0], esp
-    mov dword [0x12000 + 4], 0x10000    ; refresh TSS.ESP0
+    mov dword [0x12000 + 4], 0x11800    ; refresh TSS.ESP0 (disjoint from ring-0 ESP)
     push dword 0x23                     ; SS3
     push dword 0x11000                  ; ESP3 (aligned)
     push ebx                            ; EFLAGS
@@ -551,6 +561,28 @@ isr_err_common:
     mov [got_cr2], eax
     mov esp, [saved_esp0]
     ret
+
+isr_unexpected:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    mov dx, 0x402
+    mov al, 'X'
+    out dx, al
+    mov al, ' '
+    out dx, al
+    mov al, [cur_case]
+    out dx, al
+    mov al, 10
+    out dx, al
+    mov dx, 0xf4
+    mov al, 1
+    out dx, al
+.hang_x:
+    hlt
+    jmp .hang_x
 
 isr_int80:
     mov ax, 0x10

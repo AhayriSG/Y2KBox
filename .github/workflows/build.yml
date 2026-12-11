@@ -128,13 +128,13 @@ jobs:
             -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee packunpacktest.out || true
           grep -q '^OK' packunpacktest.out
           nasm -fbin ../xp/bench/tcg_arch_test.asm -o tcg_arch_test.img
-          ./qemu-system-i386 -L pc-bios -cpu xp-p4 -accel tcg -display none -monitor none -serial none -no-reboot \
+          timeout 30 ./qemu-system-i386 -L pc-bios -cpu xp-p4 -accel tcg -display none -monitor none -serial none -no-reboot \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
             -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test.out || true
           grep -q '^OK' tcg_arch_test.out
           if [ -e /dev/kvm ]; then
             sudo chmod a+rw /dev/kvm
-            ./qemu-system-i386 -L pc-bios -cpu xp-p4 -accel kvm -display none -monitor none -serial none -no-reboot \
+            timeout 30 ./qemu-system-i386 -L pc-bios -cpu xp-p4 -accel kvm -display none -monitor none -serial none -no-reboot \
               -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
               -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test_kvm.out || true
             grep -q '^OK' tcg_arch_test_kvm.out
@@ -343,7 +343,7 @@ jobs:
             -chardev file,id=d,path=packunpacktest.out -device isa-debugcon,iobase=0x402,chardev=d || true
           cat packunpacktest.out; grep -q '^OK' packunpacktest.out
           nasm -fbin ../xp/bench/tcg_arch_test.asm -o tcg_arch_test.img
-          ./qemu-system-i386.exe -L pc-bios -cpu xp-p4 -accel tcg -display none -monitor none -serial none -no-reboot \
+          timeout 30 ./qemu-system-i386.exe -L pc-bios -cpu xp-p4 -accel tcg -display none -monitor none -serial none -no-reboot \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
             -chardev file,id=d,path=tcg_arch_test.out -device isa-debugcon,iobase=0x402,chardev=d || true
           cat tcg_arch_test.out; grep -q '^OK' tcg_arch_test.out
