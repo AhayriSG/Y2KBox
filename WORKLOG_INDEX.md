@@ -227,3 +227,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 188
 - **Session 188 — HANDOFF Section 9 graphics and copy-protection references:** added Bochs GeForce (2D implemented, 3D WIP), ClassicMac ATI Radeon R100 for Mac OS X, and DOSBox-X's SecuROM discussion. Documentation-only, committed directly to `main`.
+
+## Session 189
+- **Session 189 — Radeon emulation references:** added cat7/qemu's RV350 work for G4/G5 Mac OS X emulation and ES40-emu's initial Radeon 7500 (RV200) support commit to HANDOFF Section 9. Documentation-only, committed directly to `main`.

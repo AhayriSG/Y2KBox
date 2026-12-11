@@ -3097,3 +3097,9 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 
 - Extended `HANDOFF.md` Section 9 references with the Bochs GeForce implementation (noting 2D is implemented and 3D remains WIP), ClassicMac's ATI Radeon R100 work for Mac OS X, and the DOSBox-X SecuROM discussion.
 - Documentation/reference-only; no source code, workflows, or verification behavior changed. No build or CI run was necessary.
+
+
+### Session 189 — Add Radeon emulation references
+
+- Added cat7/qemu's exploratory ATI RV350 work for PowerPC G4/G5 Mac OS X emulation and ES40-emu's initial Radeon 7500 (RV200) support commit to HANDOFF.md Section 9 graphics references.
+- Both are recorded as research references, not as Y2KBox-ready GPU implementations. Documentation-only; no source or CI changes.
