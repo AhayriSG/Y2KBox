@@ -4898,6 +4898,7 @@ floatx80 roundAndPackFloatx80(FloatX80RoundPrec roundingPrecision, bool zSign,
             if (isTiny && roundBits) {
                 float_raise(float_flag_underflow, status);
             }
+            uint64_t origTrunc = zSig0 & ~roundMask;
             if (roundBits) {
                 float_raise(float_flag_inexact, status);
             }
@@ -4908,22 +4909,32 @@ floatx80 roundAndPackFloatx80(FloatX80RoundPrec roundingPrecision, bool zSign,
                 roundMask |= roundIncrement;
             }
             zSig0 &= ~ roundMask;
+            if (roundBits && (zExp != 0 || zSig0 != origTrunc)) {
+                float_raise(float_flag_round_up, status);
+            }
             return packFloatx80( zSign, zExp, zSig0 );
         }
     }
-    if (roundBits) {
-        float_raise(float_flag_inexact, status);
+    {
+        uint64_t origTrunc = zSig0 & ~roundMask;
+        int32_t origExp = zExp;
+        if (roundBits) {
+            float_raise(float_flag_inexact, status);
+        }
+        zSig0 += roundIncrement;
+        if ( zSig0 < roundIncrement ) {
+            ++zExp;
+            zSig0 = UINT64_C(0x8000000000000000);
+        }
+        roundIncrement = roundMask + 1;
+        if ( roundNearestEven && ( roundBits<<1 == roundIncrement ) ) {
+            roundMask |= roundIncrement;
+        }
+        zSig0 &= ~ roundMask;
+        if (roundBits && (zExp != origExp || zSig0 != origTrunc)) {
+            float_raise(float_flag_round_up, status);
+        }
     }
-    zSig0 += roundIncrement;
-    if ( zSig0 < roundIncrement ) {
-        ++zExp;
-        zSig0 = UINT64_C(0x8000000000000000);
-    }
-    roundIncrement = roundMask + 1;
-    if ( roundNearestEven && ( roundBits<<1 == roundIncrement ) ) {
-        roundMask |= roundIncrement;
-    }
-    zSig0 &= ~ roundMask;
     if ( zSig0 == 0 ) zExp = 0;
     return packFloatx80( zSign, zExp, zSig0 );
  precision80:
@@ -4960,15 +4971,18 @@ floatx80 roundAndPackFloatx80(FloatX80RoundPrec roundingPrecision, bool zSign,
                ) {
                 return packFloatx80( zSign, 0x7FFE, ~ roundMask );
             }
+            float_raise(float_flag_round_up, status);
             return floatx80_default_inf(zSign, status);
         }
         if ( zExp <= 0 ) {
+            uint64_t origSig0;
             isTiny = get_tininess_before_rounding(status)
                   || (zExp < 0)
                   || !increment
                   || (zSig0 < UINT64_C(0xFFFFFFFFFFFFFFFF));
             shift64ExtraRightJamming( zSig0, zSig1, 1 - zExp, &zSig0, &zSig1 );
             zExp = 0;
+            origSig0 = zSig0;
             if (isTiny && zSig1) {
                 float_raise(float_flag_underflow, status);
             }
@@ -4999,26 +5013,36 @@ floatx80 roundAndPackFloatx80(FloatX80RoundPrec roundingPrecision, bool zSign,
                 }
                 if ( (int64_t) zSig0 < 0 ) zExp = 1;
             }
+            if (zSig1 && (zExp != 0 || zSig0 != origSig0)) {
+                float_raise(float_flag_round_up, status);
+            }
             return packFloatx80( zSign, zExp, zSig0 );
         }
     }
-    if (zSig1) {
-        float_raise(float_flag_inexact, status);
-    }
-    if ( increment ) {
-        ++zSig0;
-        if ( zSig0 == 0 ) {
-            ++zExp;
-            zSig0 = UINT64_C(0x8000000000000000);
+    {
+        uint64_t origSig0 = zSig0;
+        int32_t origExp = zExp;
+        if (zSig1) {
+            float_raise(float_flag_inexact, status);
         }
-        else {
-            if (!(zSig1 << 1) && roundNearestEven) {
-                zSig0 &= ~1;
+        if ( increment ) {
+            ++zSig0;
+            if ( zSig0 == 0 ) {
+                ++zExp;
+                zSig0 = UINT64_C(0x8000000000000000);
+            }
+            else {
+                if (!(zSig1 << 1) && roundNearestEven) {
+                    zSig0 &= ~1;
+                }
             }
         }
-    }
-    else {
-        if ( zSig0 == 0 ) zExp = 0;
+        else {
+            if ( zSig0 == 0 ) zExp = 0;
+        }
+        if (zSig1 && (zExp != origExp || zSig0 != origSig0)) {
+            float_raise(float_flag_round_up, status);
+        }
     }
     return packFloatx80( zSign, zExp, zSig0 );
 

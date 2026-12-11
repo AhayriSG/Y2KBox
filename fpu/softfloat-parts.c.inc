@@ -351,6 +351,9 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
     if (likely(exp > 0)) {
         if (p->frac_lo & round_mask) {
             flags |= float_flag_inexact;
+            if ((p->frac_lo & round_mask) > round_mask - inc) {
+                flags |= float_flag_round_up;
+            }
             if (fracN(addi)(p, p, inc)) {
                 fracN(shr)(p, 1);
                 p->frac_hi |= DECOMPOSED_IMPLICIT_BIT;
@@ -377,12 +380,12 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
                     exp = exp_max;
                     fracN(clear)(p);
                 } else if (overflow_norm) {
-                    flags |= float_flag_inexact;
+                    flags = (flags | float_flag_inexact) & ~float_flag_round_up;
                     exp = exp_max - 1;
                     fracN(allones)(p);
                     p->frac_lo &= ~round_mask;
                 } else {
-                    flags |= float_flag_inexact;
+                    flags |= float_flag_inexact | float_flag_round_up;
                     p->cls = float_class_inf;
                     exp = exp_max;
                     fracN(clear)(p);
@@ -419,6 +422,9 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
         bool is_tiny = get_tininess_before_rounding(s) || exp < 0;
         if (p->frac_lo & round_mask) {
             flags |= float_flag_inexact;
+            if ((p->frac_lo & round_mask) > round_mask - inc) {
+                flags |= float_flag_round_up;
+            }
             if (fracN(addi)(p, p, inc)) {
                 fracN(shr)(p, 1);
                 p->frac_hi |= DECOMPOSED_IMPLICIT_BIT;
@@ -432,6 +438,7 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
                 exp += fmt->exp_re_bias;
                 fracN(shr)(p, frac_shift);
             } else {
+                flags &= ~float_flag_round_up;
                 p->cls = float_class_zero;
                 exp = 0;
                 fracN(clear)(p);
@@ -487,6 +494,9 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
                 break;
             }
             flags |= float_flag_inexact;
+            if ((p->frac_lo & round_mask) > round_mask - inc) {
+                flags |= float_flag_round_up;
+            }
             fracN(addi)(p, p, inc);
             p->frac_lo &= ~round_mask;
         }
@@ -497,7 +507,8 @@ static void partsN(uncanon_normal)(FloatPartsN *p, float_status *s,
         if (is_tiny) {
             if (get_flush_to_zero(s)) {
                 assert(!get_ftz_before_rounding(s));
-                flags |= float_flag_output_denormal_flushed;
+                flags = (flags | float_flag_output_denormal_flushed) &
+                        ~float_flag_round_up;
                 p->cls = float_class_zero;
                 exp = 0;
                 fracN(clear)(p);
@@ -1142,11 +1153,13 @@ static void partsN(sqrt)(FloatPartsN *a, float_status *status,
  * normal numbers only, returning true for inexact but not directly
  * raising float_flag_inexact.
  */
-static bool partsN(round_to_int_normal)(FloatPartsN *a, FloatRoundMode rmode,
-                                        int scale, int frac_size)
+static FloatExceptionFlags partsN(round_to_int_normal)(FloatPartsN *a,
+                                                       FloatRoundMode rmode,
+                                                       int scale, int frac_size)
 {
     uint64_t frac_lsb, frac_lsbm1, rnd_even_mask, rnd_mask, inc;
     int shift_adj;
+    bool round_up;
 
     a->exp = exp_scalbn(a->exp, scale);
 
@@ -1193,7 +1206,7 @@ static bool partsN(round_to_int_normal)(FloatPartsN *a, FloatRoundMode rmode,
         } else {
             a->cls = float_class_zero;
         }
-        return true;
+        return float_flag_inexact | (one ? float_flag_round_up : 0);
     }
 
     if (N > 64 && a->exp < N - 64) {
@@ -1221,7 +1234,7 @@ static bool partsN(round_to_int_normal)(FloatPartsN *a, FloatRoundMode rmode,
     if (!(a->frac_lo & rnd_mask)) {
         /* Fractional bits already clear, undo the shift above. */
         fracN(shl)(a, shift_adj);
-        return false;
+        return 0;
     }
 
     switch (rmode) {
@@ -1249,6 +1262,8 @@ static bool partsN(round_to_int_normal)(FloatPartsN *a, FloatRoundMode rmode,
         g_assert_not_reached();
     }
 
+    round_up = (a->frac_lo & rnd_mask) > rnd_mask - inc;
+
     if (shift_adj == 0) {
         if (fracN(addi)(a, a, inc)) {
             fracN(shr)(a, 1);
@@ -1267,7 +1282,7 @@ static bool partsN(round_to_int_normal)(FloatPartsN *a, FloatRoundMode rmode,
             fracN(add)(a, a, a);
         }
     }
-    return true;
+    return float_flag_inexact | (round_up ? float_flag_round_up : 0);
 }
 
 FloatPartsN partsN(round_to_int)(const FloatPartsN *a,
@@ -1286,8 +1301,10 @@ FloatPartsN partsN(round_to_int)(const FloatPartsN *a,
     case float_class_denormal:
         {
             FloatPartsN r = *a;
-            if (partsN(round_to_int_normal)(&r, rmode, scale, fmt->frac_size)) {
-                float_raise(float_flag_inexact, s);
+            FloatExceptionFlags rflags =
+                partsN(round_to_int_normal)(&r, rmode, scale, fmt->frac_size);
+            if (rflags) {
+                float_raise(rflags, s);
             }
             return r;
         }
@@ -1333,9 +1350,7 @@ static int64_t partsN(float_to_sint)(FloatPartsN *p, FloatRoundMode rmode,
     case float_class_normal:
     case float_class_denormal:
         /* TODO: N - 2 is frac_size for rounding; could use input fmt. */
-        if (partsN(round_to_int_normal)(p, rmode, scale, N - 2)) {
-            flags = float_flag_inexact;
-        }
+        flags = partsN(round_to_int_normal)(p, rmode, scale, N - 2);
 
         if (p->exp <= DECOMPOSED_BINARY_POINT) {
             r = p->frac_hi >> (DECOMPOSED_BINARY_POINT - p->exp);

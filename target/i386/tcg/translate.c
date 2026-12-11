@@ -3547,7 +3547,6 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 if (do_pop) {
                     gen_fpop();
                 }
-                gen_fpu_clear_c1();
                 tcg_gen_br(l_done);
                 gen_set_label(l_empty);
                 gen_helper_fst_empty_mem(tcg_env, s->A0,
@@ -3585,7 +3584,6 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 if (do_pop) {
                     gen_fpop();
                 }
-                gen_fpu_clear_c1();
                 tcg_gen_br(l_done);
                 gen_set_label(l_empty);
                 gen_helper_fst_empty_mem(tcg_env, s->A0,
@@ -3687,7 +3685,6 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 tcg_gen_qemu_st_i64(t64, s->A0,
                                     s->mem_index, MO_LEUQ);
                 gen_fpop();
-                gen_fpu_clear_c1();
                 tcg_gen_br(l_done);
                 gen_set_label(l_empty);
                 gen_helper_fst_empty_mem(tcg_env, s->A0,

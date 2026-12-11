@@ -179,6 +179,12 @@ enum {
      * wasn't actually carried out (divide-by-zero; invalid))
      */
     float_flag_input_denormal_used = 0x4000,
+    /*
+     * Non-sticky rounding direction indicator: set when rounding incremented
+     * the magnitude of an inexact result (|rounded| > |exact|), including
+     * masked overflow to infinity. Used by x87 SW.C1 (round-up bit).
+     */
+    float_flag_round_up = 0x8000,
 };
 
 typedef uint16_t FloatExceptionFlags;
