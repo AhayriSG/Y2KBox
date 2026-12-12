@@ -173,26 +173,33 @@ verify_isolation() {
     echo "=== [Isolation] Verifying independent Y2KBOX_NO_HX87 vs Y2KBOX_NO_SSE_FAST controls ==="
     local chk_ref=""
     local modes=(
-        "pure_softfloat:1:1:0:gt0:0:gt0"
-        "hx87_only:0:1:gt0:any:0:gt0"
-        "sse2_only:1:0:0:gt0:gt0:any"
-        "both_fast:0:0:gt0:any:gt0:any"
+        "pure_softfloat:1:0:1:0:gt0:0:gt0:0"
+        "hx87_only:0:0:1:gt0:any:0:gt0:gt0"
+        "hx87_no_jit:0:1:0:gt0:any:gt0:any:0"
+        "sse2_only:1:0:0:0:gt0:gt0:any:0"
+        "both_fast:0:0:0:gt0:any:gt0:any:gt0"
     )
     for spec in "${modes[@]}"; do
-        IFS=: read -r label no_hx no_sse exp_hxf exp_hxs exp_ssf exp_sss <<< "$spec"
+        IFS=: read -r label no_hx no_jit no_sse exp_hxf exp_hxs exp_ssf exp_sss exp_jit <<< "$spec"
         local out="$WORK_DIR/iso_${label}.out"
         local st="$WORK_DIR/iso_${label}.stats"
         run_qemu_guest "$WORK_DIR/sse2_isolation_probe.bin" "" "$out" "$st" \
-            Y2KBOX_NO_HX87="$no_hx" Y2KBOX_NO_SSE_FAST="$no_sse"
+            Y2KBOX_NO_HX87="$no_hx" Y2KBOX_NO_HX87_JIT="$no_jit" Y2KBOX_NO_SSE_FAST="$no_sse"
         local line
         line="$(cat "$st")"
-        local hxf hxs ssf sss hxe sse
+        local hxf hxs ssf sss hxe sse jite jitf
         hxe="$(parse_stat "$st" hx87_enabled)"
         sse="$(parse_stat "$st" sse_fast_enabled)"
         hxf="$(parse_stat "$st" hx87_fast)"
         hxs="$(parse_stat "$st" hx87_soft)"
         ssf="$(parse_stat "$st" sse_fast)"
         sss="$(parse_stat "$st" sse_soft)"
+        jite="$(parse_stat "$st" hx87_jit_enabled)"
+        jitf="$(parse_stat "$st" hx87_jit_fast)"
+        local exp_jite=0
+        if [ "$no_hx" = "0" ] && [ "$no_jit" = "0" ]; then
+            exp_jite=1
+        fi
         local chk chk_sse chk_x87 chk_iso
         chk_sse="$(grep -aoE 'SSE=[0-9A-F]{8}' "$out" | head -n 1 || true)"
         chk_x87="$(grep -aoE 'X87=[0-9A-F]{8}' "$out" | head -n 1 || true)"
@@ -207,6 +214,7 @@ verify_isolation() {
         # Verify enabled flags match requested config
         [ "$hxe" = "$((1 - no_hx))" ] || { echo "isolation: FAIL ($label) hx87_enabled=$hxe" >&2; exit 1; }
         [ "$sse" = "$((1 - no_sse))" ] || { echo "isolation: FAIL ($label) sse_fast_enabled=$sse" >&2; exit 1; }
+        [ "$jite" = "$exp_jite" ] || { echo "isolation: FAIL ($label) hx87_jit_enabled=$jite expected $exp_jite" >&2; exit 1; }
 
         # Verify actual execution path counters!
         [ "$exp_hxf" = "0" ] && [ "$hxf" -ne 0 ] && { echo "isolation: FAIL ($label) hx87_fast=$hxf expected 0" >&2; exit 1; }
@@ -215,6 +223,8 @@ verify_isolation() {
         [ "$exp_ssf" = "0" ] && [ "$ssf" -ne 0 ] && { echo "isolation: FAIL ($label) sse_fast=$ssf expected 0" >&2; exit 1; }
         [ "$exp_ssf" = "gt0" ] && [ "$ssf" -le 0 ] && { echo "isolation: FAIL ($label) sse_fast=$ssf expected >0" >&2; exit 1; }
         [ "$exp_sss" = "gt0" ] && [ "$sss" -le 0 ] && { echo "isolation: FAIL ($label) sse_soft=$sss expected >0" >&2; exit 1; }
+        [ "$exp_jit" = "0" ] && [ "$jitf" -ne 0 ] && { echo "isolation: FAIL ($label) hx87_jit_fast=$jitf expected 0" >&2; exit 1; }
+        [ "$exp_jit" = "gt0" ] && [ "$jitf" -le 0 ] && { echo "isolation: FAIL ($label) hx87_jit_fast=$jitf expected >0" >&2; exit 1; }
 
         if [ -z "$chk_ref" ]; then
             chk_ref="$chk"
@@ -229,8 +239,9 @@ verify_isolation() {
     local st_leg="$WORK_DIR/iso_legacy.stats"
     run_qemu_guest "$WORK_DIR/sse2_isolation_probe.bin" "" "$out_leg" "$st_leg" \
         XPQEMU_NO_HX87=1
-    local lhxf lssf
+    local lhxf ljitf lssf
     lhxf="$(parse_stat "$st_leg" hx87_fast)"
+    ljitf="$(parse_stat "$st_leg" hx87_jit_fast)"
     lssf="$(parse_stat "$st_leg" sse_fast)"
     printf "  %-15s %s\n" "legacy_no_hx87" "$(cat "$st_leg")"
     local leg_sse leg_x87 leg_iso leg_chk
@@ -238,8 +249,8 @@ verify_isolation() {
     leg_x87="$(grep -aoE 'X87=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
     leg_iso="$(grep -aoE 'ISO=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
     leg_chk="$leg_sse $leg_x87 $leg_iso"
-    if [ "$lhxf" -ne 0 ] || [ "$lssf" -le 0 ]; then
-        echo "isolation: FAIL — legacy XPQEMU_NO_HX87=1 must disable x87 ONLY (hx87_fast=$lhxf sse_fast=$lssf)" >&2
+    if [ "$lhxf" -ne 0 ] || [ "$ljitf" -ne 0 ] || [ "$lssf" -le 0 ]; then
+        echo "isolation: FAIL — legacy XPQEMU_NO_HX87=1 must disable x87 ONLY (hx87_fast=$lhxf hx87_jit_fast=$ljitf sse_fast=$lssf)" >&2
         exit 1
     fi
     if [ "$leg_chk" != "$chk_ref" ]; then
@@ -302,9 +313,10 @@ run_qemu_guest "$WORK_DIR/x87_guest.bin" "$WORK_DIR/cases.bin" \
     Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
 echo "  SoftFloat path stats: $(cat "$WORK_DIR/soft.stats")"
 SF_HXF="$(parse_stat "$WORK_DIR/soft.stats" hx87_fast)"
+SF_JITF="$(parse_stat "$WORK_DIR/soft.stats" hx87_jit_fast)"
 SF_HXS="$(parse_stat "$WORK_DIR/soft.stats" hx87_soft)"
-if [ "$SF_HXF" -ne 0 ]; then
-    echo "run_x87_verify: FAIL — SoftFloat run unexpectedly hit host-x87 fast path (hx87_fast=$SF_HXF)" >&2
+if [ "$SF_HXF" -ne 0 ] || [ "$SF_JITF" -ne 0 ]; then
+    echo "run_x87_verify: FAIL — SoftFloat run unexpectedly hit host-x87 fast path (hx87_fast=$SF_HXF hx87_jit_fast=$SF_JITF)" >&2
     exit 1
 fi
 if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && [ "$SF_HXS" -le 0 ]; then
@@ -336,13 +348,14 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
         Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
     echo "  Host-x87 path stats: $(cat "$WORK_DIR/fast.stats")"
     FA_HXF="$(parse_stat "$WORK_DIR/fast.stats" hx87_fast)"
+    FA_JITF="$(parse_stat "$WORK_DIR/fast.stats" hx87_jit_fast)"
     FA_SSF="$(parse_stat "$WORK_DIR/fast.stats" sse_fast)"
     if [ "$FA_SSF" -ne 0 ]; then
         echo "run_x87_verify: FAIL — Stage 2 x87-isolated run unexpectedly hit SSE2 fast path (sse_fast=$FA_SSF)" >&2
         exit 1
     fi
-    if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && [ "$FA_HXF" -le 0 ]; then
-        echo "run_x87_verify: FAIL — Stage 2 host-x87 run recorded 0 fast x87 ops!" >&2
+    if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && { [ "$FA_HXF" -le 0 ] || [ "$FA_JITF" -le 0 ]; }; then
+        echo "run_x87_verify: FAIL — Stage 2 host-x87 run did not exercise JIT trampolines (hx87_fast=$FA_HXF hx87_jit_fast=$FA_JITF)!" >&2
         exit 1
     fi
 

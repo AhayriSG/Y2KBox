@@ -837,6 +837,7 @@ static int tcg_out_pool_finalize(TCGContext *s)
 
 /* Define an enumeration for the various combinations. */
 
+#define C_O0_I0                         c_o0_i0,
 #define C_O0_I1(I1)                     C_PFX1(c_o0_i1_, I1),
 #define C_O0_I2(I1, I2)                 C_PFX2(c_o0_i2_, I1, I2),
 #define C_O0_I3(I1, I2, I3)             C_PFX3(c_o0_i3_, I1, I2, I3),
@@ -866,6 +867,7 @@ typedef enum {
 
 static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode, TCGType, unsigned);
 
+#undef C_O0_I0
 #undef C_O0_I1
 #undef C_O0_I2
 #undef C_O0_I3
@@ -891,6 +893,7 @@ typedef struct TCGConstraintSet {
     const char *args_ct_str[TCG_MAX_OP_ARGS];
 } TCGConstraintSet;
 
+#define C_O0_I0                         { 0, 0, { NULL } },
 #define C_O0_I1(I1)                     { 0, 1, { #I1 } },
 #define C_O0_I2(I1, I2)                 { 0, 2, { #I1, #I2 } },
 #define C_O0_I3(I1, I2, I3)             { 0, 3, { #I1, #I2, #I3 } },
@@ -916,6 +919,7 @@ static const TCGConstraintSet constraint_sets[] = {
 #include "tcg-target-con-set.h"
 };
 
+#undef C_O0_I0
 #undef C_O0_I1
 #undef C_O0_I2
 #undef C_O0_I3
@@ -936,6 +940,7 @@ static const TCGConstraintSet constraint_sets[] = {
 
 /* Expand the enumerator to be returned from tcg_target_op_def(). */
 
+#define C_O0_I0                         c_o0_i0
 #define C_O0_I1(I1)                     C_PFX1(c_o0_i1_, I1)
 #define C_O0_I2(I1, I2)                 C_PFX2(c_o0_i2_, I1, I2)
 #define C_O0_I3(I1, I2, I3)             C_PFX3(c_o0_i3_, I1, I2, I3)
@@ -1109,6 +1114,31 @@ typedef struct TCGOutOpLea {
 } TCGOutOpLea;
 
 #include "tcg-target.c.inc"
+
+void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg)
+{
+    int i;
+
+    if (!cfg) {
+        return;
+    }
+    if (cfg->ofs_hx87_sw_dirty == cfg->ofs_fpstt ||
+        cfg->ofs_fpus == cfg->ofs_fpregs ||
+        cfg->ofs_fpregs == cfg->ofs_fptags) {
+        return;
+    }
+    if ((cfg->fast_hits_ptr == NULL) != (cfg->jit_fast_hits_ptr == NULL)) {
+        return;
+    }
+    for (i = 0; i < TCG_X86_HX87_OP_COUNT; i++) {
+        if (!cfg->helpers[i]) {
+            return;
+        }
+    }
+#ifdef TCG_TARGET_HAS_x86_hx87
+    tcg_target_x86_hx87_init(cfg);
+#endif
+}
 
 #ifndef CONFIG_TCG_INTERPRETER
 /* Validate CPUTLBDescFast placement. */
@@ -5839,6 +5869,15 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
 #ifdef TCG_TARGET_HAS_x86_fnstsw
     case INDEX_op_x86_fnstsw:
         tcg_out_x86_fnstsw(s, new_args[0]);
+        break;
+#endif
+#ifdef TCG_TARGET_HAS_x86_hx87
+    case INDEX_op_x86_hx87_m32:
+    case INDEX_op_x86_hx87_m64:
+        tcg_out_x86_hx87_m(s, new_args[0], new_args[1]);
+        break;
+    case INDEX_op_x86_hx87_reg:
+        tcg_out_x86_hx87_reg(s, new_args[0], new_args[1]);
         break;
 #endif
 

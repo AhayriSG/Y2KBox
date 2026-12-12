@@ -126,4 +126,10 @@ static inline void do_end_instruction(CPUX86State *env)
     env->hflags &= ~HF_INHIBIT_IRQ_MASK;
     env->eflags &= ~HF_RF_MASK;
 }
+/* fpu_helper.c (host-x87 JIT trampoline controls & stats) */
+bool x86_hx87_jit_enabled(void);
+void x86_hx87_jit_set_active(bool active);
+void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
+                                 uint64_t **jit_fast_hits_ptr);
+
 #endif /* I386_HELPER_TCG_H */

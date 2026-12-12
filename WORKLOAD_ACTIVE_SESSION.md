@@ -267,3 +267,8 @@
 - Owner tested the latest PR build in Windows XP and reported no regressions.
 - Final-head CI passed: build `48780463139` (6/6 jobs), x87/FPU `48780463153`, SSE/SSE2 `48780463120`; x87verify `37,859/37,859`, fpuverify `50,170/50,170`, sseverify `21,449/21,449`, cpuburn-test `90/90`, zero known gaps/failures. Physical Pentium 4 Northwood testing remains outstanding.
 - T31 is merged and DONE; documentation/status-only follow-up.
+
+### Session 193 — T32: PR #12 host-x87 JIT trampoline recovery (`perf/recover-hx87-jit-trampolines`)
+- Audited closed PR #12 (`09d8c8e8fb`) against `main` (`2b6309425a`, post-PR #28) and selectively recovered only the host-x87 optimizations: 30-op register-preserving x86-64 JIT trampolines (hardened with `fptags` underflow guards, `fnstsw` `SW.C1` capture, exact `0x7ffe`/`0x7fe` normal bounds, and zero-overhead opt-in stats), inline `FNSTCW`, and hardened masked `FLDCW` hot-keep.
+- Deliberately excluded VMVGA, QHT/JumpCache/SoftTLB, `RDPMC`, host-libm trig/`FRNDINT`, and `#PF`-unsafe `FSTS`/`FSTL` trampolines.
+- Added independent `Y2KBOX_NO_HX87_JIT=1`, appended `hx87_jit_enabled`/`hx87_jit_fast` to `Y2KBOX_FP_PATH_STATS`, updated `xp/x87verify/`, `xp/fpuverify/`, and `xp/cpuburn/`, verified standalone x86-64 harness (`29,824/29,824` live checks, `1.15×` median standalone `faddl` microbenchmark) and `cpuburn` (`13/13` unit tests), and pushed branch to open PR for hosted CI and owner Windows XP validation.

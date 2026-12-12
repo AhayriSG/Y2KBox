@@ -412,15 +412,20 @@ static uint32_t hx87_epoch_gen;
  *   Y2KBOX_NO_HX87=1      disables native host-x87 fast paths ONLY
  *                         (legacy XPQEMU_NO_HX87=1 is honored as an x87-only
  *                         fallback when Y2KBOX_NO_HX87 is unset).
+ *   Y2KBOX_NO_HX87_JIT=1  disables only the 30-op host-x87 JIT trampolines
+ *                         while leaving C-helper host-x87 and SSE2 active.
  *   Y2KBOX_NO_SSE_FAST=1  disables native host-SSE2 fast paths ONLY.
  *   Y2KBOX_FP_PATH_STATS=1 enables opt-in execution-path counters printed on
  *                         process exit (to Y2KBOX_FP_PATH_STATS_FILE or stderr)
  *                         so tests can verify which path actually executed.
  */
 static bool hx87_off;
+static bool hx87_jit_off;
+static bool hx87_jit_active;
 static bool sse_fast_off;
 static bool fp_path_stats_on;
 static uint64_t fp_hx87_fast_hits;
+static uint64_t fp_hx87_jit_fast_hits;
 static uint64_t fp_hx87_soft_hits;
 static uint64_t fp_sse_fast_hits;
 static uint64_t fp_sse_soft_hits;
@@ -459,13 +464,16 @@ static void fp_path_stats_report(void)
     fprintf(fp,
             "Y2KBOX_FP_PATH_STATS hx87_enabled=%d sse_fast_enabled=%d "
             "hx87_fast=%" PRIu64 " hx87_soft=%" PRIu64 " "
-            "sse_fast=%" PRIu64 " sse_soft=%" PRIu64 "\n",
+            "sse_fast=%" PRIu64 " sse_soft=%" PRIu64 " "
+            "hx87_jit_enabled=%d hx87_jit_fast=%" PRIu64 "\n",
             hx87_off ? 0 : 1,
             sse_fast_off ? 0 : 1,
             qatomic_read(&fp_hx87_fast_hits),
             qatomic_read(&fp_hx87_soft_hits),
             qatomic_read(&fp_sse_fast_hits),
-            qatomic_read(&fp_sse_soft_hits));
+            qatomic_read(&fp_sse_soft_hits),
+            hx87_jit_active ? 1 : 0,
+            qatomic_read(&fp_hx87_jit_fast_hits));
     fflush(fp);
     if (close_fp) {
         fclose(fp);
@@ -500,9 +508,32 @@ static inline void fp_note_sse_soft(void)
     }
 }
 
+bool x86_hx87_jit_enabled(void)
+{
+    return !hx87_off && !hx87_jit_off;
+}
+
+void x86_hx87_jit_set_active(bool active)
+{
+    hx87_jit_active = active;
+}
+
+void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
+                                 uint64_t **jit_fast_hits_ptr)
+{
+    if (fp_path_stats_on) {
+        *fast_hits_ptr = &fp_hx87_fast_hits;
+        *jit_fast_hits_ptr = &fp_hx87_jit_fast_hits;
+    } else {
+        *fast_hits_ptr = NULL;
+        *jit_fast_hits_ptr = NULL;
+    }
+}
+
 static void __attribute__((constructor)) hx87_init(void)
 {
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
+    const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
 
@@ -513,6 +544,7 @@ static void __attribute__((constructor)) hx87_init(void)
     } else {
         hx87_off = fp_env_flag_enabled(getenv("XPQEMU_NO_HX87"));
     }
+    hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
     sse_fast_off = fp_env_flag_enabled(no_sse);
     fp_path_stats_on = fp_env_flag_enabled(stats);
     if (fp_path_stats_on) {
@@ -2558,8 +2590,40 @@ void update_fp_status(CPUX86State *env)
 
 void HELPER(fldcw)(CPUX86State *env, uint32_t val)
 {
+    uint16_t fpuc = (uint16_t)val;
+
+    if (unlikely(fpuc == env->fpuc)) {
+        return;
+    }
+#if defined(__x86_64__)
+    /*
+     * Fast path for MSVC _ftol() / Direct3D rounding-mode toggles when all
+     * x87 exceptions remain masked and precision is not reserved: update the
+     * host x87 control word in place and keep env->hx87_sw_dirty == 1 so the
+     * next host-x87 JIT trampoline stays on its fast path.
+     *
+     * Requires hx87.owner == env, matching epoch, and hx87.cw_valid (preserving
+     * Win64 longjmp / UCRT control-word invalidation semantics). Updates
+     * SoftFloat fp_status and ES/B so any subsequent slow-path fallback sees
+     * exact architectural state.
+     */
+    if (likely(env->hx87_sw_dirty && !hx87_off &&
+               hx87.owner == env && hx87.epoch == env->hx87_epoch &&
+               hx87.cw_valid &&
+               (fpuc & 0x3f) == 0x3f && (fpuc & 0x300) != 0x100)) {
+        uint16_t want = (fpuc & 0xf00) | 0x3f;
+        env->fpuc = fpuc;
+        update_fp_status(env);
+        fpu_update_es_b(env);
+        if (hx87.cw != want) {
+            asm volatile("fldcw %0" : : "m"(want));
+            hx87.cw = want;
+        }
+        return;
+    }
+#endif
     x86_hx87_sync_sw(env);
-    cpu_set_fpuc(env, val);
+    cpu_set_fpuc(env, fpuc);
     fpu_update_es_b(env);
 }
 

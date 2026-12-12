@@ -286,7 +286,7 @@ requirements for a process to use up to 3 GiB.
 Near native: integer ALU, imul/div, branches, memory-operand ops, push/pop. Slow: x87 (softfloat), call/ret, rep string ops. Plan in TASKS T13a-c.
 
 ### 5a3. DONE (part 1): x87 host fast path (T13a)
-Code: `target/i386/tcg/fpu_helper.c` (block "XP fork (T13a)"). Kill switch: env `XPQEMU_NO_HX87=1`.
+Code: `target/i386/tcg/fpu_helper.c` (block "XP fork (T13a)"), `tcg/x86_64/tcg-target-hx87.c.inc`, and `target/i386/tcg/translate.c` (T32 recovery). Independent diagnostic switches: `Y2KBOX_NO_HX87=1` (disable all host-x87 fast paths; legacy `XPQEMU_NO_HX87=1` is honored as an x87-only fallback when `Y2KBOX_NO_HX87` is unset), `Y2KBOX_NO_HX87_JIT=1` (disable only the 30-op JIT trampolines while keeping C-helper host-x87 and SSE2 active), `Y2KBOX_NO_SSE_FAST=1` (disable host-SSE/SSE2 fast path independently), and `Y2KBOX_FP_PATH_STATS=1` (prints `hx87_fast`, `hx87_soft`, `sse_fast`, `sse_soft`, `hx87_jit_enabled`, `hx87_jit_fast` on exit).
 * **Idea:** host is x86-64, so its x87 unit has exactly the guest's semantics. Measured: `fldt,fldt,faddp,fstpt` =
   2.6 ns (softfloat ~24 ns), BUT `fnclex` costs ~60 ns on this CPU - never use it per operation.
 * **Fast path conditions:** both operands normal finite (exp not 0/0x7fff, integer bit set); guest CW has all
@@ -316,6 +316,12 @@ Code: `target/i386/tcg/fpu_helper.c` (block "XP fork (T13a)"). Kill switch: env 
   2.508467 s vs 2.359847 s (+5.92%, 1.063x). Both results support retaining the fast path,
   but the constant-ST0/hot-destination microbenchmark does not establish a general x87 or
   application-level speedup.
+* **Recovered PR #12 register-preserving JIT trampolines + inline `FNSTCW` + masked `FLDCW` (T32, `perf/recover-hx87-jit-trampolines`):**
+  emits 30 shared host-x87 arithmetic trampolines (`m32`×6, `m64`×6, `ST0_STN`×6, `STN_ST0`×6, `STN_ST0_pop`×6) into the TCG prologue
+  so x87 TBs call directly without spilling host GPRs/XMMs or ending extended basic blocks. Hardened over closed PR #12 with
+  `env->fptags` stack-underflow guards, `fnstsw` `SW.C1` round-up capture (PR #28 `GAP-001`), exact `0x7ffe`/`0x7fe` normal bounds,
+  `hx87.cw_valid`-checked masked `FLDCW`, and zero-overhead opt-in `Y2KBOX_FP_PATH_STATS` counters. Deliberately excludes `#PF`-unsafe
+  `FSTS`/`FSTL` trampolines, host-libm trig/`FRNDINT`, VMVGA, and QHT/JumpCache/SoftTLB.
 
 ### 5a4. P0: Windows TCG scene-transition stalls (T13e)
 

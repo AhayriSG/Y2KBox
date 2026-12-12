@@ -31,6 +31,7 @@ FP_STATS_RE = re.compile(
     r"hx87_enabled=(\d+)\s+sse_fast_enabled=(\d+)\s+"
     r"hx87_fast=(\d+)\s+hx87_soft=(\d+)\s+"
     r"sse_fast=(\d+)\s+sse_soft=(\d+)"
+    r"(?:\s+hx87_jit_enabled=(\d+)\s+hx87_jit_fast=(\d+))?"
 )
 
 MODE_PROFILES: dict[str, dict[str, Any]] = {
@@ -219,7 +220,7 @@ def parse_fp_path_stats(text: str) -> dict[str, int] | None:
     m = FP_STATS_RE.search(text)
     if not m:
         return None
-    return {
+    res = {
         "hx87_enabled": int(m.group(1)),
         "sse_fast_enabled": int(m.group(2)),
         "hx87_fast": int(m.group(3)),
@@ -227,6 +228,10 @@ def parse_fp_path_stats(text: str) -> dict[str, int] | None:
         "sse_fast": int(m.group(5)),
         "sse_soft": int(m.group(6)),
     }
+    if m.group(7) is not None and m.group(8) is not None:
+        res["hx87_jit_enabled"] = int(m.group(7))
+        res["hx87_jit_fast"] = int(m.group(8))
+    return res
 
 
 def parse_serial_log(text: str) -> dict[str, Any]:
@@ -828,6 +833,7 @@ def run_qemu_mode(
     env = os.environ.copy()
     env.pop("XPQEMU_NO_HX87", None)
     env.pop("Y2KBOX_NO_HX87", None)
+    env.pop("Y2KBOX_NO_HX87_JIT", None)
     env.pop("Y2KBOX_NO_SSE_FAST", None)
     env.update(profile["env"])
     if accel == "tcg":

@@ -884,6 +884,18 @@ void tcg_region_prologue_set(TCGContext *s)
 }
 
 /*
+ * Extend the permanent prologue region during target init (before any TB
+ * is translated or vCPU threads start) so target-installed trampolines
+ * survive tb_flush() and remain reachable via direct 32-bit calls.
+ */
+void tcg_region_prologue_extend(TCGContext *s)
+{
+    g_assert(region.after_prologue == s->code_gen_buffer);
+    region.after_prologue = s->code_ptr;
+    tcg_region_assign(s, 0);
+}
+
+/*
  * Returns the size (in bytes) of all translated code (i.e. from all regions)
  * currently in the cache.
  * See also: tcg_code_capacity()

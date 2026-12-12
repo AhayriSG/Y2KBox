@@ -376,6 +376,59 @@ void tcg_gen_x86_shufps_vec(TCGv_vec r, TCGv_vec a, TCGv_vec b, int64_t imm);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret);
 
+typedef enum TCGX86Hx87Op {
+    TCG_X86_HX87_FADDS = 0,
+    TCG_X86_HX87_FMULS,
+    TCG_X86_HX87_FSUBS,
+    TCG_X86_HX87_FSUBRS,
+    TCG_X86_HX87_FDIVS,
+    TCG_X86_HX87_FDIVRS,
+    TCG_X86_HX87_FADDL,
+    TCG_X86_HX87_FMULL,
+    TCG_X86_HX87_FSUBL,
+    TCG_X86_HX87_FSUBRL,
+    TCG_X86_HX87_FDIVL,
+    TCG_X86_HX87_FDIVRL,
+    TCG_X86_HX87_FADD_ST0_STN,
+    TCG_X86_HX87_FMUL_ST0_STN,
+    TCG_X86_HX87_FSUB_ST0_STN,
+    TCG_X86_HX87_FSUBR_ST0_STN,
+    TCG_X86_HX87_FDIV_ST0_STN,
+    TCG_X86_HX87_FDIVR_ST0_STN,
+    TCG_X86_HX87_FADD_STN_ST0,
+    TCG_X86_HX87_FMUL_STN_ST0,
+    TCG_X86_HX87_FSUB_STN_ST0,
+    TCG_X86_HX87_FSUBR_STN_ST0,
+    TCG_X86_HX87_FDIV_STN_ST0,
+    TCG_X86_HX87_FDIVR_STN_ST0,
+    TCG_X86_HX87_FADDP_STN_ST0,
+    TCG_X86_HX87_FMULP_STN_ST0,
+    TCG_X86_HX87_FSUBP_STN_ST0,
+    TCG_X86_HX87_FSUBRP_STN_ST0,
+    TCG_X86_HX87_FDIVP_STN_ST0,
+    TCG_X86_HX87_FDIVRP_STN_ST0,
+    TCG_X86_HX87_OP_COUNT,
+} TCGX86Hx87Op;
+
+typedef struct TCGX86Hx87Config {
+    size_t ofs_hx87_sw_dirty;
+    size_t ofs_fpstt;
+    size_t ofs_fpus;
+    size_t ofs_fpregs;
+    size_t ofs_fptags;
+    uint64_t *fast_hits_ptr;
+    uint64_t *jit_fast_hits_ptr;
+    void *helpers[TCG_X86_HX87_OP_COUNT];
+} TCGX86Hx87Config;
+
+void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg);
+bool tcg_x86_hx87_enabled(void);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_m32(TCGX86Hx87Op op, TCGv_i32 val);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_m64(TCGX86Hx87Op op, TCGv_i64 val);
+void tcg_gen_x86_hx87_reg(TCGX86Hx87Op op, int st_index);
+
 /* Host pointer ops */
 
 TCGv_ptr tcg_constant_ptr_int(intptr_t x);
