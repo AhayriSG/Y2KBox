@@ -2527,6 +2527,30 @@ static void gen_fwait(void)
 
 static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 {
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (tcg_x86_hx87_enabled()) {
+        switch (op) {
+        case 0:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FADDS, val);
+            return;
+        case 1:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FMULS, val);
+            return;
+        case 4:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FSUBS, val);
+            return;
+        case 5:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FSUBRS, val);
+            return;
+        case 6:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FDIVS, val);
+            return;
+        case 7:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FDIVRS, val);
+            return;
+        }
+    }
+#endif
     switch (op) {
     case 0:
         gen_helper_fadds_ST0(tcg_env, val);
@@ -2557,6 +2581,30 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 
 static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 {
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (tcg_x86_hx87_enabled()) {
+        switch (op) {
+        case 0:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FADDL, val);
+            return;
+        case 1:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FMULL, val);
+            return;
+        case 4:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FSUBL, val);
+            return;
+        case 5:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FSUBRL, val);
+            return;
+        case 6:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FDIVL, val);
+            return;
+        case 7:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FDIVRL, val);
+            return;
+        }
+    }
+#endif
     switch (op) {
     case 0:
         gen_helper_faddl_ST0(tcg_env, val);
@@ -2587,7 +2635,32 @@ static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 
 static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 {
-    TCGv_i32 tmp = tcg_constant_i32(opreg);
+    TCGv_i32 tmp;
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (tcg_x86_hx87_enabled()) {
+        switch (op) {
+        case 0:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADD_ST0_STN, opreg);
+            return;
+        case 1:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FMUL_ST0_STN, opreg);
+            return;
+        case 4:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUB_ST0_STN, opreg);
+            return;
+        case 5:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUBR_ST0_STN, opreg);
+            return;
+        case 6:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FDIV_ST0_STN, opreg);
+            return;
+        case 7:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FDIVR_ST0_STN, opreg);
+            return;
+        }
+    }
+#endif
+    tmp = tcg_constant_i32(opreg);
 
     switch (op) {
     case 0:
@@ -2620,7 +2693,32 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 /* NOTE the exception in "r" op ordering */
 static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 {
-    TCGv_i32 tmp = tcg_constant_i32(opreg);
+    TCGv_i32 tmp;
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (tcg_x86_hx87_enabled()) {
+        switch (op) {
+        case 0:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADD_STN_ST0, opreg);
+            return;
+        case 1:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FMUL_STN_ST0, opreg);
+            return;
+        case 4:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUBR_STN_ST0, opreg);
+            return;
+        case 5:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUB_STN_ST0, opreg);
+            return;
+        case 6:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FDIVR_STN_ST0, opreg);
+            return;
+        case 7:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FDIV_STN_ST0, opreg);
+            return;
+        }
+    }
+#endif
+    tmp = tcg_constant_i32(opreg);
 
     switch (op) {
     case 0:
@@ -2647,7 +2745,32 @@ static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 /* NOTE the exception in "r" op ordering (popping variants) */
 static void gen_helper_fp_arith_STN_ST0_pop(int op, int opreg)
 {
-    TCGv_i32 tmp = tcg_constant_i32(opreg);
+    TCGv_i32 tmp;
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (tcg_x86_hx87_enabled()) {
+        switch (op) {
+        case 0:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADDP_STN_ST0, opreg);
+            return;
+        case 1:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FMULP_STN_ST0, opreg);
+            return;
+        case 4:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUBRP_STN_ST0, opreg);
+            return;
+        case 5:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUBP_STN_ST0, opreg);
+            return;
+        case 6:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FDIVRP_STN_ST0, opreg);
+            return;
+        case 7:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FDIVP_STN_ST0, opreg);
+            return;
+        }
+    }
+#endif
+    tmp = tcg_constant_i32(opreg);
 
     switch (op) {
     case 0:
@@ -3611,7 +3734,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x0f: /* fnstcw mem */
             t32 = tcg_temp_new_i32();
-            gen_helper_fnstcw(t32, tcg_env);
+            tcg_gen_ld16u_i32(t32, tcg_env, offsetof(CPUX86State, fpuc));
             tcg_gen_qemu_st_i32(t32, s->A0,
                                 s->mem_index, MO_LEUW);
             update_fip = update_fdp = false;
@@ -4751,6 +4874,58 @@ void tcg_x86_init(void)
                                      offsetof(CPUX86State, bnd_regs[i].ub),
                                      bnd_regu_names[i]);
     }
+
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (x86_hx87_jit_enabled()) {
+        TCGX86Hx87Config hx87_cfg = {
+            .ofs_hx87_sw_dirty = offsetof(CPUX86State, hx87_sw_dirty),
+            .ofs_fpstt = offsetof(CPUX86State, fpstt),
+            .ofs_fpus = offsetof(CPUX86State, fpus),
+            .ofs_fpregs = offsetof(CPUX86State, fpregs),
+            .ofs_fptags = offsetof(CPUX86State, fptags),
+            .helpers = {
+                [TCG_X86_HX87_FADDS] = helper_fadds_ST0,
+                [TCG_X86_HX87_FMULS] = helper_fmuls_ST0,
+                [TCG_X86_HX87_FSUBS] = helper_fsubs_ST0,
+                [TCG_X86_HX87_FSUBRS] = helper_fsubrs_ST0,
+                [TCG_X86_HX87_FDIVS] = helper_fdivs_ST0,
+                [TCG_X86_HX87_FDIVRS] = helper_fdivrs_ST0,
+                [TCG_X86_HX87_FADDL] = helper_faddl_ST0,
+                [TCG_X86_HX87_FMULL] = helper_fmull_ST0,
+                [TCG_X86_HX87_FSUBL] = helper_fsubl_ST0,
+                [TCG_X86_HX87_FSUBRL] = helper_fsubrl_ST0,
+                [TCG_X86_HX87_FDIVL] = helper_fdivl_ST0,
+                [TCG_X86_HX87_FDIVRL] = helper_fdivrl_ST0,
+                [TCG_X86_HX87_FADD_ST0_STN] = helper_fadd_ST0_STN,
+                [TCG_X86_HX87_FMUL_ST0_STN] = helper_fmul_ST0_STN,
+                [TCG_X86_HX87_FSUB_ST0_STN] = helper_fsub_ST0_STN,
+                [TCG_X86_HX87_FSUBR_ST0_STN] = helper_fsubr_ST0_STN,
+                [TCG_X86_HX87_FDIV_ST0_STN] = helper_fdiv_ST0_STN,
+                [TCG_X86_HX87_FDIVR_ST0_STN] = helper_fdivr_ST0_STN,
+                [TCG_X86_HX87_FADD_STN_ST0] = helper_fadd_STN_ST0,
+                [TCG_X86_HX87_FMUL_STN_ST0] = helper_fmul_STN_ST0,
+                [TCG_X86_HX87_FSUB_STN_ST0] = helper_fsub_STN_ST0,
+                [TCG_X86_HX87_FSUBR_STN_ST0] = helper_fsubr_STN_ST0,
+                [TCG_X86_HX87_FDIV_STN_ST0] = helper_fdiv_STN_ST0,
+                [TCG_X86_HX87_FDIVR_STN_ST0] = helper_fdivr_STN_ST0,
+                [TCG_X86_HX87_FADDP_STN_ST0] = helper_faddp_STN_ST0,
+                [TCG_X86_HX87_FMULP_STN_ST0] = helper_fmulp_STN_ST0,
+                [TCG_X86_HX87_FSUBP_STN_ST0] = helper_fsubp_STN_ST0,
+                [TCG_X86_HX87_FSUBRP_STN_ST0] = helper_fsubrp_STN_ST0,
+                [TCG_X86_HX87_FDIVP_STN_ST0] = helper_fdivp_STN_ST0,
+                [TCG_X86_HX87_FDIVRP_STN_ST0] = helper_fdivrp_STN_ST0,
+            },
+        };
+        QEMU_BUILD_BUG_ON(sizeof(FPReg) != 16);
+        QEMU_BUILD_BUG_ON(sizeof(((CPUX86State *)0)->fpus) != 2);
+        QEMU_BUILD_BUG_ON(sizeof(((CPUX86State *)0)->fptags[0]) != 1);
+        QEMU_BUILD_BUG_ON(sizeof(((CPUX86State *)0)->hx87_sw_dirty) != 1);
+        x86_hx87_jit_get_stats_ptrs(&hx87_cfg.fast_hits_ptr,
+                                    &hx87_cfg.jit_fast_hits_ptr);
+        tcg_x86_hx87_init(&hx87_cfg);
+        x86_hx87_jit_set_active(tcg_x86_hx87_enabled());
+    }
+#endif
 }
 
 static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)

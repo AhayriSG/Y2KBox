@@ -368,5 +368,19 @@ class RunCpuburnTests(unittest.TestCase):
         self.assertIn("checksum divergence", joined)
 
 
+    def test_parse_fp_path_stats_with_hx87_jit_fields(self) -> None:
+        line = (
+            "Y2KBOX_FP_PATH_STATS hx87_enabled=1 sse_fast_enabled=1 "
+            "hx87_fast=1234 hx87_soft=56 sse_fast=78 sse_soft=9 "
+            "hx87_jit_enabled=1 hx87_jit_fast=1200\n"
+        )
+        parsed = rc.parse_fp_path_stats(line)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["hx87_fast"], 1234)
+        self.assertEqual(parsed["hx87_jit_enabled"], 1)
+        self.assertEqual(parsed["hx87_jit_fast"], 1200)
+
+
 if __name__ == "__main__":
     unittest.main()

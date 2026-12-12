@@ -44,6 +44,7 @@ void tcg_region_init(size_t tb_size, int splitwx, unsigned max_threads);
 QEMU_ARG_NONNULL bool tcg_region_alloc(TCGContext *s);
 QEMU_ARG_NONNULL void tcg_region_thread_initial_alloc(TCGContext *s);
 QEMU_ARG_NONNULL void tcg_region_prologue_set(TCGContext *s);
+QEMU_ARG_NONNULL void tcg_region_prologue_extend(TCGContext *s);
 
 QEMU_RET_ARG_NONNULL static inline void *tcg_call_func(TCGOp *op)
 {
