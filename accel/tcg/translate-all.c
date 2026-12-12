@@ -480,6 +480,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
 
     /* init jump list */
     qemu_spin_init(&tb->jmp_lock);
+    tb->jmp_cache_state = TB_JMP_CACHE_STATE_NONE;
     tb->jmp_list_head = (uintptr_t)NULL;
     tb->jmp_list_next[0] = (uintptr_t)NULL;
     tb->jmp_list_next[1] = (uintptr_t)NULL;

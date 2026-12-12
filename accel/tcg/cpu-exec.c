@@ -319,6 +319,51 @@ tb_lookup_cache(CPUJumpCache *jc, uint32_t hash, TCGTBCPUState s, uint32_t gen)
     return NULL;
 }
 
+static inline bool tb_jmp_cache_register_pcrel(TranslationBlock *tb,
+                                               uint32_t hash)
+{
+    uint32_t cur;
+
+    QEMU_BUILD_BUG_ON(TB_JMP_CACHE_BITS > TB_JMP_CACHE_HASH_BITS);
+    tcg_debug_assert(hash <= TB_JMP_CACHE_HASH_MASK);
+
+    cur = qatomic_read(&tb->jmp_cache_state);
+    for (;;) {
+        uint32_t next;
+        uint32_t obs;
+
+        if (unlikely(cur == TB_JMP_CACHE_STATE_INVAL)) {
+            return false;
+        }
+        if (cur == TB_JMP_CACHE_STATE_NONE) {
+            next = TB_JMP_CACHE_STATE_ONE | hash;
+        } else if ((cur & TB_JMP_CACHE_STATE_MASK) == TB_JMP_CACHE_STATE_ONE) {
+            uint32_t h0 = cur & TB_JMP_CACHE_HASH_MASK;
+            if (likely(h0 == hash)) {
+                return true;
+            }
+            next = TB_JMP_CACHE_STATE_TWO |
+                   (hash << TB_JMP_CACHE_HASH_BITS) | h0;
+        } else if ((cur & TB_JMP_CACHE_STATE_MASK) == TB_JMP_CACHE_STATE_TWO) {
+            uint32_t h0 = cur & TB_JMP_CACHE_HASH_MASK;
+            uint32_t h1 = (cur >> TB_JMP_CACHE_HASH_BITS) &
+                          TB_JMP_CACHE_HASH_MASK;
+            if (likely(h0 == hash || h1 == hash)) {
+                return true;
+            }
+            next = TB_JMP_CACHE_STATE_MULTI;
+        } else {
+            return true;
+        }
+
+        obs = qatomic_cmpxchg(&tb->jmp_cache_state, cur, next);
+        if (likely(obs == cur)) {
+            return true;
+        }
+        cur = obs;
+    }
+}
+
 static inline void tb_jmp_cache_store(CPUState *cpu, CPUJumpCache *jc,
                                       uint32_t hash, TranslationBlock *tb,
                                       vaddr pc, uint32_t gen, bool is_global)
@@ -326,8 +371,13 @@ static inline void tb_jmp_cache_store(CPUState *cpu, CPUJumpCache *jc,
     CPUJumpCacheSet *set = &jc->sets[hash];
     CPUJumpCacheEntry *e;
     unsigned way;
+    bool is_pcrel = (tb_cflags(tb) & CF_PCREL) != 0;
 
     if (unlikely(tb->cs_base > UINT32_MAX)) {
+        return;
+    }
+
+    if (is_pcrel && unlikely(!tb_jmp_cache_register_pcrel(tb, hash))) {
         return;
     }
 
@@ -381,6 +431,20 @@ static inline void tb_jmp_cache_store(CPUState *cpu, CPUJumpCache *jc,
     (void)is_global;
 #endif
     qatomic_set(&e->tc_ptr, tb->tc.ptr);
+
+    if (is_pcrel) {
+        /*
+         * Dekker handshake against concurrent tb_jmp_cache_inval_tb():
+         * if the TB was invalidated while we were publishing e->tc_ptr,
+         * clear the slot immediately before this vCPU can observe it.
+         */
+        smp_mb();
+        if (unlikely(qatomic_read(&tb->jmp_cache_state) ==
+                     TB_JMP_CACHE_STATE_INVAL)) {
+            qatomic_set(&e->tc_ptr, NULL);
+            return;
+        }
+    }
 
     if (unlikely(qatomic_read(&cpu->neg.tb_jmp_cache_fast_gen) != gen) &&
         likely(tcg_jmp_cache_fast_eligible(cpu))) {

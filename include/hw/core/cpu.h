@@ -330,6 +330,16 @@ typedef struct CPUTLBDesc {
     uint32_t nonglobal_count;
     uint32_t global_count;
     uint8_t dirty_chunk_shift;
+    /*
+     * Intrusive host-page hash index of fast-writable RAM slots in
+     * fast->table so single-page tlb_reset_dirty() (e.g. tlb_protect_code())
+     * probes one bucket in O(1) instead of scanning all NB_MMU_MODES tables.
+     * Protected by tlb.c.lock.
+     */
+    uint32_t *w_head;
+    uint32_t *w_next;
+    uint32_t *w_prev;
+    uint32_t w_count;
 } CPUTLBDesc;
 
 /*

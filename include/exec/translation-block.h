@@ -96,6 +96,29 @@ struct TranslationBlock {
     uint16_t size;
     uint16_t icount;
 
+    /*
+     * Tracks up to two CPUJumpCache set indices where a CF_PCREL TB has been
+     * cached so tb_jmp_cache_inval_tb() can invalidate only those slots
+     * instead of flushing the entire CPUJumpCache on every SMC invalidation.
+     *
+     * Encoding:
+     *   0x00000000: NONE  (never stored in CPUJumpCache)
+     *   0x40000000 | h0: ONE (stored at set index h0)
+     *   0x80000000 | (h1 << 14) | h0: TWO (stored at set indices h0, h1)
+     *   0xC0000000: MULTI (stored at >=3 distinct sets; requires full flush)
+     *   0xFFFFFFFF: INVAL (TB has been invalidated; must not be cached)
+     */
+    uint32_t jmp_cache_state;
+#define TB_JMP_CACHE_STATE_SHIFT 30
+#define TB_JMP_CACHE_STATE_MASK  (UINT32_C(3) << TB_JMP_CACHE_STATE_SHIFT)
+#define TB_JMP_CACHE_STATE_NONE  (UINT32_C(0) << TB_JMP_CACHE_STATE_SHIFT)
+#define TB_JMP_CACHE_STATE_ONE   (UINT32_C(1) << TB_JMP_CACHE_STATE_SHIFT)
+#define TB_JMP_CACHE_STATE_TWO   (UINT32_C(2) << TB_JMP_CACHE_STATE_SHIFT)
+#define TB_JMP_CACHE_STATE_MULTI (UINT32_C(3) << TB_JMP_CACHE_STATE_SHIFT)
+#define TB_JMP_CACHE_STATE_INVAL UINT32_MAX
+#define TB_JMP_CACHE_HASH_BITS   14
+#define TB_JMP_CACHE_HASH_MASK   ((UINT32_C(1) << TB_JMP_CACHE_HASH_BITS) - 1)
+
     struct tb_tc tc;
 
     /*

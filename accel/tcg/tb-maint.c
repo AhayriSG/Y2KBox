@@ -950,31 +950,63 @@ static inline void tb_jmp_unlink(TranslationBlock *dest)
     qemu_spin_unlock(&dest->jmp_lock);
 }
 
+static void tb_jmp_cache_inval_set(const void *tc_ptr, uint32_t h)
+{
+    CPUState *cpu;
+
+    CPU_FOREACH(cpu) {
+        CPUJumpCache *jc = cpu->tb_jmp_cache;
+
+        if (jc) {
+            CPUJumpCacheSet *set = &jc->sets[h];
+            for (int w = 0; w < TB_JMP_CACHE_WAYS; w++) {
+                if (qatomic_read(&set->way[w].tc_ptr) == tc_ptr) {
+                    qatomic_set(&set->way[w].tc_ptr, NULL);
+                }
+            }
+        }
+    }
+}
+
 static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
 {
     CPUState *cpu;
 
     if (tb_cflags(tb) & CF_PCREL) {
-        /* A TB may be at any virtual address */
+        uint32_t state;
+        const void *tc_ptr = tb->tc.ptr;
+
+        QEMU_BUILD_BUG_ON(TB_JMP_CACHE_BITS > TB_JMP_CACHE_HASH_BITS);
+
+        /*
+         * Mark the TB invalidated with a full atomic exchange (paired with the
+         * Dekker barrier in tb_jmp_cache_store()) and invalidate only the
+         * tracked CPUJumpCache set(s) instead of flushing the whole table.
+         */
+        state = qatomic_xchg(&tb->jmp_cache_state, TB_JMP_CACHE_STATE_INVAL);
+        if (state == TB_JMP_CACHE_STATE_NONE ||
+            state == TB_JMP_CACHE_STATE_INVAL) {
+            return;
+        }
+        if ((state & TB_JMP_CACHE_STATE_MASK) == TB_JMP_CACHE_STATE_ONE) {
+            tb_jmp_cache_inval_set(tc_ptr, state & TB_JMP_CACHE_HASH_MASK);
+            return;
+        }
+        if ((state & TB_JMP_CACHE_STATE_MASK) == TB_JMP_CACHE_STATE_TWO) {
+            uint32_t h0 = state & TB_JMP_CACHE_HASH_MASK;
+            uint32_t h1 = (state >> TB_JMP_CACHE_HASH_BITS) &
+                          TB_JMP_CACHE_HASH_MASK;
+            tb_jmp_cache_inval_set(tc_ptr, h0);
+            tb_jmp_cache_inval_set(tc_ptr, h1);
+            return;
+        }
+
+        /* TB was cached at >= 3 distinct sets; fall back to full flush. */
         CPU_FOREACH(cpu) {
             tcg_flush_jmp_cache(cpu);
         }
     } else {
-        uint32_t h = tb_jmp_cache_hash_func(tb->pc);
-        const void *tc_ptr = tb->tc.ptr;
-
-        CPU_FOREACH(cpu) {
-            CPUJumpCache *jc = cpu->tb_jmp_cache;
-
-            if (jc) {
-                CPUJumpCacheSet *set = &jc->sets[h];
-                for (int w = 0; w < TB_JMP_CACHE_WAYS; w++) {
-                    if (qatomic_read(&set->way[w].tc_ptr) == tc_ptr) {
-                        qatomic_set(&set->way[w].tc_ptr, NULL);
-                    }
-                }
-            }
-        }
+        tb_jmp_cache_inval_set(tb->tc.ptr, tb_jmp_cache_hash_func(tb->pc));
     }
 }
 
@@ -1178,15 +1210,11 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
     TranslationBlock *tb;
     PageForEachNext n;
     bool current_tb_modified = false;
-    TranslationBlock *current_tb = NULL;
+    bool check_precise_smc = retaddr && cpu && cpu->cc->tcg_ops->precise_smc;
     uint64_t remaining_bitmap = 0;
 
     /* Range may not cross a page. */
     tcg_debug_assert(((start ^ last) & TARGET_PAGE_MASK) == 0);
-
-    if (retaddr && cpu && cpu->cc->tcg_ops->precise_smc) {
-        current_tb = tcg_tb_lookup(retaddr);
-    }
 
     /*
      * We remove all the TBs in the range [start, last].
@@ -1205,8 +1233,10 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
             tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
         }
         if (!(tb_last < start || tb_start > last)) {
-            if (unlikely(current_tb == tb) &&
-                (tb_cflags(current_tb) & CF_COUNT_MASK) != 1) {
+            if (unlikely(check_precise_smc && !current_tb_modified &&
+                         (uintptr_t)(retaddr - (uintptr_t)tb->tc.ptr) <
+                         tb->tc.size) &&
+                (tb_cflags(tb) & CF_COUNT_MASK) != 1) {
                 /*
                  * If we are modifying the current TB, we must stop
                  * its execution. We could be more precise by checking
@@ -1215,7 +1245,7 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
                  * restore the CPU state.
                  */
                 current_tb_modified = true;
-                cpu_restore_state_from_tb(cpu, current_tb, retaddr);
+                cpu_restore_state_from_tb(cpu, tb, retaddr);
             }
             do_tb_phys_invalidate(tb, true);
         } else if (unlikely(tb->size == 0)) {
@@ -1234,7 +1264,11 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
     }
 
     if (unlikely(current_tb_modified)) {
-        page_collection_unlock(pages);
+        if (pages) {
+            page_collection_unlock(pages);
+        } else {
+            page_unlock(p);
+        }
         /* Force execution of one insn next time.  */
         cpu->cflags_next_tb = 1 | CF_NOIRQ | curr_cflags(cpu);
         cpu_loop_exit_noexc(cpu);
@@ -1286,18 +1320,21 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
                                    unsigned len, uintptr_t ra)
 {
     PageDesc *p;
+    tb_page_addr_t pindex;
 
     if (unlikely(len == 0)) {
         return;
     }
 
-    p = page_find(start >> TARGET_PAGE_BITS);
+    pindex = start >> TARGET_PAGE_BITS;
+    p = page_find(pindex);
     if (p) {
         ram_addr_t last = start + len - 1;
         uint64_t mask = page_code_bitmap_mask(start, last);
         TranslationBlock *tb;
         PageForEachNext n;
         bool need_invalidate = false;
+        bool need_collection = false;
 
         tcg_debug_assert(((start ^ last) & TARGET_PAGE_MASK) == 0);
 
@@ -1325,7 +1362,9 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
 
         /*
          * Check the single PageDesc under its own lock before allocating a
-         * page_collection/QTree and calling tcg_tb_lookup().
+         * page_collection/QTree. When every intersecting TB resides wholly on
+         * this page, invalidate directly under page_lock(p) with zero heap
+         * allocations.
          */
         page_lock(p);
         if (!p->first_tb) {
@@ -1343,6 +1382,7 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
 
             if (unlikely(tb->size == 0)) {
                 need_invalidate = true;
+                need_collection = true;
                 break;
             }
             tb_start = tb_page_addr0(tb);
@@ -1354,10 +1394,26 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
                 tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
             }
             if (!(tb_last < start || tb_start > last)) {
+                tb_page_addr_t paddr0 = tb_page_addr0(tb);
+                tb_page_addr_t paddr1 = tb_page_addr1(tb);
+
                 need_invalidate = true;
-                break;
+                if ((paddr0 >> TARGET_PAGE_BITS) != pindex ||
+                    (unlikely(paddr1 != -1) &&
+                     (paddr1 >> TARGET_PAGE_BITS) != pindex)) {
+                    need_collection = true;
+                    break;
+                }
             }
         }
+
+        if (unlikely(need_invalidate) && likely(!need_collection)) {
+            tb_invalidate_phys_page_range__locked(cpu, NULL, p,
+                                                  start, last, ra);
+            page_unlock(p);
+            return;
+        }
+
         page_unlock(p);
 
         if (unlikely(need_invalidate)) {
