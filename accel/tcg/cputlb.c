@@ -280,6 +280,9 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
     g_free(desc->fulltlb);
     g_free(desc->dirty_indices);
     g_free(desc->nonglobal_indices);
+    g_free(desc->w_head);
+    g_free(desc->w_next);
+    g_free(desc->w_prev);
 
     tlb_window_reset(desc, now, 0);
     /* desc->n_used_entries is cleared by the caller */
@@ -290,6 +293,9 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
     desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
     desc->dirty_indices = g_try_new(uint32_t, dirty_cap);
     desc->nonglobal_indices = g_try_new(uint32_t, nonglobal_cap);
+    desc->w_head = g_try_new(uint32_t, new_size);
+    desc->w_next = g_try_new(uint32_t, new_size);
+    desc->w_prev = g_try_new(uint32_t, new_size);
 
     /*
      * If the allocations fail, try smaller sizes. We just freed some
@@ -299,7 +305,9 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
      * size, aborting if we cannot even allocate the smallest TLB we support.
      */
     while (fast->table == NULL || desc->fulltlb == NULL ||
-           desc->dirty_indices == NULL || desc->nonglobal_indices == NULL) {
+           desc->dirty_indices == NULL || desc->nonglobal_indices == NULL ||
+           desc->w_head == NULL || desc->w_next == NULL ||
+           desc->w_prev == NULL) {
         if (new_size == (1 << CPU_TLB_DYN_MIN_BITS)) {
             error_report("%s: %s", __func__, strerror(errno));
             abort();
@@ -313,10 +321,16 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
         g_free(desc->fulltlb);
         g_free(desc->dirty_indices);
         g_free(desc->nonglobal_indices);
+        g_free(desc->w_head);
+        g_free(desc->w_next);
+        g_free(desc->w_prev);
         fast->table = g_try_new(CPUTLBEntry, new_size);
         desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
         desc->dirty_indices = g_try_new(uint32_t, dirty_cap);
         desc->nonglobal_indices = g_try_new(uint32_t, nonglobal_cap);
+        desc->w_head = g_try_new(uint32_t, new_size);
+        desc->w_next = g_try_new(uint32_t, new_size);
+        desc->w_prev = g_try_new(uint32_t, new_size);
     }
 
     /* Fresh uninitialized fast->table requires a full memset on next flush. */
@@ -327,6 +341,87 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
     desc->dirty_count = dirty_cap;
     desc->nonglobal_count = 0;
     desc->global_count = 0;
+    memset(desc->w_head, 0xff, new_size * sizeof(uint32_t));
+    memset(desc->w_prev, 0xff, new_size * sizeof(uint32_t));
+    desc->w_count = 0;
+}
+
+#define TLB_WLIST_NONE     UINT32_MAX
+#define TLB_WLIST_HEAD_BIT (UINT32_C(1) << 31)
+
+static inline uint32_t tlb_wlist_hash(uintptr_t host_page, size_t n_entries)
+{
+    uint64_t h = (uint64_t)host_page;
+
+    h ^= h >> 16;
+    h *= UINT64_C(0x9e3779b97f4a7c15);
+    h ^= h >> 32;
+    return (uint32_t)(h & (n_entries - 1));
+}
+
+static inline bool tlb_entry_is_fast_writable(const CPUTLBEntryFull *full,
+                                              const CPUTLBEntry *ent)
+{
+    const uintptr_t addr = ent->addr_write;
+    int flags = addr | full->slow_flags[MMU_DATA_STORE];
+
+    flags &= TLB_INVALID_MASK | TLB_MMIO | TLB_DISCARD_WRITE | TLB_NOTDIRTY;
+    return flags == 0;
+}
+
+static inline void tlb_wlist_unlink_locked(CPUTLBDesc *desc, uint32_t idx)
+{
+    uint32_t prev = desc->w_prev[idx];
+    uint32_t next;
+
+    if (prev == TLB_WLIST_NONE) {
+        return;
+    }
+
+    next = desc->w_next[idx];
+    if (prev & TLB_WLIST_HEAD_BIT) {
+        desc->w_head[prev & ~TLB_WLIST_HEAD_BIT] = next;
+    } else {
+        desc->w_next[prev] = next;
+    }
+    if (next != TLB_WLIST_NONE) {
+        desc->w_prev[next] = prev;
+    }
+    desc->w_prev[idx] = TLB_WLIST_NONE;
+    desc->w_count--;
+}
+
+static inline void tlb_wlist_update_locked(CPUTLBDesc *desc,
+                                           CPUTLBDescFast *fast,
+                                           size_t idx)
+{
+    const CPUTLBEntry *ent = &fast->table[idx];
+    const CPUTLBEntryFull *full = &desc->fulltlb[idx];
+    uint32_t slot = (uint32_t)idx;
+
+    tcg_debug_assert(tlb_n_entries(fast) < (UINT32_C(1) << 30));
+
+    if (tlb_entry_is_fast_writable(full, ent)) {
+        uintptr_t host = (ent->addr_write & TARGET_PAGE_MASK) + ent->addend;
+        uint32_t bucket = tlb_wlist_hash(host >> TARGET_PAGE_BITS,
+                                         tlb_n_entries(fast));
+        uint32_t head;
+
+        if (desc->w_prev[slot] != TLB_WLIST_NONE) {
+            tlb_wlist_unlink_locked(desc, slot);
+        }
+
+        head = desc->w_head[bucket];
+        desc->w_next[slot] = head;
+        desc->w_prev[slot] = bucket | TLB_WLIST_HEAD_BIT;
+        if (head != TLB_WLIST_NONE) {
+            desc->w_prev[head] = slot;
+        }
+        desc->w_head[bucket] = slot;
+        desc->w_count++;
+    } else if (desc->w_prev[slot] != TLB_WLIST_NONE) {
+        tlb_wlist_unlink_locked(desc, slot);
+    }
 }
 
 static inline void tlb_mark_index_dirty_locked(CPUTLBDesc *desc, size_t index)
@@ -371,8 +466,9 @@ static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
             uint32_t i;
 
             for (i = 0; i < desc->dirty_count; i++) {
-                memset(&fast->table[desc->dirty_indices[i]], -1,
-                       sizeof(CPUTLBEntry));
+                uint32_t idx = desc->dirty_indices[i];
+                tlb_wlist_unlink_locked(desc, idx);
+                memset(&fast->table[idx], -1, sizeof(CPUTLBEntry));
             }
         } else if (desc->dirty_chunks == ~UINT64_C(0)) {
             memset(fast->table, -1, sizeof_tlb(fast));
@@ -440,6 +536,12 @@ static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
         desc->dirty_chunks = 0;
     }
 
+    if (desc->w_count != 0) {
+        memset(desc->w_head, 0xff, n_entries * sizeof(uint32_t));
+        memset(desc->w_prev, 0xff, n_entries * sizeof(uint32_t));
+        desc->w_count = 0;
+    }
+
     if (desc->vindex != 0) {
         /*
          * Use compile-time constant sizes so the compiler inlines SIMD stores
@@ -486,6 +588,12 @@ static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
     desc->fulltlb = g_new(CPUTLBEntryFull, n_entries);
     desc->dirty_indices = g_new(uint32_t, dirty_cap);
     desc->nonglobal_indices = g_new(uint32_t, nonglobal_cap);
+    desc->w_head = g_new(uint32_t, n_entries);
+    desc->w_next = g_new(uint32_t, n_entries);
+    desc->w_prev = g_new(uint32_t, n_entries);
+    memset(desc->w_head, 0xff, n_entries * sizeof(uint32_t));
+    memset(desc->w_prev, 0xff, n_entries * sizeof(uint32_t));
+    desc->w_count = 0;
     desc->dirty_cap = dirty_cap;
     desc->nonglobal_cap = nonglobal_cap;
     desc->dirty_chunk_shift = ctz64(n_entries) > 6 ? (uint8_t)(ctz64(n_entries) - 6) : 0;
@@ -570,6 +678,7 @@ static bool tlb_flush_one_mmuidx_nonglobal_locked(CPUState *cpu, int mmu_idx,
         CPUTLBEntry *te = &fast->table[idx];
 
         if (!tlb_entry_is_empty(te) && !desc->fulltlb[idx].global) {
+            tlb_wlist_unlink_locked(desc, idx);
             memset(te, -1, sizeof(CPUTLBEntry));
             tlb_n_used_entries_dec(cpu, mmu_idx);
         }
@@ -623,6 +732,9 @@ void tlb_destroy(CPUState *cpu)
         g_free(desc->fulltlb);
         g_free(desc->dirty_indices);
         g_free(desc->nonglobal_indices);
+        g_free(desc->w_head);
+        g_free(desc->w_next);
+        g_free(desc->w_prev);
     }
 }
 
@@ -901,6 +1013,7 @@ static bool tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
         CPUTLBEntry *entry = &cpu_tlb_fast(cpu, midx)->table[idx];
 
         if (tlb_flush_entry_locked(entry, page)) {
+            tlb_wlist_unlink_locked(desc, (uint32_t)idx);
             if (desc->fulltlb[idx].global) {
                 desc->fulltlb[idx].global = false;
                 desc->global_count--;
@@ -1102,6 +1215,7 @@ static void tlb_flush_range_locked(CPUState *cpu, int midx,
         CPUTLBEntry *entry = &f->table[idx];
 
         if (tlb_flush_entry_mask_locked(entry, page, mask)) {
+            tlb_wlist_unlink_locked(d, (uint32_t)idx);
             if (d->fulltlb[idx].global) {
                 d->fulltlb[idx].global = false;
                 d->global_count--;
@@ -1286,7 +1400,7 @@ void tlb_unprotect_code(ram_addr_t ram_addr)
  *
  * Called with tlb_c.lock held.
  */
-static void tlb_reset_dirty_range_locked(CPUTLBEntryFull *full, CPUTLBEntry *ent,
+static bool tlb_reset_dirty_range_locked(CPUTLBEntryFull *full, CPUTLBEntry *ent,
                                          uintptr_t start, uintptr_t length)
 {
     const uintptr_t addr = ent->addr_write;
@@ -1297,7 +1411,28 @@ static void tlb_reset_dirty_range_locked(CPUTLBEntryFull *full, CPUTLBEntry *ent
         uintptr_t host = (addr & TARGET_PAGE_MASK) + ent->addend;
         if ((host - start) < length) {
             qatomic_set(&ent->addr_write, addr | TLB_NOTDIRTY);
+            return true;
         }
+    }
+    return false;
+}
+
+static void tlb_reset_dirty_bucket_locked(CPUTLBDesc *desc,
+                                          CPUTLBDescFast *fast,
+                                          uint32_t bucket,
+                                          uintptr_t start,
+                                          uintptr_t length)
+{
+    uint32_t idx = desc->w_head[bucket];
+
+    while (idx != TLB_WLIST_NONE) {
+        uint32_t next = desc->w_next[idx];
+        if (tlb_reset_dirty_range_locked(&desc->fulltlb[idx],
+                                         &fast->table[idx],
+                                         start, length)) {
+            tlb_wlist_unlink_locked(desc, idx);
+        }
+        idx = next;
     }
 }
 
@@ -1317,23 +1452,57 @@ static inline void copy_tlb_helper_locked(CPUTLBEntry *d, const CPUTLBEntry *s)
  */
 void tlb_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
 {
-    int mmu_idx;
-    uint64_t perf_start_ns =
-        qemu_perf_stats_begin(QEMU_PERF_TLB_RESET_DIRTY);
+    MMUIdxMap work;
+    uintptr_t end, first_page, last_page, page_count;
+    bool valid_range;
+    uint64_t perf_start_ns;
+
+    if (unlikely(length == 0)) {
+        return;
+    }
+
+    perf_start_ns = qemu_perf_stats_begin(QEMU_PERF_TLB_RESET_DIRTY);
+    end = start + length - 1;
+    valid_range = end >= start;
+    first_page = start >> TARGET_PAGE_BITS;
+    last_page = end >> TARGET_PAGE_BITS;
+    page_count = valid_range ? (last_page - first_page + 1) : 0;
 
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+    for (work = cpu->neg.tlb.c.dirty; work != 0; work &= work - 1) {
+        int mmu_idx = ctz32(work);
         CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
         CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
-        unsigned int n = tlb_n_entries(fast);
-        unsigned int i;
+        size_t n = tlb_n_entries(fast);
+        size_t i, vn;
 
-        for (i = 0; i < n; i++) {
-            tlb_reset_dirty_range_locked(&desc->fulltlb[i], &fast->table[i],
-                                         start, length);
+        if (desc->w_count != 0) {
+            if (likely(page_count == 1)) {
+                tlb_reset_dirty_bucket_locked(desc, fast,
+                                              tlb_wlist_hash(first_page, n),
+                                              start, length);
+            } else if (valid_range && page_count * 4 < n) {
+                for (uintptr_t p = first_page; p <= last_page; p++) {
+                    tlb_reset_dirty_bucket_locked(desc, fast,
+                                                  tlb_wlist_hash(p, n),
+                                                  start, length);
+                    if (desc->w_count == 0) {
+                        break;
+                    }
+                }
+            } else {
+                for (i = 0; i < n; i++) {
+                    if (tlb_reset_dirty_range_locked(&desc->fulltlb[i],
+                                                     &fast->table[i],
+                                                     start, length)) {
+                        tlb_wlist_unlink_locked(desc, (uint32_t)i);
+                    }
+                }
+            }
         }
 
-        for (i = 0; i < CPU_VTLB_SIZE; i++) {
+        vn = MIN(desc->vindex, (size_t)CPU_VTLB_SIZE);
+        for (i = 0; i < vn; i++) {
             tlb_reset_dirty_range_locked(&desc->vfulltlb[i], &desc->vtable[i],
                                          start, length);
         }
@@ -1343,32 +1512,40 @@ void tlb_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
 }
 
 /* Called with tlb_c.lock held */
-static inline void tlb_set_dirty1_locked(CPUTLBEntry *tlb_entry,
+static inline bool tlb_set_dirty1_locked(CPUTLBEntry *tlb_entry,
                                          vaddr addr)
 {
     if (tlb_entry->addr_write == (addr | TLB_NOTDIRTY)) {
         tlb_entry->addr_write = addr;
+        return true;
     }
+    return false;
 }
 
 /* update the TLB corresponding to virtual page vaddr
    so that it is no longer dirty */
 static void tlb_set_dirty(CPUState *cpu, vaddr addr)
 {
-    int mmu_idx;
+    MMUIdxMap work;
 
     assert_cpu_is_self(cpu);
 
     addr &= TARGET_PAGE_MASK;
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
-        tlb_set_dirty1_locked(tlb_entry(cpu, mmu_idx, addr), addr);
-    }
+    for (work = cpu->neg.tlb.c.dirty; work != 0; work &= work - 1) {
+        int mmu_idx = ctz32(work);
+        CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+        CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
+        size_t idx = tlb_index(cpu, mmu_idx, addr);
+        size_t k, vn;
 
-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
-        int k;
-        for (k = 0; k < CPU_VTLB_SIZE; k++) {
-            tlb_set_dirty1_locked(&cpu->neg.tlb.d[mmu_idx].vtable[k], addr);
+        if (tlb_set_dirty1_locked(&fast->table[idx], addr)) {
+            tlb_wlist_update_locked(desc, fast, idx);
+        }
+
+        vn = MIN(desc->vindex, (size_t)CPU_VTLB_SIZE);
+        for (k = 0; k < vn; k++) {
+            tlb_set_dirty1_locked(&desc->vtable[k], addr);
         }
     }
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
@@ -1608,6 +1785,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
                     MMU_DATA_STORE, prot & PAGE_WRITE);
 
     copy_tlb_helper_locked(te, &tn);
+    tlb_wlist_update_locked(desc, cpu_tlb_fast(cpu, mmu_idx), index);
     {
         bool is_empty = tlb_entry_is_empty(&tn);
         bool is_global = !is_empty && full->global;
@@ -1697,6 +1875,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
                                 MMU_DATA_STORE, prot & PAGE_WRITE);
 
                 copy_tlb_helper_locked(sub_te, &sub_tn);
+                tlb_wlist_update_locked(desc, fast, sub_idx);
                 tlb_mark_index_dirty_locked(desc, sub_idx);
                 tlb_n_used_entries_inc(cpu, mmu_idx);
                 if (sub_full->global) {
@@ -1866,6 +2045,7 @@ static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
             tmpf = *f1;
             *f1 = *f2;
             *f2 = tmpf;
+            tlb_wlist_update_locked(desc, cpu_tlb_fast(cpu, mmu_idx), index);
 
             if (main_empty) {
                 tlb_mark_index_dirty_locked(desc, index);
