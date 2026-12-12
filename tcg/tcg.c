@@ -1115,6 +1115,31 @@ typedef struct TCGOutOpLea {
 
 #include "tcg-target.c.inc"
 
+void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg)
+{
+    int i;
+
+    if (!cfg) {
+        return;
+    }
+    if (cfg->ofs_hx87_sw_dirty == cfg->ofs_fpstt ||
+        cfg->ofs_fpus == cfg->ofs_fpregs ||
+        cfg->ofs_fpregs == cfg->ofs_fptags) {
+        return;
+    }
+    if ((cfg->fast_hits_ptr == NULL) != (cfg->jit_fast_hits_ptr == NULL)) {
+        return;
+    }
+    for (i = 0; i < TCG_X86_HX87_OP_COUNT; i++) {
+        if (!cfg->helpers[i]) {
+            return;
+        }
+    }
+#ifdef TCG_TARGET_HAS_x86_hx87
+    tcg_target_x86_hx87_init(cfg);
+#endif
+}
+
 #ifndef CONFIG_TCG_INTERPRETER
 /* Validate CPUTLBDescFast placement. */
 QEMU_BUILD_BUG_ON((int)(offsetof(CPUNegativeOffsetState, tlb.f[0]) -

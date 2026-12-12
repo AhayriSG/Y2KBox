@@ -4101,7 +4101,7 @@ void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret)
 static const tcg_insn_unit *hx87_trampolines[TCG_X86_HX87_OP_COUNT];
 static bool hx87_trampolines_ready;
 
-void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg)
+static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
 {
     TCGContext *s = tcg_ctx;
     uint8_t *buf_start;
@@ -4119,19 +4119,15 @@ void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg)
     if (s->code_gen_buffer_size < 16384) {
         return;
     }
-    for (i = 0; i < TCG_X86_HX87_OP_COUNT; i++) {
-        if (!cfg->helpers[i]) {
-            return;
-        }
-    }
 
-#ifdef _WIN32
+#if defined(_WIN64)
     win64_abi = true;
 #else
     win64_abi = false;
 #endif
 
     max_bytes = MIN(s->code_gen_buffer_size / 4, (size_t)32768);
+    qemu_thread_jit_write();
     buf_start = (uint8_t *)s->code_gen_ptr;
     b.ptr = buf_start;
     b.end = buf_start + max_bytes;

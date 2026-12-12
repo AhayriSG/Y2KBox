@@ -369,6 +369,7 @@ class RunCpuburnTests(unittest.TestCase):
 
 
     def test_parse_fp_path_stats_with_hx87_jit_fields(self) -> None:
+        """Verify parser accepts optional hx87 JIT trampoline stats fields."""
         line = (
             "Y2KBOX_FP_PATH_STATS hx87_enabled=1 sse_fast_enabled=1 "
             "hx87_fast=1234 hx87_soft=56 sse_fast=78 sse_soft=9 "
