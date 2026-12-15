@@ -356,6 +356,7 @@ static void refresh_status_text(void)
     int telem_on;
     int telem_set;
     int telem_file_on;
+    int telem_active;
     int trace_on;
     const char *telem_status;
     const Y2KBoxGpuProfile *prof;
@@ -368,11 +369,12 @@ static void refresh_status_text(void)
     prof = y2kbox_profile_by_id(host_id);
     telem_set = query_telemetry_flag(&telem_on);
     telem_file_on = guest_file_exists(D3D_TELEMETRY_PATH);
+    telem_active = telem_set ? telem_on : telem_file_on;
     trace_on = guest_file_exists(D3D9_TRACE_PATH);
 
-    /* Older Guest Tools builds enabled frame telemetry without creating the
-     * D3D9 trace trigger. Keep the single checkbox unified on upgrade. */
-    if (telem_set && telem_on && !trace_on) {
+    /* Keep the single checkbox unified, including when the legacy manual
+     * frame-telemetry flag file is being used. */
+    if (telem_active && !trace_on) {
         trace_on = set_d3d9_trace_file(1);
     }
 
@@ -384,7 +386,7 @@ static void refresh_status_text(void)
 
     if (g_telemetry_chk) {
         SendMessageA(g_telemetry_chk, BM_SETCHECK,
-                     ((telem_set ? telem_on : telem_file_on) || trace_on) ?
+                     (telem_active || trace_on) ?
                      BST_CHECKED : BST_UNCHECKED, 0);
     }
 
@@ -428,13 +430,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_status_edit = CreateWindowExA(
             WS_EX_CLIENTEDGE, "EDIT", "",
             WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
-            14, 14, 556, 154, hwnd, (HMENU)(uintptr_t)IDC_STATUS_TEXT, NULL, NULL);
+            14, 14, 456, 170, hwnd, (HMENU)(uintptr_t)IDC_STATUS_TEXT, NULL, NULL);
         SendMessageA(g_status_edit, WM_SETFONT, (WPARAM)font, TRUE);
 
         g_telemetry_chk = CreateWindowA(
-            "BUTTON", "Enable D3D telemetry + D3D9 API tracing (enable before launching the game)",
+            "BUTTON", "Enable D3D telemetry (also enables D3D9 API tracing; launch game afterward)",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            14, 176, 556, 20, hwnd, (HMENU)(uintptr_t)IDC_CHK_TELEMETRY, NULL, NULL);
+            14, 192, 456, 20, hwnd, (HMENU)(uintptr_t)IDC_CHK_TELEMETRY, NULL, NULL);
         SendMessageA(g_telemetry_chk, WM_SETFONT, (WPARAM)font, TRUE);
 
         g_help_edit = CreateWindowExA(
@@ -445,27 +447,27 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             "Attach C:\\y2kbox_d3d9_trace.txt, the matching host y2kbox-log-*.log.gz and PNG snapshot, plus any game-generated logs (check the game folder and My Documents).\r\n\r\n"
             "Disable D3D telemetry after collecting the logs. Update Guest Tools whenever Y2KBox is updated. For a clean reinstall: Uninstall, reboot Windows XP, then install the latest Guest Tools package.",
             WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
-            14, 204, 556, 176, hwnd, (HMENU)(uintptr_t)IDC_HELP_TEXT, NULL, NULL);
+            14, 220, 456, 150, hwnd, (HMENU)(uintptr_t)IDC_HELP_TEXT, NULL, NULL);
         SendMessageA(g_help_edit, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Install / Update",
                              WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                             14, 392, 120, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_INSTALL, NULL, NULL);
+                             14, 380, 120, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_INSTALL, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Uninstall",
                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                             144, 392, 95, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_UNINSTALL, NULL, NULL);
+                             144, 380, 95, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_UNINSTALL, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Test D3D9 Identity",
                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                             249, 392, 130, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_TEST, NULL, NULL);
+                             249, 380, 130, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_TEST, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Close",
                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                             389, 392, 81, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_CLOSE, NULL, NULL);
+                             389, 380, 81, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_CLOSE, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         refresh_status_text();
@@ -574,7 +576,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE hprev, LPSTR cmdline, int show)
     hwnd = CreateWindowExA(
         0, wc.lpszClassName, "Y2KBox Guest Tools - GPU Compatibility Helper",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 594, 490,
+        CW_USEDEFAULT, CW_USEDEFAULT, 494, 460,
         NULL, NULL, hinst, NULL);
     if (!hwnd) {
         return 1;
