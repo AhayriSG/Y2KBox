@@ -466,7 +466,7 @@ static void trace_d3d8_kernel_module_map(void)
     HMODULE ntdll;
     Y2KNtQuerySystemInformationFn query;
     ULONG needed = 0, returned = 0;
-    LONG status;
+    LONG status = (LONG)0xC0000002L; /* STATUS_NOT_IMPLEMENTED */
     BYTE *raw = NULL;
     char *block = NULL;
     size_t used = 0;
@@ -521,8 +521,17 @@ static void trace_d3d8_kernel_module_map(void)
             if (offset < sizeof(m->FullPathName)) {
                 source += offset;
             }
-            strncpy(name, source, sizeof(name) - 1u);
-            name[sizeof(name) - 1u] = '\0';
+            {
+                size_t name_len = 0;
+                while (name_len < sizeof(name) - 1u &&
+                       name_len + (size_t)(source - (const char *)m->FullPathName) <
+                           sizeof(m->FullPathName) &&
+                       source[name_len] != '\0') {
+                    name_len++;
+                }
+                memcpy(name, source, name_len);
+                name[name_len] = '\0';
+            }
             n = snprintf(block + used, 32768u - used,
                 "[pid=%lu born=%llu exe=%s] kmod base=0x%08lx size=0x%08lx name=%s\r\n",
                 (unsigned long)GetCurrentProcessId(), g_process_start_time,
