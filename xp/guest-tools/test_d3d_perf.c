@@ -5,6 +5,7 @@
 
 static unsigned rpc_calls, patch_calls;
 static char last_rpc[256];
+static char last_reply[64];
 static char rpc_history[4][256];
 static int fail_rpc, in_fake_lock, rpc_in_fake_lock;
 static HRESULT fake_lock_result = E_FAIL;
@@ -28,7 +29,8 @@ int y2kbox_vmport_rpci(const char *cmd, char *out, size_t cap)
     }
     rpc_calls++;
     y2kbox_copy_str(last_rpc, sizeof(last_rpc), cmd);
-    y2kbox_copy_str(out, cap, "1 0");
+    y2kbox_copy_str(last_reply, sizeof(last_reply), "1 0");
+    y2kbox_copy_str(out, cap, last_reply);
     return !fail_rpc;
 }
 
@@ -147,9 +149,10 @@ int main(void)
     y2kbox_d3d_perf_attach_d3d8(first);
     if (patch_calls || g_enabled_state != 1) {
         fprintf(stderr,
-                "telemetry gating test failed: patch_calls=%u enabled_state=%ld rpc_calls=%u reply=%s\n",
+                "telemetry gating test failed: patch_calls=%u enabled_state=%ld rpc_calls=%u command=%s response=%s\n",
                 patch_calls, (long)g_enabled_state, rpc_calls,
-                rpc_calls ? last_rpc : "(no RPC)");
+                rpc_calls ? last_rpc : "(no RPC)",
+                rpc_calls ? last_reply : "(no response)");
         return 1;
     }
     note_resource(first, K_VB8, 1);
