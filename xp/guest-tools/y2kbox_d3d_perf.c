@@ -206,7 +206,7 @@ static void report_guest_cpu(DWORD elapsed_ms)
 
     n = snprintf(cmd, sizeof(cmd),
         "log y2kbox-telem-cpu pid=%lu born=%llu exe=%s ms=%lu valid=%u process_x10=%lu system_valid=%u system_x10=%lu "
-        "threads=%lu scan=%u top1=%lu:%lu top2=%lu:%lu top3=%lu:%lu",
+        "threads=%u scan=%u top1=%lu:%lu top2=%lu:%lu top3=%lu:%lu",
         (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
         (unsigned long)elapsed_ms, process_valid, process_x10, system_valid, system_x10, thread_count, thread_scan,
         (unsigned long)top_tid[0], top_x10[0], (unsigned long)top_tid[1], top_x10[1],
