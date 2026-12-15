@@ -224,7 +224,7 @@ int main(void)
     rpc_calls = 0;
     report_lock_breakdown(max, 0xfffffffful);
     if (rpc_calls != 1 || strlen(last_rpc) >= sizeof(last_rpc) ||
-        !strstr(last_rpc, "api=9 ") ||
+        !strstr(last_rpc, "api=9 ") || !strstr(last_rpc, "type=ts") ||
         !strstr(last_rpc, "18446744073709551615/18446744073709551615") ||
         !strstr(last_rpc, "partial=1")) {
         fprintf(stderr,
@@ -277,7 +277,9 @@ int main(void)
     submit[0][Y2K_SUB_DRAW].cycles = ULLONG_MAX;
     rpc_calls = 0;
     report_submit_breakdown(submit, 0xfffffffful);
-    if (rpc_calls != 1 || !strstr(last_rpc, "api=8 d=18446744073709551615/")) {
+    if (rpc_calls != 1 || !strstr(last_rpc, "api=8 ") ||
+        !strstr(last_rpc, "seq=") ||
+        !strstr(last_rpc, "d=18446744073709551615/")) {
         return 11;
     }
     vp[Y2K_VP_APPLY][Y2K_VP_UNKNOWN] = 1;
