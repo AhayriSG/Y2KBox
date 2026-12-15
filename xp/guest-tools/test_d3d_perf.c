@@ -305,6 +305,7 @@ int main(void)
             !strstr(last_rpc, "p90_kc=4") || !strstr(last_rpc, "p99_kc=4")) {
             return 21;
         }
+        memset(g_stage, 0, sizeof(g_stage));
         add_submit(400, 0, Y2K_SUB_DRAW);
         add_lock(25, 1, 0, Y2K_LOCK_VB, Y2K_D3DLOCK_DISCARD);
         if (g_stage[0][Y2K_STAGE_DRAW].cycles != 400 ||

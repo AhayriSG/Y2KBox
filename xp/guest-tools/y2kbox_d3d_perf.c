@@ -900,15 +900,17 @@ static void report_device_init(const char *api, DWORD behavior, int patched)
     { \
         typedef HRESULT (WINAPI *fn##_pfn)(void *, UINT, UINT, HWND, DWORD, \
                                            void *, void **); \
+        unsigned long long t0 = y2k_rdtsc(); \
         HRESULT hr = ((fn##_pfn)g_orig_##fn)(self, adapter, type, wnd, behavior, \
                                              pp, out); \
+        unsigned long long elapsed = y2k_rdtsc() - t0; \
+        if ((API)[3] == '8') trace_d3d8_call("CreateDevice", elapsed, hr); \
         if (SUCCEEDED(hr) && out && *out) { \
             g_api = (API); \
             g_behavior = behavior; \
             int patched = patch_device(*out, TBL, sizeof(TBL) / sizeof(TBL[0])); \
             SAMPLE; \
             report_device_init(API, behavior, patched); \
-            if ((API)[3] == '8') trace_d3d8_call("CreateDevice", 0, hr); \
         } \
         return hr; \
     }
