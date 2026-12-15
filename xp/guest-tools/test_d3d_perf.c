@@ -147,7 +147,7 @@ int main(void)
     y2kbox_d3d_perf_attach_d3d8(first);
     if (patch_calls || g_enabled_state != 1) {
         fprintf(stderr,
-                "telemetry gating test failed: patch_calls=%u enabled_state=%ld rpc_calls=%u reply=%s\\n",
+                "telemetry gating test failed: patch_calls=%u enabled_state=%ld rpc_calls=%u reply=%s\n",
                 patch_calls, (long)g_enabled_state, rpc_calls,
                 rpc_calls ? last_rpc : "(no RPC)");
         return 1;
