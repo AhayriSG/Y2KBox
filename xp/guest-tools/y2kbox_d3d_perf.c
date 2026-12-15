@@ -53,6 +53,16 @@ typedef struct {
     unsigned long long cycles;
 } Y2KLockBucket;
 
+typedef struct {
+    unsigned long long calls;
+    unsigned long long primitives;
+} Y2KDrawBucket;
+
+typedef struct {
+    unsigned long long created;
+    unsigned long long failed;
+} Y2KResourceBucket;
+
 enum { Y2K_LOCK_VB, Y2K_LOCK_IB, Y2K_LOCK_SURFACE, Y2K_LOCK_TYPES };
 enum { Y2K_LOCK_DISCARD, Y2K_LOCK_NOOVERWRITE, Y2K_LOCK_BOTH,
        Y2K_LOCK_OTHER, Y2K_LOCK_FLAGS };
@@ -83,6 +93,8 @@ static Y2KLockBucket g_lock_breakdown[2][Y2K_LOCK_TYPES][Y2K_LOCK_FLAGS];
 static Y2KLockBucket g_submit_breakdown[2][Y2K_SUB_TYPES];
 static unsigned long long g_vp_samples[Y2K_VP_SOURCES][Y2K_VP_VALUES];
 static Y2KLockBucket g_stage[2][Y2K_STAGE_TYPES];
+static Y2KDrawBucket g_draw_primitive[2][7];
+static Y2KResourceBucket g_resource_stats[2][4];
 static unsigned long long g_frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
 static unsigned g_frame_sample_count[2], g_frame_sample_next[2];
 static unsigned long long g_last_present_t0[2];
@@ -328,6 +340,30 @@ static void add_stage(unsigned api, unsigned stage, unsigned long long cycles)
     stat_lock();
     g_stage[api][stage].count++;
     g_stage[api][stage].cycles += cycles;
+    stat_unlock();
+}
+
+static void add_resource_event(unsigned api, unsigned kind, HRESULT hr)
+{
+    stat_lock();
+    if (SUCCEEDED(hr)) g_resource_stats[api][kind % 4u].created++;
+    else g_resource_stats[api][kind % 4u].failed++;
+    stat_unlock();
+}
+
+static void add_draw_submit(unsigned long long cycles, unsigned api,
+                            unsigned primitive_type, unsigned primitive_count)
+{
+    unsigned bucket = primitive_type <= 6u ? primitive_type : 0u;
+    stat_lock();
+    g_submit_sum += cycles;
+    g_draws++;
+    g_submit_breakdown[api][Y2K_SUB_DRAW].count++;
+    g_submit_breakdown[api][Y2K_SUB_DRAW].cycles += cycles;
+    g_stage[api][Y2K_STAGE_DRAW].count++;
+    g_stage[api][Y2K_STAGE_DRAW].cycles += cycles;
+    g_draw_primitive[api][bucket].calls++;
+    g_draw_primitive[api][bucket].primitives += primitive_count;
     stat_unlock();
 }
 
@@ -597,6 +633,7 @@ static int usage_is_stall_prone(DWORD usage, UINT pool)
         unsigned long long t0 = y2k_rdtsc(); \
         HRESULT hr = ((fn##_pfn)g_orig_##fn) ARGS; \
         unsigned long long elapsed = y2k_rdtsc() - t0; \
+        add_resource_event(API, KIND, hr); \
         add_stage(API, Y2K_STAGE_RESOURCE, elapsed); \
         if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); \
         if (SUCCEEDED(hr) && (OUT) && *(OUT)) { \
@@ -687,6 +724,64 @@ static void report_lock_breakdown(
                 OutputDebugStringA("y2kbox-telem-lock: RPCI log request failed\n");
             }
         }
+    }
+}
+
+static void report_draw_breakdown(const Y2KDrawBucket b[2][7], DWORD now)
+{
+    static const char *const keys[7] = {"other","pt","ll","ls","tl","ts","tf"};
+    unsigned api, i;
+    for (api = 0; api < 2; api++) {
+        char cmd[320], reply[64];
+        int n, pos, any = 0;
+        for (i = 0; i < 7; i++) any |= b[api][i].calls != 0;
+        if (!any) continue;
+        n = snprintf(cmd, sizeof(cmd),
+                     "log y2kbox-telem-draw pid=%lu born=%llu exe=%s t=%lu api=%u",
+                     (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                     g_exe_name, (unsigned long)now, api + 8);
+        if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
+        pos = n;
+        for (i = 0; i < 7; i++) {
+            int added = snprintf(cmd + pos, sizeof(cmd) - (size_t)pos,
+                                 " %s=%lu/%lu", keys[i],
+                                 (unsigned long)b[api][i].calls,
+                                 (unsigned long)b[api][i].primitives);
+            if (added <= 0 || (size_t)added >= sizeof(cmd) - (size_t)pos) {
+                pos = -1; break;
+            }
+            pos += added;
+        }
+        if (pos > 0) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
+}
+
+static void report_resource_stats(const Y2KResourceBucket b[2][4], DWORD now)
+{
+    static const char *const keys[4] = {"tex","surf","vb","ib"};
+    unsigned api, i;
+    for (api = 0; api < 2; api++) {
+        char cmd[320], reply[64];
+        int n, pos, any = 0;
+        for (i = 0; i < 4; i++) any |= b[api][i].created || b[api][i].failed;
+        if (!any) continue;
+        n = snprintf(cmd, sizeof(cmd),
+                     "log y2kbox-telem-resource pid=%lu born=%llu exe=%s t=%lu api=%u",
+                     (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                     g_exe_name, (unsigned long)now, api + 8);
+        if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
+        pos = n;
+        for (i = 0; i < 4; i++) {
+            int added = snprintf(cmd + pos, sizeof(cmd) - (size_t)pos,
+                                 " %s=%lu/%lu", keys[i],
+                                 (unsigned long)b[api][i].created,
+                                 (unsigned long)b[api][i].failed);
+            if (added <= 0 || (size_t)added >= sizeof(cmd) - (size_t)pos) {
+                pos = -1; break;
+            }
+            pos += added;
+        }
+        if (pos > 0) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
     }
 }
 
@@ -832,6 +927,8 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         Y2KLockBucket submit_breakdown[2][Y2K_SUB_TYPES];
         unsigned long long vp_samples[Y2K_VP_SOURCES][Y2K_VP_VALUES];
         Y2KLockBucket stages[2][Y2K_STAGE_TYPES];
+        Y2KDrawBucket draw_primitive[2][7];
+        Y2KResourceBucket resource_stats[2][4];
         unsigned long long frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
         unsigned frame_sample_count[2];
         DWORD now, dt_ms;
@@ -846,10 +943,14 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         memcpy(submit_breakdown, g_submit_breakdown, sizeof(submit_breakdown));
         memcpy(vp_samples, g_vp_samples, sizeof(vp_samples));
         memcpy(stages, g_stage, sizeof(stages));
+        memcpy(draw_primitive, g_draw_primitive, sizeof(draw_primitive));
+        memcpy(resource_stats, g_resource_stats, sizeof(resource_stats));
         memcpy(frame_samples, g_frame_samples, sizeof(frame_samples));
         frame_sample_count[0] = g_frame_sample_count[0];
         frame_sample_count[1] = g_frame_sample_count[1];
         memset(g_stage, 0, sizeof(g_stage));
+        memset(g_draw_primitive, 0, sizeof(g_draw_primitive));
+        memset(g_resource_stats, 0, sizeof(g_resource_stats));
         memset(g_frame_samples, 0, sizeof(g_frame_samples));
         g_frame_sample_count[0] = g_frame_sample_count[1] = 0;
         g_frame_sample_next[0] = g_frame_sample_next[1] = 0;
@@ -868,6 +969,8 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         report_submit_breakdown(submit_breakdown, now);
         report_vp_samples(vp_samples, now);
         report_stage_breakdown(stages, now);
+        report_draw_breakdown(draw_primitive, now);
+        report_resource_stats(resource_stats, now);
         report_frame_percentiles(0, frame_samples[0], frame_sample_count[0]);
         report_frame_percentiles(1, frame_samples[1], frame_sample_count[1]);
         report_guest_cpu(dt_ms);
@@ -960,6 +1063,19 @@ static void on_present(unsigned long long t0, unsigned long long dur, unsigned a
         return hr; \
     }
 
+#define DRAW_HOOK(fn, PARAMS, ARGS, API, PRIM, PRIMCOUNT) \
+    static void *g_orig_##fn; \
+    static HRESULT WINAPI fn PARAMS \
+    { \
+        typedef HRESULT (WINAPI *fn##_pfn) PARAMS; \
+        unsigned long long t0 = y2k_rdtsc(); \
+        HRESULT hr = ((fn##_pfn)g_orig_##fn) ARGS; \
+        unsigned long long elapsed = y2k_rdtsc() - t0; \
+        add_draw_submit(elapsed, API, PRIM, PRIMCOUNT); \
+        if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); \
+        return hr; \
+    }
+
 #define SCENE_HOOK(fn, API, STAGE) \
     static void *g_orig_##fn; \
     static HRESULT WINAPI fn(void *self) \
@@ -991,22 +1107,22 @@ SCENE_HOOK(hook_D8EndScene, 0, Y2K_STAGE_END)
 #define SETRS_ARGS (self, state, value)
 
 PRESENT_HOOK(hook_D9Present, 1, (void)0)
-SUBMIT_HOOK(hook_D9DrawPrimitive, DP_PARAMS, DP_ARGS, 1, Y2K_SUB_DRAW)
-SUBMIT_HOOK(hook_D9DrawIndexedPrimitive,
-            (void *self, UINT type, INT base, UINT minv, UINT numv, UINT start, UINT count),
-            (self, type, base, minv, numv, start, count), 1, Y2K_SUB_DRAW)
-SUBMIT_HOOK(hook_D9DrawPrimitiveUP, DPUP_PARAMS, DPUP_ARGS, 1, Y2K_SUB_DRAW)
-SUBMIT_HOOK(hook_D9DrawIndexedPrimitiveUP, DIPUP_PARAMS, DIPUP_ARGS, 1, Y2K_SUB_DRAW)
+DRAW_HOOK(hook_D9DrawPrimitive, DP_PARAMS, DP_ARGS, 1, type, count)
+DRAW_HOOK(hook_D9DrawIndexedPrimitive,
+          (void *self, UINT type, INT base, UINT minv, UINT numv, UINT start, UINT count),
+          (self, type, base, minv, numv, start, count), 1, type, count)
+DRAW_HOOK(hook_D9DrawPrimitiveUP, DPUP_PARAMS, DPUP_ARGS, 1, type, count)
+DRAW_HOOK(hook_D9DrawIndexedPrimitiveUP, DIPUP_PARAMS, DIPUP_ARGS, 1, type, count)
 SUBMIT_HOOK(hook_D9SetTexture, SETTEX_PARAMS, SETTEX_ARGS, 1, Y2K_SUB_TEXTURE)
 SUBMIT_HOOK(hook_D9SetRenderState, SETRS_PARAMS, SETRS_ARGS, 1, Y2K_SUB_STATE)
 
 PRESENT_HOOK(hook_D8Present, 0, sample_d3d8_vp(self, Y2K_VP_PRESENT))
-SUBMIT_HOOK(hook_D8DrawPrimitive, DP_PARAMS, DP_ARGS, 0, Y2K_SUB_DRAW)
-SUBMIT_HOOK(hook_D8DrawIndexedPrimitive,
-            (void *self, UINT type, UINT minv, UINT numv, UINT start, UINT count),
-            (self, type, minv, numv, start, count), 0, Y2K_SUB_DRAW)
-SUBMIT_HOOK(hook_D8DrawPrimitiveUP, DPUP_PARAMS, DPUP_ARGS, 0, Y2K_SUB_DRAW)
-SUBMIT_HOOK(hook_D8DrawIndexedPrimitiveUP, DIPUP_PARAMS, DIPUP_ARGS, 0, Y2K_SUB_DRAW)
+DRAW_HOOK(hook_D8DrawPrimitive, DP_PARAMS, DP_ARGS, 0, type, count)
+DRAW_HOOK(hook_D8DrawIndexedPrimitive,
+          (void *self, UINT type, UINT minv, UINT numv, UINT start, UINT count),
+          (self, type, minv, numv, start, count), 0, type, count)
+DRAW_HOOK(hook_D8DrawPrimitiveUP, DPUP_PARAMS, DPUP_ARGS, 0, type, count)
+DRAW_HOOK(hook_D8DrawIndexedPrimitiveUP, DIPUP_PARAMS, DIPUP_ARGS, 0, type, count)
 SUBMIT_HOOK(hook_D8SetTexture, SETTEX_PARAMS, SETTEX_ARGS, 0, Y2K_SUB_TEXTURE)
 
 static void *g_orig_hook_D8SetRenderState;
