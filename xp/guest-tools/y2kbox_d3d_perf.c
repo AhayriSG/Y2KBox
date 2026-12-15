@@ -1169,7 +1169,8 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
                  p ? p->multisample_type : 0, p ? p->swap_effect : 0,
                  p ? p->windowed : 0, p ? p->enable_auto_depth_stencil : 0,
                  p ? p->auto_depth_stencil_format : 0, (unsigned long)(p ? p->flags : 0),
-                 p ? p->fullscreen_refresh_rate : 0, p ? p->presentation_interval : 0,
+                 p ? p->fullscreen_refresh_rate : 0,
+                 (unsigned long)(p ? p->presentation_interval : 0),
                  (unsigned long)(elapsed / 1000ull), patched ? "ok" : "partial");
     if (n <= 0 || (size_t)n >= sizeof(cmd)) {
         SetLastError(saved_error);
