@@ -340,6 +340,43 @@ int main(void)
             g_stage[0][Y2K_STAGE_UNLOCK].cycles != 70) {
             return 22;
         }
+        {
+            unsigned long long hitch_samples[] = {1000, 1000, 2000, 8000};
+            rpc_calls = 0;
+            InterlockedExchange(&g_present_sequence[0], 8);
+            report_frame_percentiles(0, hitch_samples, 4);
+            if (rpc_calls != 1 || !strstr(last_rpc, "seq=8") ||
+                !strstr(last_rpc, "max_kc=8") ||
+                !strstr(last_rpc, "hitch2x=1") || !strstr(last_rpc, "hitch3x=1")) {
+                return 28;
+            }
+        }
+        rpc_calls = 0;
+        report_stage_breakdown(g_stage, 0);
+        if (rpc_calls != 1 || !strstr(last_rpc, "b=1/") ||
+            !strstr(last_rpc, "e=1/") || !strstr(last_rpc, "u=1/")) {
+            return 29;
+        }
+        {
+            Y2KPresentParameters params = {0};
+            params.width = 640;
+            params.height = 480;
+            params.format = 21;
+            params.backbuffer_count = 1;
+            params.swap_effect = 1;
+            params.device_window = (HWND)0x1234;
+            params.windowed = TRUE;
+            params.enable_auto_depth_stencil = TRUE;
+            params.auto_depth_stencil_format = 75;
+            params.presentation_interval = 1;
+            rpc_calls = 0;
+            report_device_init("d3d8", 0x40, 1, 0, 1, (HWND)0x1234, &params, 1234567);
+            if (rpc_calls != 1 || !strstr(last_rpc, "api=d3d8") ||
+                !strstr(last_rpc, "p=640x480") || !strstr(last_rpc, "fmt=21") ||
+                !strstr(last_rpc, "h=ok")) {
+                return 30;
+            }
+        }
         rpc_calls = 0;
         report_device_event(0, "coop", E_FAIL);
         report_device_event(0, "coop", E_FAIL);
