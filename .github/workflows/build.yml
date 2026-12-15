@@ -237,6 +237,10 @@ jobs:
         with:
           name: y2kbox-guest-tools-iso
           path: dist
+
+      - name: Remove Windows-only telemetry test executable from Linux package
+        if: needs.changes.outputs.build_artifacts == 'true'
+        run: rm -f dist/test_d3d_perf.exe
       - name: Package
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
