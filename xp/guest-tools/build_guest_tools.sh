@@ -128,8 +128,10 @@ Optional D3D diagnostics (off by default):
   VMPort flag to 0 and deletes C:\y2kbox_d3d9_trace.txt. If deletion fails,
   exit all games and retry. The trace file is also still supported as a manual
   trigger: create it yourself to enable D3D9 API tracing without the checkbox.
-- D3D8 API tracing is enabled by the same D3D telemetry checkbox / D3D9 trace
-  trigger. It writes only failed or slow hooked calls to
+- The Guest Tools D3D telemetry checkbox enables sparse D3D8 API tracing by
+  activating guest telemetry and creating the D3D9 trace trigger. A manually
+  created D3D9 trace trigger alone enables the D3D9 tracer, not D3D8 tracing.
+  D3D8 tracing writes only failed or slow hooked calls to
   C:\\y2kbox_d3d8_trace.txt (100000 guest RDTSC-cycle threshold), with a
   256-record per-process limit and a 256 KiB file limit. This is deliberately
   sparse rather than a complete API-call transcript.
