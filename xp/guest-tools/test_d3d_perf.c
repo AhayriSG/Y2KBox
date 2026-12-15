@@ -420,10 +420,23 @@ int main(void)
         }
         rpc_calls = 0;
         report_guest_cpu(1000);
-        if (rpc_calls != 1 || !strstr(last_rpc, "y2kbox-telem-cpu") ||
-            !strstr(last_rpc, "process_x10=") || !strstr(last_rpc, "system_x10=") ||
-            !strstr(last_rpc, "top1=") || !strstr(last_rpc, "seq8=") ||
-            !strstr(last_rpc, "seq9=") || !strstr(last_rpc, "scan=")) {
+        if (rpc_calls != 2 ||
+            !strstr(rpc_history[0], "y2kbox-telem-cpu ") ||
+            !strstr(rpc_history[0], "process_x10=") ||
+            !strstr(rpc_history[0], "system_x10=") ||
+            !strstr(rpc_history[0], "top1=") ||
+            !strstr(rpc_history[0], "seq8=") ||
+            !strstr(rpc_history[0], "seq9=") ||
+            !strstr(rpc_history[0], "scan=") ||
+            !strstr(rpc_history[1], "y2kbox-telem-cpu-detail ") ||
+            !strstr(rpc_history[1], "pk=") ||
+            !strstr(rpc_history[1], "pu=") ||
+            !strstr(rpc_history[1], "sk=") ||
+            !strstr(rpc_history[1], "su=") ||
+            !strstr(rpc_history[1], "topk=") ||
+            !strstr(rpc_history[1], "topu=")) {
+            fprintf(stderr, "guest CPU telemetry serialization failed: calls=%u compact=%s detail=%s\\n",
+                    rpc_calls, rpc_history[0], rpc_history[1]);
             return 31;
         }
         rpc_calls = 0;
