@@ -17242,7 +17242,9 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             surface->d3d9_resource, VMSVGA3D_DXVK_IDIRECT3DBUFFER9_UNLOCK,
             &unlock, sizeof(unlock))) {
         if (surface->vb_ring_profile_active && is_ring_vb) {
-            surface->vb_ring_profile_allocation_failures++;
+            if (lock_flags == VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE) {
+                surface->vb_ring_profile_allocation_failures++;
+            }
             surface->vb_ring_profile_method_failures++;
         }
         return false;
