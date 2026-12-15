@@ -404,13 +404,14 @@ static GString *vmport_guestrpc_format_line(const char *prefix,
 /*
  * Buffer one-shot D3D device-init records independently of the timed capture.
  * Attach them only when a frame summary from the same guest process arrives
- * during a later capture. PID + executable name prevents cross-game mixing.
+ * during a later capture. PID, process creation time, and executable name
+ * prevent records from a prior process instance being attached to a new one.
  */
 #define VMPORT_D3D_INIT_MAX_PENDING 32
-#define VMPORT_D3D_INIT_MAX_AGE_US (10 * 60 * G_USEC_PER_SEC)
 
 typedef struct VMPortPendingD3DInit {
     uint32_t pid;
+    uint64_t process_start_time;
     char *exe;
     char *line;
     int64_t received_us;
@@ -423,6 +424,13 @@ static void vmport_pending_d3d_init_free(VMPortPendingD3DInit *entry)
     g_free(entry->exe);
     g_free(entry->line);
     g_free(entry);
+}
+
+static void vmport_pending_d3d_init_clear(void)
+{
+    while (!g_queue_is_empty(&vmport_pending_d3d_init)) {
+        vmport_pending_d3d_init_free(g_queue_pop_head(&vmport_pending_d3d_init));
+    }
 }
 
 static bool vmport_guestrpc_get_field(const uint8_t *message, size_t size,
@@ -460,49 +468,48 @@ static bool vmport_guestrpc_get_field(const uint8_t *message, size_t size,
 
 static bool vmport_guestrpc_get_process_key(const uint8_t *message,
                                              size_t size, uint32_t *pid,
+                                             uint64_t *process_start_time,
                                              char *exe, size_t exe_size)
 {
     char pid_text[24];
+    char start_text[24];
     char *end;
-    unsigned long value;
+    unsigned long pid_value;
+    unsigned long long start_value;
 
     if (!vmport_guestrpc_get_field(message, size, "pid=", pid_text,
                                    sizeof(pid_text)) ||
+        !vmport_guestrpc_get_field(message, size, "born=", start_text,
+                                   sizeof(start_text)) ||
         !vmport_guestrpc_get_field(message, size, "exe=", exe, exe_size)) {
         return false;
     }
 
-    value = strtoul(pid_text, &end, 10);
-    if (*end || !value || value > UINT32_MAX) {
+    pid_value = strtoul(pid_text, &end, 10);
+    if (*end || !pid_value || pid_value > UINT32_MAX) {
         return false;
     }
-    *pid = value;
+    start_value = strtoull(start_text, &end, 10);
+    if (*end || !start_value) {
+        return false;
+    }
+
+    *pid = pid_value;
+    *process_start_time = start_value;
     return true;
 }
 
-static void vmport_pending_d3d_init_expire(int64_t now)
-{
-    while (!g_queue_is_empty(&vmport_pending_d3d_init)) {
-        VMPortPendingD3DInit *entry =
-            g_queue_peek_head(&vmport_pending_d3d_init);
-
-        if (now - entry->received_us < VMPORT_D3D_INIT_MAX_AGE_US) {
-            break;
-        }
-        vmport_pending_d3d_init_free(g_queue_pop_head(&vmport_pending_d3d_init));
-    }
-}
-
-static void vmport_pending_d3d_init_store(uint32_t pid, const char *exe,
-                                           const char *line)
+static void vmport_pending_d3d_init_store(uint32_t pid,
+                                           uint64_t process_start_time,
+                                           const char *exe, const char *line)
 {
     VMPortPendingD3DInit *entry = g_new0(VMPortPendingD3DInit, 1);
 
     entry->pid = pid;
+    entry->process_start_time = process_start_time;
     entry->exe = g_strdup(exe);
     entry->line = g_strdup(line);
     entry->received_us = g_get_monotonic_time();
-    vmport_pending_d3d_init_expire(entry->received_us);
 
     while (g_queue_get_length(&vmport_pending_d3d_init) >=
            VMPORT_D3D_INIT_MAX_PENDING) {
@@ -511,7 +518,9 @@ static void vmport_pending_d3d_init_store(uint32_t pid, const char *exe,
     g_queue_push_tail(&vmport_pending_d3d_init, entry);
 }
 
-static void vmport_pending_d3d_init_flush(uint32_t pid, const char *exe)
+static void vmport_pending_d3d_init_flush(uint32_t pid,
+                                           uint64_t process_start_time,
+                                           const char *exe)
 {
     GList *item, *next;
 
@@ -519,10 +528,13 @@ static void vmport_pending_d3d_init_flush(uint32_t pid, const char *exe)
         VMPortPendingD3DInit *entry = item->data;
         next = item->next;
 
-        if (entry->pid == pid && !strcmp(entry->exe, exe)) {
+        if (entry->pid == pid &&
+            entry->process_start_time == process_start_time &&
+            !strcmp(entry->exe, exe)) {
             y2kbox_diag_log_printf_guaranteed(
-                "%s [buffered_d3d_init pid=%u exe=%s age_ms=%" PRId64 "]\n",
-                entry->line, entry->pid, entry->exe,
+                "%s [buffered_d3d_init pid=%u born=%" PRIu64
+                " exe=%s age_ms=%" PRId64 "]\\n",
+                entry->line, entry->pid, entry->process_start_time, entry->exe,
                 (g_get_monotonic_time() - entry->received_us) / 1000);
             g_queue_delete_link(&vmport_pending_d3d_init, item);
             vmport_pending_d3d_init_free(entry);
@@ -538,6 +550,7 @@ static void vmport_guestrpc_print_log(VMPortState *s,
     static const char init_prefix[] = "y2kbox-telem-init";
     GString *line;
     uint32_t pid;
+    uint64_t process_start_time;
     char exe[64];
     bool is_telem;
     bool is_init;
@@ -551,21 +564,23 @@ static void vmport_guestrpc_print_log(VMPortState *s,
                  !memcmp(message, summary_prefix, sizeof(summary_prefix) - 1);
 
     if (is_init || is_telem) {
-        vmport_pending_d3d_init_expire(g_get_monotonic_time());
         line = vmport_guestrpc_format_line("", message, size);
 
         if (is_init) {
             if (y2kbox_diag_log_is_active()) {
                 y2kbox_diag_log_printf_guaranteed("%s\n", line->str);
             } else if (vmport_guestrpc_get_process_key(
-                           message, size, &pid, exe, sizeof(exe))) {
-                vmport_pending_d3d_init_store(pid, exe, line->str);
+                           message, size, &pid, &process_start_time,
+                           exe, sizeof(exe))) {
+                vmport_pending_d3d_init_store(pid, process_start_time,
+                                               exe, line->str);
             }
         } else if (y2kbox_diag_log_is_active()) {
             if (is_summary &&
                 vmport_guestrpc_get_process_key(
-                    message, size, &pid, exe, sizeof(exe))) {
-                vmport_pending_d3d_init_flush(pid, exe);
+                    message, size, &pid, &process_start_time,
+                    exe, sizeof(exe))) {
+                vmport_pending_d3d_init_flush(pid, process_start_time, exe);
             }
             y2kbox_diag_log_printf_guaranteed("%s\n", line->str);
         }
@@ -1082,6 +1097,7 @@ static void vmport_reset(DeviceState *dev)
     VMPortState *s = VMPORT(dev);
 
     vmport_guestrpc_reset_runtime(s);
+    vmport_pending_d3d_init_clear();
 }
 
 static void vmport_class_initfn(ObjectClass *klass, VMPORT_CLASS_INIT_DATA data)
