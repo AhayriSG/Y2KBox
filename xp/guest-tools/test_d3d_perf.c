@@ -76,6 +76,24 @@ static HRESULT WINAPI fake_set_state(void *self, UINT state, DWORD value)
     return S_OK;
 }
 
+static HRESULT WINAPI fake_unlock(void *self)
+{
+    (void)self;
+    return S_OK;
+}
+
+static HRESULT WINAPI fake_scene(void *self)
+{
+    (void)self;
+    return S_OK;
+}
+
+static HRESULT WINAPI fake_cooperative(void *self)
+{
+    (void)self;
+    return fail_device_call ? E_FAIL : S_OK;
+}
+
 static HRESULT WINAPI fake_reset(void *self, void *params)
 {
     (void)self; (void)params;
@@ -331,6 +349,32 @@ int main(void)
             return 23;
         }
     }
-    puts("D3D lock, VP sampling, stage attribution, frame percentiles and bounded DISCARD markers OK");
+    g_orig_hook_VB8Unlock = (void *)fake_unlock;
+    g_orig_hook_D8BeginScene = (void *)fake_scene;
+    g_orig_hook_D8EndScene = (void *)fake_scene;
+    memset(g_stage, 0, sizeof(g_stage));
+    if (hook_VB8Unlock(first) != S_OK || hook_D8BeginScene(&device) != S_OK ||
+        hook_D8EndScene(&device) != S_OK ||
+        g_stage[0][Y2K_STAGE_UNLOCK].count != 1 ||
+        g_stage[0][Y2K_STAGE_BEGIN].count != 1 ||
+        g_stage[0][Y2K_STAGE_END].count != 1) {
+        return 24;
+    }
+    g_orig_hook_D8TestCooperativeLevel = (void *)fake_cooperative;
+    fail_device_call = 1;
+    rpc_calls = 0;
+    if (hook_D8TestCooperativeLevel(&device) != E_FAIL || rpc_calls != 1 ||
+        !strstr(last_rpc, "event=coop hr=0x80004005")) {
+        return 25;
+    }
+    rpc_calls = 0;
+    hook_D8TestCooperativeLevel(&device);
+    if (rpc_calls != 0) return 26;
+    fail_device_call = 0;
+    if (hook_D8TestCooperativeLevel(&device) != S_OK || rpc_calls != 1 ||
+        !strstr(last_rpc, "event=coop hr=0x00000000")) {
+        return 27;
+    }
+    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles and bounded trace accounting OK");
     return 0;
 }

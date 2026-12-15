@@ -7,12 +7,13 @@
  * (Present to Present), D3D submission (draw/state/Present calls) and Lock
  * stalls. A lazily started thread sends compact frame and observed-lock
  * summaries about every second over VMPort GuestRPC. Stage summaries split
- * inclusive API-boundary time into draw/state/texture/resource/lock/Present/
- * Reset buckets; nested stages can overlap. A bounded per-API sample ring
- * reports Present-interval percentiles. D3D8 failures and slow calls are
- * written sparsely to a capped guest file while the existing D3D9 trace
- * trigger is present. RDTSC under TCG is virtual time, so cycle counts are
- * only meaningful relative to each other.
+ * inclusive API-boundary time into draw/state/texture/resource/lock/Present,
+ * scene, Unlock and Reset buckets. A bounded sample ring reports frame
+ * percentiles and hitch counts. Per-second guest CPU telemetry includes
+ * process, system and busiest-thread utilization. Device creation parameters
+ * and device-loss transitions are recorded. D3D8 slow-call traces are sampled
+ * per method and capped; failures are retained. RDTSC under TCG is virtual
+ * time, so cycle counts are relative measurements, not wall-clock durations.
  */
 
 #include "y2kbox_d3d_perf.h"
@@ -85,6 +86,7 @@ static unsigned long long g_frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
 static unsigned g_frame_sample_count[2], g_frame_sample_next[2];
 static unsigned long long g_last_present_t0[2];
 static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
+static volatile LONG g_d3d8_trace_last_bucket[32];
 
 static volatile LONG g_flusher_started = 0;
 static volatile LONG g_discard_probe_enabled = 0;
@@ -277,6 +279,15 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
     int n;
     if (!d3d8_trace_enabled() ||
         (SUCCEEDED(hr) && cycles < Y2K_D3D8_TRACE_SLOW_CYCLES)) return;
+    if (SUCCEEDED(hr)) {
+        unsigned long hash = 2166136261ul;
+        const unsigned char *p = (const unsigned char *)method;
+        LONG bucket = (LONG)(GetTickCount() / 1000u) + 1;
+        LONG previous;
+        while (*p) hash = (hash ^ *p++) * 16777619ul;
+        previous = InterlockedExchange(&g_d3d8_trace_last_bucket[hash % 32u], bucket);
+        if (previous == bucket) return;
+    }
     record = InterlockedIncrement(&g_d3d8_trace_records);
     if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
     n = snprintf(line, sizeof(line),
@@ -1147,11 +1158,10 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
 
     {
         const Y2KPresentParameters *p = (const Y2KPresentParameters *)parameters;
-        snprintf(cmd, sizeof(cmd),
-                 "log y2kbox-telem-init pid=%lu born=%llu exe=%s api=%s adapter=%u type=%u "
-                 "focus=%p devwin=%p behavior=0x%08lx pp=%ux%u fmt=%u count=%u msaa=%u "
-                 "swap=%u windowed=%u depth=%u depthfmt=%u flags=0x%08lx refresh=%u "
-                 "interval=%u elapsed_kc=%lu hooks=%s",
+        n = snprintf(cmd, sizeof(cmd),
+                 "log y2kbox-telem-init pid=%lu born=%llu exe=%s api=%s a=%u dt=%u "
+                 "focus=%p dwin=%p beh=%08lx pp=%ux%u fmt=%u bb=%u ms=%u sw=%u "
+                 "win=%u ds=%u df=%u fl=%08lx hz=%u pi=%u kc=%lu hooks=%s",
                  (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name, api,
                  adapter, type, focus_window, p ? p->device_window : NULL,
                  (unsigned long)behavior, p ? p->width : 0, p ? p->height : 0,
@@ -1161,6 +1171,10 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
                  p ? p->auto_depth_stencil_format : 0, (unsigned long)(p ? p->flags : 0),
                  p ? p->fullscreen_refresh_rate : 0, p ? p->presentation_interval : 0,
                  (unsigned long)(elapsed / 1000ull), patched ? "ok" : "partial");
+    if (n <= 0 || (size_t)n >= sizeof(cmd)) {
+        SetLastError(saved_error);
+        return;
+    }
     }
     rpc_ok = y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
     if (!rpc_ok || reply[0] != '1') {
