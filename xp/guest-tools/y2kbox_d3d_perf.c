@@ -235,7 +235,6 @@ static void report_guest_cpu(DWORD elapsed_ms)
             process_cpu >= g_process_cpu_previous &&
             process_kernel >= g_process_kernel_cpu_previous &&
             process_user >= g_process_user_cpu_previous) {
-            unsigned long long divisor = (unsigned long long)elapsed_ms * 10ull;
             process_x10 = cpu_delta_x10(process_cpu, g_process_cpu_previous, elapsed_ms);
             process_kernel_x10 = cpu_delta_x10(process_kernel, g_process_kernel_cpu_previous, elapsed_ms);
             process_user_x10 = cpu_delta_x10(process_user, g_process_user_cpu_previous, elapsed_ms);
