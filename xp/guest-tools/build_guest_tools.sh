@@ -132,16 +132,31 @@ Optional D3D diagnostics (off by default):
   activating guest telemetry and creating the D3D9 trace trigger. A manually
   created D3D9 trace trigger alone enables the D3D9 tracer, not D3D8 tracing.
   D3D8 tracing writes only failed or slow hooked calls to
-  C:\\y2kbox_d3d8_trace.txt (100000 guest RDTSC-cycle threshold), with a
-  256-record per-process limit and a 256 KiB file limit. This is deliberately
-  sparse rather than a complete API-call transcript.
-- y2kbox-telem-stage reports inclusive per-interval CPU time by API stage:
+  C:\\y2kbox_d3d8_trace.txt (5,000,000 guest RDTSC-cycle threshold). Successful
+  slow calls are sampled at most once per method per second; failed calls are
+  retained subject to the 256-record per-process limit and 256 KiB shared-file
+  cap. Records include PID, process creation time, executable, thread ID,
+  latest Present sequence, method, cycles and HRESULT.
+- y2kbox-telem-stage reports inclusive per-interval count/total kilocycles:
   d=draw, s=render state, x=texture state, r=resource creation, l=Lock,
-  p=Present, z=D3D8 Reset. Values are count/total kilocycles. Nested calls can
-  overlap; do not add stage totals as mutually exclusive CPU buckets.
-- y2kbox-telem-frameq reports p50/p90/p95/p99 Present-interval percentiles over
-  up to 128 recent frames per API. Values are guest RDTSC kilocycles, not
-  calibrated wall-clock time; under TCG they are virtual time.
+  p=Present, z=Reset, b=BeginScene, e=EndScene, u=Unlock. D3D8 and D3D9
+  are covered. Nested calls can overlap; do not add stages as exclusive CPU
+  buckets.
+- y2kbox-telem-frameq reports p50/p90/p95/p99, max_kc, and hitch2x/hitch3x
+  over up to 128 Present intervals per API. Hitch counts are samples strictly
+  above 2x/3x the window P50. seq is the latest Present sequence. Guest RDTSC
+  values are not calibrated wall-clock time; under TCG they are virtual time.
+- y2kbox-telem-cpu reports process_x10 and system_x10 (tenths of one vCPU:
+  1000=100%), thread count, and top1/top2/top3 busiest thread IDs with their
+  CPU x10 values. valid/system_valid indicate whether the respective interval
+  delta is available; scan=1 means the system thread snapshot succeeded.
+  The telemetry flusher thread is excluded from top-thread ranking.
+- y2kbox-telem-device reports cooperative-level HRESULT transitions and every
+  Reset attempt/result, along with the latest Present sequence.
+- y2kbox-telem-init includes adapter/device type, focus/device window, creation
+  behavior flags, presentation width/height/format, back-buffer count,
+  multisample, swap effect, windowed/depth-stencil settings, flags, refresh
+  rate, presentation interval, CreateDevice duration, and hook status.
 - D3D frame-time telemetry can also be enabled manually by creating the empty
   C:\y2kbox_d3d_telemetry.txt file while the host flag is unset; an explicit
   host 0/1 takes precedence.
