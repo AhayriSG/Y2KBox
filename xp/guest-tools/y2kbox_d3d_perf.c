@@ -17,6 +17,7 @@
 
 #include "y2kbox_d3d_perf.h"
 #include <stdio.h>
+#include <tlhelp32.h>
 
 #define Y2KBOX_TELEM_FLAG_PATH "C:\\y2kbox_d3d_telemetry.txt"
 #define Y2KBOX_DISCARD_PROBE_PATH "C:\\y2kbox_discard_probe.txt"
@@ -59,13 +60,14 @@ enum { Y2K_VP_INITIAL, Y2K_VP_SET, Y2K_VP_RESET, Y2K_VP_APPLY,
        Y2K_VP_PRESENT, Y2K_VP_SOURCES };
 enum { Y2K_VP_OFF, Y2K_VP_ON, Y2K_VP_UNKNOWN, Y2K_VP_VALUES };
 enum { Y2K_STAGE_DRAW, Y2K_STAGE_STATE, Y2K_STAGE_TEXTURE, Y2K_STAGE_RESOURCE,
-       Y2K_STAGE_LOCK, Y2K_STAGE_PRESENT, Y2K_STAGE_RESET, Y2K_STAGE_TYPES };
+       Y2K_STAGE_LOCK, Y2K_STAGE_PRESENT, Y2K_STAGE_RESET, Y2K_STAGE_BEGIN, Y2K_STAGE_END,
+       Y2K_STAGE_UNLOCK, Y2K_STAGE_TYPES };
 #define Y2K_FRAME_SAMPLE_CAP 128
 #define Y2K_D3D8_TRACE_TRIGGER "C:\\y2kbox_d3d9_trace.txt"
 #define Y2K_D3D8_TRACE_PATH "C:\\y2kbox_d3d8_trace.txt"
 #define Y2K_D3D8_TRACE_MAX_BYTES (256u * 1024u)
 #define Y2K_D3D8_TRACE_MAX_RECORDS 256
-#define Y2K_D3D8_TRACE_SLOW_CYCLES 100000ull
+#define Y2K_D3D8_TRACE_SLOW_CYCLES 5000000ull
 
 static volatile LONG g_enabled_state = 0; /* 0 = unchecked, 1 = off, 2 = on */
 
@@ -93,6 +95,116 @@ static const char *g_api = "d3d9";
 static volatile DWORD g_behavior = 0;
 static char g_exe_name[16] = "?";
 static unsigned long long g_process_start_time;
+static volatile LONG g_present_sequence[2];
+static volatile LONG g_device_last_hr[2];
+static DWORD g_flusher_thread_id;
+#define Y2K_THREAD_SAMPLE_CAP 128
+typedef struct { DWORD tid; unsigned long long created; unsigned long long cpu; } Y2KThreadSample;
+static Y2KThreadSample g_thread_samples[Y2K_THREAD_SAMPLE_CAP];
+static unsigned long long g_process_cpu_previous;
+static int g_process_cpu_valid;
+
+static unsigned long long filetime_value(const FILETIME *ft)
+{
+    return ((unsigned long long)ft->dwHighDateTime << 32) | ft->dwLowDateTime;
+}
+
+/* One sample per second. CPU values are tenths of one guest vCPU (1000 = 100%). */
+static void report_guest_cpu(DWORD elapsed_ms)
+{
+    FILETIME created, exited, kernel, user;
+    unsigned long long process_cpu = 0;
+    unsigned long process_x10 = 0;
+    unsigned process_valid = 0, thread_count = 0, thread_scan = 0;
+    DWORD top_tid[3] = {0, 0, 0};
+    unsigned long top_x10[3] = {0, 0, 0};
+    HANDLE snapshot;
+    THREADENTRY32 entry;
+    char cmd[320], reply[64];
+    int n;
+
+    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        process_cpu = filetime_value(&kernel) + filetime_value(&user);
+        if (g_process_cpu_valid && elapsed_ms != 0 && process_cpu >= g_process_cpu_previous) {
+            process_x10 = (unsigned long)((process_cpu - g_process_cpu_previous) /
+                                          ((unsigned long long)elapsed_ms * 10ull));
+            process_valid = 1;
+        }
+        g_process_cpu_previous = process_cpu;
+        g_process_cpu_valid = 1;
+    }
+
+    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        thread_scan = 1;
+        entry.dwSize = sizeof(entry);
+        if (Thread32First(snapshot, &entry)) {
+            do {
+                if (entry.th32OwnerProcessID == GetCurrentProcessId()) {
+                    HANDLE thread;
+                    FILETIME tc, te, tk, tu;
+                    unsigned long long born, cpu;
+                    unsigned slot;
+                    if (entry.th32ThreadID == g_flusher_thread_id) continue;
+                    thread_count++;
+                    thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
+                    if (!thread) continue;
+                    if (GetThreadTimes(thread, &tc, &te, &tk, &tu)) {
+                        unsigned j;
+                        born = filetime_value(&tc);
+                        cpu = filetime_value(&tk) + filetime_value(&tu);
+                        slot = entry.th32ThreadID % Y2K_THREAD_SAMPLE_CAP;
+                        if (elapsed_ms && g_thread_samples[slot].tid == entry.th32ThreadID &&
+                            g_thread_samples[slot].created == born && cpu >= g_thread_samples[slot].cpu) {
+                            unsigned long pct_x10 = (unsigned long)((cpu - g_thread_samples[slot].cpu) /
+                                ((unsigned long long)elapsed_ms * 10ull));
+                            for (j = 0; j < 3; j++) {
+                                if (pct_x10 > top_x10[j]) {
+                                    unsigned k;
+                                    for (k = 2; k > j; k--) {
+                                        top_x10[k] = top_x10[k - 1];
+                                        top_tid[k] = top_tid[k - 1];
+                                    }
+                                    top_x10[j] = pct_x10;
+                                    top_tid[j] = entry.th32ThreadID;
+                                    break;
+                                }
+                            }
+                        }
+                        g_thread_samples[slot].tid = entry.th32ThreadID;
+                        g_thread_samples[slot].created = born;
+                        g_thread_samples[slot].cpu = cpu;
+                    }
+                    CloseHandle(thread);
+                }
+            } while (Thread32Next(snapshot, &entry));
+        }
+        CloseHandle(snapshot);
+    }
+
+    n = snprintf(cmd, sizeof(cmd),
+        "log y2kbox-telem-cpu pid=%lu born=%llu exe=%s ms=%lu valid=%u process_x10=%lu "
+        "threads=%lu scan=%u top1=%lu:%lu top2=%lu:%lu top3=%lu:%lu",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+        (unsigned long)elapsed_ms, process_valid, process_x10, thread_count, thread_scan,
+        (unsigned long)top_tid[0], top_x10[0], (unsigned long)top_tid[1], top_x10[1],
+        (unsigned long)top_tid[2], top_x10[2]);
+    if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+}
+
+static void report_device_event(unsigned api, const char *event, HRESULT hr)
+{
+    LONG previous = InterlockedExchange(&g_device_last_hr[api], (LONG)hr);
+    char cmd[256], reply[64];
+    int n;
+    if (event[0] != 'r' && SUCCEEDED(hr) && previous == 0) return;
+    n = snprintf(cmd, sizeof(cmd),
+        "log y2kbox-telem-device pid=%lu born=%llu exe=%s api=%u event=%s hr=0x%08lx seq=%lu",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name, api + 8,
+        event, (unsigned long)(DWORD)hr,
+        (unsigned long)InterlockedCompareExchange(&g_present_sequence[api], 0, 0));
+    if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+}
 
 /*
  * Lock classification is deliberately simple: resources created in
@@ -138,7 +250,7 @@ static int d3d8_trace_enabled(void)
 
 static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
 {
-    char line[256];
+    char line[384];
     HANDLE file, mutex;
     DWORD size, written = 0, wait_result;
     LONG record;
@@ -148,9 +260,11 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
     record = InterlockedIncrement(&g_d3d8_trace_records);
     if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
     n = snprintf(line, sizeof(line),
-                 "[pid=%lu born=%llu exe=%s] %s cycles=%llu hr=0x%08lx\r\n",
-                 (unsigned long)GetCurrentProcessId(), g_process_start_time,
-                 g_exe_name, method, cycles, (unsigned long)(DWORD)hr);
+                 "[pid=%lu born=%llu exe=%s tid=%lu frame=%lu] %s cycles=%llu hr=0x%08lx\r\n",
+                 (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+                 (unsigned long)GetCurrentThreadId(),
+                 (unsigned long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
+                 method, cycles, (unsigned long)(DWORD)hr);
     if (n <= 0 || (size_t)n >= sizeof(line)) return;
     /* AppInit_DLLs loads this probe into many processes. A named mutex keeps
      * the shared file cap and append records safe across those processes. */
@@ -563,7 +677,7 @@ static void report_vp_samples(
 static void report_stage_breakdown(const Y2KLockBucket stages[2][Y2K_STAGE_TYPES],
                                    DWORD now)
 {
-    static const char *const keys[Y2K_STAGE_TYPES] = {"d","s","x","r","l","p","z"};
+    static const char *const keys[Y2K_STAGE_TYPES] = {"d","s","x","r","l","p","z","b","e","u"};
     unsigned api, i;
     for (api = 0; api < 2; api++) {
         char cmd[320], reply[64];
@@ -610,17 +724,29 @@ static void report_frame_percentiles(unsigned api,
 {
     char cmd[320], reply[64];
     int n;
-    unsigned long long p50, p90, p95, p99;
+    unsigned long long p50, p90, p95, p99, max_frame = 0;
+    unsigned long long sorted[Y2K_FRAME_SAMPLE_CAP];
+    unsigned hitch2x = 0, hitch3x = 0, i;
+    LONG sequence;
     if (!count) return;
-    p50 = frame_percentile_kc(samples, count, 50);
-    p90 = frame_percentile_kc(samples, count, 90);
-    p95 = frame_percentile_kc(samples, count, 95);
-    p99 = frame_percentile_kc(samples, count, 99);
+    memcpy(sorted, samples, count * sizeof(sorted[0]));
+    p50 = frame_percentile_kc(sorted, count, 50);
+    p90 = frame_percentile_kc(sorted, count, 90);
+    p95 = frame_percentile_kc(sorted, count, 95);
+    p99 = frame_percentile_kc(sorted, count, 99);
+    for (i = 0; i < count; i++) {
+        unsigned long long kc = samples[i] / 1000ull;
+        if (kc > max_frame) max_frame = kc;
+        if (kc > p50 * 2ull) hitch2x++;
+        if (kc > p50 * 3ull) hitch3x++;
+    }
+    sequence = InterlockedCompareExchange(&g_present_sequence[api], 0, 0);
     n = snprintf(cmd, sizeof(cmd),
-                 "log y2kbox-telem-frameq pid=%lu born=%llu exe=%s api=%u n=%u p50_kc=%lu p90_kc=%lu p95_kc=%lu p99_kc=%lu",
-                 (unsigned long)GetCurrentProcessId(), g_process_start_time,
-                 g_exe_name, api + 8, count, (unsigned long)p50,
-                 (unsigned long)p90, (unsigned long)p95, (unsigned long)p99);
+        "log y2kbox-telem-frameq pid=%lu born=%llu exe=%s api=%u seq=%lu n=%u "
+        "p50_kc=%lu p90_kc=%lu p95_kc=%lu p99_kc=%lu max_kc=%lu hitch2x=%u hitch3x=%u",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+        api + 8, (unsigned long)sequence, count, (unsigned long)p50, (unsigned long)p90,
+        (unsigned long)p95, (unsigned long)p99, (unsigned long)max_frame, hitch2x, hitch3x);
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
 }
 
@@ -628,6 +754,7 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
 {
     DWORD last_tick = GetTickCount();
     (void)arg;
+    g_flusher_thread_id = GetCurrentThreadId();
 
     for (;;) {
         unsigned long long frames, fsum, fmax, ssum, psum, lsum, draws, locks;
@@ -676,6 +803,7 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         report_stage_breakdown(stages, now);
         report_frame_percentiles(0, frame_samples[0], frame_sample_count[0]);
         report_frame_percentiles(1, frame_samples[1], frame_sample_count[1]);
+        report_guest_cpu(dt_ms);
         if (frames == 0) {
             continue;
         }
@@ -703,6 +831,7 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
 
 static void on_present(unsigned long long t0, unsigned long long dur, unsigned api)
 {
+    InterlockedIncrement(&g_present_sequence[api]);
     stat_lock();
     if (g_last_present_t0[api] != 0) {
         unsigned long long frame = t0 - g_last_present_t0[api];
