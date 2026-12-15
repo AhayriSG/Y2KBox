@@ -122,6 +122,20 @@ static HRESULT WINAPI fake_apply(void *self, DWORD token)
     return S_OK;
 }
 
+static char stack_test_text[192];
+static char stack_test_status[24];
+
+static __attribute__((noinline)) void stack_capture_inner(void)
+{
+    format_d3d8_user_stack(stack_test_text, sizeof(stack_test_text),
+                           stack_test_status, sizeof(stack_test_status));
+}
+
+static __attribute__((noinline)) void stack_capture_outer(void)
+{
+    stack_capture_inner();
+}
+
 static DWORD WINAPI producer(void *arg)
 {
     unsigned i;
@@ -151,6 +165,15 @@ int main(void)
         cpu_delta_x10(100ull, 200ull, 1000) != 0 ||
         cpu_delta_x10(100ull, 0, 0) != 0) {
         return 21;
+    }
+
+    stack_capture_outer();
+    if ((strcmp(stack_test_status, "ok") != 0 &&
+         strcmp(stack_test_status, "partial") != 0) ||
+        !stack_test_text[0] || strcmp(stack_test_text, "unavailable") == 0) {
+        fprintf(stderr, "D3D8 stack capture failed: status=%s frames=%s\\n",
+                stack_test_status, stack_test_text);
+        return 35;
     }
 
     y2kbox_d3d_perf_attach_d3d8(first);
