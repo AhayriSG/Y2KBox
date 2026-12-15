@@ -359,7 +359,7 @@ int main(void)
         }
         rpc_calls = 0;
         report_stage_breakdown(g_stage, 0);
-        if (rpc_calls != 1 || !strstr(last_rpc, "b=1/") ||
+        if (rpc_calls != 1 || !strstr(last_rpc, "seq=8") || !strstr(last_rpc, "b=1/") ||
             !strstr(last_rpc, "e=1/") || !strstr(last_rpc, "u=1/")) {
             return 29;
         }
@@ -387,7 +387,8 @@ int main(void)
         report_guest_cpu(1000);
         if (rpc_calls != 1 || !strstr(last_rpc, "y2kbox-telem-cpu") ||
             !strstr(last_rpc, "process_x10=") || !strstr(last_rpc, "system_x10=") ||
-            !strstr(last_rpc, "top1=") || !strstr(last_rpc, "scan=")) {
+            !strstr(last_rpc, "top1=") || !strstr(last_rpc, "seq8=") ||
+            !strstr(last_rpc, "seq9=") || !strstr(last_rpc, "scan=")) {
             return 31;
         }
         rpc_calls = 0;
@@ -411,13 +412,14 @@ int main(void)
     }
     rpc_calls = 0;
     report_draw_breakdown(g_draw_primitive, GetTickCount());
-    if (rpc_calls != 1 || !strstr(last_rpc, "tl=1/12")) return 33;
+    if (rpc_calls != 1 || !strstr(last_rpc, "seq=8") ||
+        !strstr(last_rpc, "tl=1/12")) return 33;
     rpc_calls = 0;
     add_resource_event(0, K_TEX8, E_FAIL);
     add_resource_event(0, K_VB8, S_OK);
     report_resource_stats(g_resource_stats, GetTickCount());
-    if (rpc_calls != 1 || !strstr(last_rpc, "tex=0/1") ||
-        !strstr(last_rpc, "vb=1/0")) return 34;
+    if (rpc_calls != 1 || !strstr(last_rpc, "seq=8") ||
+        !strstr(last_rpc, "tex=0/1") || !strstr(last_rpc, "vb=1/0")) return 34;
     if (hook_VB8Unlock(first) != S_OK || hook_D8BeginScene(&device) != S_OK ||
         hook_D8EndScene(&device) != S_OK ||
         g_stage[0][Y2K_STAGE_UNLOCK].count != 1 ||
