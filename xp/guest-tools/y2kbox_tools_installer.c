@@ -434,7 +434,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageA(g_status_edit, WM_SETFONT, (WPARAM)font, TRUE);
 
         g_telemetry_chk = CreateWindowA(
-            "BUTTON", "Enable D3D telemetry (also enables D3D9 API tracing; launch game afterward)",
+            "BUTTON", "Enable D3D telemetry (also enables D3D9 API tracing)",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
             14, 192, 456, 20, hwnd, (HMENU)(uintptr_t)IDC_CHK_TELEMETRY, NULL, NULL);
         SendMessageA(g_telemetry_chk, WM_SETFONT, (WPARAM)font, TRUE);
