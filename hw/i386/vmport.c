@@ -534,19 +534,23 @@ static void vmport_guestrpc_print_log(VMPortState *s,
                                         const uint8_t *message, size_t size)
 {
     static const char telem_prefix[] = "y2kbox-telem";
+    static const char summary_prefix[] = "y2kbox-telem ";
     static const char init_prefix[] = "y2kbox-telem-init";
     GString *line;
     uint32_t pid;
     char exe[64];
+    bool is_telem;
     bool is_init;
     bool is_summary;
 
     is_init = size >= sizeof(init_prefix) - 1 &&
               !memcmp(message, init_prefix, sizeof(init_prefix) - 1);
-    is_summary = size >= sizeof(telem_prefix) - 1 &&
-                 !memcmp(message, telem_prefix, sizeof(telem_prefix) - 1);
+    is_telem = size >= sizeof(telem_prefix) - 1 &&
+               !memcmp(message, telem_prefix, sizeof(telem_prefix) - 1);
+    is_summary = size >= sizeof(summary_prefix) - 1 &&
+                 !memcmp(message, summary_prefix, sizeof(summary_prefix) - 1);
 
-    if (is_init || is_summary) {
+    if (is_init || is_telem) {
         vmport_pending_d3d_init_expire(g_get_monotonic_time());
         line = vmport_guestrpc_format_line("", message, size);
 
@@ -558,7 +562,8 @@ static void vmport_guestrpc_print_log(VMPortState *s,
                 vmport_pending_d3d_init_store(pid, exe, line->str);
             }
         } else if (y2kbox_diag_log_is_active()) {
-            if (vmport_guestrpc_get_process_key(
+            if (is_summary &&
+                vmport_guestrpc_get_process_key(
                     message, size, &pid, exe, sizeof(exe))) {
                 vmport_pending_d3d_init_flush(pid, exe);
             }

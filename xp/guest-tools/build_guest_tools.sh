@@ -130,9 +130,8 @@ Optional D3D diagnostics (off by default):
 - Each hooked CreateDevice sends a one-shot y2kbox-telem-init RPC. The host
   buffers it for up to ten minutes and attaches it to the next Detailed capture
   that receives frame telemetry from the same PID and executable. The pending
-  queue is bounded; hooks=partial means at least one device vtable slot could
-  not be hooked.
-  hooks=partial means at least one device vtable slot could not be hooked.
+  queue is bounded; hooks=partial means at least one device vtable slot
+  could not be hooked.
 - y2kbox-telem-lock records observed lock attempts, including failed calls and
   all pools seen through hooked vtables. Each interval reports nonempty API and
   type groups (vb, ib, ts=texture/surface). d/n/b/o are DISCARD, NOOVERWRITE,
