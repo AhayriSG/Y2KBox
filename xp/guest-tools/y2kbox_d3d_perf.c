@@ -219,9 +219,11 @@ static void report_guest_cpu(DWORD elapsed_ms)
 
     n = snprintf(cmd, sizeof(cmd),
         "log y2kbox-telem-cpu pid=%lu born=%llu exe=%s ms=%lu valid=%u process_x10=%lu system_valid=%u system_x10=%lu "
-        "threads=%u scan=%u top1=%lu:%lu top2=%lu:%lu top3=%lu:%lu",
+        "threads=%u scan=%u seq8=%lu seq9=%lu top1=%lu:%lu top2=%lu:%lu top3=%lu:%lu",
         (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
         (unsigned long)elapsed_ms, process_valid, process_x10, system_valid, system_x10, thread_count, thread_scan,
+        (unsigned long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
+        (unsigned long)InterlockedCompareExchange(&g_present_sequence[1], 0, 0),
         (unsigned long)top_tid[0], top_x10[0], (unsigned long)top_tid[1], top_x10[1],
         (unsigned long)top_tid[2], top_x10[2]);
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
@@ -712,10 +714,12 @@ static void report_lock_breakdown(
                 continue;
             }
             n = snprintf(cmd, sizeof(cmd),
-                         "log y2kbox-telem-lock pid=%lu t=%lu api=%u type=%.2s "
+                         "log y2kbox-telem-lock pid=%lu t=%lu api=%u seq=%lu type=%.2s "
                          "d=%llu/%llu n=%llu/%llu b=%llu/%llu o=%llu/%llu partial=1",
                          (unsigned long)GetCurrentProcessId(), (unsigned long)now,
-                         api + 8, types[type],
+                         api + 8,
+                         (unsigned long)InterlockedCompareExchange(&g_present_sequence[api], 0, 0),
+                         types[type],
                          b[0].count, b[0].cycles, b[1].count, b[1].cycles,
                          b[2].count, b[2].cycles, b[3].count, b[3].cycles);
             if (n <= 0 || (size_t)n >= sizeof(cmd) ||
@@ -737,9 +741,10 @@ static void report_draw_breakdown(const Y2KDrawBucket b[2][7], DWORD now)
         for (i = 0; i < 7; i++) any |= b[api][i].calls != 0;
         if (!any) continue;
         n = snprintf(cmd, sizeof(cmd),
-                     "log y2kbox-telem-draw pid=%lu born=%llu exe=%s t=%lu api=%u",
+                     "log y2kbox-telem-draw pid=%lu born=%llu exe=%s t=%lu api=%u seq=%lu",
                      (unsigned long)GetCurrentProcessId(), g_process_start_time,
-                     g_exe_name, (unsigned long)now, api + 8);
+                     g_exe_name, (unsigned long)now, api + 8,
+                     (unsigned long)InterlockedCompareExchange(&g_present_sequence[api], 0, 0));
         if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
         pos = n;
         for (i = 0; i < 7; i++) {
@@ -766,9 +771,10 @@ static void report_resource_stats(const Y2KResourceBucket b[2][4], DWORD now)
         for (i = 0; i < 4; i++) any |= b[api][i].created || b[api][i].failed;
         if (!any) continue;
         n = snprintf(cmd, sizeof(cmd),
-                     "log y2kbox-telem-resource pid=%lu born=%llu exe=%s t=%lu api=%u",
+                     "log y2kbox-telem-resource pid=%lu born=%llu exe=%s t=%lu api=%u seq=%lu",
                      (unsigned long)GetCurrentProcessId(), g_process_start_time,
-                     g_exe_name, (unsigned long)now, api + 8);
+                     g_exe_name, (unsigned long)now, api + 8,
+                     (unsigned long)InterlockedCompareExchange(&g_present_sequence[api], 0, 0));
         if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
         pos = n;
         for (i = 0; i < 4; i++) {
@@ -798,10 +804,11 @@ static void report_submit_breakdown(const Y2KLockBucket b[2][Y2K_SUB_TYPES],
             continue;
         }
         n = snprintf(cmd, sizeof(cmd),
-                     "log y2kbox-telem-sub pid=%lu t=%lu api=%u "
+                     "log y2kbox-telem-sub pid=%lu t=%lu api=%u seq=%lu "
                      "d=%llu/%llu x=%llu/%llu s=%llu/%llu p=%llu/%llu",
                      (unsigned long)GetCurrentProcessId(), (unsigned long)now,
                      api + 8,
+                     (unsigned long)InterlockedCompareExchange(&g_present_sequence[api], 0, 0),
                      b[api][0].count, b[api][0].cycles,
                      b[api][1].count, b[api][1].cycles,
                      b[api][2].count, b[api][2].cycles,
@@ -825,9 +832,10 @@ static void report_vp_samples(
             continue;
         }
         n = snprintf(cmd, sizeof(cmd),
-                     "log y2kbox-telem-vp pid=%lu t=%lu api=8 src=%s "
+                     "log y2kbox-telem-vp pid=%lu t=%lu api=8 seq=%lu src=%s "
                      "off=%llu on=%llu unknown=%llu partial=1",
                      (unsigned long)GetCurrentProcessId(), (unsigned long)now,
+                     (unsigned long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
                      source[i], samples[i][0], samples[i][1], samples[i][2]);
         if (n <= 0 || (size_t)n >= sizeof(cmd) ||
             !y2kbox_vmport_rpci(cmd, reply, sizeof(reply)) || reply[0] != '1') {
@@ -847,9 +855,10 @@ static void report_stage_breakdown(const Y2KLockBucket stages[2][Y2K_STAGE_TYPES
         for (i = 0; i < Y2K_STAGE_TYPES; i++) any |= stages[api][i].count != 0;
         if (!any) continue;
         n = snprintf(cmd, sizeof(cmd),
-                     "log y2kbox-telem-stage pid=%lu born=%llu exe=%s t=%lu api=%u inclusive=1",
+                     "log y2kbox-telem-stage pid=%lu born=%llu exe=%s t=%lu api=%u seq=%lu inclusive=1",
                      (unsigned long)GetCurrentProcessId(), g_process_start_time,
-                     g_exe_name, (unsigned long)now, api + 8);
+                     g_exe_name, (unsigned long)now, api + 8,
+                     (unsigned long)InterlockedCompareExchange(&g_present_sequence[api], 0, 0));
         if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
         pos = n;
         for (i = 0; i < Y2K_STAGE_TYPES; i++) {
