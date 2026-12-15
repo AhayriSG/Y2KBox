@@ -478,7 +478,26 @@ jobs:
           # SDL2-compat loads SDL3.dll dynamically, so ldd on QEMU alone
           # does not discover it. Ship SDL3 explicitly and package its imports too.
           cp "$MINGW_PREFIX/bin/SDL3.dll" dist/SDL3.dll
-          for exe in dist/*.exe dist/SDL3.dll; do ldd "$exe" | grep -i '/ucrt64/' | awk '{print $3}'; done | sort -u | xargs -I{} cp {} dist/
+          # Resolve only dependencies that belong to this MSYS2 environment.
+          # Avoid xargs' empty-input behavior (which can invoke cp with a literal "{}").
+          runtime_dll_count=0
+          for exe in dist/*.exe dist/SDL3.dll; do
+            echo "[package] Runtime dependencies for $exe"
+            ldd "$exe"
+            while IFS= read -r dep; do
+              [ -n "$dep" ] || continue
+              if [ ! -f "$dep" ]; then
+                echo "::error::Dependency reported by ldd does not exist: $dep"
+                exit 1
+              fi
+              cp -n "$dep" dist/
+              runtime_dll_count=$((runtime_dll_count + 1))
+            done < <(ldd "$exe" | awk -v prefix="$MINGW_PREFIX/" '$2 == "=>" && index($3, prefix) == 1 { print $3 }')
+          done
+          if [ "$runtime_dll_count" -eq 0 ]; then
+            echo "::error::No MSYS2 runtime DLL dependencies were discovered; inspect the ldd output above."
+            exit 1
+          fi
           test -f dist/SDL3.dll
       - name: Smoke test the packaged layout (no -L, run from dist/, SDL present)
         if: needs.changes.outputs.build_artifacts == 'true'
