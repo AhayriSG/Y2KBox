@@ -1160,8 +1160,8 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
         const Y2KPresentParameters *p = (const Y2KPresentParameters *)parameters;
         n = snprintf(cmd, sizeof(cmd),
                  "log y2kbox-telem-init pid=%lu born=%llu exe=%s api=%s a=%u dt=%u "
-                 "focus=%p dwin=%p beh=%08lx pp=%ux%u fmt=%u bb=%u ms=%u sw=%u "
-                 "win=%u ds=%u df=%u fl=%08lx hz=%u pi=%u kc=%lu hooks=%s",
+                 "f=%p w=%p b=%08lx p=%ux%u fmt=%u n=%u ms=%u sw=%u "
+                 "win=%u ds=%u df=%u fl=%08lx hz=%u pi=%08lx kc=%lu h=%s",
                  (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name, api,
                  adapter, type, focus_window, p ? p->device_window : NULL,
                  (unsigned long)behavior, p ? p->width : 0, p ? p->height : 0,
