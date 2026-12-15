@@ -190,7 +190,7 @@ The hotkey enables the relevant VMVGA, VMPort GuestRPC, vdagent, and performance
 6. Separately, on the **host**, collect the matching `y2kbox-log-*.log.gz` Detailed capture and its PNG snapshot from the same directory as the Y2KBox executable on the host PC. These files are not inside Windows XP.
 7. After copying the logs, untick **Enable D3D telemetry** to set the VMPort telemetry flag to 0 and remove `C:\y2kbox_d3d9_trace.txt`. Exit all games before disabling so the trace file is not still in use.
 
-**Optional device-initialization detail:** The one-shot D3D device-init record is only captured if host Detailed logging was already active when the game launched. If that specific record is needed, start the host capture before launching the game; otherwise, starting it in the affected scene captures the subsequent runtime telemetry.
+**Buffered device-initialization detail:** The one-shot D3D device-init record is retained by the host for up to ten minutes and attached to a later Detailed capture when frame telemetry from the same game process arrives. Records are matched by process ID and executable name, so launching F1 Challenge and then Vice City will not attach F1 Challenge's initialization record to Vice City's capture.
 
 The checkbox creates the D3D9 trace file automatically. The existing manual trigger remains supported: create an empty `C:\y2kbox_d3d9_trace.txt` to enable D3D9 API tracing without using the checkbox, then delete it when finished. Frame-time telemetry can also be enabled independently by creating `C:\y2kbox_d3d_telemetry.txt` while the host flag is unset; an explicit host 0/1 takes precedence.
 

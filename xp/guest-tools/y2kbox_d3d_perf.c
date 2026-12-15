@@ -693,13 +693,15 @@ static int patch_device(void *dev, const Y2KSlotPatch *tbl, size_t n)
 
 static void report_device_init(const char *api, DWORD behavior, int patched)
 {
-    char cmd[128], reply[128];
+    char cmd[256], reply[128];
     DWORD saved_error = GetLastError();
     int rpc_ok;
 
     snprintf(cmd, sizeof(cmd),
-             "log y2kbox-telem-init api=%s behavior=0x%08lx hooks=%s",
-             api, (unsigned long)behavior, patched ? "ok" : "partial");
+             "log y2kbox-telem-init pid=%lu exe=%s api=%s "
+             "behavior=0x%08lx hooks=%s",
+             (unsigned long)GetCurrentProcessId(), g_exe_name, api,
+             (unsigned long)behavior, patched ? "ok" : "partial");
     rpc_ok = y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
     if (!rpc_ok || reply[0] != '1') {
         OutputDebugStringA("y2kbox-telem-init: RPCI log request failed\n");

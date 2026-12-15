@@ -112,10 +112,10 @@ Optional D3D diagnostics (off by default):
   installation directory and My Documents/Documents). Separately, on the host,
   collect the matching y2kbox-log-*.log.gz and PNG snapshot from Y2KBox's
   directory as the Y2KBox executable on the host PC.
-- Note: the one-shot D3D device-init record is only captured if host Detailed
-  logging was already active when the game launched. If that record is needed,
-  start the host capture before launching the game; otherwise, starting it in
-  the affected scene captures the subsequent runtime telemetry.
+- The one-shot D3D device-init record is buffered by the host and attached to
+  a later Detailed capture when telemetry from the same game process arrives.
+  Records are matched by process ID and executable name, so one game's startup
+  record is not attached to another game's capture.
 - Copy the trace file before unchecking the box: disabling telemetry sets the
   VMPort flag to 0 and deletes C:\y2kbox_d3d9_trace.txt. If deletion fails,
   exit all games and retry. The trace file is also still supported as a manual
@@ -127,8 +127,11 @@ Optional D3D diagnostics (off by default):
   to y2kbox-log-*.log.gz, for example:
   y2kbox-telem api=d3d8 pid=1234 exe=hd2.exe vp=hw ms=5000 frames=300
   frame_kc=16000 max_kc=40000 sub_kc=3000 present_kc=900 lock_kc=0 locks=0 draws=450
-- Each hooked CreateDevice sends a one-shot y2kbox-telem-init RPC. Start capture
-  before launching the game to capture it; it is not replayed later.
+- Each hooked CreateDevice sends a one-shot y2kbox-telem-init RPC. The host
+  buffers it for up to ten minutes and attaches it to the next Detailed capture
+  that receives frame telemetry from the same PID and executable. The pending
+  queue is bounded; hooks=partial means at least one device vtable slot could
+  not be hooked.
   hooks=partial means at least one device vtable slot could not be hooked.
 - y2kbox-telem-lock records observed lock attempts, including failed calls and
   all pools seen through hooked vtables. Each interval reports nonempty API and
