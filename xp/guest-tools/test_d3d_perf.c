@@ -148,12 +148,24 @@ int main(void)
 
     y2kbox_d3d_perf_attach_d3d8(first);
     if (patch_calls || g_enabled_state != 1) {
-        fprintf(stderr,
-                "telemetry gating test failed: patch_calls=%u enabled_state=%ld rpc_calls=%u command=%s response=%s\n",
+        {
+            char diagnostic[512];
+            DWORD written = 0;
+            int n = snprintf(diagnostic, sizeof(diagnostic),
+                "telemetry gating test failed: patch_calls=%u enabled_state=%ld rpc_calls=%u command=%s response=%s\r\n",
                 patch_calls, (long)g_enabled_state, rpc_calls,
                 rpc_calls ? last_rpc : "(no RPC)",
                 rpc_calls ? last_reply : "(no response)");
-        return 1;
+            if (n > 0 && (size_t)n < sizeof(diagnostic)) {
+                HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+                HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+                if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, diagnostic, (DWORD)n, &written, NULL);
+                if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, diagnostic, (DWORD)n, &written, NULL);
+            }
+            fflush(stdout);
+            fflush(stderr);
+        }
+        return 101;
     }
     note_resource(first, K_VB8, 1);
     note_resource(collision, K_VB8, 1);

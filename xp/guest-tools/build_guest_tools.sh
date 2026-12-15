@@ -53,7 +53,7 @@ echo "[guest-tools] Compiling standalone D3D telemetry unit test with $CC..."
 
 if command -v "$OBJDUMP" >/dev/null 2>&1; then
     echo "[guest-tools] Verifying Windows XP PE32 imports..."
-    for bin in "$OUT_DIR/y2kbox_gpu.dll" "$OUT_DIR/Y2KBoxTools.exe"; do
+    for bin in "$OUT_DIR/y2kbox_gpu.dll" "$OUT_DIR/Y2KBoxTools.exe" "$OUT_DIR/test_d3d_perf.exe"; do
         imports="$("$OBJDUMP" -p "$bin" | awk '/DLL Name:/ {print tolower($3)}' | sort -u)"
         echo "  $(basename "$bin") imports: $(echo "$imports" | tr '\n' ' ')"
         for dll in $imports; do

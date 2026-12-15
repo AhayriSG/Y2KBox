@@ -462,9 +462,15 @@ jobs:
         if: needs.changes.outputs.build_artifacts == 'true'
         shell: pwsh
         run: |
-          & .\dist\test_d3d_perf.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Remove-Item .\dist\test_d3d_perf.exe
+          # Capture native stdout/stderr explicitly for reliable Actions diagnostics.
+          & .\dist\test_d3d_perf.exe *> .\dist\test_d3d_perf.log
+          $testExit = $LASTEXITCODE
+          if (Test-Path .\dist\test_d3d_perf.log) {
+            Get-Content .\dist\test_d3d_perf.log | ForEach-Object { Write-Host $_ }
+          }
+          Write-Host "test_d3d_perf.exe exit code: $testExit"
+          if ($testExit -ne 0) { exit $testExit }
+          Remove-Item .\dist\test_d3d_perf.exe, .\dist\test_d3d_perf.log
 
       - name: Package (binaries, pc-bios, MSYS2 runtime DLLs)
         if: needs.changes.outputs.build_artifacts == 'true'

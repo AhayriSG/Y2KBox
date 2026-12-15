@@ -143,7 +143,37 @@ static void report_guest_cpu(DWORD elapsed_ms)
 
     {
         FILETIME idle_time, kernel_time, user_time;
-        if (GetSystemTimes(&idle_time, &kernel_time, &user_time)) {
+        BOOL have_times = FALSE;
+        /* XP lacks GetSystemTimes; use its ntdll processor counters first. */
+        typedef struct {
+            LARGE_INTEGER IdleTime, KernelTime, UserTime, DpcTime, InterruptTime;
+            ULONG InterruptCount;
+        } Y2KProcessorPerformanceInformation;
+        typedef LONG (NTAPI *Y2KNtQuerySystemInformationFn)(ULONG, PVOID, ULONG, PULONG);
+        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+        Y2KNtQuerySystemInformationFn query = ntdll ?
+            (Y2KNtQuerySystemInformationFn)GetProcAddress(ntdll, "NtQuerySystemInformation") : NULL;
+        if (query) {
+            Y2KProcessorPerformanceInformation info;
+            if (query(8 /* SystemProcessorPerformanceInformation */, &info, sizeof(info), NULL) >= 0) {
+                ULARGE_INTEGER value;
+                value.QuadPart = (unsigned long long)info.IdleTime.QuadPart;
+                idle_time.dwLowDateTime = value.LowPart; idle_time.dwHighDateTime = value.HighPart;
+                value.QuadPart = (unsigned long long)info.KernelTime.QuadPart;
+                kernel_time.dwLowDateTime = value.LowPart; kernel_time.dwHighDateTime = value.HighPart;
+                value.QuadPart = (unsigned long long)info.UserTime.QuadPart;
+                user_time.dwLowDateTime = value.LowPart; user_time.dwHighDateTime = value.HighPart;
+                have_times = TRUE;
+            }
+        }
+        if (!have_times) {
+            typedef BOOL (WINAPI *Y2KGetSystemTimesFn)(LPFILETIME, LPFILETIME, LPFILETIME);
+            HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+            Y2KGetSystemTimesFn get_system_times = kernel32 ?
+                (Y2KGetSystemTimesFn)GetProcAddress(kernel32, "GetSystemTimes") : NULL;
+            if (get_system_times) have_times = get_system_times(&idle_time, &kernel_time, &user_time);
+        }
+        if (have_times) {
             unsigned long long idle = filetime_value(&idle_time);
             unsigned long long total = filetime_value(&kernel_time) + filetime_value(&user_time);
             if (g_system_cpu_valid && elapsed_ms && total >= g_system_total_previous &&
