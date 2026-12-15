@@ -14,6 +14,7 @@
  * and device-loss transitions are recorded. D3D8 slow-call traces are sampled
  * per method and capped; failures are retained. RDTSC under TCG is virtual
  * time, so cycle counts are relative measurements, not wall-clock durations.
+ * The standalone telemetry test runs on the Windows CI runner.
  */
 
 #include "y2kbox_d3d_perf.h"
