@@ -483,16 +483,26 @@ jobs:
           runtime_dll_count=0
           for exe in dist/*.exe dist/SDL3.dll; do
             echo "[package] Runtime dependencies for $exe"
-            ldd "$exe"
+            ldd_output="$(ldd "$exe")"
+            printf '%s\\n' "$ldd_output"
+            if printf '%s\\n' "$ldd_output" | grep -qi 'not found'; then
+              echo "::error::Unresolved runtime dependency for $exe"
+              exit 1
+            fi
             while IFS= read -r dep; do
               [ -n "$dep" ] || continue
-              if [ ! -f "$dep" ]; then
-                echo "::error::Dependency reported by ldd does not exist: $dep"
+              dep_path="$(cygpath -u "$dep")"
+              case "$dep_path" in
+                */ucrt64/*) ;;
+                *) continue ;;
+              esac
+              if [ ! -f "$dep_path" ]; then
+                echo "::error::Dependency reported by ldd does not exist: $dep_path"
                 exit 1
               fi
-              cp -n "$dep" dist/
+              cp -n "$dep_path" dist/
               runtime_dll_count=$((runtime_dll_count + 1))
-            done < <(ldd "$exe" | awk -v prefix="$MINGW_PREFIX/" '$2 == "=>" && index($3, prefix) == 1 { print $3 }')
+            done < <(printf '%s\\n' "$ldd_output" | awk '$2 == "=>" && tolower($3) ~ /ucrt64/ { print $3 }')
           done
           if [ "$runtime_dll_count" -eq 0 ]; then
             echo "::error::No MSYS2 runtime DLL dependencies were discovered; inspect the ldd output above."
