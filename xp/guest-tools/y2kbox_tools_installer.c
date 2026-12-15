@@ -24,11 +24,15 @@
 #define IDC_BTN_TEST      104
 #define IDC_BTN_CLOSE     105
 #define IDC_CHK_TELEMETRY 106
+#define IDC_HELP_TEXT     107
 
-#define TELEMETRY_KEY     "guestinfo.y2kbox.telemetry_enabled"
+#define TELEMETRY_KEY       "guestinfo.y2kbox.telemetry_enabled"
+#define D3D_TELEMETRY_PATH  "C:\\y2kbox_d3d_telemetry.txt"
+#define D3D9_TRACE_PATH     "C:\\y2kbox_d3d9_trace.txt"
 
 static HWND g_status_edit = NULL;
 static HWND g_telemetry_chk = NULL;
+static HWND g_help_edit = NULL;
 
 /* Returns 1 when the host reports an explicit value; *enabled gets its state. */
 static int query_telemetry_flag(int *enabled)
@@ -50,6 +54,36 @@ static int set_telemetry_flag(int enabled)
                                       : "info-set " TELEMETRY_KEY " 0",
                               reply, sizeof(reply)) &&
            reply[0] == '1';
+}
+
+static int guest_file_exists(const char *path)
+{
+    DWORD attrs = GetFileAttributesA(path);
+    return attrs != INVALID_FILE_ATTRIBUTES &&
+           !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* OPEN_ALWAYS preserves an existing trace log while creating a missing trigger. */
+static int set_d3d9_trace_file(int enabled)
+{
+    if (enabled) {
+        HANDLE file = CreateFileA(D3D9_TRACE_PATH, GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file == INVALID_HANDLE_VALUE) {
+            return 0;
+        }
+        CloseHandle(file);
+        return 1;
+    }
+
+    if (DeleteFileA(D3D9_TRACE_PATH)) {
+        return 1;
+    }
+    {
+        DWORD err = GetLastError();
+        return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+    }
 }
 
 static void get_system32_dll_path(char *out, size_t cap)
@@ -321,6 +355,9 @@ static void refresh_status_text(void)
     int host_connected;
     int telem_on;
     int telem_set;
+    int telem_file_on;
+    int trace_on;
+    const char *telem_status;
     const Y2KBoxGpuProfile *prof;
 
     get_system32_dll_path(dst, sizeof(dst));
@@ -330,9 +367,25 @@ static void refresh_status_text(void)
     host_connected = y2kbox_query_host_gpu_profile(&host_id);
     prof = y2kbox_profile_by_id(host_id);
     telem_set = query_telemetry_flag(&telem_on);
+    telem_file_on = guest_file_exists(D3D_TELEMETRY_PATH);
+    trace_on = guest_file_exists(D3D9_TRACE_PATH);
+
+    /* Older Guest Tools builds enabled frame telemetry without creating the
+     * D3D9 trace trigger. Keep the single checkbox unified on upgrade. */
+    if (telem_set && telem_on && !trace_on) {
+        trace_on = set_d3d9_trace_file(1);
+    }
+
+    if (telem_set) {
+        telem_status = telem_on ? "ON (VMPort; reported in Detailed host logs)" : "OFF";
+    } else {
+        telem_status = telem_file_on ? "ON (manual guest flag file)" : "OFF (not set)";
+    }
+
     if (g_telemetry_chk) {
         SendMessageA(g_telemetry_chk, BM_SETCHECK,
-                     telem_on ? BST_CHECKED : BST_UNCHECKED, 0);
+                     ((telem_set ? telem_on : telem_file_on) || trace_on) ?
+                     BST_CHECKED : BST_UNCHECKED, 0);
     }
 
     snprintf(status, sizeof(status),
@@ -343,7 +396,8 @@ static void refresh_status_text(void)
              "AppInit_DLLs  : %s\r\n"
              "Y2KBox Host   : %s\r\n"
              "Active Profile: %s (%04lX:%04lX)\r\n"
-             "D3D Telemetry : %s\r\n\r\n"
+             "D3D Frame Telemetry: %s\r\n"
+             "D3D9 API Trace     : %s\r\n\r\n"
              "How it works:\r\n"
              "Keeps your VMware SVGA II driver (15AD:0405) intact while "
              "reporting a period-accurate GPU identity to Direct3D 8/9 and "
@@ -356,8 +410,8 @@ static void refresh_status_text(void)
              host_connected ? prof->description : "N/A",
              host_connected ? (unsigned long)prof->vendor_id : 0ul,
              host_connected ? (unsigned long)prof->device_id : 0ul,
-             !telem_set ? "Not set (off unless C:\\y2kbox_d3d_telemetry.txt exists)" :
-             telem_on ? "ON - launch the game AFTER enabling (running games unaffected)" : "OFF");
+             telem_status,
+             trace_on ? "ON (C:\\y2kbox_d3d9_trace.txt)" : "OFF");
 
     if (g_status_edit) {
         SetWindowTextA(g_status_edit, status);
@@ -374,33 +428,44 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_status_edit = CreateWindowExA(
             WS_EX_CLIENTEDGE, "EDIT", "",
             WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
-            14, 14, 456, 170, hwnd, (HMENU)(uintptr_t)IDC_STATUS_TEXT, NULL, NULL);
+            14, 14, 556, 154, hwnd, (HMENU)(uintptr_t)IDC_STATUS_TEXT, NULL, NULL);
         SendMessageA(g_status_edit, WM_SETFONT, (WPARAM)font, TRUE);
 
         g_telemetry_chk = CreateWindowA(
-            "BUTTON", "Enable D3D telemetry (then launch the game; running games unaffected)",
+            "BUTTON", "Enable D3D telemetry + D3D9 API tracing (enable before launching the game)",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            14, 192, 456, 20, hwnd, (HMENU)(uintptr_t)IDC_CHK_TELEMETRY, NULL, NULL);
+            14, 176, 556, 20, hwnd, (HMENU)(uintptr_t)IDC_CHK_TELEMETRY, NULL, NULL);
         SendMessageA(g_telemetry_chk, WM_SETFONT, (WPARAM)font, TRUE);
+
+        g_help_edit = CreateWindowExA(
+            WS_EX_CLIENTEDGE, "EDIT",
+            "TESTER QUICK START\r\n"
+            "Copy the entire Y2KBox Guest Tools folder to your XP Desktop (keep Y2KBoxTools.exe and y2kbox_gpu.dll together). You will not need to mount the Guest Tools disc each time.\r\n\r\n"
+            "Before reproducing an issue, enable D3D telemetry above, start a host Detailed capture (Ctrl+Alt+L), then launch the game. Exit the game before collecting logs.\r\n\r\n"
+            "Attach C:\\y2kbox_d3d9_trace.txt, the matching host y2kbox-log-*.log.gz and PNG snapshot, plus any game-generated logs (check the game folder and My Documents).\r\n\r\n"
+            "Disable D3D telemetry after collecting the logs. Update Guest Tools whenever Y2KBox is updated. For a clean reinstall: Uninstall, reboot Windows XP, then install the latest Guest Tools package.",
+            WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
+            14, 204, 556, 176, hwnd, (HMENU)(uintptr_t)IDC_HELP_TEXT, NULL, NULL);
+        SendMessageA(g_help_edit, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Install / Update",
                              WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                             14, 226, 120, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_INSTALL, NULL, NULL);
+                             14, 392, 120, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_INSTALL, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Uninstall",
                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                             144, 226, 95, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_UNINSTALL, NULL, NULL);
+                             144, 392, 95, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_UNINSTALL, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Test D3D9 Identity",
                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                             249, 226, 130, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_TEST, NULL, NULL);
+                             249, 392, 130, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_TEST, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         ctrl = CreateWindowA("BUTTON", "Close",
                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                             389, 226, 81, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_CLOSE, NULL, NULL);
+                             389, 392, 81, 28, hwnd, (HMENU)(uintptr_t)IDC_BTN_CLOSE, NULL, NULL);
         SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
 
         refresh_status_text();
@@ -430,9 +495,29 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case IDC_CHK_TELEMETRY: {
             int want = (SendMessageA(g_telemetry_chk, BM_GETCHECK, 0, 0) == BST_CHECKED);
-            if (!set_telemetry_flag(want)) {
-                MessageBoxA(hwnd, "Could not reach the Y2KBox host over VMPort.",
-                            "Y2KBox Guest Tools", MB_OK | MB_ICONERROR);
+            int trace_existed = guest_file_exists(D3D9_TRACE_PATH);
+
+            if (want) {
+                if (!set_d3d9_trace_file(1)) {
+                    MessageBoxA(hwnd,
+                                "Could not create C:\\y2kbox_d3d9_trace.txt. Check that the C: drive is writable.",
+                                "Y2KBox Guest Tools", MB_OK | MB_ICONERROR);
+                } else if (!set_telemetry_flag(1)) {
+                    if (!trace_existed) {
+                        set_d3d9_trace_file(0);
+                    }
+                    MessageBoxA(hwnd, "Could not reach the Y2KBox host over VMPort. D3D frame telemetry was not enabled.",
+                                "Y2KBox Guest Tools", MB_OK | MB_ICONERROR);
+                }
+            } else {
+                if (!set_telemetry_flag(0)) {
+                    MessageBoxA(hwnd, "Could not reach the Y2KBox host over VMPort. D3D frame telemetry was not changed.",
+                                "Y2KBox Guest Tools", MB_OK | MB_ICONERROR);
+                } else if (!set_d3d9_trace_file(0)) {
+                    MessageBoxA(hwnd,
+                                "Host-side D3D frame telemetry is now off, but C:\\y2kbox_d3d9_trace.txt could not be removed. Exit all games and try again.",
+                                "Y2KBox Guest Tools", MB_OK | MB_ICONERROR);
+                }
             }
             refresh_status_text();
             return 0;
@@ -489,7 +574,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE hprev, LPSTR cmdline, int show)
     hwnd = CreateWindowExA(
         0, wc.lpszClassName, "Y2KBox Guest Tools - GPU Compatibility Helper",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 494, 300,
+        CW_USEDEFAULT, CW_USEDEFAULT, 594, 490,
         NULL, NULL, hinst, NULL);
     if (!hwnd) {
         return 1;
