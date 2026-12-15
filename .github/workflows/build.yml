@@ -83,11 +83,13 @@ jobs:
           sudo apt-get install -y gcc-mingw-w64-i686 binutils-mingw-w64-i686
       - name: Build y2kbox_gpu.dll, Y2KBoxTools.exe, and y2kbox-tools.iso
         run: bash xp/guest-tools/build_guest_tools.sh build/guest-tools
-      - name: Upload y2kbox-tools.iso
+      - name: Upload Guest Tools ISO and telemetry test executable
         uses: actions/upload-artifact@v4
         with:
           name: y2kbox-guest-tools-iso
-          path: build/guest-tools/y2kbox-tools.iso
+          path: |
+            build/guest-tools/y2kbox-tools.iso
+            build/guest-tools/test_d3d_perf.exe
           retention-days: 14
 
   linux:
@@ -235,6 +237,14 @@ jobs:
         with:
           name: y2kbox-guest-tools-iso
           path: dist
+      - name: Run Windows Guest Tools D3D telemetry unit test
+        if: needs.changes.outputs.build_artifacts == 'true'
+        shell: pwsh
+        run: |
+          & .\\dist\\test_d3d_perf.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item .\\dist\\test_d3d_perf.exe
+
       - name: Package
         if: needs.changes.outputs.build_artifacts == 'true'
         run: |
