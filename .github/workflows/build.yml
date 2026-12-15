@@ -458,9 +458,9 @@ jobs:
         if: needs.changes.outputs.build_artifacts == 'true'
         shell: pwsh
         run: |
-          & .\\dist\\test_d3d_perf.exe
+          & .\dist\test_d3d_perf.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Remove-Item .\\dist\\test_d3d_perf.exe
+          Remove-Item .\dist\test_d3d_perf.exe
 
       - name: Package (binaries, pc-bios, MSYS2 runtime DLLs)
         if: needs.changes.outputs.build_artifacts == 'true'
