@@ -104,12 +104,18 @@ Optional D3D diagnostics (off by default):
 - Tick "Enable D3D telemetry" in Y2KBoxTools.exe before launching the game. The
   checkbox sets guestinfo.y2kbox.telemetry_enabled=1 over VMPort and creates
   C:\y2kbox_d3d9_trace.txt, enabling both D3D8/9 frame-time telemetry and the
-  D3D9 startup/API tracer. Running games are not changed; launch the game after
-  enabling the checkbox.
-- Start a host Detailed capture (Ctrl+Alt+L) while reproducing the issue. Exit
-  the game, then collect C:\y2kbox_d3d9_trace.txt, the matching host
-  y2kbox-log-*.log.gz and PNG snapshot, and any game-generated logs (check the
-  game installation directory and My Documents/Documents).
+  D3D9 startup/API tracer. Launch the affected game after enabling it,
+  then get to the scene where the issue occurs. Start the host Detailed capture
+  with Ctrl+Alt+L in that scene and reproduce the problem.
+- After exiting the game, collect the guest-side files inside Windows XP:
+  C:\y2kbox_d3d9_trace.txt and any game-generated logs (check the game
+  installation directory and My Documents/Documents). Separately, on the host,
+  collect the matching y2kbox-log-*.log.gz and PNG snapshot from Y2KBox's
+  log/captures directory.
+- Note: the one-shot D3D device-init record is only captured if host Detailed
+  logging was already active when the game launched. If that record is needed,
+  start the host capture before launching the game; otherwise, starting it in
+  the affected scene captures the subsequent runtime telemetry.
 - Copy the trace file before unchecking the box: disabling telemetry sets the
   VMPort flag to 0 and deletes C:\y2kbox_d3d9_trace.txt. If deletion fails,
   exit all games and retry. The trace file is also still supported as a manual
