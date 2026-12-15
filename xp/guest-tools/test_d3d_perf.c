@@ -88,6 +88,12 @@ static HRESULT WINAPI fake_scene(void *self)
     return S_OK;
 }
 
+static HRESULT WINAPI fake_draw(void *self, UINT type, UINT start, UINT count)
+{
+    (void)self; (void)type; (void)start; (void)count;
+    return S_OK;
+}
+
 static HRESULT WINAPI fake_cooperative(void *self)
 {
     (void)self;
@@ -394,9 +400,24 @@ int main(void)
         }
     }
     g_orig_hook_VB8Unlock = (void *)fake_unlock;
+    g_orig_hook_D8DrawPrimitive = (void *)fake_draw;
     g_orig_hook_D8BeginScene = (void *)fake_scene;
     g_orig_hook_D8EndScene = (void *)fake_scene;
     memset(g_stage, 0, sizeof(g_stage));
+    if (hook_D8DrawPrimitive(&device, 4, 0, 12) != S_OK ||
+        g_draw_primitive[0][4].calls != 1 ||
+        g_draw_primitive[0][4].primitives != 12) {
+        return 32;
+    }
+    rpc_calls = 0;
+    report_draw_breakdown(g_draw_primitive, GetTickCount());
+    if (rpc_calls != 1 || !strstr(last_rpc, "tl=1/12")) return 33;
+    rpc_calls = 0;
+    add_resource_event(0, K_TEX8, E_FAIL);
+    add_resource_event(0, K_VB8, S_OK);
+    report_resource_stats(g_resource_stats, GetTickCount());
+    if (rpc_calls != 1 || !strstr(last_rpc, "tex=0/1") ||
+        !strstr(last_rpc, "vb=1/0")) return 34;
     if (hook_VB8Unlock(first) != S_OK || hook_D8BeginScene(&device) != S_OK ||
         hook_D8EndScene(&device) != S_OK ||
         g_stage[0][Y2K_STAGE_UNLOCK].count != 1 ||
