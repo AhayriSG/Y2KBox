@@ -111,7 +111,7 @@ Optional D3D diagnostics (off by default):
   C:\y2kbox_d3d9_trace.txt and any game-generated logs (check the game
   installation directory and My Documents/Documents). Separately, on the host,
   collect the matching y2kbox-log-*.log.gz and PNG snapshot from Y2KBox's
-  log/captures directory.
+  directory as the Y2KBox executable on the host PC.
 - Note: the one-shot D3D device-init record is only captured if host Detailed
   logging was already active when the game launched. If that record is needed,
   start the host capture before launching the game; otherwise, starting it in
