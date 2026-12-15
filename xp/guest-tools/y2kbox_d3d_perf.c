@@ -208,7 +208,8 @@ static void report_guest_cpu(DWORD elapsed_ms)
                 idle >= g_system_idle_previous &&
                 kernel_total >= g_system_kernel_previous &&
                 user_total >= g_system_user_previous &&
-                total - g_system_total_previous >= idle - g_system_idle_previous) {
+                total - g_system_total_previous >= idle - g_system_idle_previous &&
+                kernel_total - g_system_kernel_previous >= idle - g_system_idle_previous) {
                 unsigned long long idle_delta = idle - g_system_idle_previous;
                 unsigned long long kernel_delta = kernel_total - g_system_kernel_previous;
                 unsigned long long user_delta = user_total - g_system_user_previous;
@@ -524,6 +525,9 @@ static void trace_d3d8_kernel_module_map(void)
         for (i = 0; i < count; i++) {
             Y2KRtlProcessModuleInformation *m = &modules->Modules[i];
             char name[64];
+            if (!m->ImageBase || !m->ImageSize) {
+                continue;
+            }
             const char *source = (const char *)m->FullPathName;
             size_t offset = m->OffsetToFileName;
             if (offset < sizeof(m->FullPathName)) {
@@ -622,7 +626,7 @@ static void format_d3d8_user_stack(char *out, size_t cap)
                 if (fslash && fslash + 1 > base) {
                     base = fslash + 1;
                 }
-                n = snprintf(out + used, cap - used, "%s%s+0x%lx",
+                n = snprintf(out + used, cap - used, "%s%.40s+0x%lx",
                     used ? "," : "", base,
                     (unsigned long)((uintptr_t)frames[i] - (uintptr_t)module));
             } else {
