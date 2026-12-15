@@ -111,7 +111,7 @@ static volatile DWORD g_behavior = 0;
 static char g_exe_name[16] = "?";
 static unsigned long long g_process_start_time;
 static volatile LONG g_present_sequence[2];
-static volatile LONG g_device_last_hr[2];
+static volatile LONG g_device_last_coop_hr[2];
 static DWORD g_flusher_thread_id;
 #define Y2K_THREAD_SAMPLE_CAP 128
 typedef struct { DWORD tid; unsigned long long created; unsigned long long cpu; } Y2KThreadSample;
@@ -261,10 +261,17 @@ static void report_guest_cpu(DWORD elapsed_ms)
 
 static void report_device_event(unsigned api, const char *event, HRESULT hr)
 {
-    LONG previous = InterlockedExchange(&g_device_last_hr[api], (LONG)hr);
     char cmd[256], reply[64];
     int n;
-    if (event[0] != 'r' && previous == (LONG)hr) return;
+    /*
+     * Cooperative-level transitions are de-duplicated independently from
+     * Reset results. Reset is an operation outcome, not a device-state
+     * sample, and must not suppress the next TestCooperativeLevel event.
+     */
+    if (event[0] != 'r' &&
+        InterlockedExchange(&g_device_last_coop_hr[api], (LONG)hr) == (LONG)hr) {
+        return;
+    }
     n = snprintf(cmd, sizeof(cmd),
         "log y2kbox-telem-device pid=%lu born=%llu exe=%s api=%u event=%s hr=0x%08lx seq=%lu",
         (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name, api + 8,
