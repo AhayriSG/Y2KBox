@@ -21,6 +21,11 @@ COMMON_CFLAGS=(
     -static-libgcc
 )
 
+echo "[guest-tools] Compiling D3D telemetry probe with frame pointers..."
+"$CC" "${COMMON_CFLAGS[@]}" -fno-omit-frame-pointer \
+    -c -o "$OUT_DIR/y2kbox_d3d_perf.o" \
+    "$SCRIPT_DIR/y2kbox_d3d_perf.c"
+
 echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
 "$CC" "${COMMON_CFLAGS[@]}" \
     -shared \
@@ -30,9 +35,10 @@ echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
     "$SCRIPT_DIR/y2kbox_gpu_patch.c" \
     "$SCRIPT_DIR/y2kbox_d3d9_trace.c" \
     "$SCRIPT_DIR/y2kbox_d3d9_dev_trace.c" \
-    "$SCRIPT_DIR/y2kbox_d3d_perf.c" \
+    "$OUT_DIR/y2kbox_d3d_perf.o" \
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
     -lkernel32 -luser32
+rm -f "$OUT_DIR/y2kbox_d3d_perf.o"
 
 echo "[guest-tools] Compiling Y2KBoxTools.exe with $CC..."
 "$CC" "${COMMON_CFLAGS[@]}" \
@@ -46,7 +52,7 @@ echo "[guest-tools] Compiling Y2KBoxTools.exe with $CC..."
     -lkernel32 -luser32 -lgdi32 -ladvapi32
 
 echo "[guest-tools] Compiling standalone D3D telemetry unit test with $CC..."
-"$CC" "${COMMON_CFLAGS[@]}" \
+"$CC" "${COMMON_CFLAGS[@]}" -fno-omit-frame-pointer \
     -o "$OUT_DIR/test_d3d_perf.exe" \
     "$SCRIPT_DIR/test_d3d_perf.c" \
     -lkernel32 -luser32
