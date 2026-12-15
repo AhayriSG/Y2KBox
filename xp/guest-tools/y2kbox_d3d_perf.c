@@ -472,7 +472,7 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
     for (;;) {
         unsigned long long frames, fsum, fmax, ssum, psum, lsum, draws, locks;
         char vp[16];
-        char cmd[256];
+        char cmd[320];
         char reply[64];
         Y2KLockBucket lock_breakdown[2][Y2K_LOCK_TYPES][Y2K_LOCK_FLAGS];
         Y2KLockBucket submit_breakdown[2][Y2K_SUB_TYPES];

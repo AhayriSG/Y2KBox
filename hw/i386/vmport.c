@@ -533,7 +533,7 @@ static void vmport_pending_d3d_init_flush(uint32_t pid,
             !strcmp(entry->exe, exe)) {
             y2kbox_diag_log_printf_guaranteed(
                 "%s [buffered_d3d_init pid=%u born=%" PRIu64
-                " exe=%s age_ms=%" PRId64 "]\\n",
+                " exe=%s age_ms=%" PRId64 "]\n",
                 entry->line, entry->pid, entry->process_start_time, entry->exe,
                 (g_get_monotonic_time() - entry->received_us) / 1000);
             g_queue_delete_link(&vmport_pending_d3d_init, item);
