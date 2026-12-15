@@ -53,6 +53,14 @@ enum { Y2K_SUB_DRAW, Y2K_SUB_TEXTURE, Y2K_SUB_STATE, Y2K_SUB_PRESENT,
 enum { Y2K_VP_INITIAL, Y2K_VP_SET, Y2K_VP_RESET, Y2K_VP_APPLY,
        Y2K_VP_PRESENT, Y2K_VP_SOURCES };
 enum { Y2K_VP_OFF, Y2K_VP_ON, Y2K_VP_UNKNOWN, Y2K_VP_VALUES };
+enum { Y2K_STAGE_DRAW, Y2K_STAGE_STATE, Y2K_STAGE_TEXTURE, Y2K_STAGE_RESOURCE,
+       Y2K_STAGE_LOCK, Y2K_STAGE_PRESENT, Y2K_STAGE_RESET, Y2K_STAGE_TYPES };
+#define Y2K_FRAME_SAMPLE_CAP 128
+#define Y2K_D3D8_TRACE_TRIGGER "C:\\y2kbox_d3d9_trace.txt"
+#define Y2K_D3D8_TRACE_PATH "C:\\y2kbox_d3d8_trace.txt"
+#define Y2K_D3D8_TRACE_MAX_BYTES (256u * 1024u)
+#define Y2K_D3D8_TRACE_MAX_RECORDS 256
+#define Y2K_D3D8_TRACE_SLOW_CYCLES 100000ull
 
 static volatile LONG g_enabled_state = 0; /* 0 = unchecked, 1 = off, 2 = on */
 
@@ -60,11 +68,16 @@ static volatile LONG g_stat_lock = 0;
 static unsigned long long g_frames, g_frame_sum, g_frame_max;
 static unsigned long long g_submit_sum, g_present_sum, g_lock_sum;
 static unsigned long long g_draws, g_locks;
-static unsigned long long g_last_present_t0;
+/* Present clocks are stored per API with the bounded frame sample ring. */
 /* Counts every observed hook call, independent of the lossy resource table. */
 static Y2KLockBucket g_lock_breakdown[2][Y2K_LOCK_TYPES][Y2K_LOCK_FLAGS];
 static Y2KLockBucket g_submit_breakdown[2][Y2K_SUB_TYPES];
 static unsigned long long g_vp_samples[Y2K_VP_SOURCES][Y2K_VP_VALUES];
+static Y2KLockBucket g_stage[2][Y2K_STAGE_TYPES];
+static unsigned long long g_frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
+static unsigned g_frame_sample_count[2], g_frame_sample_next[2];
+static unsigned long long g_last_present_t0[2];
+static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records, g_d3d8_trace_lock;
 
 static volatile LONG g_flusher_started = 0;
 static volatile LONG g_discard_probe_enabled = 0;
@@ -105,6 +118,58 @@ static void stat_unlock(void)
     InterlockedExchange(&g_stat_lock, 0);
 }
 
+/* Sparse, guest-file-only D3D8 trace: failed/slow calls, with hard caps. */
+static int d3d8_trace_enabled(void)
+{
+    LONG state = InterlockedCompareExchange(&g_d3d8_trace_state, 0, 0);
+    if (state == 0) {
+        DWORD attrs = GetFileAttributesA(Y2K_D3D8_TRACE_TRIGGER);
+        state = (attrs != INVALID_FILE_ATTRIBUTES &&
+                 !(attrs & FILE_ATTRIBUTE_DIRECTORY)) ? 2 : 1;
+        InterlockedExchange(&g_d3d8_trace_state, state);
+    }
+    return state == 2;
+}
+
+static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
+{
+    char line[256];
+    HANDLE file;
+    DWORD size, written = 0;
+    LONG record;
+    int n;
+    if (!d3d8_trace_enabled() ||
+        (SUCCEEDED(hr) && cycles < Y2K_D3D8_TRACE_SLOW_CYCLES)) return;
+    record = InterlockedIncrement(&g_d3d8_trace_records);
+    if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
+    n = snprintf(line, sizeof(line),
+                 "[pid=%lu exe=%s] %s cycles=%llu hr=0x%08lx\r\n",
+                 (unsigned long)GetCurrentProcessId(), g_exe_name,
+                 method, cycles, (unsigned long)(DWORD)hr);
+    if (n <= 0 || (size_t)n >= sizeof(line)) return;
+    while (InterlockedExchange(&g_d3d8_trace_lock, 1) != 0) Sleep(0);
+    file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        size = GetFileSize(file, NULL);
+        if (size != INVALID_FILE_SIZE && size <= Y2K_D3D8_TRACE_MAX_BYTES &&
+            (DWORD)n <= Y2K_D3D8_TRACE_MAX_BYTES - size) {
+            WriteFile(file, line, (DWORD)n, &written, NULL);
+        }
+        CloseHandle(file);
+    }
+    InterlockedExchange(&g_d3d8_trace_lock, 0);
+}
+
+static void add_stage(unsigned api, unsigned stage, unsigned long long cycles)
+{
+    stat_lock();
+    g_stage[api][stage].count++;
+    g_stage[api][stage].cycles += cycles;
+    stat_unlock();
+}
+
 static void add_submit(unsigned long long cycles, unsigned api, unsigned type)
 {
     stat_lock();
@@ -112,6 +177,13 @@ static void add_submit(unsigned long long cycles, unsigned api, unsigned type)
     g_draws += type == Y2K_SUB_DRAW;
     g_submit_breakdown[api][type].count++;
     g_submit_breakdown[api][type].cycles += cycles;
+    {
+        unsigned stage = type == Y2K_SUB_DRAW ? Y2K_STAGE_DRAW :
+                         type == Y2K_SUB_TEXTURE ? Y2K_STAGE_TEXTURE :
+                         Y2K_STAGE_STATE;
+        g_stage[api][stage].count++;
+        g_stage[api][stage].cycles += cycles;
+    }
     stat_unlock();
 }
 
@@ -145,6 +217,8 @@ static void add_lock(unsigned long long cycles, int tracked,
     }
     g_lock_breakdown[api][type][flag].count++;
     g_lock_breakdown[api][type][flag].cycles += cycles;
+    g_stage[api][Y2K_STAGE_LOCK].count++;
+    g_stage[api][Y2K_STAGE_LOCK].cycles += cycles;
     stat_unlock();
 }
 
@@ -242,7 +316,9 @@ static void discard_probe_end(LONG seq, int begin_ok, unsigned long long start,
         HRESULT hr; \
         t0 = y2k_rdtsc(); \
         hr = orig ARGS; \
-        add_lock(y2k_rdtsc() - t0, tracked, API, TYPE, flags); \
+        { unsigned long long elapsed = y2k_rdtsc() - t0; \
+          add_lock(elapsed, tracked, API, TYPE, flags); \
+          if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); } \
         return hr; \
     }
 
@@ -273,6 +349,7 @@ LOCK_HOOK(hook_Surf8Lock, SURF_LOCK_PARAMS, SURF_LOCK_ARGS, 0, Y2K_LOCK_SURFACE)
             discard_probe_end(seq, begin_ok, t0, t1, hr); \
         } \
         add_lock(t1 - t0, tracked, API, TYPE, flags); \
+        if ((API) == 0) trace_d3d8_call(#fn, t1 - t0, hr); \
         return hr; \
     }
 
@@ -316,12 +393,16 @@ static int usage_is_stall_prone(DWORD usage, UINT pool)
 
 /* ---- Resource creation hooks ---- */
 
-#define CREATE_HOOK(fn, PARAMS, ARGS, OUT, KIND, TRACKED) \
+#define CREATE_HOOK(fn, API, PARAMS, ARGS, OUT, KIND, TRACKED) \
     static void *g_orig_##fn; \
     static HRESULT WINAPI fn PARAMS \
     { \
         typedef HRESULT (WINAPI *fn##_pfn) PARAMS; \
+        unsigned long long t0 = y2k_rdtsc(); \
         HRESULT hr = ((fn##_pfn)g_orig_##fn) ARGS; \
+        unsigned long long elapsed = y2k_rdtsc() - t0; \
+        add_stage(API, Y2K_STAGE_RESOURCE, elapsed); \
+        if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); \
         if (SUCCEEDED(hr) && (OUT) && *(OUT)) { \
             note_resource(*(OUT), (KIND), (TRACKED)); \
         } \
@@ -329,45 +410,45 @@ static int usage_is_stall_prone(DWORD usage, UINT pool)
     }
 
 /* D3D9 (extra trailing HANDLE* shared-handle argument) */
-CREATE_HOOK(hook_D9CreateTexture,
+CREATE_HOOK(hook_D9CreateTexture, 1,
             (void *self, UINT w, UINT h, UINT lv, DWORD usage, UINT fmt, UINT pool,
              void **out, HANDLE *sh),
             (self, w, h, lv, usage, fmt, pool, out, sh),
             out, K_TEX9, usage_is_stall_prone(usage, pool))
-CREATE_HOOK(hook_D9CreateVB,
+CREATE_HOOK(hook_D9CreateVB, 1,
             (void *self, UINT len, DWORD usage, DWORD fvf, UINT pool,
              void **out, HANDLE *sh),
             (self, len, usage, fvf, pool, out, sh),
             out, K_VB9, usage_is_stall_prone(usage, pool))
-CREATE_HOOK(hook_D9CreateIB,
+CREATE_HOOK(hook_D9CreateIB, 1,
             (void *self, UINT len, DWORD usage, UINT fmt, UINT pool,
              void **out, HANDLE *sh),
             (self, len, usage, fmt, pool, out, sh),
             out, K_IB9, usage_is_stall_prone(usage, pool))
-CREATE_HOOK(hook_D9CreateRT,
+CREATE_HOOK(hook_D9CreateRT, 1,
             (void *self, UINT w, UINT h, UINT fmt, UINT ms, DWORD msq, BOOL lockable,
              void **out, HANDLE *sh),
             (self, w, h, fmt, ms, msq, lockable, out, sh),
             out, K_SURF9, lockable)
-CREATE_HOOK(hook_D9CreateOffscreen,
+CREATE_HOOK(hook_D9CreateOffscreen, 1,
             (void *self, UINT w, UINT h, UINT fmt, UINT pool, void **out, HANDLE *sh),
             (self, w, h, fmt, pool, out, sh),
             out, K_SURF9, pool == Y2K_D3DPOOL_DEFAULT)
 
-CREATE_HOOK(hook_D8CreateTexture,
+CREATE_HOOK(hook_D8CreateTexture, 0,
             (void *self, UINT w, UINT h, UINT lv, DWORD usage, UINT fmt, UINT pool,
              void **out),
             (self, w, h, lv, usage, fmt, pool, out),
             out, K_TEX8, usage_is_stall_prone(usage, pool))
-CREATE_HOOK(hook_D8CreateVB,
+CREATE_HOOK(hook_D8CreateVB, 0,
             (void *self, UINT len, DWORD usage, DWORD fvf, UINT pool, void **out),
             (self, len, usage, fvf, pool, out),
             out, K_VB8, usage_is_stall_prone(usage, pool))
-CREATE_HOOK(hook_D8CreateIB,
+CREATE_HOOK(hook_D8CreateIB, 0,
             (void *self, UINT len, DWORD usage, UINT fmt, UINT pool, void **out),
             (self, len, usage, fmt, pool, out),
             out, K_IB8, usage_is_stall_prone(usage, pool))
-CREATE_HOOK(hook_D8CreateRT,
+CREATE_HOOK(hook_D8CreateRT, 0,
             (void *self, UINT w, UINT h, UINT fmt, UINT ms, BOOL lockable, void **out),
             (self, w, h, fmt, ms, lockable, out),
             out, K_SURF8, lockable)
@@ -464,6 +545,69 @@ static void report_vp_samples(
     }
 }
 
+static void report_stage_breakdown(const Y2KLockBucket stages[2][Y2K_STAGE_TYPES],
+                                   DWORD now)
+{
+    static const char *const keys[Y2K_STAGE_TYPES] = {"d","s","x","r","l","p","z"};
+    unsigned api, i;
+    for (api = 0; api < 2; api++) {
+        char cmd[320], reply[64];
+        int n, pos, any = 0;
+        for (i = 0; i < Y2K_STAGE_TYPES; i++) any |= stages[api][i].count != 0;
+        if (!any) continue;
+        n = snprintf(cmd, sizeof(cmd),
+                     "log y2kbox-telem-stage pid=%lu t=%lu api=%u inclusive=1",
+                     (unsigned long)GetCurrentProcessId(), (unsigned long)now, api + 8);
+        if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
+        pos = n;
+        for (i = 0; i < Y2K_STAGE_TYPES; i++) {
+            int added = snprintf(cmd + pos, sizeof(cmd) - (size_t)pos,
+                                 " %s=%lu/%lu", keys[i],
+                                 (unsigned long)stages[api][i].count,
+                                 (unsigned long)(stages[api][i].cycles / 1000ull));
+            if (added <= 0 || (size_t)added >= sizeof(cmd) - (size_t)pos) {
+                pos = -1; break;
+            }
+            pos += added;
+        }
+        if (pos > 0) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
+}
+
+static unsigned long long frame_percentile_kc(
+    unsigned long long *samples, unsigned count, unsigned percentile)
+{
+    unsigned i, j, index;
+    for (i = 1; i < count; i++) {
+        unsigned long long value = samples[i];
+        for (j = i; j > 0 && samples[j - 1] > value; j--) samples[j] = samples[j - 1];
+        samples[j] = value;
+    }
+    index = (count * percentile + 99u) / 100u;
+    if (index == 0) index = 1;
+    if (index > count) index = count;
+    return samples[index - 1] / 1000ull;
+}
+
+static void report_frame_percentiles(unsigned api,
+                                     unsigned long long *samples, unsigned count)
+{
+    char cmd[224], reply[64];
+    int n;
+    unsigned long long p50, p90, p95, p99;
+    if (!count) return;
+    p50 = frame_percentile_kc(samples, count, 50);
+    p90 = frame_percentile_kc(samples, count, 90);
+    p95 = frame_percentile_kc(samples, count, 95);
+    p99 = frame_percentile_kc(samples, count, 99);
+    n = snprintf(cmd, sizeof(cmd),
+                 "log y2kbox-telem-frameq pid=%lu api=%u n=%u p50_kc=%lu p90_kc=%lu p95_kc=%lu p99_kc=%lu",
+                 (unsigned long)GetCurrentProcessId(), api + 8, count,
+                 (unsigned long)p50, (unsigned long)p90,
+                 (unsigned long)p95, (unsigned long)p99);
+    if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+}
+
 static DWORD WINAPI telemetry_flusher(LPVOID arg)
 {
     DWORD last_tick = GetTickCount();
@@ -477,6 +621,9 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         Y2KLockBucket lock_breakdown[2][Y2K_LOCK_TYPES][Y2K_LOCK_FLAGS];
         Y2KLockBucket submit_breakdown[2][Y2K_SUB_TYPES];
         unsigned long long vp_samples[Y2K_VP_SOURCES][Y2K_VP_VALUES];
+        Y2KLockBucket stages[2][Y2K_STAGE_TYPES];
+        unsigned long long frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
+        unsigned frame_sample_count[2];
         DWORD now, dt_ms;
 
         Sleep(Y2KBOX_TELEM_INTERVAL_MS);
@@ -488,6 +635,14 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         memcpy(lock_breakdown, g_lock_breakdown, sizeof(lock_breakdown));
         memcpy(submit_breakdown, g_submit_breakdown, sizeof(submit_breakdown));
         memcpy(vp_samples, g_vp_samples, sizeof(vp_samples));
+        memcpy(stages, g_stage, sizeof(stages));
+        memcpy(frame_samples, g_frame_samples, sizeof(frame_samples));
+        frame_sample_count[0] = g_frame_sample_count[0];
+        frame_sample_count[1] = g_frame_sample_count[1];
+        memset(g_stage, 0, sizeof(g_stage));
+        memset(g_frame_samples, 0, sizeof(g_frame_samples));
+        g_frame_sample_count[0] = g_frame_sample_count[1] = 0;
+        g_frame_sample_next[0] = g_frame_sample_next[1] = 0;
         g_frames = g_frame_sum = g_frame_max = 0;
         g_submit_sum = g_present_sum = g_lock_sum = 0;
         g_draws = g_locks = 0;
@@ -502,6 +657,9 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         report_lock_breakdown(lock_breakdown, now);
         report_submit_breakdown(submit_breakdown, now);
         report_vp_samples(vp_samples, now);
+        report_stage_breakdown(stages, now);
+        report_frame_percentiles(0, frame_samples[0], frame_sample_count[0]);
+        report_frame_percentiles(1, frame_samples[1], frame_sample_count[1]);
         if (frames == 0) {
             continue;
         }
@@ -530,19 +688,22 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
 static void on_present(unsigned long long t0, unsigned long long dur, unsigned api)
 {
     stat_lock();
-    if (g_last_present_t0 != 0) {
-        unsigned long long frame = t0 - g_last_present_t0;
+    if (g_last_present_t0[api] != 0) {
+        unsigned long long frame = t0 - g_last_present_t0[api];
+        unsigned slot = g_frame_sample_next[api]++ % Y2K_FRAME_SAMPLE_CAP;
         g_frames++;
         g_frame_sum += frame;
-        if (frame > g_frame_max) {
-            g_frame_max = frame;
-        }
+        if (frame > g_frame_max) g_frame_max = frame;
+        g_frame_samples[api][slot] = frame;
+        if (g_frame_sample_count[api] < Y2K_FRAME_SAMPLE_CAP) g_frame_sample_count[api]++;
     }
-    g_last_present_t0 = t0;
+    g_last_present_t0[api] = t0;
     g_submit_sum += dur;
     g_present_sum += dur;
     g_submit_breakdown[api][Y2K_SUB_PRESENT].count++;
     g_submit_breakdown[api][Y2K_SUB_PRESENT].cycles += dur;
+    g_stage[api][Y2K_STAGE_PRESENT].count++;
+    g_stage[api][Y2K_STAGE_PRESENT].cycles += dur;
     stat_unlock();
 
     /* Started here rather than in DllMain to stay clear of the loader lock. */
@@ -567,7 +728,9 @@ static void on_present(unsigned long long t0, unsigned long long dur, unsigned a
                                            HWND, const void *); \
         unsigned long long t0 = y2k_rdtsc(); \
         HRESULT hr = ((fn##_pfn)g_orig_##fn)(self, src, dst, wnd, dirty); \
-        on_present(t0, y2k_rdtsc() - t0, API); \
+        { unsigned long long elapsed = y2k_rdtsc() - t0; \
+          on_present(t0, elapsed, API); \
+          if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); } \
         SAMPLE; \
         return hr; \
     }
@@ -579,7 +742,9 @@ static void on_present(unsigned long long t0, unsigned long long dur, unsigned a
         typedef HRESULT (WINAPI *fn##_pfn) PARAMS; \
         unsigned long long t0 = y2k_rdtsc(); \
         HRESULT hr = ((fn##_pfn)g_orig_##fn) ARGS; \
-        add_submit(y2k_rdtsc() - t0, API, TYPE); \
+        { unsigned long long elapsed = y2k_rdtsc() - t0; \
+          add_submit(elapsed, API, TYPE); \
+          if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); } \
         return hr; \
     }
 
@@ -620,7 +785,11 @@ static HRESULT WINAPI hook_D8SetRenderState SETRS_PARAMS
     typedef HRESULT (WINAPI *pfn) SETRS_PARAMS;
     unsigned long long t0 = y2k_rdtsc();
     HRESULT hr = ((pfn)g_orig_hook_D8SetRenderState) SETRS_ARGS;
-    add_submit(y2k_rdtsc() - t0, 0, Y2K_SUB_STATE);
+    {
+        unsigned long long elapsed = y2k_rdtsc() - t0;
+        add_submit(elapsed, 0, Y2K_SUB_STATE);
+        trace_d3d8_call("SetRenderState", elapsed, hr);
+    }
     if (state == Y2K_D3DRS_SOFTWAREVERTEXPROCESSING) {
         sample_d3d8_vp(self, Y2K_VP_SET);
     }
@@ -631,7 +800,11 @@ static void *g_orig_hook_D8Reset;
 static HRESULT WINAPI hook_D8Reset(void *self, void *params)
 {
     typedef HRESULT (WINAPI *pfn)(void *, void *);
+    unsigned long long t0 = y2k_rdtsc();
     HRESULT hr = ((pfn)g_orig_hook_D8Reset)(self, params);
+    unsigned long long elapsed = y2k_rdtsc() - t0;
+    add_stage(0, Y2K_STAGE_RESET, elapsed);
+    trace_d3d8_call("Reset", elapsed, hr);
     sample_d3d8_vp(self, Y2K_VP_RESET);
     return hr;
 }
@@ -640,7 +813,13 @@ static void *g_orig_hook_D8ApplyStateBlock;
 static HRESULT WINAPI hook_D8ApplyStateBlock(void *self, DWORD token)
 {
     typedef HRESULT (WINAPI *pfn)(void *, DWORD);
+    unsigned long long t0 = y2k_rdtsc();
     HRESULT hr = ((pfn)g_orig_hook_D8ApplyStateBlock)(self, token);
+    {
+        unsigned long long elapsed = y2k_rdtsc() - t0;
+        add_stage(0, Y2K_STAGE_STATE, elapsed);
+        trace_d3d8_call("ApplyStateBlock", elapsed, hr);
+    }
     sample_d3d8_vp(self, Y2K_VP_APPLY);
     return hr;
 }
@@ -729,6 +908,7 @@ static void report_device_init(const char *api, DWORD behavior, int patched)
             int patched = patch_device(*out, TBL, sizeof(TBL) / sizeof(TBL[0])); \
             SAMPLE; \
             report_device_init(API, behavior, patched); \
+            if ((API)[3] == '8') trace_d3d8_call("CreateDevice", 0, hr); \
         } \
         return hr; \
     }
