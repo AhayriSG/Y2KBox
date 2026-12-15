@@ -82,7 +82,7 @@ static Y2KLockBucket g_stage[2][Y2K_STAGE_TYPES];
 static unsigned long long g_frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
 static unsigned g_frame_sample_count[2], g_frame_sample_next[2];
 static unsigned long long g_last_present_t0[2];
-static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records, g_d3d8_trace_lock;
+static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
 
 static volatile LONG g_flusher_started = 0;
 static volatile LONG g_discard_probe_enabled = 0;
@@ -139,8 +139,8 @@ static int d3d8_trace_enabled(void)
 static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
 {
     char line[256];
-    HANDLE file;
-    DWORD size, written = 0;
+    HANDLE file, mutex;
+    DWORD size, written = 0, wait_result;
     LONG record;
     int n;
     if (!d3d8_trace_enabled() ||
@@ -152,7 +152,15 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
                  (unsigned long)GetCurrentProcessId(), g_process_start_time,
                  g_exe_name, method, cycles, (unsigned long)(DWORD)hr);
     if (n <= 0 || (size_t)n >= sizeof(line)) return;
-    while (InterlockedExchange(&g_d3d8_trace_lock, 1) != 0) Sleep(0);
+    /* AppInit_DLLs loads this probe into many processes. A named mutex keeps
+     * the shared file cap and append records safe across those processes. */
+    mutex = CreateMutexA(NULL, FALSE, "Y2KBox.D3D8Trace.v1");
+    if (!mutex) return;
+    wait_result = WaitForSingleObject(mutex, INFINITE);
+    if (wait_result != WAIT_OBJECT_0 && wait_result != WAIT_ABANDONED) {
+        CloseHandle(mutex);
+        return;
+    }
     file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -164,7 +172,8 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
         }
         CloseHandle(file);
     }
-    InterlockedExchange(&g_d3d8_trace_lock, 0);
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
 }
 
 static void add_stage(unsigned api, unsigned stage, unsigned long long cycles)
