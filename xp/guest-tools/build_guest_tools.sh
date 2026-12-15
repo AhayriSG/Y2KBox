@@ -45,6 +45,12 @@ echo "[guest-tools] Compiling Y2KBoxTools.exe with $CC..."
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
     -lkernel32 -luser32 -lgdi32 -ladvapi32
 
+echo "[guest-tools] Compiling standalone D3D telemetry unit test with $CC..."
+"$CC" "${COMMON_CFLAGS[@]}" \
+    -o "$OUT_DIR/test_d3d_perf.exe" \
+    "$SCRIPT_DIR/test_d3d_perf.c" \
+    -lkernel32 -luser32
+
 if command -v "$OBJDUMP" >/dev/null 2>&1; then
     echo "[guest-tools] Verifying Windows XP PE32 imports..."
     for bin in "$OUT_DIR/y2kbox_gpu.dll" "$OUT_DIR/Y2KBoxTools.exe"; do

@@ -6,8 +6,13 @@
  * no per-call cost. When enabled it splits RDTSC cycles per frame into total
  * (Present to Present), D3D submission (draw/state/Present calls) and Lock
  * stalls. A lazily started thread sends compact frame and observed-lock
- * summaries about every second over VMPort GuestRPC. RDTSC under TCG is
- * virtual time, so cycle counts are only meaningful relative to each other.
+ * summaries about every second over VMPort GuestRPC. Stage summaries split
+ * inclusive API-boundary time into draw/state/texture/resource/lock/Present/
+ * Reset buckets; nested stages can overlap. A bounded per-API sample ring
+ * reports Present-interval percentiles. D3D8 failures and slow calls are
+ * written sparsely to a capped guest file while the existing D3D9 trace
+ * trigger is present. RDTSC under TCG is virtual time, so cycle counts are
+ * only meaningful relative to each other.
  */
 
 #include "y2kbox_d3d_perf.h"
