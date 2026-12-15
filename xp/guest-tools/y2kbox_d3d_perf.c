@@ -156,7 +156,8 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
      * the shared file cap and append records safe across those processes. */
     mutex = CreateMutexA(NULL, FALSE, "Y2KBox.D3D8Trace.v1");
     if (!mutex) return;
-    wait_result = WaitForSingleObject(mutex, INFINITE);
+    /* Never stall a game's render thread behind another process's trace write. */
+    wait_result = WaitForSingleObject(mutex, 0);
     if (wait_result != WAIT_OBJECT_0 && wait_result != WAIT_ABANDONED) {
         CloseHandle(mutex);
         return;
