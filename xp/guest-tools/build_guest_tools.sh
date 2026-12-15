@@ -75,6 +75,13 @@ Y2KBox Windows XP Guest Tools - GPU Compatibility Helper
 
 Run Y2KBoxTools.exe inside Windows XP and click "Install / Update" once.
 
+For repeated use:
+- Copy the entire Y2KBox Guest Tools folder to the Windows XP Desktop. Keep
+  Y2KBoxTools.exe and y2kbox_gpu.dll together; this avoids mounting the Guest
+  Tools disc every time you open the utility.
+- Update Guest Tools whenever Y2KBox is updated. For a clean reinstall, click
+  Uninstall, reboot Windows XP, then install/update from the latest package.
+
 What this does:
 - Keeps your stock VMware SVGA II driver (PCI 15AD:0405, VMware Tools 10.0.12)
   completely untouched.
@@ -93,11 +100,23 @@ To switch GPU profiles (NVIDIA GeForce 6800 GT / ATI Radeon X1300 / Native):
 To uninstall:
 - Run Y2KBoxTools.exe and click "Uninstall".
 
-Optional Direct3D 8/9 frame-time telemetry (off by default, 0% overhead off):
-- Tick "Enable D3D telemetry" in Y2KBoxTools.exe (sets
-  guestinfo.y2kbox.telemetry_enabled=1 on the host), or create the empty file
-  C:\y2kbox_d3d_telemetry.txt (used only while the host value is unset; an
-  explicit host 0/1 wins). Games only read it when they start: enable it, THEN launch the game.
+Optional D3D diagnostics (off by default):
+- Tick "Enable D3D telemetry" in Y2KBoxTools.exe before launching the game. The
+  checkbox sets guestinfo.y2kbox.telemetry_enabled=1 over VMPort and creates
+  C:\y2kbox_d3d9_trace.txt, enabling both D3D8/9 frame-time telemetry and the
+  D3D9 startup/API tracer. Running games are not changed; launch the game after
+  enabling the checkbox.
+- Start a host Detailed capture (Ctrl+Alt+L) while reproducing the issue. Exit
+  the game, then collect C:\y2kbox_d3d9_trace.txt, the matching host
+  y2kbox-log-*.log.gz and PNG snapshot, and any game-generated logs (check the
+  game installation directory and My Documents/Documents).
+- Copy the trace file before unchecking the box: disabling telemetry sets the
+  VMPort flag to 0 and deletes C:\y2kbox_d3d9_trace.txt. If deletion fails,
+  exit all games and retry. The trace file is also still supported as a manual
+  trigger: create it yourself to enable D3D9 API tracing without the checkbox.
+- D3D frame-time telemetry can also be enabled manually by creating the empty
+  C:\y2kbox_d3d_telemetry.txt file while the host flag is unset; an explicit
+  host 0/1 takes precedence.
 - Start a Detailed capture (Ctrl+Alt+L); every second each game appends one line
   to y2kbox-log-*.log.gz, for example:
   y2kbox-telem api=d3d8 pid=1234 exe=hd2.exe vp=hw ms=5000 frames=300
