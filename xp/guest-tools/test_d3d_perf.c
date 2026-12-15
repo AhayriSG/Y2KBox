@@ -378,6 +378,13 @@ int main(void)
             }
         }
         rpc_calls = 0;
+        report_guest_cpu(1000);
+        if (rpc_calls != 1 || !strstr(last_rpc, "y2kbox-telem-cpu") ||
+            !strstr(last_rpc, "process_x10=") || !strstr(last_rpc, "system_x10=") ||
+            !strstr(last_rpc, "top1=") || !strstr(last_rpc, "scan=")) {
+            return 31;
+        }
+        rpc_calls = 0;
         report_device_event(0, "coop", E_FAIL);
         report_device_event(0, "coop", E_FAIL);
         report_device_event(0, "coop", S_OK);
