@@ -80,6 +80,8 @@ enum { Y2K_STAGE_DRAW, Y2K_STAGE_STATE, Y2K_STAGE_TEXTURE, Y2K_STAGE_RESOURCE,
 #define Y2K_D3D8_TRACE_MAX_BYTES (256u * 1024u)
 #define Y2K_D3D8_TRACE_MAX_RECORDS 256
 #define Y2K_D3D8_TRACE_SLOW_CYCLES 5000000ull
+#define Y2K_D3D8_MODULE_MAP_MAX_BYTES (64u * 1024u)
+#define Y2K_D3D8_MODULE_MAP_MAX_COUNT 128u
 
 static volatile LONG g_enabled_state = 0; /* 0 = unchecked, 1 = off, 2 = on */
 
@@ -100,6 +102,7 @@ static unsigned g_frame_sample_count[2], g_frame_sample_next[2];
 static unsigned long long g_last_present_t0[2];
 static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
 static volatile LONG g_d3d8_trace_last_bucket[32];
+static volatile LONG g_d3d8_module_map_state;
 
 static volatile LONG g_flusher_started = 0;
 static volatile LONG g_discard_probe_enabled = 0;
@@ -392,11 +395,241 @@ static int d3d8_trace_enabled(void)
     return state == 2;
 }
 
-static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
+/*
+ * Append a bounded block to the shared D3D8 trace. AppInit_DLLs loads this
+ * probe into many processes, so a zero-wait named mutex protects the shared
+ * file cap without stalling a game's render thread.
+ */
+static void append_d3d8_trace_data(const char *data, DWORD bytes)
 {
-    char line[384];
     HANDLE file, mutex;
     DWORD size, written = 0, wait_result;
+
+    if (!data || !bytes) {
+        return;
+    }
+    mutex = CreateMutexA(NULL, FALSE, "Y2KBox.D3D8Trace.v1");
+    if (!mutex) {
+        return;
+    }
+    wait_result = WaitForSingleObject(mutex, 0);
+    if (wait_result != WAIT_OBJECT_0 && wait_result != WAIT_ABANDONED) {
+        CloseHandle(mutex);
+        return;
+    }
+    file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        size = GetFileSize(file, NULL);
+        if (size != INVALID_FILE_SIZE && size <= Y2K_D3D8_TRACE_MAX_BYTES &&
+            bytes <= Y2K_D3D8_TRACE_MAX_BYTES - size) {
+            WriteFile(file, data, bytes, &written, NULL);
+        }
+        CloseHandle(file);
+    }
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+}
+
+/*
+ * Best-effort, read-only XP kernel module inventory. SystemModuleInformation
+ * is an NT native information class rather than a documented Win32 API, so
+ * failure is reported and never affects telemetry or rendering. This queries
+ * the OS-maintained module list; it does not scan or read arbitrary guest
+ * memory. The bounded base/size records let a reviewer map TCG guest PCs from
+ * Y2KBOX-PROF-JIT to modules such as win32k.sys or vmx_fb.sys.
+ */
+typedef struct {
+    HANDLE Section;
+    PVOID MappedBase;
+    PVOID ImageBase;
+    ULONG ImageSize;
+    ULONG Flags;
+    USHORT LoadOrderIndex;
+    USHORT InitOrderIndex;
+    USHORT LoadCount;
+    USHORT OffsetToFileName;
+    UCHAR FullPathName[256];
+} Y2KRtlProcessModuleInformation;
+
+typedef struct {
+    ULONG NumberOfModules;
+    Y2KRtlProcessModuleInformation Modules[1];
+} Y2KRtlProcessModules;
+
+typedef LONG (NTAPI *Y2KNtQuerySystemInformationFn)(
+    ULONG, PVOID, ULONG, PULONG);
+
+static void trace_d3d8_kernel_module_map(void)
+{
+    HMODULE ntdll;
+    Y2KNtQuerySystemInformationFn query;
+    ULONG needed = 0, returned = 0;
+    LONG status;
+    BYTE *raw = NULL;
+    char *block = NULL;
+    size_t used = 0;
+    ULONG i, count, emitted = 0;
+    int n;
+
+    if (InterlockedCompareExchange(&g_d3d8_module_map_state, 1, 0) != 0) {
+        return;
+    }
+
+    ntdll = GetModuleHandleA("ntdll.dll");
+    query = ntdll ? (Y2KNtQuerySystemInformationFn)(void *)GetProcAddress(
+        ntdll, "NtQuerySystemInformation") : NULL;
+    if (!query) {
+        goto unavailable;
+    }
+
+    status = query(11 /* SystemModuleInformation */, NULL, 0, &needed);
+    if (needed < sizeof(ULONG) ||
+        needed > Y2K_D3D8_MODULE_MAP_MAX_BYTES) {
+        goto unavailable;
+    }
+    raw = (BYTE *)HeapAlloc(GetProcessHeap(), 0, needed);
+    if (!raw) {
+        goto unavailable;
+    }
+    status = query(11 /* SystemModuleInformation */, raw, needed, &returned);
+    if (status < 0) {
+        goto unavailable;
+    }
+
+    block = (char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 32768u);
+    if (!block) {
+        goto unavailable;
+    }
+    {
+        Y2KRtlProcessModules *modules = (Y2KRtlProcessModules *)raw;
+        size_t available = (needed - sizeof(ULONG)) /
+                           sizeof(Y2KRtlProcessModuleInformation);
+        count = modules->NumberOfModules;
+        if (count > available) {
+            count = (ULONG)available;
+        }
+        if (count > Y2K_D3D8_MODULE_MAP_MAX_COUNT) {
+            count = Y2K_D3D8_MODULE_MAP_MAX_COUNT;
+        }
+        for (i = 0; i < count; i++) {
+            Y2KRtlProcessModuleInformation *m = &modules->Modules[i];
+            char name[64];
+            const char *source = (const char *)m->FullPathName;
+            size_t offset = m->OffsetToFileName;
+            if (offset < sizeof(m->FullPathName)) {
+                source += offset;
+            }
+            strncpy(name, source, sizeof(name) - 1u);
+            name[sizeof(name) - 1u] = '\0';
+            n = snprintf(block + used, 32768u - used,
+                "[pid=%lu born=%llu exe=%s] kmod base=0x%08lx size=0x%08lx name=%s\r\n",
+                (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                g_exe_name, (unsigned long)(uintptr_t)m->ImageBase,
+                (unsigned long)m->ImageSize, name);
+            if (n <= 0 || (size_t)n >= 32768u - used) {
+                break;
+            }
+            used += (size_t)n;
+            emitted++;
+        }
+        n = snprintf(block + used, 32768u - used,
+            "[pid=%lu born=%llu exe=%s] kmod-map count=%lu emitted=%lu truncated=%u status=0x%08lx\r\n",
+            (unsigned long)GetCurrentProcessId(), g_process_start_time,
+            g_exe_name, (unsigned long)modules->NumberOfModules,
+            (unsigned long)emitted,
+            modules->NumberOfModules > emitted ? 1u : 0u,
+            (unsigned long)status);
+        if (n > 0 && (size_t)n < 32768u - used) {
+            used += (size_t)n;
+        }
+    }
+    if (used > 0) {
+        append_d3d8_trace_data(block, (DWORD)used);
+    }
+    HeapFree(GetProcessHeap(), 0, block);
+    HeapFree(GetProcessHeap(), 0, raw);
+    InterlockedExchange(&g_d3d8_module_map_state, 2);
+    return;
+
+unavailable:
+    if (raw) {
+        HeapFree(GetProcessHeap(), 0, raw);
+    }
+    if (block) {
+        HeapFree(GetProcessHeap(), 0, block);
+    }
+    {
+        char line[256];
+        n = snprintf(line, sizeof(line),
+            "[pid=%lu born=%llu exe=%s] kmod-map status=unavailable ntstatus=0x%08lx required=%lu\r\n",
+            (unsigned long)GetCurrentProcessId(), g_process_start_time,
+            g_exe_name, (unsigned long)status, (unsigned long)needed);
+        if (n > 0 && (size_t)n < sizeof(line)) {
+            append_d3d8_trace_data(line, (DWORD)n);
+        }
+    }
+    InterlockedExchange(&g_d3d8_module_map_state, 2);
+}
+
+/* Three user-mode caller frames, resolved to module-relative offsets. */
+static void format_d3d8_user_stack(char *out, size_t cap)
+{
+    PVOID frames[3];
+    USHORT count;
+    USHORT i;
+    size_t used = 0;
+
+    if (!cap) {
+        return;
+    }
+    out[0] = '\0';
+    count = CaptureStackBackTrace(2, 3, frames, NULL);
+    for (i = 0; i < count; i++) {
+        HMODULE module = NULL;
+        char path[MAX_PATH];
+        const char *base = path;
+        DWORD path_len;
+        int n;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)frames[i], &module) && module) {
+            path_len = GetModuleFileNameA(module, path, sizeof(path));
+            if (path_len > 0) {
+                const char *slash = strrchr(path, '\\');
+                const char *fslash = strrchr(path, '/');
+                if (slash && slash + 1 > base) {
+                    base = slash + 1;
+                }
+                if (fslash && fslash + 1 > base) {
+                    base = fslash + 1;
+                }
+                n = snprintf(out + used, cap - used, "%s%s+0x%lx",
+                    used ? "," : "", base,
+                    (unsigned long)((uintptr_t)frames[i] - (uintptr_t)module));
+            } else {
+                n = snprintf(out + used, cap - used, "%s0x%08lx",
+                    used ? "," : "", (unsigned long)(uintptr_t)frames[i]);
+            }
+        } else {
+            n = snprintf(out + used, cap - used, "%s0x%08lx",
+                used ? "," : "", (unsigned long)(uintptr_t)frames[i]);
+        }
+        if (n <= 0 || (size_t)n >= cap - used) {
+            break;
+        }
+        used += (size_t)n;
+    }
+    if (!used) {
+        snprintf(out, cap, "unavailable");
+    }
+}
+
+static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
+{
+    char line[768];
+    char stack[192];
     LONG record;
     int n;
     if (!d3d8_trace_enabled() ||
@@ -412,36 +645,17 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
     }
     record = InterlockedIncrement(&g_d3d8_trace_records);
     if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
+
+    trace_d3d8_kernel_module_map();
+    format_d3d8_user_stack(stack, sizeof(stack));
     n = snprintf(line, sizeof(line),
-                 "[pid=%lu born=%llu exe=%s tid=%lu frame=%lu] %s cycles=%llu hr=0x%08lx\r\n",
-                 (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
-                 (unsigned long)GetCurrentThreadId(),
-                 (unsigned long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
-                 method, cycles, (unsigned long)(DWORD)hr);
+        "[pid=%lu born=%llu exe=%s tid=%lu frame=%lu] %s cycles=%llu hr=0x%08lx ustack=%s\r\n",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+        (unsigned long)GetCurrentThreadId(),
+        (unsigned long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
+        method, cycles, (unsigned long)(DWORD)hr, stack);
     if (n <= 0 || (size_t)n >= sizeof(line)) return;
-    /* AppInit_DLLs loads this probe into many processes. A named mutex keeps
-     * the shared file cap and append records safe across those processes. */
-    mutex = CreateMutexA(NULL, FALSE, "Y2KBox.D3D8Trace.v1");
-    if (!mutex) return;
-    /* Never stall a game's render thread behind another process's trace write. */
-    wait_result = WaitForSingleObject(mutex, 0);
-    if (wait_result != WAIT_OBJECT_0 && wait_result != WAIT_ABANDONED) {
-        CloseHandle(mutex);
-        return;
-    }
-    file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file != INVALID_HANDLE_VALUE) {
-        size = GetFileSize(file, NULL);
-        if (size != INVALID_FILE_SIZE && size <= Y2K_D3D8_TRACE_MAX_BYTES &&
-            (DWORD)n <= Y2K_D3D8_TRACE_MAX_BYTES - size) {
-            WriteFile(file, line, (DWORD)n, &written, NULL);
-        }
-        CloseHandle(file);
-    }
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
+    append_d3d8_trace_data(line, (DWORD)n);
 }
 
 static void add_stage(unsigned api, unsigned stage, unsigned long long cycles)
