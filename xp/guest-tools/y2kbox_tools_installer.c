@@ -434,7 +434,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageA(g_status_edit, WM_SETFONT, (WPARAM)font, TRUE);
 
         g_telemetry_chk = CreateWindowA(
-            "BUTTON", "Enable D3D telemetry (also enables D3D9 API tracing)",
+            "BUTTON", "Enable D3D telemetry (also enables D3D8/9 API tracing)",
             WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
             14, 192, 456, 20, hwnd, (HMENU)(uintptr_t)IDC_CHK_TELEMETRY, NULL, NULL);
         SendMessageA(g_telemetry_chk, WM_SETFONT, (WPARAM)font, TRUE);
@@ -444,7 +444,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             "TESTER QUICK START\r\n"
             "Copy the entire Y2KBox Guest Tools folder to your XP Desktop (keep Y2KBoxTools.exe and y2kbox_gpu.dll together). You will not need to mount the Guest Tools disc each time.\r\n\r\n"
             "Enable D3D telemetry above, launch the affected game, and get to the scene where the problem occurs. While in that scene, start a host Detailed capture with Ctrl+Alt+L, then reproduce the issue. The host automatically adds that game's buffered D3D device-init record to the capture.\r\n\r\n"
-            "After exiting the game, collect guest-side files inside Windows XP: C:\\y2kbox_d3d9_trace.txt and any game-generated logs (check the game folder and My Documents). Separately, on the host, collect the matching y2kbox-log-*.log.gz and PNG snapshot from the same directory as the Y2KBox executable on the host PC.\r\n\r\n"
+            "After exiting the game, collect guest-side files inside Windows XP: C:\\y2kbox_d3d8_trace.txt, C:\\y2kbox_d3d9_trace.txt and any game-generated logs (check the game folder and My Documents). Separately, on the host, collect the matching y2kbox-log-*.log.gz and PNG snapshot from the same directory as the Y2KBox executable on the host PC.\r\n\r\n"
             "Disable D3D telemetry after collecting the logs. Update Guest Tools whenever Y2KBox is updated. For a clean reinstall: Uninstall, reboot Windows XP, then install the latest Guest Tools package.",
             WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
             14, 220, 456, 150, hwnd, (HMENU)(uintptr_t)IDC_HELP_TEXT, NULL, NULL);

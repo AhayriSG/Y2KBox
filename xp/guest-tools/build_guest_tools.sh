@@ -122,6 +122,18 @@ Optional D3D diagnostics (off by default):
   VMPort flag to 0 and deletes C:\y2kbox_d3d9_trace.txt. If deletion fails,
   exit all games and retry. The trace file is also still supported as a manual
   trigger: create it yourself to enable D3D9 API tracing without the checkbox.
+- D3D8 API tracing is enabled by the same D3D telemetry checkbox / D3D9 trace
+  trigger. It writes only failed or slow hooked calls to
+  C:\\y2kbox_d3d8_trace.txt (100000 guest RDTSC-cycle threshold), with a
+  256-record per-process limit and a 256 KiB file limit. This is deliberately
+  sparse rather than a complete API-call transcript.
+- y2kbox-telem-stage reports inclusive per-interval CPU time by API stage:
+  d=draw, s=render state, x=texture state, r=resource creation, l=Lock,
+  p=Present, z=Reset. Values are count/total kilocycles. Nested calls can
+  overlap; do not add stage totals as mutually exclusive CPU buckets.
+- y2kbox-telem-frameq reports p50/p90/p95/p99 Present-interval percentiles over
+  up to 128 recent frames per API. Values are guest RDTSC kilocycles, not
+  calibrated wall-clock time; under TCG they are virtual time.
 - D3D frame-time telemetry can also be enabled manually by creating the empty
   C:\y2kbox_d3d_telemetry.txt file while the host flag is unset; an explicit
   host 0/1 takes precedence.

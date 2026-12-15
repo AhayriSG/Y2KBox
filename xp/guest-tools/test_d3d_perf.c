@@ -292,6 +292,27 @@ int main(void)
         !strstr(rpc_history[1], "hr=0x00000000")) {
         return 19;
     }
-    puts("D3D lock, VP sampling, submission and bounded DISCARD markers OK");
+    {
+        unsigned long long samples[] = {4000, 1000, 3000, 2000};
+        if (frame_percentile_kc(samples, 4, 50) != 2 ||
+            frame_percentile_kc(samples, 4, 90) != 4 ||
+            frame_percentile_kc(samples, 4, 99) != 4) {
+            return 20;
+        }
+        rpc_calls = 0;
+        report_frame_percentiles(0, samples, 4);
+        if (rpc_calls != 1 || !strstr(last_rpc, "p50_kc=2") ||
+            !strstr(last_rpc, "p90_kc=4") || !strstr(last_rpc, "p99_kc=4")) {
+            return 21;
+        }
+        add_submit(400, 0, Y2K_SUB_DRAW);
+        add_lock(25, 1, 0, Y2K_LOCK_VB, Y2K_D3DLOCK_DISCARD);
+        if (g_stage[0][Y2K_STAGE_DRAW].cycles != 400 ||
+            g_stage[0][Y2K_STAGE_LOCK].count != 1 ||
+            g_stage[0][Y2K_STAGE_LOCK].cycles != 25) {
+            return 22;
+        }
+    }
+    puts("D3D lock, VP sampling, stage attribution, frame percentiles and bounded DISCARD markers OK");
     return 0;
 }
