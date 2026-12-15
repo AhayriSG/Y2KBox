@@ -594,20 +594,49 @@ unavailable:
     InterlockedExchange(&g_d3d8_module_map_state, 2);
 }
 
-/* Three user-mode caller frames, resolved to module-relative offsets. */
-static void format_d3d8_user_stack(char *out, size_t cap)
-{
-    PVOID frames[3];
-    USHORT count;
-    USHORT i;
-    size_t used = 0;
+/*
+ * Three user-mode caller frames, resolved to module-relative offsets.
+ * XP's x86 stack walker follows frame chains, so this translation unit is
+ * built with -fno-omit-frame-pointer. Capture before skipping our three
+ * internal frames, allowing distinct zero/short-stack/module lookup results.
+ */
+typedef USHORT (WINAPI *Y2KRtlCaptureStackBackTraceFn)(
+    ULONG, ULONG, PVOID *, PULONG);
 
-    if (!cap) {
+static void format_d3d8_user_stack(char *out, size_t cap,
+                                   char *status, size_t status_cap)
+{
+    PVOID frames[6];
+    HMODULE ntdll;
+    Y2KRtlCaptureStackBackTraceFn capture;
+    USHORT count, i;
+    size_t used = 0;
+    unsigned raw_frames = 0;
+
+    if (!cap || !status_cap) return;
+    out[0] = '\0';
+    snprintf(status, status_cap, "unknown");
+    ntdll = GetModuleHandleA("ntdll.dll");
+    capture = ntdll ? (Y2KRtlCaptureStackBackTraceFn)(void *)GetProcAddress(
+        ntdll, "RtlCaptureStackBackTrace") : NULL;
+    if (!capture) {
+        snprintf(status, status_cap, "api-missing");
+        snprintf(out, cap, "unavailable");
         return;
     }
-    out[0] = '\0';
-    count = CaptureStackBackTrace(3, 3, frames, NULL);
-    for (i = 0; i < count; i++) {
+    count = capture(0, 6, frames, NULL);
+    if (!count) {
+        snprintf(status, status_cap, "zero-frames");
+        snprintf(out, cap, "unavailable");
+        return;
+    }
+    if (count <= 3) {
+        snprintf(status, status_cap, "short-stack");
+        snprintf(out, cap, "unavailable");
+        return;
+    }
+
+    for (i = 3; i < count && i < 6 && used < cap; i++) {
         HMODULE module = NULL;
         char path[MAX_PATH];
         const char *base = path;
@@ -620,30 +649,29 @@ static void format_d3d8_user_stack(char *out, size_t cap)
             if (path_len > 0) {
                 const char *slash = strrchr(path, '\\');
                 const char *fslash = strrchr(path, '/');
-                if (slash && slash + 1 > base) {
-                    base = slash + 1;
-                }
-                if (fslash && fslash + 1 > base) {
-                    base = fslash + 1;
-                }
+                if (slash && slash + 1 > base) base = slash + 1;
+                if (fslash && fslash + 1 > base) base = fslash + 1;
                 n = snprintf(out + used, cap - used, "%s%.40s+0x%lx",
                     used ? "," : "", base,
                     (unsigned long)((uintptr_t)frames[i] - (uintptr_t)module));
             } else {
+                raw_frames++;
                 n = snprintf(out + used, cap - used, "%s0x%08lx",
                     used ? "," : "", (unsigned long)(uintptr_t)frames[i]);
             }
         } else {
+            raw_frames++;
             n = snprintf(out + used, cap - used, "%s0x%08lx",
                 used ? "," : "", (unsigned long)(uintptr_t)frames[i]);
         }
-        if (n <= 0 || (size_t)n >= cap - used) {
-            break;
-        }
+        if (n <= 0 || (size_t)n >= cap - used) break;
         used += (size_t)n;
     }
     if (!used) {
+        snprintf(status, status_cap, "short-stack");
         snprintf(out, cap, "unavailable");
+    } else {
+        snprintf(status, status_cap, "%s", raw_frames ? "partial" : "ok");
     }
 }
 
@@ -651,6 +679,7 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
 {
     char line[768];
     char stack[192];
+    char stack_status[24];
     LONG record;
     int n;
     if (!d3d8_trace_enabled() ||
@@ -668,13 +697,13 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
     if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
 
     trace_d3d8_kernel_module_map();
-    format_d3d8_user_stack(stack, sizeof(stack));
+    format_d3d8_user_stack(stack, sizeof(stack), stack_status, sizeof(stack_status));
     n = snprintf(line, sizeof(line),
-        "[pid=%lu born=%llu exe=%s tid=%lu frame=%lu] %s cycles=%llu hr=0x%08lx ustack=%s\r\n",
+        "[pid=%lu born=%llu exe=%s tid=%lu frame=%lu] %s cycles=%llu hr=0x%08lx ustack_status=%s ustack=%s\r\n",
         (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
         (unsigned long)GetCurrentThreadId(),
         (unsigned long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
-        method, cycles, (unsigned long)(DWORD)hr, stack);
+        method, cycles, (unsigned long)(DWORD)hr, stack_status, stack);
     if (n <= 0 || (size_t)n >= sizeof(line)) return;
     append_d3d8_trace_data(line, (DWORD)n);
 }
