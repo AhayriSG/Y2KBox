@@ -603,7 +603,7 @@ unavailable:
 typedef USHORT (WINAPI *Y2KRtlCaptureStackBackTraceFn)(
     ULONG, ULONG, PVOID *, PULONG);
 
-static void format_d3d8_user_stack(char *out, size_t cap,
+static __attribute__((noinline)) void format_d3d8_user_stack(char *out, size_t cap,
                                    char *status, size_t status_cap)
 {
     PVOID frames[6];
@@ -675,7 +675,7 @@ static void format_d3d8_user_stack(char *out, size_t cap,
     }
 }
 
-static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
+static __attribute__((noinline)) void trace_d3d8_call(const char *method, unsigned long long cycles, HRESULT hr)
 {
     char line[768];
     char stack[192];
