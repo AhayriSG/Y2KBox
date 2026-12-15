@@ -300,18 +300,35 @@ int main(void)
             return 20;
         }
         rpc_calls = 0;
+        InterlockedExchange(&g_present_sequence[0], 7);
         report_frame_percentiles(0, samples, 4);
-        if (rpc_calls != 1 || !strstr(last_rpc, "p50_kc=2") ||
-            !strstr(last_rpc, "p90_kc=4") || !strstr(last_rpc, "p99_kc=4")) {
+        if (rpc_calls != 1 || !strstr(last_rpc, "seq=7") ||
+            !strstr(last_rpc, "p50_kc=2") || !strstr(last_rpc, "p90_kc=4") ||
+            !strstr(last_rpc, "p99_kc=4") || !strstr(last_rpc, "max_kc=4") ||
+            !strstr(last_rpc, "hitch2x=0") || !strstr(last_rpc, "hitch3x=0")) {
             return 21;
         }
         memset(g_stage, 0, sizeof(g_stage));
         add_submit(400, 0, Y2K_SUB_DRAW);
         add_lock(25, 1, 0, Y2K_LOCK_VB, Y2K_D3DLOCK_DISCARD);
+        add_stage(0, Y2K_STAGE_BEGIN, 50);
+        add_stage(0, Y2K_STAGE_END, 60);
+        add_stage(0, Y2K_STAGE_UNLOCK, 70);
         if (g_stage[0][Y2K_STAGE_DRAW].cycles != 400 ||
             g_stage[0][Y2K_STAGE_LOCK].count != 1 ||
-            g_stage[0][Y2K_STAGE_LOCK].cycles != 25) {
+            g_stage[0][Y2K_STAGE_LOCK].cycles != 25 ||
+            g_stage[0][Y2K_STAGE_BEGIN].cycles != 50 ||
+            g_stage[0][Y2K_STAGE_END].cycles != 60 ||
+            g_stage[0][Y2K_STAGE_UNLOCK].cycles != 70) {
             return 22;
+        }
+        rpc_calls = 0;
+        report_device_event(0, "coop", E_FAIL);
+        report_device_event(0, "coop", E_FAIL);
+        report_device_event(0, "coop", S_OK);
+        if (rpc_calls != 2 || !strstr(rpc_history[0], "event=coop hr=0x80004005") ||
+            !strstr(rpc_history[1], "event=coop hr=0x00000000")) {
+            return 23;
         }
     }
     puts("D3D lock, VP sampling, stage attribution, frame percentiles and bounded DISCARD markers OK");

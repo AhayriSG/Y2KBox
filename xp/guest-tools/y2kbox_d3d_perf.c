@@ -103,6 +103,8 @@ typedef struct { DWORD tid; unsigned long long created; unsigned long long cpu; 
 static Y2KThreadSample g_thread_samples[Y2K_THREAD_SAMPLE_CAP];
 static unsigned long long g_process_cpu_previous;
 static int g_process_cpu_valid;
+static unsigned long long g_system_total_previous, g_system_idle_previous;
+static int g_system_cpu_valid;
 
 static unsigned long long filetime_value(const FILETIME *ft)
 {
@@ -115,13 +117,31 @@ static void report_guest_cpu(DWORD elapsed_ms)
     FILETIME created, exited, kernel, user;
     unsigned long long process_cpu = 0;
     unsigned long process_x10 = 0;
-    unsigned process_valid = 0, thread_count = 0, thread_scan = 0;
+    unsigned process_valid = 0, system_valid = 0, thread_count = 0, thread_scan = 0;
+    unsigned long system_x10 = 0;
     DWORD top_tid[3] = {0, 0, 0};
     unsigned long top_x10[3] = {0, 0, 0};
     HANDLE snapshot;
     THREADENTRY32 entry;
     char cmd[320], reply[64];
     int n;
+
+    {
+        FILETIME idle_time, kernel_time, user_time;
+        if (GetSystemTimes(&idle_time, &kernel_time, &user_time)) {
+            unsigned long long idle = filetime_value(&idle_time);
+            unsigned long long total = filetime_value(&kernel_time) + filetime_value(&user_time);
+            if (g_system_cpu_valid && elapsed_ms && total >= g_system_total_previous &&
+                idle >= g_system_idle_previous && total - g_system_total_previous >= idle - g_system_idle_previous) {
+                system_x10 = (unsigned long)(((total - g_system_total_previous) -
+                    (idle - g_system_idle_previous)) / ((unsigned long long)elapsed_ms * 10ull));
+                system_valid = 1;
+            }
+            g_system_total_previous = total;
+            g_system_idle_previous = idle;
+            g_system_cpu_valid = 1;
+        }
+    }
 
     if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
         process_cpu = filetime_value(&kernel) + filetime_value(&user);
@@ -183,10 +203,10 @@ static void report_guest_cpu(DWORD elapsed_ms)
     }
 
     n = snprintf(cmd, sizeof(cmd),
-        "log y2kbox-telem-cpu pid=%lu born=%llu exe=%s ms=%lu valid=%u process_x10=%lu "
+        "log y2kbox-telem-cpu pid=%lu born=%llu exe=%s ms=%lu valid=%u process_x10=%lu system_valid=%u system_x10=%lu "
         "threads=%lu scan=%u top1=%lu:%lu top2=%lu:%lu top3=%lu:%lu",
         (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
-        (unsigned long)elapsed_ms, process_valid, process_x10, thread_count, thread_scan,
+        (unsigned long)elapsed_ms, process_valid, process_x10, system_valid, system_x10, thread_count, thread_scan,
         (unsigned long)top_tid[0], top_x10[0], (unsigned long)top_tid[1], top_x10[1],
         (unsigned long)top_tid[2], top_x10[2]);
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
@@ -197,7 +217,7 @@ static void report_device_event(unsigned api, const char *event, HRESULT hr)
     LONG previous = InterlockedExchange(&g_device_last_hr[api], (LONG)hr);
     char cmd[256], reply[64];
     int n;
-    if (event[0] != 'r' && SUCCEEDED(hr) && previous == 0) return;
+    if (event[0] != 'r' && previous == (LONG)hr) return;
     n = snprintf(cmd, sizeof(cmd),
         "log y2kbox-telem-device pid=%lu born=%llu exe=%s api=%u event=%s hr=0x%08lx seq=%lu",
         (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name, api + 8,
