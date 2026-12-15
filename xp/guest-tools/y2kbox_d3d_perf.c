@@ -1154,7 +1154,7 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
 {
     char cmd[320], reply[128];
     DWORD saved_error = GetLastError();
-    int rpc_ok;
+    int n, rpc_ok;
 
     {
         const Y2KPresentParameters *p = (const Y2KPresentParameters *)parameters;
