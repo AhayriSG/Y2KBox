@@ -114,11 +114,20 @@ static volatile LONG g_present_sequence[2];
 static volatile LONG g_device_last_coop_hr[2];
 static DWORD g_flusher_thread_id;
 #define Y2K_THREAD_SAMPLE_CAP 128
-typedef struct { DWORD tid; unsigned long long created; unsigned long long cpu; } Y2KThreadSample;
+typedef struct {
+    DWORD tid;
+    unsigned long long created;
+    unsigned long long cpu;
+    unsigned long long kernel_cpu;
+    unsigned long long user_cpu;
+} Y2KThreadSample;
 static Y2KThreadSample g_thread_samples[Y2K_THREAD_SAMPLE_CAP];
 static unsigned long long g_process_cpu_previous;
+static unsigned long long g_process_kernel_cpu_previous;
+static unsigned long long g_process_user_cpu_previous;
 static int g_process_cpu_valid;
 static unsigned long long g_system_total_previous, g_system_idle_previous;
+static unsigned long long g_system_kernel_previous, g_system_user_previous;
 static int g_system_cpu_valid;
 
 static unsigned long long filetime_value(const FILETIME *ft)
@@ -131,11 +140,13 @@ static void report_guest_cpu(DWORD elapsed_ms)
 {
     FILETIME created, exited, kernel, user;
     unsigned long long process_cpu = 0;
-    unsigned long process_x10 = 0;
+    unsigned long process_x10 = 0, process_kernel_x10 = 0, process_user_x10 = 0;
     unsigned process_valid = 0, system_valid = 0, thread_count = 0, thread_scan = 0;
-    unsigned long system_x10 = 0;
+    unsigned long system_x10 = 0, system_kernel_x10 = 0, system_user_x10 = 0;
     DWORD top_tid[3] = {0, 0, 0};
     unsigned long top_x10[3] = {0, 0, 0};
+    DWORD top_kernel_tid = 0, top_user_tid = 0;
+    unsigned long top_kernel_x10 = 0, top_user_x10 = 0;
     HANDLE snapshot;
     THREADENTRY32 entry;
     char cmd[320], reply[64];
@@ -175,27 +186,49 @@ static void report_guest_cpu(DWORD elapsed_ms)
         }
         if (have_times) {
             unsigned long long idle = filetime_value(&idle_time);
-            unsigned long long total = filetime_value(&kernel_time) + filetime_value(&user_time);
+            unsigned long long kernel_total = filetime_value(&kernel_time);
+            unsigned long long user_total = filetime_value(&user_time);
+            unsigned long long total = kernel_total + user_total;
             if (g_system_cpu_valid && elapsed_ms && total >= g_system_total_previous &&
-                idle >= g_system_idle_previous && total - g_system_total_previous >= idle - g_system_idle_previous) {
+                idle >= g_system_idle_previous &&
+                kernel_total >= g_system_kernel_previous &&
+                user_total >= g_system_user_previous &&
+                total - g_system_total_previous >= idle - g_system_idle_previous) {
+                unsigned long long idle_delta = idle - g_system_idle_previous;
+                unsigned long long kernel_delta = kernel_total - g_system_kernel_previous;
+                unsigned long long user_delta = user_total - g_system_user_previous;
+                unsigned long long divisor = (unsigned long long)elapsed_ms * 10ull;
                 system_x10 = (unsigned long)(((total - g_system_total_previous) -
-                    (idle - g_system_idle_previous)) / ((unsigned long long)elapsed_ms * 10ull));
+                    idle_delta) / divisor);
+                system_kernel_x10 = (unsigned long)((kernel_delta - idle_delta) / divisor);
+                system_user_x10 = (unsigned long)(user_delta / divisor);
                 system_valid = 1;
             }
             g_system_total_previous = total;
             g_system_idle_previous = idle;
+            g_system_kernel_previous = kernel_total;
+            g_system_user_previous = user_total;
             g_system_cpu_valid = 1;
         }
     }
 
     if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
-        process_cpu = filetime_value(&kernel) + filetime_value(&user);
-        if (g_process_cpu_valid && elapsed_ms != 0 && process_cpu >= g_process_cpu_previous) {
-            process_x10 = (unsigned long)((process_cpu - g_process_cpu_previous) /
-                                          ((unsigned long long)elapsed_ms * 10ull));
+        unsigned long long process_kernel = filetime_value(&kernel);
+        unsigned long long process_user = filetime_value(&user);
+        process_cpu = process_kernel + process_user;
+        if (g_process_cpu_valid && elapsed_ms != 0 &&
+            process_cpu >= g_process_cpu_previous &&
+            process_kernel >= g_process_kernel_cpu_previous &&
+            process_user >= g_process_user_cpu_previous) {
+            unsigned long long divisor = (unsigned long long)elapsed_ms * 10ull;
+            process_x10 = (unsigned long)((process_cpu - g_process_cpu_previous) / divisor);
+            process_kernel_x10 = (unsigned long)((process_kernel - g_process_kernel_cpu_previous) / divisor);
+            process_user_x10 = (unsigned long)((process_user - g_process_user_cpu_previous) / divisor);
             process_valid = 1;
         }
         g_process_cpu_previous = process_cpu;
+        g_process_kernel_cpu_previous = process_kernel;
+        g_process_user_cpu_previous = process_user;
         g_process_cpu_valid = 1;
     }
 
@@ -208,7 +241,7 @@ static void report_guest_cpu(DWORD elapsed_ms)
                 if (entry.th32OwnerProcessID == GetCurrentProcessId()) {
                     HANDLE thread;
                     FILETIME tc, te, tk, tu;
-                    unsigned long long born, cpu;
+                    unsigned long long born, cpu, kernel_cpu, user_cpu;
                     unsigned slot;
                     if (entry.th32ThreadID == g_flusher_thread_id) continue;
                     thread_count++;
@@ -216,12 +249,22 @@ static void report_guest_cpu(DWORD elapsed_ms)
                     if (!thread) continue;
                     if (GetThreadTimes(thread, &tc, &te, &tk, &tu)) {
                         unsigned j;
+                        unsigned long kernel_pct_x10 = 0, user_pct_x10 = 0;
                         born = filetime_value(&tc);
-                        cpu = filetime_value(&tk) + filetime_value(&tu);
+                        kernel_cpu = filetime_value(&tk);
+                        user_cpu = filetime_value(&tu);
+                        cpu = kernel_cpu + user_cpu;
                         slot = entry.th32ThreadID % Y2K_THREAD_SAMPLE_CAP;
                         if (elapsed_ms && g_thread_samples[slot].tid == entry.th32ThreadID &&
-                            g_thread_samples[slot].created == born && cpu >= g_thread_samples[slot].cpu) {
+                            g_thread_samples[slot].created == born &&
+                            cpu >= g_thread_samples[slot].cpu &&
+                            kernel_cpu >= g_thread_samples[slot].kernel_cpu &&
+                            user_cpu >= g_thread_samples[slot].user_cpu) {
                             unsigned long pct_x10 = (unsigned long)((cpu - g_thread_samples[slot].cpu) /
+                                ((unsigned long long)elapsed_ms * 10ull));
+                            kernel_pct_x10 = (unsigned long)((kernel_cpu - g_thread_samples[slot].kernel_cpu) /
+                                ((unsigned long long)elapsed_ms * 10ull));
+                            user_pct_x10 = (unsigned long)((user_cpu - g_thread_samples[slot].user_cpu) /
                                 ((unsigned long long)elapsed_ms * 10ull));
                             for (j = 0; j < 3; j++) {
                                 if (pct_x10 > top_x10[j]) {
@@ -235,10 +278,20 @@ static void report_guest_cpu(DWORD elapsed_ms)
                                     break;
                                 }
                             }
+                            if (kernel_pct_x10 > top_kernel_x10) {
+                                top_kernel_x10 = kernel_pct_x10;
+                                top_kernel_tid = entry.th32ThreadID;
+                            }
+                            if (user_pct_x10 > top_user_x10) {
+                                top_user_x10 = user_pct_x10;
+                                top_user_tid = entry.th32ThreadID;
+                            }
                         }
                         g_thread_samples[slot].tid = entry.th32ThreadID;
                         g_thread_samples[slot].created = born;
                         g_thread_samples[slot].cpu = cpu;
+                        g_thread_samples[slot].kernel_cpu = kernel_cpu;
+                        g_thread_samples[slot].user_cpu = user_cpu;
                     }
                     CloseHandle(thread);
                 }
@@ -256,7 +309,24 @@ static void report_guest_cpu(DWORD elapsed_ms)
         (unsigned long)InterlockedCompareExchange(&g_present_sequence[1], 0, 0),
         (unsigned long)top_tid[0], top_x10[0], (unsigned long)top_tid[1], top_x10[1],
         (unsigned long)top_tid[2], top_x10[2]);
-    if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    if (n > 0 && (size_t)n < sizeof(cmd)) {
+        y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
+
+    /* Keep the original compact CPU record stable; send the split breakdown
+     * separately so the RPCI 320-byte command limit cannot truncate it. */
+    n = snprintf(cmd, sizeof(cmd),
+        "log y2kbox-telem-cpu-detail pid=%lu born=%llu exe=%s ms=%lu valid=%u "
+        "pk=%lu pu=%lu system_valid=%u sk=%lu su=%lu "
+        "topk=%lu:%lu topu=%lu:%lu scan=%u",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+        (unsigned long)elapsed_ms, process_valid, process_kernel_x10,
+        process_user_x10, system_valid, system_kernel_x10, system_user_x10,
+        (unsigned long)top_kernel_tid, top_kernel_x10,
+        (unsigned long)top_user_tid, top_user_x10, thread_scan);
+    if (n > 0 && (size_t)n < sizeof(cmd)) {
+        y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
 }
 
 static void report_device_event(unsigned api, const char *event, HRESULT hr)
