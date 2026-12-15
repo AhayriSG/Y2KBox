@@ -142,9 +142,13 @@ Optional D3D diagnostics (off by default):
   slow calls are sampled at most once per method per second; failed calls are
   retained subject to the 256-record per-process limit and 256 KiB shared-file
   cap. Records include PID, process creation time, executable, thread ID,
-  latest Present sequence, method, cycles, HRESULT, and up to three user-mode
-  caller frames as module-relative offsets (ustack=). These are user-mode
-  call-site frames, not a kernel stack or a symbolized driver call stack.
+  latest Present sequence, method, cycles, HRESULT, ustack_status and up to
+  three user-mode caller frames as module-relative offsets (ustack=). The
+  telemetry probe is built with x86 frame pointers for XP stack walking.
+  Status distinguishes successful resolution (ok), raw-address fallback
+  (partial), zero captured frames (zero-frames), too few frames (short-stack),
+  and a missing capture export (api-missing). These are user-mode call-site
+  frames, not a kernel stack or a symbolized driver call stack.
 - Before the first retained D3D8 call, the trace attempts one bounded,
   read-only XP kernel-module inventory using NtQuerySystemInformation
   (SystemModuleInformation). Each kmod record contains the guest kernel module
