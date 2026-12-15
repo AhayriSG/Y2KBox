@@ -146,6 +146,13 @@ int main(void)
     unsigned i;
     DWORD wait;
 
+    if (cpu_delta_x10(10000000ull, 0, 1000) != 1000 ||
+        cpu_delta_x10(5000000ull, 0, 1000) != 500 ||
+        cpu_delta_x10(100ull, 200ull, 1000) != 0 ||
+        cpu_delta_x10(100ull, 0, 0) != 0) {
+        return 21;
+    }
+
     y2kbox_d3d_perf_attach_d3d8(first);
     if (patch_calls || g_enabled_state != 1) {
         {
