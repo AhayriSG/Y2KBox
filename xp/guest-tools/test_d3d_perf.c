@@ -227,6 +227,13 @@ int main(void)
         !strstr(last_rpc, "api=9 type=ts") ||
         !strstr(last_rpc, "18446744073709551615/18446744073709551615") ||
         !strstr(last_rpc, "partial=1")) {
+        fprintf(stderr,
+                "lock breakdown serialization failed: rpc_calls=%u len=%lu "
+                "api=%d max_value=%d partial=%d command=%s\\n",
+                rpc_calls, (unsigned long)strlen(last_rpc),
+                strstr(last_rpc, "api=9 type=ts") != NULL,
+                strstr(last_rpc, "18446744073709551615/18446744073709551615") != NULL,
+                strstr(last_rpc, "partial=1") != NULL, last_rpc);
         return 7;
     }
     device_slots[51] = (void *)fake_get_state;
