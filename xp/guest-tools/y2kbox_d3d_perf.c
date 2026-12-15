@@ -1037,18 +1037,40 @@ static int patch_device(void *dev, const Y2KSlotPatch *tbl, size_t n)
     return patched;
 }
 
-static void report_device_init(const char *api, DWORD behavior, int patched)
+typedef struct {
+    UINT width, height, format, backbuffer_count, multisample_type, swap_effect;
+    HWND device_window;
+    BOOL windowed, enable_auto_depth_stencil;
+    UINT auto_depth_stencil_format;
+    DWORD flags;
+    UINT fullscreen_refresh_rate, presentation_interval;
+} Y2KPresentParameters;
+
+static void report_device_init(const char *api, DWORD behavior, int patched,
+                               UINT adapter, UINT type, HWND focus_window,
+                               const void *parameters, unsigned long long elapsed)
 {
-    char cmd[256], reply[128];
+    char cmd[320], reply[128];
     DWORD saved_error = GetLastError();
     int rpc_ok;
 
-    snprintf(cmd, sizeof(cmd),
-             "log y2kbox-telem-init pid=%lu born=%llu exe=%s api=%s "
-             "behavior=0x%08lx hooks=%s",
-             (unsigned long)GetCurrentProcessId(), g_process_start_time,
-             g_exe_name, api,
-             (unsigned long)behavior, patched ? "ok" : "partial");
+    {
+        const Y2KPresentParameters *p = (const Y2KPresentParameters *)parameters;
+        snprintf(cmd, sizeof(cmd),
+                 "log y2kbox-telem-init pid=%lu born=%llu exe=%s api=%s adapter=%u type=%u "
+                 "focus=%p devwin=%p behavior=0x%08lx pp=%ux%u fmt=%u count=%u msaa=%u "
+                 "swap=%u windowed=%u depth=%u depthfmt=%u flags=0x%08lx refresh=%u "
+                 "interval=%u elapsed_kc=%lu hooks=%s",
+                 (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name, api,
+                 adapter, type, focus_window, p ? p->device_window : NULL,
+                 (unsigned long)behavior, p ? p->width : 0, p ? p->height : 0,
+                 p ? p->format : 0, p ? p->backbuffer_count : 0,
+                 p ? p->multisample_type : 0, p ? p->swap_effect : 0,
+                 p ? p->windowed : 0, p ? p->enable_auto_depth_stencil : 0,
+                 p ? p->auto_depth_stencil_format : 0, (unsigned long)(p ? p->flags : 0),
+                 p ? p->fullscreen_refresh_rate : 0, p ? p->presentation_interval : 0,
+                 (unsigned long)(elapsed / 1000ull), patched ? "ok" : "partial");
+    }
     rpc_ok = y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
     if (!rpc_ok || reply[0] != '1') {
         OutputDebugStringA("y2kbox-telem-init: RPCI log request failed\n");
@@ -1075,7 +1097,7 @@ static void report_device_init(const char *api, DWORD behavior, int patched)
             g_behavior = behavior; \
             int patched = patch_device(*out, TBL, sizeof(TBL) / sizeof(TBL[0])); \
             SAMPLE; \
-            report_device_init(API, behavior, patched); \
+            report_device_init(API, behavior, patched, adapter, type, wnd, pp, elapsed); \
         } \
         return hr; \
     }
