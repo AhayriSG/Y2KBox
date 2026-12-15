@@ -446,6 +446,10 @@ struct vmsvga3d_dxvk_surface_s {
     uint64_t vb_ring_profile_wrap_count, vb_ring_profile_high_water_bytes;
     uint64_t vb_ring_profile_overlap_discard_count;
     uint64_t vb_ring_profile_allocation_failures;
+    uint64_t vb_ring_profile_upgrade_failures;
+    uint64_t vb_ring_profile_method_failures;
+    uint64_t vb_ring_profile_lock_failures;
+    uint64_t vb_ring_profile_unlock_failures;
 
     VMSVGA3DD3D10CreateDesc d3d11_desc;
     void *d3d11_resource;
@@ -3989,11 +3993,15 @@ void vmsvga3d_dxvk_vb_ring_profile_capture(VMSVGA3DDxvk *dxvk,
             surface->vb_ring_profile_high_water_bytes = 0;
             surface->vb_ring_profile_overlap_discard_count = 0;
             surface->vb_ring_profile_allocation_failures = 0;
+            surface->vb_ring_profile_upgrade_failures = 0;
+            surface->vb_ring_profile_method_failures = 0;
+            surface->vb_ring_profile_lock_failures = 0;
+            surface->vb_ring_profile_unlock_failures = 0;
         } else {
             surface->vb_ring_profile_active = false;
             if (surface->vb_ring_profile_eligible) {
-                y2kbox_diag_log_printf_guaranteed( "Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=%u capacity_bytes=%" PRIu64 " allocated_bytes=%" PRIu64 " reused_bytes=%" PRIu64 " discard_count=%" PRIu64 " wrap_count=%" PRIu64 " high_water_bytes=%" PRIu64 " overlap_discard_count=%" PRIu64 " allocation_failures=%" PRIu64 "\n",
-                    surface->sid, surface->vb_ring_profile_capacity_bytes, surface->vb_ring_profile_allocated_bytes, surface->vb_ring_profile_reused_bytes, surface->vb_ring_profile_discard_count, surface->vb_ring_profile_wrap_count, surface->vb_ring_profile_high_water_bytes, surface->vb_ring_profile_overlap_discard_count, surface->vb_ring_profile_allocation_failures);
+                y2kbox_diag_log_printf_guaranteed( "Y2KBOX-PROF subsystem=vmvga.vb_ring surface_id=%u capacity_bytes=%" PRIu64 " allocated_bytes=%" PRIu64 " reused_bytes=%" PRIu64 " discard_count=%" PRIu64 " wrap_count=%" PRIu64 " high_water_bytes=%" PRIu64 " overlap_discard_count=%" PRIu64 " allocation_failures=%" PRIu64 " upgrade_failures=%" PRIu64 " method_failures=%" PRIu64 " lock_failures=%" PRIu64 " unlock_failures=%" PRIu64 "\n",
+                    surface->sid, surface->vb_ring_profile_capacity_bytes, surface->vb_ring_profile_allocated_bytes, surface->vb_ring_profile_reused_bytes, surface->vb_ring_profile_discard_count, surface->vb_ring_profile_wrap_count, surface->vb_ring_profile_high_water_bytes, surface->vb_ring_profile_overlap_discard_count, surface->vb_ring_profile_allocation_failures, surface->vb_ring_profile_upgrade_failures, surface->vb_ring_profile_method_failures, surface->vb_ring_profile_lock_failures, surface->vb_ring_profile_unlock_failures);
             }
         }
     }
@@ -17019,6 +17027,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
                 }
             } else if (surface->vb_ring_profile_active) {
                 surface->vb_ring_profile_allocation_failures++;
+                surface->vb_ring_profile_upgrade_failures++;
             }
         }
 
@@ -17074,6 +17083,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
                 }
             } else if (surface->vb_ring_profile_active) {
                 surface->vb_ring_profile_allocation_failures++;
+                surface->vb_ring_profile_upgrade_failures++;
             }
         }
 
@@ -17231,9 +17241,9 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
         !vmsvga3d_dxvk_get_method(
             surface->d3d9_resource, VMSVGA3D_DXVK_IDIRECT3DBUFFER9_UNLOCK,
             &unlock, sizeof(unlock))) {
-        if (surface->vb_ring_profile_active && is_ring_vb &&
-            lock_flags == VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE) {
+        if (surface->vb_ring_profile_active && is_ring_vb) {
             surface->vb_ring_profile_allocation_failures++;
+            surface->vb_ring_profile_method_failures++;
         }
         return false;
     }
@@ -17295,9 +17305,11 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
     qemu_perf_stats_add_work(lock_flags_stat, copy_size);
     qemu_perf_stats_add_work(lock_size_stat, copy_size);
     if (!vmsvga3d_dxvk_succeeded(result) || destination == NULL) {
-        if (surface->vb_ring_profile_active && is_ring_vb &&
-            lock_flags == VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE) {
-            surface->vb_ring_profile_allocation_failures++;
+        if (surface->vb_ring_profile_active && is_ring_vb) {
+            if (lock_flags == VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE) {
+                surface->vb_ring_profile_allocation_failures++;
+            }
+            surface->vb_ring_profile_lock_failures++;
         }
         if (dxvk->vb_ring_profile_detail) {
             y2kbox_diag_log_printf(
@@ -17359,8 +17371,11 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             if (did_overlap_discard) surface->vb_ring_profile_overlap_discard_count++;
             surface->vb_ring_profile_high_water_bytes = MAX(surface->vb_ring_profile_high_water_bytes, high_water);
         }
-    } else if (surface->vb_ring_profile_active && is_ring_vb && lock_flags == VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE) {
-        surface->vb_ring_profile_allocation_failures++;
+    } else if (surface->vb_ring_profile_active && is_ring_vb) {
+        if (lock_flags == VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE) {
+            surface->vb_ring_profile_allocation_failures++;
+        }
+        surface->vb_ring_profile_unlock_failures++;
     }
     if (dxvk->vb_ring_profile_detail) {
         y2kbox_diag_log_printf(
