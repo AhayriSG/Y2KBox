@@ -138,6 +138,18 @@ static unsigned long long filetime_value(const FILETIME *ft)
     return ((unsigned long long)ft->dwHighDateTime << 32) | ft->dwLowDateTime;
 }
 
+/* FILETIME deltas are 100 ns units; 1000 means one fully busy vCPU. */
+static unsigned long cpu_delta_x10(unsigned long long current,
+                                   unsigned long long previous,
+                                   DWORD elapsed_ms)
+{
+    if (!elapsed_ms || current < previous) {
+        return 0;
+    }
+    return (unsigned long)((current - previous) /
+                           ((unsigned long long)elapsed_ms * 10ull));
+}
+
 /* One sample per second. CPU values are tenths of one guest vCPU (1000 = 100%). */
 static void report_guest_cpu(DWORD elapsed_ms)
 {
@@ -224,9 +236,9 @@ static void report_guest_cpu(DWORD elapsed_ms)
             process_kernel >= g_process_kernel_cpu_previous &&
             process_user >= g_process_user_cpu_previous) {
             unsigned long long divisor = (unsigned long long)elapsed_ms * 10ull;
-            process_x10 = (unsigned long)((process_cpu - g_process_cpu_previous) / divisor);
-            process_kernel_x10 = (unsigned long)((process_kernel - g_process_kernel_cpu_previous) / divisor);
-            process_user_x10 = (unsigned long)((process_user - g_process_user_cpu_previous) / divisor);
+            process_x10 = cpu_delta_x10(process_cpu, g_process_cpu_previous, elapsed_ms);
+            process_kernel_x10 = cpu_delta_x10(process_kernel, g_process_kernel_cpu_previous, elapsed_ms);
+            process_user_x10 = cpu_delta_x10(process_user, g_process_user_cpu_previous, elapsed_ms);
             process_valid = 1;
         }
         g_process_cpu_previous = process_cpu;
@@ -263,12 +275,9 @@ static void report_guest_cpu(DWORD elapsed_ms)
                             cpu >= g_thread_samples[slot].cpu &&
                             kernel_cpu >= g_thread_samples[slot].kernel_cpu &&
                             user_cpu >= g_thread_samples[slot].user_cpu) {
-                            unsigned long pct_x10 = (unsigned long)((cpu - g_thread_samples[slot].cpu) /
-                                ((unsigned long long)elapsed_ms * 10ull));
-                            kernel_pct_x10 = (unsigned long)((kernel_cpu - g_thread_samples[slot].kernel_cpu) /
-                                ((unsigned long long)elapsed_ms * 10ull));
-                            user_pct_x10 = (unsigned long)((user_cpu - g_thread_samples[slot].user_cpu) /
-                                ((unsigned long long)elapsed_ms * 10ull));
+                            unsigned long pct_x10 = cpu_delta_x10(cpu, g_thread_samples[slot].cpu, elapsed_ms);
+                            kernel_pct_x10 = cpu_delta_x10(kernel_cpu, g_thread_samples[slot].kernel_cpu, elapsed_ms);
+                            user_pct_x10 = cpu_delta_x10(user_cpu, g_thread_samples[slot].user_cpu, elapsed_ms);
                             for (j = 0; j < 3; j++) {
                                 if (pct_x10 > top_x10[j]) {
                                     unsigned k;
