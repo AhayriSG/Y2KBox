@@ -148,9 +148,9 @@ static void trace_d3d8_call(const char *method, unsigned long long cycles, HRESU
     record = InterlockedIncrement(&g_d3d8_trace_records);
     if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
     n = snprintf(line, sizeof(line),
-                 "[pid=%lu exe=%s] %s cycles=%llu hr=0x%08lx\r\n",
-                 (unsigned long)GetCurrentProcessId(), g_exe_name,
-                 method, cycles, (unsigned long)(DWORD)hr);
+                 "[pid=%lu born=%llu exe=%s] %s cycles=%llu hr=0x%08lx\r\n",
+                 (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                 g_exe_name, method, cycles, (unsigned long)(DWORD)hr);
     if (n <= 0 || (size_t)n >= sizeof(line)) return;
     while (InterlockedExchange(&g_d3d8_trace_lock, 1) != 0) Sleep(0);
     file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
@@ -561,8 +561,9 @@ static void report_stage_breakdown(const Y2KLockBucket stages[2][Y2K_STAGE_TYPES
         for (i = 0; i < Y2K_STAGE_TYPES; i++) any |= stages[api][i].count != 0;
         if (!any) continue;
         n = snprintf(cmd, sizeof(cmd),
-                     "log y2kbox-telem-stage pid=%lu t=%lu api=%u inclusive=1",
-                     (unsigned long)GetCurrentProcessId(), (unsigned long)now, api + 8);
+                     "log y2kbox-telem-stage pid=%lu born=%llu exe=%s t=%lu api=%u inclusive=1",
+                     (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                     g_exe_name, (unsigned long)now, api + 8);
         if (n <= 0 || (size_t)n >= sizeof(cmd)) continue;
         pos = n;
         for (i = 0; i < Y2K_STAGE_TYPES; i++) {
@@ -597,7 +598,7 @@ static unsigned long long frame_percentile_kc(
 static void report_frame_percentiles(unsigned api,
                                      unsigned long long *samples, unsigned count)
 {
-    char cmd[224], reply[64];
+    char cmd[320], reply[64];
     int n;
     unsigned long long p50, p90, p95, p99;
     if (!count) return;
@@ -606,10 +607,10 @@ static void report_frame_percentiles(unsigned api,
     p95 = frame_percentile_kc(samples, count, 95);
     p99 = frame_percentile_kc(samples, count, 99);
     n = snprintf(cmd, sizeof(cmd),
-                 "log y2kbox-telem-frameq pid=%lu api=%u n=%u p50_kc=%lu p90_kc=%lu p95_kc=%lu p99_kc=%lu",
-                 (unsigned long)GetCurrentProcessId(), api + 8, count,
-                 (unsigned long)p50, (unsigned long)p90,
-                 (unsigned long)p95, (unsigned long)p99);
+                 "log y2kbox-telem-frameq pid=%lu born=%llu exe=%s api=%u n=%u p50_kc=%lu p90_kc=%lu p95_kc=%lu p99_kc=%lu",
+                 (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                 g_exe_name, api + 8, count, (unsigned long)p50,
+                 (unsigned long)p90, (unsigned long)p95, (unsigned long)p99);
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
 }
 

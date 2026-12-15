@@ -135,7 +135,7 @@ Optional D3D diagnostics (off by default):
   sparse rather than a complete API-call transcript.
 - y2kbox-telem-stage reports inclusive per-interval CPU time by API stage:
   d=draw, s=render state, x=texture state, r=resource creation, l=Lock,
-  p=Present, z=Reset. Values are count/total kilocycles. Nested calls can
+  p=Present, z=D3D8 Reset. Values are count/total kilocycles. Nested calls can
   overlap; do not add stage totals as mutually exclusive CPU buckets.
 - y2kbox-telem-frameq reports p50/p90/p95/p99 Present-interval percentiles over
   up to 128 recent frames per API. Values are guest RDTSC kilocycles, not
