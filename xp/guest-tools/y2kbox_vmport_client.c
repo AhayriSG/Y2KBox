@@ -21,6 +21,7 @@
 #define Y2KBOX_RPCI_RECVPAYLOAD           4u
 #define Y2KBOX_RPCI_RECVSTATUS            5u
 #define Y2KBOX_RPCI_CLOSE                 6u
+#define Y2KBOX_RPCI_MAX_COMMAND           320u
 
 #define Y2KBOX_RPCI_SUCCESS               0x0001u
 #define Y2KBOX_RPCI_DORECV                0x0002u
@@ -154,7 +155,7 @@ int y2kbox_vmport_rpci(const char *cmd, char *out_buf, size_t out_cap)
     ch.cookie_hi = r.esi & 0xFFFFu;
 
     /* 2. Send request size */
-    cmd_len = (DWORD)y2kbox_strnlen(cmd, 256);
+    cmd_len = (DWORD)y2kbox_strnlen(cmd, Y2KBOX_RPCI_MAX_COMMAND);
     if (!y2kbox_rpci_step(&ch, Y2KBOX_RPCI_SENDSIZE, cmd_len,
                           Y2KBOX_RPCI_SUCCESS, NULL)) {
         goto close_chan;

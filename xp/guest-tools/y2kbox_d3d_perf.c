@@ -507,7 +507,7 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         }
 
         format_vp_mode(g_behavior, vp, sizeof(vp));
-        /* Kept under the 256-byte RPCI command cap. Averages are in kilocycles per frame so they fit unsigned long. */
+        /* Keep the frame summary within the Guest Tools RPCI request limit. Averages are in kilocycles per frame so they fit unsigned long. */
         snprintf(cmd, sizeof(cmd),
                  "log y2kbox-telem api=%s pid=%lu born=%llu exe=%s vp=%s ms=%lu frames=%lu "
                  "frame_kc=%lu max_kc=%lu sub_kc=%lu present_kc=%lu "
