@@ -757,7 +757,7 @@ Make graphics investigations see **both sides at once**: what the guest display 
 **Additional telemetry candidates (future increments; not implemented by PR #34/#35):**
 * **Guest CPU utilization:** report process and/or system CPU usage with clearly defined sampling windows, so CPU saturation can be distinguished from graphics overhead. Keep guest CPU accounting separate from host QEMU CPU usage.
 * **Guest memory pressure:** report bounded system/process memory indicators and paging activity to help identify memory pressure and paging-related stutter; do not collect unrelated process details.
-* **Frame pacing / frame-time distribution:** add per-process frame-time histograms or percentiles and hitch/outlier counts, not just average and maximum cycle summaries. Preserve the existing RDTSC/TCG caveat and correlate with host timestamps rather than treating guest cycles as wall-clock time.
+* **Frame pacing / frame-time distribution:** PR #36 adds the first per-API guest Present-interval P50/P90/P95/P99 report over a bounded 128-sample window. Further work may add longer-window histograms, hitch/outlier counts and host-timestamp correlation. Preserve the existing RDTSC/TCG caveat; these percentiles are not wall-clock frame times.
 * **Display-mode changes:** report guest resolution, refresh-rate and display-mode transitions with timestamps/reasons where observable, so mode switches can be correlated with host display and rendering events.
 * **DirectSound diagnostics (adjacent, separately scoped):** useful for audio initialization/stutter investigations, but not graphics telemetry. Track as a distinct audio-diagnostics increment rather than expanding T28's graphics capture phases or conflating it with T30's EAX sound-card emulation research.
 
@@ -782,13 +782,14 @@ Make graphics investigations see **both sides at once**: what the guest display 
 
 * **DoD (task):** Phases 1-2 complete with owner-run Windows XP captures demonstrating guest/host correlation that T19/T26 alone could not provide, documented observability limits, and Linux/Windows CI plus the Guest Tools job green. Phases 3-5 are tracked as follow-ups with their own approval.
 
-## T29 (P3) Guest-side API and driver-boundary tracing; targeted guest-state inspection research — 🔴 TODO (first increments: PR #32 and PR #33 merged)
+## T29 (P3) Guest-side API and driver-boundary tracing; targeted guest-state inspection research — 🟡 IN PROGRESS (PR #36)
 
-**Status:** TODO. Guest-side D3D9 API tracing has started (PR #32 and PR #33 merged). Broader tracing needs owner approval per increment. Guest-memory inspection stays parked.
+**Status:** IN PROGRESS. PR #32 and PR #33 established D3D9 tracing; PR #36 adds sparse D3D8 failure/slow-call tracing, inclusive D3D8/9 stage timing and bounded per-API frame percentiles. CI and owner XP validation remain required. Guest-memory inspection stays parked.
 
 Extend the guest-side sniffing in `y2kbox_gpu.dll` so failures that never reach the SVGA3D protocol (for example an application rejecting the adapter during startup probing) become visible, and so the guest runtime/driver boundary can be observed from user mode. Output goes to the guest trace file and, once T28 Phase 1 lands, into the host capture.
 
 **Field notes (carried over)**
+* **PR #36 (open):** the existing Guest Tools checkbox / D3D9 trace trigger also enables sparse D3D8 API tracing to `C:\y2kbox_d3d8_trace.txt`. It records failed calls and calls over 100,000 guest RDTSC cycles, capped at 256 records per process and 256 KiB on disk. The new `y2kbox-telem-stage` summary attributes inclusive API-boundary time to draw, render state, texture state, resource creation, Lock, Present and Reset; `y2kbox-telem-frameq` reports P50/P90/P95/P99 Present intervals over 128 samples. Timings do not introspect private `vmx_fb.dll` internals, stage totals may overlap, and RDTSC remains virtual time under TCG. Pending hosted CI and owner XP validation with Hidden & Dangerous 2 and Crazy Taxi (issue #29).
 * **PR #32 / Session 194:** *The Sims 2* rejected DirectX 9.0c startup inside the guest `d3d9.dll` during `CheckDeviceFormat(D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING)` probing, before `CreateDevice` or any SVGA3D command, which host-side captures alone could not show. The opt-in tracer (`C:\y2kbox_d3d9_trace.txt`) pinpointed the failing call and led to the `hw/display/vmware_vga_dxvk.c` `D3DUSAGE_RENDERTARGET` format-qualification fix.
 * **PR #33 (open):** extends the same opt-in, rate-limited tracer to `IDirect3DDevice9` failures: resource creation, shader creation (with first-seen shader model versions), state validation, copy/`StretchRect` and draw failures. It also found that VMware's XP driver returns `E_FAIL` from `ValidateDevice` without setting the pass count, which a compat shim works around; that shim is a fix, not tracing.
 
