@@ -127,13 +127,19 @@ static char stack_test_status[24];
 
 static __attribute__((noinline)) void stack_capture_inner(void)
 {
+    volatile int keep_frame = 0;
     format_d3d8_user_stack(stack_test_text, sizeof(stack_test_text),
                            stack_test_status, sizeof(stack_test_status));
+    keep_frame++;
+    (void)keep_frame;
 }
 
 static __attribute__((noinline)) void stack_capture_outer(void)
 {
+    volatile int keep_frame = 0;
     stack_capture_inner();
+    keep_frame++;
+    (void)keep_frame;
 }
 
 static DWORD WINAPI producer(void *arg)
