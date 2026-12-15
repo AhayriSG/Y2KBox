@@ -151,6 +151,13 @@ Optional D3D diagnostics (off by default):
   CPU x10 values. valid/system_valid indicate whether the respective interval
   delta is available; scan=1 means the system thread snapshot succeeded.
   The telemetry flusher thread is excluded from top-thread ranking.
+- y2kbox-telem-draw reports calls/primitives by D3D primitive type:
+  pt=point list, ll=line list, ls=line strip, tl=triangle list,
+  ts=triangle strip, tf=triangle fan, other=unrecognized type.
+- y2kbox-telem-resource reports successful/failed creation counts for the
+  currently hooked 2D textures, render-target/offscreen surfaces, vertex
+  buffers and index buffers. The r stage retains aggregate creation timing;
+  resource destruction/lifetime counts are not included.
 - y2kbox-telem-device reports cooperative-level HRESULT transitions and every
   Reset attempt/result, along with the latest Present sequence.
 - y2kbox-telem-init includes adapter/device type, focus/device window, creation
