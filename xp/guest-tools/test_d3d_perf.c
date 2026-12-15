@@ -4,9 +4,9 @@
 #include "y2kbox_d3d_perf.c"
 
 static unsigned rpc_calls, patch_calls;
-static char last_rpc[256];
+static char last_rpc[384];
 static char last_reply[64];
-static char rpc_history[4][256];
+static char rpc_history[4][384];
 static int fail_rpc, in_fake_lock, rpc_in_fake_lock;
 static HRESULT fake_lock_result = E_FAIL;
 static DWORD fake_vp;

@@ -737,7 +737,7 @@ static void report_lock_breakdown(
     for (api = 0; api < 2; api++) {
         for (type = 0; type < Y2K_LOCK_TYPES; type++) {
             const Y2KLockBucket *b = buckets[api][type];
-            char cmd[256], reply[64];
+            char cmd[320], reply[64];
             int n;
 
             if (!b[0].count && !b[1].count && !b[2].count && !b[3].count) {
