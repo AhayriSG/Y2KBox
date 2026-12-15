@@ -521,6 +521,39 @@ static const Y2KSlotPatch g_lock_patch[K_COUNT] = {
     [K_IB8]   = { 11, (void *)hook_IB8Lock,   &g_orig_hook_IB8Lock },
 };
 
+#define UNLOCK_HOOK(fn, PARAMS, ARGS, API) \
+    static void *g_orig_##fn; \
+    static HRESULT WINAPI fn PARAMS \
+    { \
+        typedef HRESULT (WINAPI *fn##_pfn) PARAMS; \
+        unsigned long long t0 = y2k_rdtsc(); \
+        HRESULT hr = ((fn##_pfn)g_orig_##fn) ARGS; \
+        unsigned long long elapsed = y2k_rdtsc() - t0; \
+        add_stage(API, Y2K_STAGE_UNLOCK, elapsed); \
+        if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); \
+        return hr; \
+    }
+
+UNLOCK_HOOK(hook_Tex9Unlock, (void *self, UINT level), (self, level), 1)
+UNLOCK_HOOK(hook_Surf9Unlock, (void *self), (self), 1)
+UNLOCK_HOOK(hook_VB9Unlock, (void *self), (self), 1)
+UNLOCK_HOOK(hook_IB9Unlock, (void *self), (self), 1)
+UNLOCK_HOOK(hook_Tex8Unlock, (void *self, UINT level), (self, level), 0)
+UNLOCK_HOOK(hook_Surf8Unlock, (void *self), (self), 0)
+UNLOCK_HOOK(hook_VB8Unlock, (void *self), (self), 0)
+UNLOCK_HOOK(hook_IB8Unlock, (void *self), (self), 0)
+
+static const Y2KSlotPatch g_unlock_patch[K_COUNT] = {
+    [K_TEX9]  = { 20, (void *)hook_Tex9Unlock,  &g_orig_hook_Tex9Unlock },
+    [K_SURF9] = { 14, (void *)hook_Surf9Unlock, &g_orig_hook_Surf9Unlock },
+    [K_VB9]   = { 12, (void *)hook_VB9Unlock,   &g_orig_hook_VB9Unlock },
+    [K_IB9]   = { 12, (void *)hook_IB9Unlock,   &g_orig_hook_IB9Unlock },
+    [K_TEX8]  = { 17, (void *)hook_Tex8Unlock,  &g_orig_hook_Tex8Unlock },
+    [K_SURF8] = { 10, (void *)hook_Surf8Unlock, &g_orig_hook_Surf8Unlock },
+    [K_VB8]   = { 12, (void *)hook_VB8Unlock,   &g_orig_hook_VB8Unlock },
+    [K_IB8]   = { 12, (void *)hook_IB8Unlock,   &g_orig_hook_IB8Unlock },
+};
+
 static void note_resource(void *obj, Y2KResKind kind, int tracked)
 {
     size_t i = res_index(obj);
@@ -532,6 +565,8 @@ static void note_resource(void *obj, Y2KResKind kind, int tracked)
     InterlockedExchangePointer(&g_res_table[i], obj);
     y2kbox_patch_vtable_slot(obj, g_lock_patch[kind].slot,
                              g_lock_patch[kind].hook, g_lock_patch[kind].orig);
+    y2kbox_patch_vtable_slot(obj, g_unlock_patch[kind].slot,
+                             g_unlock_patch[kind].hook, g_unlock_patch[kind].orig);
 }
 
 static int usage_is_stall_prone(DWORD usage, UINT pool)
@@ -913,6 +948,24 @@ static void on_present(unsigned long long t0, unsigned long long dur, unsigned a
         return hr; \
     }
 
+#define SCENE_HOOK(fn, API, STAGE) \
+    static void *g_orig_##fn; \
+    static HRESULT WINAPI fn(void *self) \
+    { \
+        typedef HRESULT (WINAPI *fn##_pfn)(void *); \
+        unsigned long long t0 = y2k_rdtsc(); \
+        HRESULT hr = ((fn##_pfn)g_orig_##fn)(self); \
+        unsigned long long elapsed = y2k_rdtsc() - t0; \
+        add_stage(API, STAGE, elapsed); \
+        if ((API) == 0) trace_d3d8_call(#fn, elapsed, hr); \
+        return hr; \
+    }
+
+SCENE_HOOK(hook_D9BeginScene, 1, Y2K_STAGE_BEGIN)
+SCENE_HOOK(hook_D9EndScene, 1, Y2K_STAGE_END)
+SCENE_HOOK(hook_D8BeginScene, 0, Y2K_STAGE_BEGIN)
+SCENE_HOOK(hook_D8EndScene, 0, Y2K_STAGE_END)
+
 #define DP_PARAMS (void *self, UINT type, UINT start, UINT count)
 #define DP_ARGS (self, type, start, count)
 #define DPUP_PARAMS (void *self, UINT type, UINT count, const void *data, UINT stride)
@@ -961,6 +1014,36 @@ static HRESULT WINAPI hook_D8SetRenderState SETRS_PARAMS
     return hr;
 }
 
+static void *g_orig_hook_D9Reset;
+static HRESULT WINAPI hook_D9Reset(void *self, void *params)
+{
+    typedef HRESULT (WINAPI *pfn)(void *, void *);
+    unsigned long long t0 = y2k_rdtsc();
+    HRESULT hr = ((pfn)g_orig_hook_D9Reset)(self, params);
+    add_stage(1, Y2K_STAGE_RESET, y2k_rdtsc() - t0);
+    report_device_event(1, "reset", hr);
+    return hr;
+}
+
+static void *g_orig_hook_D9TestCooperativeLevel;
+static HRESULT WINAPI hook_D9TestCooperativeLevel(void *self)
+{
+    typedef HRESULT (WINAPI *pfn)(void *);
+    HRESULT hr = ((pfn)g_orig_hook_D9TestCooperativeLevel)(self);
+    report_device_event(1, "coop", hr);
+    return hr;
+}
+
+static void *g_orig_hook_D8TestCooperativeLevel;
+static HRESULT WINAPI hook_D8TestCooperativeLevel(void *self)
+{
+    typedef HRESULT (WINAPI *pfn)(void *);
+    HRESULT hr = ((pfn)g_orig_hook_D8TestCooperativeLevel)(self);
+    report_device_event(0, "coop", hr);
+    if (FAILED(hr)) trace_d3d8_call("TestCooperativeLevel", 0, hr);
+    return hr;
+}
+
 static void *g_orig_hook_D8Reset;
 static HRESULT WINAPI hook_D8Reset(void *self, void *params)
 {
@@ -969,6 +1052,7 @@ static HRESULT WINAPI hook_D8Reset(void *self, void *params)
     HRESULT hr = ((pfn)g_orig_hook_D8Reset)(self, params);
     unsigned long long elapsed = y2k_rdtsc() - t0;
     add_stage(0, Y2K_STAGE_RESET, elapsed);
+    report_device_event(0, "reset", hr);
     trace_d3d8_call("Reset", elapsed, hr);
     sample_d3d8_vp(self, Y2K_VP_RESET);
     return hr;
@@ -993,7 +1077,11 @@ static HRESULT WINAPI hook_D8ApplyStateBlock(void *self, DWORD token)
 
 /* IDirect3DDevice9 vtable slots (verified against MinGW d3d9.h). */
 static const Y2KSlotPatch g_dev9_patch[] = {
+    DEV_PATCH(3, hook_D9TestCooperativeLevel),
+    DEV_PATCH(16, hook_D9Reset),
     DEV_PATCH(17, hook_D9Present),
+    DEV_PATCH(41, hook_D9BeginScene),
+    DEV_PATCH(42, hook_D9EndScene),
     DEV_PATCH(23, hook_D9CreateTexture),
     DEV_PATCH(26, hook_D9CreateVB),
     DEV_PATCH(27, hook_D9CreateIB),
@@ -1009,7 +1097,10 @@ static const Y2KSlotPatch g_dev9_patch[] = {
 
 /* IDirect3DDevice8 vtable slots (verified against MinGW d3d8.h). */
 static const Y2KSlotPatch g_dev8_patch[] = {
+    DEV_PATCH(3, hook_D8TestCooperativeLevel),
     DEV_PATCH(14, hook_D8Reset),
+    DEV_PATCH(34, hook_D8BeginScene),
+    DEV_PATCH(35, hook_D8EndScene),
     DEV_PATCH(15, hook_D8Present),
     DEV_PATCH(20, hook_D8CreateTexture),
     DEV_PATCH(23, hook_D8CreateVB),
