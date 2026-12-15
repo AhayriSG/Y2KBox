@@ -139,7 +139,7 @@ Optional D3D diagnostics (off by default):
   latest Present sequence, method, cycles and HRESULT.
 - y2kbox-telem-stage reports inclusive per-interval count/total kilocycles:
   d=draw, s=render state, x=texture state, r=resource creation, l=Lock,
-  p=Present, z=Reset, b=BeginScene, e=EndScene, u=Unlock. D3D8 and D3D9
+  p=Present, z=Reset, b=BeginScene, e=EndScene, u=Unlock (tracked resources only). D3D8 and D3D9
   are covered. Nested calls can overlap; do not add stages as exclusive CPU
   buckets.
 - y2kbox-telem-frameq reports p50/p90/p95/p99, max_kc, and hitch2x/hitch3x
