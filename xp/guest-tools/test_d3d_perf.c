@@ -171,7 +171,7 @@ int main(void)
     if ((strcmp(stack_test_status, "ok") != 0 &&
          strcmp(stack_test_status, "partial") != 0) ||
         !stack_test_text[0] || strcmp(stack_test_text, "unavailable") == 0) {
-        fprintf(stderr, "D3D8 stack capture failed: status=%s frames=%s\\n",
+        fprintf(stderr, "D3D8 stack capture failed: status=%s frames=%s\n",
                 stack_test_status, stack_test_text);
         return 35;
     }
