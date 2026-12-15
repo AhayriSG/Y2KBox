@@ -144,8 +144,10 @@ Optional D3D diagnostics (off by default):
   buckets.
 - y2kbox-telem-frameq reports p50/p90/p95/p99, max_kc, and hitch2x/hitch3x
   over up to 128 Present intervals per API. Hitch counts are samples strictly
-  above 2x/3x the window P50. seq is the latest Present sequence. Guest RDTSC
-  values are not calibrated wall-clock time; under TCG they are virtual time.
+  above 2x/3x the window P50. seq is the latest Present sequence. Stage,
+  draw, resource, lock, submission and VP records carry the current API sequence;
+  CPU records carry both seq8 and seq9. Guest RDTSC values are not calibrated
+  wall-clock time; under TCG they are virtual time.
 - y2kbox-telem-cpu reports process_x10 and system_x10 (tenths of one vCPU:
   1000=100%), thread count, and top1/top2/top3 busiest thread IDs with their
   CPU x10 values. valid/system_valid indicate whether the respective interval
