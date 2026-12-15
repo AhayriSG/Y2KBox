@@ -117,7 +117,7 @@ Optional D3D diagnostics (off by default):
 - D3D frame-time telemetry can also be enabled manually by creating the empty
   C:\y2kbox_d3d_telemetry.txt file while the host flag is unset; an explicit
   host 0/1 takes precedence.
-- Start a Detailed capture (Ctrl+Alt+L); every second each game appends one line
+- During an active Detailed capture, each game appends one line per second
   to y2kbox-log-*.log.gz, for example:
   y2kbox-telem api=d3d8 pid=1234 exe=hd2.exe vp=hw ms=5000 frames=300
   frame_kc=16000 max_kc=40000 sub_kc=3000 present_kc=900 lock_kc=0 locks=0 draws=450
