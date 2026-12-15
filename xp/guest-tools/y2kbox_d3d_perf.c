@@ -606,7 +606,7 @@ static void format_d3d8_user_stack(char *out, size_t cap)
         return;
     }
     out[0] = '\0';
-    count = CaptureStackBackTrace(2, 3, frames, NULL);
+    count = CaptureStackBackTrace(3, 3, frames, NULL);
     for (i = 0; i < count; i++) {
         HMODULE module = NULL;
         char path[MAX_PATH];
