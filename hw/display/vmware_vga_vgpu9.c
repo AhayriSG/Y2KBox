@@ -1525,6 +1525,56 @@ bool vmsvga3d_d3d9_material(SVGA3dFace face,
     return true;
 }
 
+static void vmsvga3d_d3d9_sanitize_spot_cone(float *theta_out, float *phi_out)
+{
+    /*
+     * Modern Windows D3D9 drivers and fixed-function shader translators
+     * evaluate spotlight falloff via 1.0f / (cos(theta/2) - cos(phi/2)).
+     * Legacy games such as The Sims 2 (Create-A-Sim rim and prop spotlights)
+     * submit hard-edged spotlights with theta == phi, which makes that
+     * denominator zero and can blow out diffuse/specular lighting to solid
+     * white. Enforce a small non-zero cosine gap while preserving valid smooth
+     * cones untouched and keeping the outer cone angle phi intact.
+     */
+    const float pi = 3.14159265358979323846f;
+    const float min_cos_delta = 1e-3f;
+    const float min_zero_cone_cos_delta = 1e-4f;
+    float theta = *theta_out;
+    float phi = *phi_out;
+    float cos_half_theta;
+    float cos_half_phi;
+
+    if (!isfinite(phi) || phi < 0.0f) {
+        phi = 0.0f;
+    } else if (phi > pi) {
+        phi = pi;
+    }
+
+    if (!isfinite(theta) || theta < 0.0f) {
+        theta = 0.0f;
+    } else if (theta > phi) {
+        theta = phi;
+    }
+
+    cos_half_theta = cosf(theta * 0.5f);
+    cos_half_phi = cosf(phi * 0.5f);
+    if (cos_half_theta - cos_half_phi < min_cos_delta) {
+        float target_cos_half_theta = cos_half_phi + min_cos_delta;
+
+        if (target_cos_half_theta <= 1.0f) {
+            theta = 2.0f * acosf(target_cos_half_theta);
+        } else {
+            theta = 0.0f;
+            if (1.0f - cos_half_phi < min_zero_cone_cos_delta) {
+                phi = 2.0f * acosf(1.0f - min_zero_cone_cos_delta);
+            }
+        }
+    }
+
+    *theta_out = theta;
+    *phi_out = phi;
+}
+
 bool vmsvga3d_d3d9_light(const SVGA3dLightData *light,
                           VMSVGA3DD3D9Light *d3d_light)
 {
@@ -1564,6 +1614,10 @@ bool vmsvga3d_d3d9_light(const SVGA3dLightData *light,
     d3d_light->attenuation2 = light->attenuation2;
     d3d_light->theta = light->theta;
     d3d_light->phi = light->phi;
+
+    if (d3d_light->type == D3D9_LIGHT_SPOT) {
+        vmsvga3d_d3d9_sanitize_spot_cone(&d3d_light->theta, &d3d_light->phi);
+    }
 
     return true;
 }
