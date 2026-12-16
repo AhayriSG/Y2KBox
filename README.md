@@ -46,7 +46,13 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
 
 8. **Mention VMware results if available.** If you know whether the same issue occurs in VMware, include that information. This can help identify a potential guest SVGA driver issue.
 
-9. **Test proposed fixes.** If the agent proposes a fix in a pull request, test the new build in the same scene and capture the diagnostics again. Comparing the results helps determine whether the issue is fixed or whether further investigation is needed.
+9. **Test proposed fixes and improve diagnostics when the cause remains unknown.** When the coding agent proposes a fix in a pull request, build and test it in Y2KBox using the same game, scene, settings and reproduction steps that exposed the original issue. Capture the diagnostics again under comparable conditions and compare the new results with the original captures. Determine whether the fix actually resolves the issue, improves it, or leaves the underlying problem unchanged. Do not consider a fix verified simply because the code builds or the issue cannot be reproduced once.
+
+   If the coding agent cannot identify the cause or find a reliable fix, that is not a failure. Explain what the available evidence establishes, what remains unknown, and what additional information would help narrow down the problem.
+
+   If the coding agent finds that the existing logging is insufficient to investigate or fix the issue, ask it to propose and implement targeted improvements to Y2KBox's diagnostic coverage. This includes both the host's detailed `.log.gz` capture and the guest-side logs and telemetry. Add the missing events, timings, identifiers, counters or cross-layer correlations needed to answer the unanswered questions. Keep the instrumentation bounded, efficient and appropriately scoped: diagnostic logging must not introduce significant performance overhead, disrupt gameplay, or change the behaviour being investigated.
+
+   Once the additional instrumentation is available, reproduce the issue again, collect the improved diagnostics and continue the investigation using the new evidence. Repeat this process as necessary. **The goal is to make every investigation more informative and every proposed fix verifiable, even when a fix cannot be found.**
 
 [Full steps are explained here](docs/DIAGNOSTICS.md).
 
