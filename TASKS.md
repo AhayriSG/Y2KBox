@@ -827,3 +827,18 @@ Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final
   * Independent diagnostic switch `Y2KBOX_NO_HX87_JIT=1` (strictly orthogonal to `Y2KBOX_NO_HX87=1` and `Y2KBOX_NO_SSE_FAST=1`) and appended `hx87_jit_enabled`/`hx87_jit_fast` fields in `Y2KBOX_FP_PATH_STATS`, plus `hx87_no_jit` isolation verification in `xp/x87verify/run_x87_verify.sh`, `xp/fpuverify/run_fpu_verify.sh`, and `xp/cpuburn/run_cpuburn.py`.
 * **Explicitly excluded (out of scope or superseded):** VMVGA BQL-free FIFO/SYNC/BUSY, QHT/JumpCache/SoftTLB, `RDPMC` stub, host-x87 inline asm/libm trig/`FRNDINT` (superseded by PR #28 deterministic 80-bit SoftFloat trig), and value-returning `FSTS_ST0`/`FSTL_ST0` trampolines (superseded by `#PF`-atomic `gen_fsts_mem`/`gen_fstl_mem`).
 * **DoD:** Linux and Windows builds green; `x87verify` (including `hx87_no_jit`), `fpuverify`, `sseverify`, and strict `cpuburn-test` (`90/90`) all pass with `0` unexpected failures and `hx87_jit_fast > 0` in JIT-enabled modes; owner Windows XP A/B testing confirms NFSU2 performance gain without F1 Challenge or Joint Operations regressions.
+
+## T33 (P2) Transient guest-side vertex stretching and missing water anomalies — 🔴 TODO
+
+**Status:** TODO — newly logged during PR #33 (*The Sims 2* rendering verification) as a separate multi-game investigation.
+
+Investigate intermittent, brief geometry/vertex corruption and sudden missing-surface glitches observed across multiple 3D Windows XP titles:
+
+* **Reported cases:**
+  * ***The Sims 2* (Create-A-Sim):** Brief single-frame character mesh stretch toward the top of the frame during idle/camera movement, snapping immediately back to normal (`logs/captures/y2kbox-log-20261216-131533.log.gz` and `logs/captures/y2kbox-log-20261216-131533.png`). Host capture analysis isolated the glitch to a single mirror hair vertex (`index_sid=85`, `seq=67303`) with `y = 2.628` versus normal `4.67..4.86` — the corrupted vertex coordinate was already present in guest RAM prior to host D3D9 upload, with no host vertex-buffer overlap or upload error.
+  * ***Grand Theft Auto: Vice City* (intro):** Sudden transient vertex stretching during the intro sequence.
+  * ***Joint Operations: Typhoon Rising* (Base Assault map):** Sudden missing water surface on the Base Assault map.
+* **Investigation scope:**
+  * Determine whether these three symptoms share a common guest-execution root cause (for example, i386 TCG CPU/FPU/SSE/MMX state corruption, dynamic vertex-buffer lock/discard race, DMA/GART guest-RAM coherency, or guest-visible timing/state hazard) or represent distinct per-game bugs.
+  * Capture clean A/B repros (including comparing Windows TCG vs Linux KVM, and `Y2KBOX_NO_HX87=1` / `Y2KBOX_NO_SSE_FAST=1` where applicable) before proposing targeted fixes.
+* **DoD:** Root cause isolated with reproducible capture/evidence for each listed title (confirming shared vs. separate causes), targeted fix verified by host/guest tests and green Linux/Windows CI, and owner Windows XP validation confirming no transient vertex stretching in *The Sims 2* CAS and *GTA: Vice City* intro and restored water rendering on *Joint Operations* Base Assault without regressions.
