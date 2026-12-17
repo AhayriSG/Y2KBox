@@ -205,6 +205,7 @@ typedef struct StressFifo {
     atomic_uint_fast32_t fifo_busy;
     atomic_uint_fast32_t sync_reg;
     atomic_bool bh_scheduled;
+    atomic_bool display_tick_pending;
     atomic_bool producer_done;
 
     pthread_mutex_t bql;
@@ -285,7 +286,8 @@ static void stress_run_fifo_pass_locked(StressFifo *sf)
     pthread_mutex_lock(&sf->bql);
 
     bool scheduled = vmsvga_fifo_finish_live_pass(&stress_ops, sf, false, false);
-    if (stress_is_pending(sf) &&
+    if (atomic_load_explicit(&sf->fifo_busy, memory_order_acquire) != 0u &&
+        stress_is_pending(sf) &&
         !atomic_load_explicit(&sf->bh_scheduled, memory_order_acquire) &&
         !scheduled) {
         sf->trapped_busy_passes++;
@@ -317,16 +319,13 @@ static void *stress_producer_thread(void *arg)
             sf->skipped_sync_writes++;
         }
 
-        /* Periodically trigger an unsolicited display-refresh pass while sync
-         * may be 0, exercising the exact path that previously trapped BUSY=1. */
+        /* Periodically request an unsolicited display-refresh pass on the
+         * single consumer thread while sync may be 0, modeling QEMU's
+         * main-loop gui_timer path that previously trapped BUSY=1. */
         if ((i & 31u) == 0u) {
-            if (pthread_mutex_trylock(&sf->bql) == 0) {
-                if (stress_is_pending(sf)) {
-                    sf->display_runs++;
-                    stress_run_fifo_pass_locked(sf);
-                }
-                pthread_mutex_unlock(&sf->bql);
-            }
+            atomic_store_explicit(&sf->display_tick_pending, true,
+                                  memory_order_release);
+            pthread_cond_signal(&sf->main_wake);
         }
     }
 
@@ -348,6 +347,15 @@ static void test_multithreaded_dekker_and_display_continuation(void)
 
     pthread_mutex_lock(&sf.bql);
     for (;;) {
+        if (atomic_exchange_explicit(&sf.display_tick_pending, false,
+                                     memory_order_acq_rel)) {
+            if (stress_is_pending(&sf)) {
+                sf.display_runs++;
+                stress_run_fifo_pass_locked(&sf);
+            }
+            continue;
+        }
+
         if (atomic_exchange_explicit(&sf.bh_scheduled, false,
                                      memory_order_acq_rel)) {
             sf.bh_runs++;
