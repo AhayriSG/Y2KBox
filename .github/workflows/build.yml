@@ -168,7 +168,7 @@ jobs:
               -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test_kvm.out || true
             grep -q '^OK' tcg_arch_test_kvm.out
           fi
-      - name: SVGA FIFO, BQL & SDL2 concurrency verification (Layers A-D: Unit/Model + Stress + ASan/UBSan + TSan + Multi-seed)
+      - name: SVGA FIFO, BQL & SDL2 concurrency verification (Layers A-D - Unit/Model + Stress + ASan/UBSan + TSan + Multi-seed)
         timeout-minutes: 10
         run: |
           bash xp/bench/run_concurrency_verify.sh --mode all
