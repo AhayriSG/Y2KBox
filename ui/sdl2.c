@@ -31,6 +31,7 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/sdl2-refresh.h"
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
@@ -95,7 +96,6 @@ static int guest_x, guest_y;
 static SDL_Cursor *guest_sprite;
 static Notifier mouse_mode_notifier;
 
-#define SDL2_REFRESH_INTERVAL_BUSY 10
 #define SDL2_MAX_IDLE_COUNT (2 * GUI_REFRESH_INTERVAL_DEFAULT \
                              / SDL2_REFRESH_INTERVAL_BUSY + 1)
 
@@ -1603,16 +1603,19 @@ void sdl2_poll_events(struct sdl2_console *scon)
         }
     }
 
-    if (idle) {
-        if (scon->idle_counter < SDL2_MAX_IDLE_COUNT) {
-            scon->idle_counter++;
-            if (scon->idle_counter >= SDL2_MAX_IDLE_COUNT) {
-                scon->dcl.update_interval = GUI_REFRESH_INTERVAL_DEFAULT;
-            }
-        }
+    if (!(scon->real_window &&
+          (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
+        bool display_active = scon->display_activity || scon->present_dirty ||
+                              scon->updates != 0;
+
+        scon->display_activity = false;
+        scon->dcl.update_interval = sdl2_refresh_update_interval(
+            &scon->idle_counter, SDL2_MAX_IDLE_COUNT,
+            &scon->display_idle_counter,
+            idle != 0, display_active,
+            GUI_REFRESH_INTERVAL_DEFAULT);
     } else {
-        scon->idle_counter = 0;
-        scon->dcl.update_interval = SDL2_REFRESH_INTERVAL_BUSY;
+        scon->display_activity = false;
     }
 }
 

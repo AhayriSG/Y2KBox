@@ -168,6 +168,11 @@ jobs:
               -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test_kvm.out || true
             grep -q '^OK' tcg_arch_test_kvm.out
           fi
+      - name: SVGA FIFO sync & SDL2 refresh unit/concurrency tests
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pthread -I. -Iinclude \
+            xp/bench/test_vmsvga_fifo_sync.c -o build/test_vmsvga_fifo_sync
+          ./build/test_vmsvga_fifo_sync
       - name: x87/FPU two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
         run: |
           bash xp/x87verify/check_i386_collector.sh build/i386-audit

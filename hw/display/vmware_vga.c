@@ -50,6 +50,7 @@
 #include "hw/i386/vmport-vmvga.h"
 #include "include/vmware_vga_compat.h"
 #include "include/vmware_vga_gmr.h"
+#include "include/vmsvga_fifo_sync.h"
 #include "include/includeCheck.h"
 #pragma pack(push, 1)
 #include "include/svga_types.h"
@@ -6382,6 +6383,50 @@ static bool vmsvga_fifo_reacquire_bql(struct vmsvga_state_s *s,
     return *len >= 1;
 }
 
+static bool vmsvga_fifo_sync_is_pending(void *opaque)
+{
+    return vmsvga_fifo_pending((struct vmsvga_state_s *)opaque);
+}
+
+static void vmsvga_fifo_sync_set_sync(void *opaque, bool active)
+{
+    struct vmsvga_state_s *s = opaque;
+
+    qatomic_set(&s->sync, active ? 1 : 0);
+}
+
+static void vmsvga_fifo_sync_set_busy(void *opaque, bool busy)
+{
+    struct vmsvga_state_s *s = opaque;
+
+    if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
+        qatomic_set(&s->fifo[SVGA_FIFO_BUSY], cpu_to_le32(busy ? 1 : 0));
+    }
+}
+
+static void vmsvga_fifo_sync_memory_barrier(void *opaque)
+{
+    (void)opaque;
+    smp_mb();
+}
+
+static void vmsvga_fifo_sync_schedule_bh(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+
+    if (s->fifo_bh != NULL) {
+        qemu_bh_schedule(s->fifo_bh);
+    }
+}
+
+static const VmsvgaFifoSyncOps vmsvga_fifo_sync_ops = {
+    .is_pending = vmsvga_fifo_sync_is_pending,
+    .set_sync = vmsvga_fifo_sync_set_sync,
+    .set_busy = vmsvga_fifo_sync_set_busy,
+    .memory_barrier = vmsvga_fifo_sync_memory_barrier,
+    .schedule_bh = vmsvga_fifo_sync_schedule_bh,
+};
+
 static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                             uint32_t dx_context)
 {
@@ -6402,15 +6447,15 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     bool saved_gart_txn_batch_allowed;
     bool bql_released = false;
     bool can_release_bql;
+    bool fifo_stalled = false;
+    uint32_t initial_stop;
 
     /* Keep register-command-buffer and legacy FIFO side effects ordered.
      * Private FIFO parsing for a queued command buffer sets
      * cb_fifo_scratch_in_use, so it must not recursively drain its own queue. */
     if (!s->cb_fifo_scratch_in_use && s->cb_active_work != NULL &&
         s->cb_yield_waiting) {
-        if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-            s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(1);
-        }
+        vmsvga_fifo_sync_set_busy(s, true);
         return;
     }
     if (!s->cb_fifo_scratch_in_use &&
@@ -6431,26 +6476,32 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
             vmsvga_damage_flush(s);
         }
         cursor_update_from_fifo(s);
-        qatomic_set(&s->sync, 0);
-        if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-            s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(0);
+        if (!s->cb_fifo_scratch_in_use) {
+            vmsvga_fifo_finish_live_pass(&vmsvga_fifo_sync_ops, s,
+                                         false, false);
+        } else {
+            qatomic_set(&s->sync, 0);
+            vmsvga_fifo_sync_set_busy(s, false);
         }
         if (trace_flight &&
             (vmsvga_trace_detail_enabled(s) ||
              s->trace_now.fifo_runs <= 4)) {
+            uint32_t fifo_busy =
+                vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY) ?
+                le32_to_cpu(qatomic_read(&s->fifo[SVGA_FIFO_BUSY])) : 0;
             y2kbox_diag_log_printf(
-                    "VMVGA-SYNC fifo-run-end reason=empty sync=%u pending=0 "
-                    "busy=0 stop=0x%08x next=0x%08x mask=0x%08x "
+                    "VMVGA-SYNC fifo-run-end reason=empty sync=%u pending=%u "
+                    "busy=%u stop=0x%08x next=0x%08x mask=0x%08x "
                     "status=0x%08x fence=%u\n",
-                    s->sync, s->fifo_stop, s->fifo_next, s->irq_mask,
+                    s->sync, vmsvga_fifo_pending(s), fifo_busy,
+                    s->fifo_stop, s->fifo_next, s->irq_mask,
                     s->irq_status, s->fence);
         }
         return;
     }
 
-    if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-        s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(1);
-    }
+    vmsvga_fifo_sync_set_busy(s, true);
+    initial_stop = s->fifo_stop;
 
     saved_gart_txn_batch_allowed = s->gart_txn_batch_allowed;
     s->gart_txn_batch_allowed = true;
@@ -8161,6 +8212,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
         }
 
         if (s->fifo_stop == fifo_start && len == 0) {
+            fifo_stalled = true;
             VMVGA_TRACE_LOCAL(
                 VMVGA_TRACE_STATE,
                 "FIFO_STALL cmd=%u stop=0x%08x next=0x%08x words=%d sync=%u",
@@ -8250,25 +8302,22 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     vmsvga_cursor_definition_clear(&cursor);
     cursor_update_from_fifo(s);
 
-    if (vmsvga_fifo_pending(s)) {
-        /*
-         * Pending work includes both fairness-budget exhaustion and a command
-         * which was rewound/stalled. In either case the FIFO is not drained, so
-         * preserve an explicit SYNC and keep the FIFO-side busy hint asserted.
-         */
-        if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-            s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(1);
-        }
+    if (!s->cb_fifo_scratch_in_use) {
+        bool stalled = fifo_stalled || (s->fifo_stop == initial_stop);
+        bool cb_waiting = s->cb_active_work != NULL && s->cb_yield_waiting;
+
+        vmsvga_fifo_finish_live_pass(&vmsvga_fifo_sync_ops, s,
+                                     stalled, cb_waiting);
+    } else if (vmsvga_fifo_pending(s)) {
+        vmsvga_fifo_sync_set_busy(s, true);
     } else {
         qatomic_set(&s->sync, 0);
-        if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-            s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(0);
-        }
+        vmsvga_fifo_sync_set_busy(s, false);
     }
     if (trace_flight) {
         uint32_t fifo_busy =
             vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY) ?
-            le32_to_cpu(s->fifo[SVGA_FIFO_BUSY]) : 0;
+            le32_to_cpu(qatomic_read(&s->fifo[SVGA_FIFO_BUSY])) : 0;
         uint32_t fifo_goal =
             vmsvga_fifo_has_reg(s, SVGA_FIFO_FENCE_GOAL) ?
             le32_to_cpu(s->fifo[SVGA_FIFO_FENCE_GOAL]) : 0;
@@ -8308,24 +8357,15 @@ static void vmsvga_fifo_run(struct vmsvga_state_s *s,
 static void vmsvga_fifo_bh(void *opaque)
 {
     struct vmsvga_state_s *s = opaque;
-    uint32_t previous_stop;
 
     if (!s->enable || !s->config) {
         qatomic_set(&s->sync, 0);
-        if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-            s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(0);
-        }
+        vmsvga_fifo_sync_set_busy(s, false);
         return;
     }
 
     vmsvga_try_commit_mode(s);
-    previous_stop = s->fifo_stop;
     vmsvga_fifo_run(s, false, SVGA3D_INVALID_ID);
-
-    if (qatomic_read(&s->sync) && vmsvga_fifo_pending(s) &&
-        s->fifo_stop != previous_stop) {
-        qemu_bh_schedule(s->fifo_bh);
-    }
 }
 
 /*
@@ -9351,7 +9391,7 @@ static inline void vmsvga_fifo_set_busy(struct vmsvga_state_s *s,
                                         bool busy)
 {
     if (vmsvga_fifo_has_reg(s, SVGA_FIFO_BUSY)) {
-        s->fifo[SVGA_FIFO_BUSY] = cpu_to_le32(busy ? 1 : 0);
+        qatomic_set(&s->fifo[SVGA_FIFO_BUSY], cpu_to_le32(busy ? 1 : 0));
     }
 }
 
@@ -10104,11 +10144,11 @@ static uint32_t vmsvga_value_read(void *opaque, uint32_t address)
             s->trace_now.busy_reads++;
             s->trace_activity_seq++;
         }
-        if (qatomic_read(&s->sync)) {
+        if (qatomic_read(&s->sync) || vmsvga_fifo_pending(s)) {
             vmsvga_try_commit_mode(s);
             vmsvga_fifo_run(s, false, SVGA3D_INVALID_ID);
         }
-        ret = qatomic_read(&s->sync);
+        ret = qatomic_read(&s->sync) || vmsvga_fifo_pending(s);
         /* vmware_value_read already traces this register when enabled. */
         VPRINT("SVGA_REG_BUSY register %u with the return of %u\n", index, ret);
         break;
@@ -10559,20 +10599,8 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
           s->trace_activity_seq++;
       }
       if (s->enable && s->config) {
-          if (vmsvga_fifo_pending(s)) {
-              qatomic_set(&s->sync, 1);
-              qemu_bh_schedule(s->fifo_bh);
-              sync_scheduled = true;
-          } else {
-              /*
-               * An empty FIFO is already fully synchronized.  Avoid waking a
-               * bottom half which can only rediscover STOP == NEXT and clear
-               * BUSY again.  A legacy SVGA_REG_BUSY read observes the same
-               * completed state (zero) as it would after that empty pass.
-               */
-              qatomic_set(&s->sync, 0);
-              vmsvga_fifo_set_busy(s, false);
-          }
+          sync_scheduled = vmsvga_fifo_handle_sync_write(
+              &vmsvga_fifo_sync_ops, s);
       }
       if (vmsvga_trace_flight_enabled() &&
           (vmsvga_trace_detail_enabled(s) ||

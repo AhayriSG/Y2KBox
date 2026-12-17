@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–198; older context above is retained for continuity.
+> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–199; older context above is retained for continuity.
 
 ## How to use this file
 
@@ -295,3 +295,7 @@
 - Added a bounded D3D9 spotlight normalization path for spotlights: normalized direction and a linear hemisphere cone (theta=0, phi=pi, falloff=1) avoid degenerate cone division and pow() blow-outs.
 - Owner Windows XP A/B testing found the hemisphere approach fixes The Sims 2 Create-A-Sim overexposure without the IGI 2 lighting regression seen with the narrower theta=0 candidate. Local git diff --check, hxtool, and ASan/UBSan spotlight unit tests passed; hosted CI remains pending for this PR.
 - Added T35 to track transient guest-side vertex stretching in The Sims 2 CAS and GTA: Vice City, plus missing water in Joint Operations Base Assault.
+### Session 199 — T36 (`perf/fix-periodic-d3d-stutter`): Periodic D3D stutter, mouse-movement refresh throttling, and 16-bit flip readbacks
+- Analyzed all four detailed host captures (`DXDiag D3D7`, `GTA: Vice City`, `Colin McRae Rally 3`, `The Sims 2`) and all three guest D3D traces (`Vice City`, `CMR3`, `The Sims 2`).
+- Fixed the shared root cause of the recurring ~3s/1s severe stutter: `vmsvga_update_display_impl()` ran `vmsvga_fifo_run()` with `s->sync == 0` and left `SVGA_FIFO_BUSY = 1` without scheduling `s->fifo_bh`, trapping `vmx_fb.dll` at 33.3 Hz display-timer drain (100k–485k queued FIFO words and 0.3–1.2 s `CPL=0` `Present()` stalls). Added Dekker-safe FIFO sync/BH continuation (`hw/display/include/vmsvga_fifo_sync.h`, `vmware_vga.c`, `vmware_vga_3d.c`), active-display 16 ms SDL2 refresh pacing (`include/ui/sdl2-refresh.h`, `ui/sdl2*.c`) eliminating 33.3 Hz idle throttling and 3x mouse-movement acceleration, 16-bit flip superseding (`vmware_vga_3d.c`), and async-present `QEMU_PERF_VMVGA_SCREEN_TARGET_PRESENT` telemetry.
+- Added `xp/bench/test_vmsvga_fifo_sync.c` (unit + 60k-batch multi-threaded Dekker stress + SDL2 refresh policy tests; passed locally under ASan/UBSan and `-O2 -Werror`) and wired it into Linux CI; hosted CI and owner Windows XP validation (CMR3, Vice City, Sims 2, DXDiag D3D7/D3D8/D3D9 including DXDiag `sec=3..4` `GetTickCount()` re-check) remain pending on the PR.
