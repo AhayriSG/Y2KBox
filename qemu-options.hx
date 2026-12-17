@@ -583,6 +583,65 @@ SRST
     the current launch.
 ERST
 
+DEF("fix1", 0, QEMU_OPTION_y2kbox_fix1,
+    "-fix1               D3D9 spotlight fix candidate 1 (theta=0 on all spots, default)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix1``
+    Select D3D9 spotlight lighting fix candidate 1 (set inner cone angle
+    ``theta = 0`` on all spotlights with normalized direction). This is the
+    default behavior.
+ERST
+DEF("fix2", 0, QEMU_OPTION_y2kbox_fix2,
+    "-fix2               D3D9 spotlight fix candidate 2 (hemisphere theta=0, phi=pi)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix2``
+    Select D3D9 spotlight lighting fix candidate 2 (``theta = 0``, ``phi = pi``,
+    ``falloff = 1``).
+ERST
+DEF("fix3", 0, QEMU_OPTION_y2kbox_fix3,
+    "-fix3               D3D9 spotlight fix candidate 3 (translate spots as point lights)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix3``
+    Select D3D9 spotlight lighting fix candidate 3 (translate D3D9 spotlights
+    as point lights preserving position, color, range, and attenuation).
+ERST
+DEF("fix4", 0, QEMU_OPTION_y2kbox_fix4,
+    "-fix4               D3D9 spotlight fix candidate 4 (theta=0 + clamp RGB <= 1.0)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix4``
+    Select D3D9 spotlight lighting fix candidate 4 (``theta = 0`` on all
+    spotlights and clamp spotlight diffuse/specular RGB to ``[0, 1]``).
+ERST
+DEF("fix5", 0, QEMU_OPTION_y2kbox_fix5,
+    "-fix5               D3D9 spotlight fix candidate 5 (theta=0 + 0.5x spotlight RGB)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix5``
+    Select D3D9 spotlight lighting fix candidate 5 (``theta = 0`` on all
+    spotlights and scale spotlight diffuse/specular RGB by ``0.5``).
+ERST
+DEF("fix6", 0, QEMU_OPTION_y2kbox_fix6,
+    "-fix6               D3D9 spotlight fix candidate 6 (theta=0 only when theta==phi)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix6``
+    Select D3D9 spotlight lighting fix candidate 6 (set ``theta = 0`` only on
+    degenerate ``theta == phi`` spotlights, leaving smooth cones untouched).
+ERST
+DEF("fix7", 0, QEMU_OPTION_y2kbox_fix7,
+    "-fix7               D3D9 spotlight fix candidate 7 (host D3D9 software vertex processing)\n",
+    QEMU_ARCH_ALL)
+SRST
+``-fix7``
+    Select D3D9 spotlight lighting fix candidate 7 (create host D3D9 device
+    with software vertex processing and guard degenerate ``theta == phi``
+    spotlights).
+ERST
+
 DEF("y2kboxdebugmode", HAS_ARG, QEMU_OPTION_y2kboxdebugmode,
     "-y2kboxdebugmode on|cdvd-atapi\n"
     "                enable unified detailed logging or CDVD-ATAPI tracing\n",

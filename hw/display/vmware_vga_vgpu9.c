@@ -1525,54 +1525,129 @@ bool vmsvga3d_d3d9_material(SVGA3dFace face,
     return true;
 }
 
-static void vmsvga3d_d3d9_sanitize_spot_cone(float *theta_out, float *phi_out)
+static float vmsvga3d_d3d9_clamp_unit(float v)
+{
+    if (!isfinite(v) || v < 0.0f) {
+        return 0.0f;
+    }
+    if (v > 1.0f) {
+        return 1.0f;
+    }
+    return v;
+}
+
+static void vmsvga3d_d3d9_sanitize_spot_light(VMSVGA3DD3D9Light *d3d_light)
 {
     /*
-     * Modern Windows D3D9 drivers and fixed-function shader translators
-     * evaluate spotlight falloff via 1.0f / (cos(theta/2) - cos(phi/2)).
-     * Legacy games such as The Sims 2 (Create-A-Sim rim and prop spotlights)
-     * submit hard-edged spotlights with theta == phi, which makes that
-     * denominator zero and can blow out diffuse/specular lighting to solid
-     * white. Enforce a small non-zero cosine gap while preserving valid smooth
-     * cones untouched and keeping the outer cone angle phi intact.
+     * Some Windows D3D9 fixed-function vertex lighting drivers/translators
+     * evaluate spotlight cone falloff as:
+     *
+     *   spot = pow(max(0, (rho - cos(phi/2)) / (cos(theta/2) - cos(phi/2))),
+     *              falloff)
+     *
+     * without clamping the ratio to 1.0 when rho > cos(theta/2).  Hard-edged
+     * spotlights with theta == phi (such as The Sims 2 Create-A-Sim rim/prop
+     * lights) divide by zero and blow out to +Inf/NaN, and even non-zero
+     * inner cones (theta > 0) produce ratios > 1.0 that saturate diffuse and
+     * MODULATE2X lighting to solid white.
+     *
+     * Normalizing direction (so rho = dot(-L, D) <= 1.0) and setting
+     * theta = 0.0 (cos(theta/2) = 1.0) while preserving the outer cone angle
+     * phi (with 1.0 - cos(phi/2) >= 1e-4) keeps the falloff ratio bounded in
+     * [0.0, 1.0] identically on both clamped and unclamped host D3D9 drivers.
      */
     const float pi = 3.14159265358979323846f;
-    const float min_cos_delta = 1e-3f;
-    const float min_zero_cone_cos_delta = 1e-4f;
-    float theta = *theta_out;
-    float phi = *phi_out;
-    float cos_half_theta;
-    float cos_half_phi;
+    const float min_cos_delta = 1e-4f;
+    const float degen_cos_delta = 1e-3f;
+    int fix_mode = y2kbox_get_d3d9_spot_fix();
+    float dx = d3d_light->direction.x;
+    float dy = d3d_light->direction.y;
+    float dz = d3d_light->direction.z;
+    float len_sq;
+    float theta = d3d_light->theta;
+    float phi = d3d_light->phi;
+
+    if (!isfinite(dx) || !isfinite(dy) || !isfinite(dz)) {
+        dx = 0.0f;
+        dy = 0.0f;
+        dz = 1.0f;
+    }
+    len_sq = dx * dx + dy * dy + dz * dz;
+    if (isfinite(len_sq) && len_sq > 0.0f) {
+        float inv_len = 1.0f / sqrtf(len_sq);
+        d3d_light->direction.x = dx * inv_len;
+        d3d_light->direction.y = dy * inv_len;
+        d3d_light->direction.z = dz * inv_len;
+    } else {
+        d3d_light->direction.x = 0.0f;
+        d3d_light->direction.y = 0.0f;
+        d3d_light->direction.z = 1.0f;
+    }
 
     if (!isfinite(phi) || phi < 0.0f) {
         phi = 0.0f;
     } else if (phi > pi) {
         phi = pi;
     }
-
-    if (!isfinite(theta) || theta < 0.0f) {
-        theta = 0.0f;
-    } else if (theta > phi) {
-        theta = phi;
+    if (1.0f - cosf(phi * 0.5f) < min_cos_delta) {
+        phi = 2.0f * acosf(1.0f - min_cos_delta);
     }
 
-    cos_half_theta = cosf(theta * 0.5f);
-    cos_half_phi = cosf(phi * 0.5f);
-    if (cos_half_theta - cos_half_phi < min_cos_delta) {
-        float target_cos_half_theta = cos_half_phi + min_cos_delta;
+    if (!isfinite(d3d_light->falloff) || d3d_light->falloff < 0.0f) {
+        d3d_light->falloff = 1.0f;
+    }
 
-        if (target_cos_half_theta <= 1.0f) {
-            theta = 2.0f * acosf(target_cos_half_theta);
-        } else {
+    switch (fix_mode) {
+    case Y2KBOX_D3D9_SPOT_FIX_HEMISPHERE:
+        d3d_light->theta = 0.0f;
+        d3d_light->phi = pi;
+        d3d_light->falloff = 1.0f;
+        break;
+    case Y2KBOX_D3D9_SPOT_FIX_AS_POINT:
+        d3d_light->type = D3D9_LIGHT_POINT;
+        d3d_light->theta = 0.0f;
+        d3d_light->phi = phi;
+        break;
+    case Y2KBOX_D3D9_SPOT_FIX_CLAMP_DIFFUSE:
+        d3d_light->theta = 0.0f;
+        d3d_light->phi = phi;
+        d3d_light->diffuse.r = vmsvga3d_d3d9_clamp_unit(d3d_light->diffuse.r);
+        d3d_light->diffuse.g = vmsvga3d_d3d9_clamp_unit(d3d_light->diffuse.g);
+        d3d_light->diffuse.b = vmsvga3d_d3d9_clamp_unit(d3d_light->diffuse.b);
+        d3d_light->specular.r = vmsvga3d_d3d9_clamp_unit(d3d_light->specular.r);
+        d3d_light->specular.g = vmsvga3d_d3d9_clamp_unit(d3d_light->specular.g);
+        d3d_light->specular.b = vmsvga3d_d3d9_clamp_unit(d3d_light->specular.b);
+        break;
+    case Y2KBOX_D3D9_SPOT_FIX_HALF_INTENSITY:
+        d3d_light->theta = 0.0f;
+        d3d_light->phi = phi;
+        d3d_light->diffuse.r *= 0.5f;
+        d3d_light->diffuse.g *= 0.5f;
+        d3d_light->diffuse.b *= 0.5f;
+        d3d_light->specular.r *= 0.5f;
+        d3d_light->specular.g *= 0.5f;
+        d3d_light->specular.b *= 0.5f;
+        break;
+    case Y2KBOX_D3D9_SPOT_FIX_THETA0_DEGEN_ONLY:
+    case Y2KBOX_D3D9_SPOT_FIX_SOFTWARE_VP:
+        if (!isfinite(theta) || theta < 0.0f) {
             theta = 0.0f;
-            if (1.0f - cos_half_phi < min_zero_cone_cos_delta) {
-                phi = 2.0f * acosf(1.0f - min_zero_cone_cos_delta);
-            }
+        } else if (theta > phi) {
+            theta = phi;
         }
+        if (cosf(theta * 0.5f) - cosf(phi * 0.5f) < degen_cos_delta) {
+            theta = 0.0f;
+        }
+        d3d_light->theta = theta;
+        d3d_light->phi = phi;
+        break;
+    case Y2KBOX_D3D9_SPOT_FIX_DEFAULT:
+    case Y2KBOX_D3D9_SPOT_FIX_THETA0_ALL:
+    default:
+        d3d_light->theta = 0.0f;
+        d3d_light->phi = phi;
+        break;
     }
-
-    *theta_out = theta;
-    *phi_out = phi;
 }
 
 bool vmsvga3d_d3d9_light(const SVGA3dLightData *light,
@@ -1616,7 +1691,7 @@ bool vmsvga3d_d3d9_light(const SVGA3dLightData *light,
     d3d_light->phi = light->phi;
 
     if (d3d_light->type == D3D9_LIGHT_SPOT) {
-        vmsvga3d_d3d9_sanitize_spot_cone(&d3d_light->theta, &d3d_light->phi);
+        vmsvga3d_d3d9_sanitize_spot_light(d3d_light);
     }
 
     return true;

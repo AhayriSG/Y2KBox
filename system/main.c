@@ -25,6 +25,7 @@
 #include "qemu/osdep.h"
 #include "qemu-main.h"
 #include "qemu/main-loop.h"
+#include "qemu/y2kbox-diag-log.h"
 #include "system/replay.h"
 #include "system/system.h"
 #ifdef CONFIG_Y2KBOX_PRODUCT
@@ -133,6 +134,14 @@ int main(int argc, char **argv)
             }
             if (!strcmp(argv[i], "-f")) {
                 y2kbox_preferences_set_start_fullscreen_override(true);
+                y2kbox_cli_option = true;
+                continue;
+            }
+            if (argv[i][0] == '-' && argv[i][1] == 'f' &&
+                argv[i][2] == 'i' && argv[i][3] == 'x' &&
+                argv[i][4] >= '1' && argv[i][4] <= '7' &&
+                argv[i][5] == '\0') {
+                y2kbox_set_d3d9_spot_fix(argv[i][4] - '0');
                 y2kbox_cli_option = true;
                 continue;
             }
@@ -441,7 +450,11 @@ int main(int argc, char **argv)
                     !strcmp(argv[i], "-fd2")) {
                     i++;
                 } else if (!strcmp(argv[i], "-atapi-trace") ||
-                           !strcmp(argv[i], "-f")) {
+                           !strcmp(argv[i], "-f") ||
+                           (argv[i][0] == '-' && argv[i][1] == 'f' &&
+                            argv[i][2] == 'i' && argv[i][3] == 'x' &&
+                            argv[i][4] >= '1' && argv[i][4] <= '7' &&
+                            argv[i][5] == '\0')) {
                     /* Consumed above; do not pass frontend switches to QEMU. */
                 } else if (!strcmp(argv[i], "-y2kboxdebugmode")) {
                     /* Diagnostic mode is configured above; consume its value. */

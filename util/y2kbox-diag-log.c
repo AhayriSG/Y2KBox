@@ -29,6 +29,21 @@ typedef struct Y2KBoxLogChunk {
 } Y2KBoxLogChunk;
 
 bool y2kbox_diag_log_enabled;
+static int y2kbox_d3d9_spot_fix_mode;
+
+void y2kbox_set_d3d9_spot_fix(int mode)
+{
+    if (mode < Y2KBOX_D3D9_SPOT_FIX_DEFAULT ||
+        mode > Y2KBOX_D3D9_SPOT_FIX_SOFTWARE_VP) {
+        mode = Y2KBOX_D3D9_SPOT_FIX_DEFAULT;
+    }
+    qatomic_set(&y2kbox_d3d9_spot_fix_mode, mode);
+}
+
+int y2kbox_get_d3d9_spot_fix(void)
+{
+    return qatomic_read(&y2kbox_d3d9_spot_fix_mode);
+}
 
 /* Calibrated monotonic clock (Invariant TSC on x86-64, fallback to glib). */
 static int diag_clock_state; /* 0 = uninit, 1 = calibrating, 2 = ready */
