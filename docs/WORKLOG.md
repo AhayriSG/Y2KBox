@@ -3255,3 +3255,34 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Added `xp/bench/test_vmsvga_fifo_sync.c` covering all deterministic FIFO continuation/stall/CB-yield/Dekker race cases, a 60,000-batch multi-threaded `pthread` `vmx_fb.dll` + display-refresh stress test (0 lost wakeups, 0 trapped `BUSY=1` passes), and SDL2 refresh-interval policy transitions; wired into Linux CI (`.github/workflows/build.yml`).
   - Local verification passed: `xp/bench/test_vmsvga_fifo_sync.c` under both `-fsanitize=address,undefined` and `-O2 -Wall -Wextra -Werror -pthread`, `xp/guest-tools` (`1/1`), `xp/cpuburn` (`13/13`), and `git diff --check`.
   - Full QEMU Linux/Windows builds, hosted CI, and Windows XP gameplay/DXDiag retesting remain pending on the PR.
+## Session 200 — T36 / PR #40 merged & Windows XP post-fix verification results (`e3c0f89e`, `d3195104`)
+- **CI & Merge:**
+  - PR #40 (`perf/fix-periodic-d3d-stutter`, head `3506f5ad6f7c2f9d3c461634109bb2def5100235`) passed **7/7** GitHub Actions jobs on pull-request run `50071388738` (including `SVGA FIFO sync & SDL2 refresh unit/concurrency tests`, `x87verify`, `sseverify`, `fpuverify`, `cpuburn-linux`, and `cpuburn-windows`).
+  - Merged PR #40 into `main` as `e3c0f89eb19521003c621e5d5d2ace52210d8dd9` and deleted the merged temporary branch `perf/fix-periodic-d3d-stutter`.
+  - **Test-harness race hardening (`d3195104`):** Inspected branch-push CI run `50071380676` where `xp/bench/test_vmsvga_fifo_sync.c` tripped `Assertion sf.trapped_busy_passes == 0` due to two mock-harness bugs (not checking `fifo_busy != 0` after `BUSY=0`, and dispatching periodic display runs concurrently on the producer thread instead of the single consumer thread). Fixed both in `d3195104` and verified locally `10/10` under ASan/UBSan and `50/50` under `-O2 -Wall -Wextra -Werror -pthread` (3.6M multi-threaded batches, 0 failures).
+- **Owner Windows XP validation & quantitative before-vs-after comparison:**
+  - Owner confirmed the recurring ~3s/1s stutters are **completely gone across all tested games with zero regressions**; *Hitman 2*'s Sicily text section also improved noticeably (though not fully resolved yet).
+  - Analyzed all 5 post-fix host detailed captures (`logs/captures/y2kbox-log-20261217-185048-sims 2.log.gz`, `logs/captures/y2kbox-log-20261217-185320-cmr3.log.gz`, `logs/captures/y2kbox-log-20261217-185740-dxdiagd3d9.log.gz`, `y2kbox-log-20261217-185600-vice city.log.gz`, `y2kbox-log-20261217-185725-dxdiagd3d8.log.gz`) and all 3 post-fix guest traces (`logs/captures/y2kbox_d3d8_trace (Vice City)-2.txt`, `y2kbox_d3d9_trace (CMR3)-2.txt`, `y2kbox_d3d9_trace (Sims 2)-2.txt`):
+    - **SVGA FIFO `sync=0 pending=1 busy=1` trapped runs:** Eliminated to **`0`** in every single workload (*Vice City* `75 → 0`, *CMR3* `224 → 0`, *The Sims 2* `41 → 0`, *DXDiag* `8 → 0` across `113,335` D3D8 and `40,202` D3D9 runs).
+    - **Colin McRae Rally 3 (`152910` → `185320`):**
+      - Guest FPS (`y2kbox-telem` `frames`/s): `10, 20, 27, 14, 18` (avg `17.8 FPS`) → steady **`34, 34, 36`** (avg **`34.7 FPS`**, **~1.95×**).
+      - Guest `Present()` cost (`present_kc`): `297,017 / 68,293 / 29,433 / 120,679 / 153,723` → **`3,193 / 4,022 / 4,071`** (**7×–93× lower**).
+      - Frame pacing (`p95_kc` / `max_kc` / hitches): `310k–754k` / `557k–754k` (`hitch2x=11, hitch3x=10`) → **`126k–137k` / `128k–152k`** (**`hitch2x=0, hitch3x=0`**).
+      - Queued FIFO words at run end: `avg 68,296.5`, `max 467,127` (`283` runs `≥50k`) → **`avg 0.0`, `max 0`**!
+      - Guest kernel spin (`cpl0`): `60.3–79.9%` (`70.6%` avg) → **`47.1–49.7%`**, while guest `CPL3` user execution more than doubled (`9.2–20.8%` → **`31.2–32.1%`**).
+      - Host `vmvga.display_fifo`: `242.5 ms` (`max 15.16 ms`, `84` over `1 ms`) → **`14.1 ms`** (`max 1.30 ms`, `1` over `1 ms` — **17× reduction**); `vmvga.fifo_run` `max_us` `15.16 ms → 1.37 ms` (`over_10ms: 6 → 0`); `BIND_GB_SCREENTARGET` `19.9 ms → 4.1 ms`.
+      - Profiler `df=` visibility restored: `df=0` → **`df=14, 12, 5`** (`screen_target_present = 31` over ~2.35 s capture).
+    - **GTA: Vice City (`152731` → `185600` & `Vice City-2.txt`):**
+      - Eliminated the `sec=4` collapse (`30 → 18 FPS`, `present_kc = 91,855`, `p50_kc = 242,832`, `max_kc = 322,638`, `cpl0 = 51.4%`) → locked steady **`30, 30, 29, 30 FPS`**, `present_kc = 3,129–5,227`, `p50_kc = 129k`, `max_kc = 164k–184k`, `cpl0 = 28.2–30.1%`.
+      - Guest trace `hook_D8Present` max spike: `193,453,416` cycles (`3 ≥ 50M`, `2 ≥ 100M`) → **`42,711,746` cycles** (`0 ≥ 50M`, `0 ≥ 100M` — **4.5× lower peak**).
+      - Queued FIFO words at run end: `avg 1,335.3`, `max 113,899` (`69 ≥ 10k`, `39 ≥ 50k`) → **`avg 0.3`, `max 1,009`** (`0 ≥ 10k`).
+      - 16-bit full-screen flip superseding activated (`0 → 249` supersedes; `BIND_GB_SCREENTARGET` `124` flips in **`0.284 ms`** total, `max = 3 µs`).
+    - **The Sims 2 (`153211` → `185048`):**
+      - Queued FIFO words at run end: `avg 2,919.2`, `max 112,385` (`20 ≥ 50k`) → **`avg 408.0`, `max 25,068`** (`0 ≥ 50k`).
+      - Host `vmvga.display_fifo`: `118.0 ms` (`39` over `1 ms`) → **`41.8 ms`** (`15` over `1 ms` — **2.8× reduction**); `vmvga.fifo_run` `max_us` `16.53 ms → 6.49 ms` (`over_10ms: 1 → 0`); `BIND_GB_SCREENTARGET` `26.6 ms → 9.5 ms`.
+      - Guest `present_kc` remained low (`2,571–3,242` across all seconds); `sec=2`'s `7 FPS` (`draws = 1,299` vs `325–987`) reflects normal scene draw-call density rather than FIFO starvation (`sync=0 pending=1 busy=1 = 0`).
+      - Profiler `df=` visibility restored: `df=0` → **`df=14, 6, 8, 14`** (`screen_target_present = 42`).
+    - **DXDiag D3D8 (`185725`) & D3D9 (`185740`) vs pre-fix DXDiag D3D7 (`152341`):**
+      - Mouse-independent display refresh cadence jumped from `28 Hz` → **`58–59 Hz`** (`df=58, 59, 59, 58` on D3D8; `df=58, 58, 58, 58` on D3D9).
+      - 16-bit flip superseding eliminated per-flip synchronous BQL readbacks: D3D8 completed **`28,658`** full-screen flips in 5 s (`24.1 ms` total = `0.84 µs/flip`, `57,311` supersedes, only `253` sync readbacks = 1 per display tick) and D3D9 completed **`37,810`** flips in 5 s (`20.3 ms` total = `0.54 µs/flip`, `75,615` supersedes, only `250` sync readbacks), compared to pre-fix D3D7's `398` flips taking `227.1 ms` (`570 µs/flip`, `396` sync readbacks).
+- **Task status:** Marked `T36` `✅ DONE (PR #40)` in `docs/TASKS.md`.
