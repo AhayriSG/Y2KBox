@@ -1525,6 +1525,56 @@ bool vmsvga3d_d3d9_material(SVGA3dFace face,
     return true;
 }
 
+static void vmsvga3d_d3d9_sanitize_spot_light(VMSVGA3DD3D9Light *d3d_light)
+{
+    /*
+     * Some Windows D3D9 fixed-function vertex lighting drivers/translators
+     * evaluate spotlight cone falloff as:
+     *
+     *   spot = pow(max(0, (rho - cos(phi/2)) / (cos(theta/2) - cos(phi/2))),
+     *              falloff)
+     *
+     * without clamping the ratio to 1.0 when rho > cos(theta/2).  Hard-edged
+     * spotlights with theta == phi (such as The Sims 2 Create-A-Sim rim/prop
+     * lights) divide by zero and blow out to +Inf/NaN, and clamping only
+     * theta = 0.0 while leaving narrow phi / non-unit falloff intact changes
+     * attenuation on games such as IGI 2.
+     *
+     * Normalizing direction (so rho = dot(-L, D) <= 1.0) and normalizing the
+     * spotlight cone to a bounded linear hemisphere (theta = 0.0, phi = pi,
+     * falloff = 1.0, giving cos(theta/2) = 1.0, cos(phi/2) = 0.0, and
+     * spot = max(0, rho) in [0.0, 1.0]) eliminates both cone division and
+     * pow() blow-out without regressing spotlight lighting across tested
+     * titles.
+     */
+    const float pi = 3.14159265358979323846f;
+    float dx = d3d_light->direction.x;
+    float dy = d3d_light->direction.y;
+    float dz = d3d_light->direction.z;
+    float len_sq;
+
+    if (!isfinite(dx) || !isfinite(dy) || !isfinite(dz)) {
+        dx = 0.0f;
+        dy = 0.0f;
+        dz = 1.0f;
+    }
+    len_sq = dx * dx + dy * dy + dz * dz;
+    if (isfinite(len_sq) && len_sq > 0.0f) {
+        float inv_len = 1.0f / sqrtf(len_sq);
+        d3d_light->direction.x = dx * inv_len;
+        d3d_light->direction.y = dy * inv_len;
+        d3d_light->direction.z = dz * inv_len;
+    } else {
+        d3d_light->direction.x = 0.0f;
+        d3d_light->direction.y = 0.0f;
+        d3d_light->direction.z = 1.0f;
+    }
+
+    d3d_light->theta = 0.0f;
+    d3d_light->phi = pi;
+    d3d_light->falloff = 1.0f;
+}
+
 bool vmsvga3d_d3d9_light(const SVGA3dLightData *light,
                           VMSVGA3DD3D9Light *d3d_light)
 {
@@ -1564,6 +1614,10 @@ bool vmsvga3d_d3d9_light(const SVGA3dLightData *light,
     d3d_light->attenuation2 = light->attenuation2;
     d3d_light->theta = light->theta;
     d3d_light->phi = light->phi;
+
+    if (d3d_light->type == D3D9_LIGHT_SPOT) {
+        vmsvga3d_d3d9_sanitize_spot_light(d3d_light);
+    }
 
     return true;
 }
