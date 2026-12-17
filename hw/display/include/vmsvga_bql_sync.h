@@ -16,7 +16,7 @@
 
 typedef struct VmsvgaBqlSyncOps {
     bool (*is_bql_locked)(void *opaque);
-    void (*bql_lock)(void *opaque);
+    void (*bql_lock_fn)(void *opaque);
     void (*bql_unlock)(void *opaque);
     void (*device_lock)(void *opaque);
     void (*device_unlock)(void *opaque);
@@ -33,7 +33,7 @@ typedef struct VmsvgaBqlSyncOps {
     uint32_t (*dec_lockless_sync_inflight)(void *opaque);
     uint32_t (*load_acq_lockless_sync_inflight)(void *opaque);
     void (*memory_barrier)(void *opaque);
-    void (*cpu_relax)(void *opaque);
+    void (*cpu_relax_fn)(void *opaque);
     bool (*save_and_clear_engaged_in_io)(void *opaque);
     void (*restore_engaged_in_io)(void *opaque, bool saved);
 } VmsvgaBqlSyncOps;
@@ -102,7 +102,7 @@ static inline void vmsvga_bql_release_finish_with_ops(
     ops->store_device_lock_owned(opaque, false);
     ops->store_rel_bql_released(opaque, false);
     ops->device_unlock(opaque);
-    ops->bql_lock(opaque);
+    ops->bql_lock_fn(opaque);
     ops->restore_engaged_in_io(opaque, saved_engaged);
 }
 
@@ -162,7 +162,7 @@ static inline void vmsvga_bql_teardown_close_with_ops(
     }
 
     while (ops->load_acq_lockless_sync_inflight(opaque) != 0) {
-        ops->cpu_relax(opaque);
+        ops->cpu_relax_fn(opaque);
     }
 }
 

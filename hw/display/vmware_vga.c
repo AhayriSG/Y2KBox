@@ -903,7 +903,7 @@ static void vmsvga_bql_ops_restore_engaged_in_io(void *opaque, bool saved)
 
 static const VmsvgaBqlSyncOps vmsvga_bql_sync_ops = {
     .is_bql_locked = vmsvga_bql_ops_is_bql_locked,
-    .bql_lock = vmsvga_bql_ops_bql_lock,
+    .bql_lock_fn = vmsvga_bql_ops_bql_lock,
     .bql_unlock = vmsvga_bql_ops_bql_unlock,
     .device_lock = vmsvga_bql_ops_device_lock,
     .device_unlock = vmsvga_bql_ops_device_unlock,
@@ -921,7 +921,7 @@ static const VmsvgaBqlSyncOps vmsvga_bql_sync_ops = {
     .load_acq_lockless_sync_inflight =
         vmsvga_bql_ops_load_acq_lockless_sync_inflight,
     .memory_barrier = vmsvga_bql_ops_memory_barrier,
-    .cpu_relax = vmsvga_bql_ops_cpu_relax,
+    .cpu_relax_fn = vmsvga_bql_ops_cpu_relax,
     .save_and_clear_engaged_in_io =
         vmsvga_bql_ops_save_and_clear_engaged_in_io,
     .restore_engaged_in_io = vmsvga_bql_ops_restore_engaged_in_io,
@@ -1030,6 +1030,9 @@ static inline bool vmsvga_trace_flight_enabled(void)
 
 bool vmsvga_trace_detail_enabled(const struct vmsvga_state_s *s);
 uint64_t vmsvga_trace_event_sequence(const struct vmsvga_state_s *s);
+uint64_t vmsvga_trace_frame_id(const struct vmsvga_state_s *s);
+void vmsvga_trace_frame_boundary(struct vmsvga_state_s *s,
+                                 const char *kind, uint32_t sid);
 void vmsvga_trace_screen_readback_supersede(struct vmsvga_state_s *s,
                                              uint32_t old_sid);
 

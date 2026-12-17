@@ -281,7 +281,7 @@ static void ops_restore_engaged(void *opaque, bool saved)
 
 static const VmsvgaBqlSyncOps test_bql_ops = {
     .is_bql_locked = ops_is_bql_locked,
-    .bql_lock = ops_bql_lock,
+    .bql_lock_fn = ops_bql_lock,
     .bql_unlock = ops_bql_unlock,
     .device_lock = ops_device_lock,
     .device_unlock = ops_device_unlock,
@@ -298,7 +298,7 @@ static const VmsvgaBqlSyncOps test_bql_ops = {
     .dec_lockless_sync_inflight = ops_dec_inflight,
     .load_acq_lockless_sync_inflight = ops_load_acq_inflight,
     .memory_barrier = ops_mb,
-    .cpu_relax = ops_cpu_relax,
+    .cpu_relax_fn = ops_cpu_relax,
     .save_and_clear_engaged_in_io = ops_save_clear_engaged,
     .restore_engaged_in_io = ops_restore_engaged,
 };
