@@ -12382,6 +12382,14 @@ static void vmsvga3d_command_buffer_bh(void *opaque)
         (s->cb_active_work != NULL || s->cb_queue_count != 0) &&
         s->cb_bh != NULL) {
         qemu_bh_schedule(s->cb_bh);
+    } else if (!s->cb_yield_waiting &&
+               s->cb_active_work == NULL &&
+               s->cb_queue_count == 0 &&
+               s->enable && s->config &&
+               vmsvga_fifo_pending(s) &&
+               s->fifo_bh != NULL) {
+        qatomic_set(&s->sync, 1);
+        qemu_bh_schedule(s->fifo_bh);
     }
 }
 
@@ -17134,9 +17142,14 @@ vmsvga3d_screen_target_async_poll_present_impl(
      * storage.  Only publish damage here; do not overwrite the canonical CPU
      * shadow with an older asynchronous frame. */
     for (i = 0; i < rect_count; i++) {
-        if (!vmsvga3d_screen_target_present_live(
-                s, surface->sid, 0, &rects[i], false, false,
-                allow_inactive)) {
+        uint64_t perf_start_ns =
+            qemu_perf_stats_begin(QEMU_PERF_VMVGA_SCREEN_TARGET_PRESENT);
+        bool present_ok = vmsvga3d_screen_target_present_live(
+            s, surface->sid, 0, &rects[i], false, false,
+            allow_inactive);
+        qemu_perf_stats_end(QEMU_PERF_VMVGA_SCREEN_TARGET_PRESENT,
+                            perf_start_ns);
+        if (!present_ok) {
             return VMSVGA3D_DXVK_SCREEN_READBACK_POLL_FAILED;
         }
     }
@@ -18563,9 +18576,7 @@ static bool vmsvga3d_screen_target_try_supersede_flip_live(
         le32_to_cpu(new_entry->height) != s->screen_height ||
         new_surface->mips[0].size.width != s->screen_width ||
         new_surface->mips[0].size.height != s->screen_height ||
-        !vmsvga3d_present_format(new_surface, &new_desc) ||
-        !vmsvga3d_screen_target_direct_format_compatible(new_surface,
-                                                         new_desc)) {
+        !vmsvga3d_present_format(new_surface, &new_desc)) {
         return false;
     }
 
@@ -18579,9 +18590,14 @@ static bool vmsvga3d_screen_target_try_supersede_flip_live(
 
     if (vmsvga3d_dxvk_d3d9_screen_readback_has_pending(
             old_surface->dxvk_surface)) {
-        VMSVGA3DDxvkScreenReadbackRetireResult retire =
-            vmsvga3d_dxvk_d3d9_screen_readback_retire_latest(
-                s->dxvk, old_surface->dxvk_surface, old_sid);
+        VMSVGA3DDxvkScreenReadbackRetireResult retire;
+
+        if (!vmsvga3d_screen_target_direct_format_compatible(new_surface,
+                                                             new_desc)) {
+            return false;
+        }
+        retire = vmsvga3d_dxvk_d3d9_screen_readback_retire_latest(
+            s->dxvk, old_surface->dxvk_surface, old_sid);
 
         if (retire != VMSVGA3D_DXVK_SCREEN_READBACK_RETIRED &&
             retire != VMSVGA3D_DXVK_SCREEN_READBACK_RETIRE_IDLE) {

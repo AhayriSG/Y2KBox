@@ -27,6 +27,7 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/sdl2-refresh.h"
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-diagnostics.h"
 
@@ -71,6 +72,15 @@ void sdl2_2d_update(DisplayChangeListener *dcl,
                       surface_data(surf) + surface_data_offset,
                       surface_stride(surf));
     scon->present_dirty = true;
+    scon->display_activity = true;
+    scon->display_idle_counter = 0;
+    if ((scon->dcl.update_interval == 0 ||
+         scon->dcl.update_interval > SDL2_REFRESH_INTERVAL_DISPLAY) &&
+        !(scon->real_window &&
+          (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
+        qemu_console_listener_set_refresh(&scon->dcl,
+                                          SDL2_REFRESH_INTERVAL_DISPLAY);
+    }
 }
 
 void sdl2_2d_switch(DisplayChangeListener *dcl,

@@ -31,6 +31,7 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/sdl2.h"
+#include "ui/sdl2-refresh.h"
 
 static void sdl2_set_scanout_mode(struct sdl2_console *scon, bool scanout)
 {
@@ -75,6 +76,15 @@ void sdl2_gl_update(DisplayChangeListener *dcl,
     SDL_GL_MakeCurrent(scon->real_window, scon->winctx);
     surface_gl_update_texture(scon->gls, scon->surface, x, y, w, h);
     scon->updates++;
+    scon->display_activity = true;
+    scon->display_idle_counter = 0;
+    if ((scon->dcl.update_interval == 0 ||
+         scon->dcl.update_interval > SDL2_REFRESH_INTERVAL_DISPLAY) &&
+        !(scon->real_window &&
+          (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
+        qemu_console_listener_set_refresh(&scon->dcl,
+                                          SDL2_REFRESH_INTERVAL_DISPLAY);
+    }
 }
 
 void sdl2_gl_switch(DisplayChangeListener *dcl,
@@ -252,6 +262,8 @@ void sdl2_gl_scanout_flush(DisplayChangeListener *dcl,
     egl_fb_blit(&scon->win_fb, &scon->guest_fb, !scon->y0_top);
 
     SDL_GL_SwapWindow(scon->real_window);
+    scon->display_activity = true;
+    scon->display_idle_counter = 0;
 }
 
 #ifdef CONFIG_GBM
