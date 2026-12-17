@@ -1,37 +1,58 @@
 # Diagnostic captures
 
-This directory holds selected diagnostic logs captured manually from Y2KBox.
+This directory contains selected host-side diagnostic captures retained as
+examples and evidence for specific investigations. It is **not** the live
+output directory for Y2KBox captures, and the instructions below describe the
+current capture workflow rather than the older Simple/Full modes.
 
-Capture logs normally and add selected captures here as `.log.gz` files.
-Full (`on`) captures cannot be manually stopped: Ctrl+Alt+L is ignored while
-Full mode is active, and the capture automatically stops after two seconds.
-The hotkey remains available to start Full mode and to manually stop Simple mode.
-Completed Full captures are compressed by Y2KBox after stderr is restored using zlib level 9 (maximum compression) in a background worker, keeping compression off the QEMU main thread. Simple
-captures remain uncompressed `.log` files; compress those manually when they
-are worth keeping. Automatic capture compression writes to the launch working
-directory and does not add files to this repository. These are ordinary text
-logs inside standard gzip archives; no special viewer or automated upload
-process is required.
+## Current capture workflow
 
-Use filenames that identify the session and capture mode, for example:
+Y2KBox uses one unified **Detailed** capture mode:
 
-- `session-126-simple.log.gz`
-- `session-126-full.log.gz`
+- Press **Ctrl+Alt+L** to start a capture. It stops automatically after
+  **5 seconds**.
+- To stop it sooner, release the hotkey keys and press **Ctrl+Alt+L** again.
+- Y2KBox streams the capture into a timestamped
+  `y2kbox-log-YYYYMMDD-HHMMSS.log.gz` file in the launch working directory.
+  Existing files are not overwritten; a numeric suffix is added if needed.
+- The capture includes the enabled host-side diagnostic events, performance
+  statistics, and logger-overhead measurements. The logger writes gzip data
+  asynchronously while the capture is active; there is no separate Simple
+  capture that needs manual compression.
+- On stop, incidental stderr output is appended to the log. When the build has
+  both the existing PNG and Pixman support, Y2KBox also saves a matching
+  `.png` snapshot of the last CPU-side guest display surface beside the log.
+  Builds without those features report that the snapshot is unavailable.
+- The host log and PNG are separate from guest-side files such as
+  `C:\y2kbox_d3d8_trace.txt` and `C:\y2kbox_d3d9_trace.txt`; guest traces
+  are not automatically included in the host capture.
 
-When asking a coding agent to investigate a capture, give it the exact
-repository-relative filename. The agent can read the compressed log from its
-local repository checkout without requiring the entire log to be pasted or
-uploaded into the chat.
+See [the diagnostic workflow and capture details](../../docs/DIAGNOSTICS.md)
+for the complete instructions, including guest telemetry, performance
+interpretation, and graphics-specific diagnostics.
 
-On systems with gzip:
+## Working with retained captures
+
+When asking a coding agent to investigate a retained capture, provide its exact
+repository-relative path and the matching PNG when one is present. The agent
+can inspect the compressed log directly from its repository checkout; there is
+no need to paste the entire log into chat.
+
+On systems with gzip, inspect a capture with:
 
 ```sh
-gzip -dc logs/captures/session-126-simple.log.gz
+gzip -dc logs/captures/y2kbox-log-YYYYMMDD-HHMMSS.log.gz
 ```
 
-To keep the repository useful, commit captures that provide diagnostic value
-for an investigation rather than every temporary capture. Avoid including
-unrelated personal data or secrets in logs.
+Commit only captures that provide useful, reproducible evidence for an
+investigation, rather than every temporary capture. Keep the original
+timestamped filename and include the matching PNG when available. Avoid
+including unrelated personal data, credentials, or other secrets in logs.
+
+The sections below document additional records that were added for particular
+graphics investigations. They are supplemental notes about the contents and
+limitations of those records, not instructions to enable an obsolete capture
+mode.
 
 ## Joint Operations: D3D8 environment-mapped canopy investigation
 
