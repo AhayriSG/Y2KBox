@@ -1,0 +1,291 @@
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0x804d7000 size=0x00216e80 name=ntoskrnl.exe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0x806ee000 size=0x00020300 name=hal.dll
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7987000 size=0x00002000 name=KDCOM.DLL
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7897000 size=0x00003000 name=BOOTVID.dll
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf75b0000 size=0x00026000 name=d347bus.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7582000 size=0x0002e000 name=ACPI.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7989000 size=0x00002000 name=WMILIB.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7571000 size=0x00011000 name=pci.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf75f7000 size=0x0000a000 name=isapnp.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf798b000 size=0x00002000 name=intelide.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7707000 size=0x00007000 name=PCIIDEX.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7607000 size=0x0000b000 name=MountMgr.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf74b2000 size=0x0001f000 name=ftdisk.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf798d000 size=0x00002000 name=dmload.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf748c000 size=0x00026000 name=dmio.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf770f000 size=0x00005000 name=PartMgr.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7617000 size=0x0000d000 name=VolSnap.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7474000 size=0x00018000 name=         
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7627000 size=0x0000a000 name=viostor.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf745c000 size=0x00018000 name=SCSIPORT.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf798f000 size=0x00002000 name=d347prt.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7637000 size=0x00009000 name=disk.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7647000 size=0x0000d000 name=CLASSPNP.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf743c000 size=0x00020000 name=fltMgr.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf742a000 size=0x00012000 name=sr.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7413000 size=0x00017000 name=KSecDD.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7b52000 size=0x0008d000 name=Ntfs.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf786a000 size=0x0002d000 name=NDIS.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf7850000 size=0x0001a000 name=Mup.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb851a000 size=0x0000d000 name=i8042prt.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb907a000 size=0x00007000 name=kbdclass.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb9072000 size=0x00006000 name=mouclass.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb906a000 size=0x00007000 name=fdc.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb36b6000 size=0x00014000 name=parport.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4186000 size=0x00010000 name=serial.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4692000 size=0x00004000 name=serenum.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4176000 size=0x00010000 name=cdrom.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4166000 size=0x00010000 name=vmx_svga.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb36a2000 size=0x00014000 name=VIDEOPRT.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb368a000 size=0x00018000 name=ac97intc.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3666000 size=0x00024000 name=portcls.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4156000 size=0x0000f000 name=drmk.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3643000 size=0x00023000 name=ks.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb362d000 size=0x00016000 name=netkvm.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4146000 size=0x0000a000 name=intelppm.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3fd4000 size=0x00001000 name=audstub.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4136000 size=0x0000d000 name=rasl2tp.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb468e000 size=0x00003000 name=ndistapi.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3616000 size=0x00017000 name=ndiswan.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4126000 size=0x0000b000 name=raspppoe.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4116000 size=0x0000c000 name=raspptp.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb9062000 size=0x00005000 name=TDI.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3605000 size=0x00011000 name=psched.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4106000 size=0x00009000 name=msgpc.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3541000 size=0x000c4000 name=dmboot.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb8406000 size=0x00005000 name=ptilink.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb905a000 size=0x00005000 name=raspti.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3511000 size=0x00030000 name=rdpdr.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb40f6000 size=0x0000a000 name=termdd.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf79bf000 size=0x00002000 name=swenum.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb34b3000 size=0x0005e000 name=update.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb4672000 size=0x00004000 name=mssmbios.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb38b3000 size=0x0000f000 name=redbook.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb38a3000 size=0x0000a000 name=NDProxy.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb9052000 size=0x00005000 name=flpydisk.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf79c1000 size=0x00002000 name=Fs_Rec.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb37fd000 size=0x00001000 name=Null.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf79c3000 size=0x00002000 name=Beep.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb77fb000 size=0x00006000 name=vga.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf79c5000 size=0x00002000 name=mnmdd.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf79c7000 size=0x00002000 name=RDPCDD.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb77f3000 size=0x00005000 name=Msfs.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb77eb000 size=0x00008000 name=Npfs.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3995000 size=0x00003000 name=rasacd.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab280000 size=0x00013000 name=ipsec.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab227000 size=0x00059000 name=tcpip.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab1ff000 size=0x00028000 name=netbt.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab1dd000 size=0x00022000 name=afd.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3883000 size=0x00009000 name=netbios.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab1b2000 size=0x0002b000 name=rdbss.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab142000 size=0x00070000 name=mrxsmb.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3863000 size=0x0000b000 name=Fips.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab11c000 size=0x00026000 name=ipnat.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3843000 size=0x00009000 name=wanarp.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3833000 size=0x00010000 name=Cdfs.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb9f73000 size=0x00004000 name=dump_diskdump.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3823000 size=0x0000a000 name=dump_viostor.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xbf800000 size=0x001c3000 name=win32k.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb8d8b000 size=0x00003000 name=Dxapi.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb77e3000 size=0x00005000 name=watchdog.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xbf9c3000 size=0x00012000 name=dxg.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xba5f8000 size=0x00001000 name=dxgthk.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xbf9d5000 size=0x001cc000 name=vmx_fb.dll
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb3fa4000 size=0x00004000 name=ndisuio.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xaafb8000 size=0x00024000 name=Fastfat.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xaafa3000 size=0x00015000 name=wdmaud.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xf74f1000 size=0x0000f000 name=sysaudio.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xaaf55000 size=0x0002b000 name=kmixer.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xaad90000 size=0x0002d000 name=mrxdav.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xb37c0000 size=0x00002000 name=ParVdm.SYS
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xab02c000 size=0x00003000 name=secdrv.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xaad16000 size=0x00052000 name=srv.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0xaab6d000 size=0x00041000 name=HTTP.sys
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod base=0x7c8f0000 size=0x000ae000 name=ntdll.dll
+[pid=1828 born=134419856944062500 exe=gta-vc.exe] kmod-map count=104 emitted=104 truncated=0 status=0x00000000
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=0] CreateDevice cycles=986379187 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25c3ff
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=0] hook_D8CreateTexture cycles=6604923 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=0] hook_VB8Lock cycles=16170453 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=0] hook_D8DrawPrimitive cycles=14107782 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=0] Reset cycles=48394869 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ed7a
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7] hook_D8CreateTexture cycles=8801679 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=1957] hook_D8Present cycles=7030529 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=4017] hook_IB8Lock cycles=6384962 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=4877] hook_D8Present cycles=7871408 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5298] hook_IB8Lock cycles=6142188 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5456] hook_D8DrawPrimitive cycles=5727540 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5466] hook_D8DrawPrimitive cycles=6566079 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5467] hook_D8Present cycles=8795670 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5515] hook_D8DrawIndexedPrimitive cycles=9336363 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5515] hook_D8CreateIB cycles=8546772 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2275cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5515] hook_D8DrawPrimitive cycles=15789550 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5524] hook_D8CreateTexture cycles=8328180 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5524] hook_VB8Lock cycles=19121193 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27c7b9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5524] hook_D8DrawIndexedPrimitive cycles=5507814 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5545] hook_D8DrawIndexedPrimitive cycles=6081075 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5559] hook_D8Present cycles=5064850 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5575] hook_D8Present cycles=5295576 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5578] hook_D8DrawIndexedPrimitive cycles=13014963 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5578] hook_D8DrawPrimitive cycles=5926128 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5582] hook_VB8Lock cycles=30088295 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5603] hook_D8Present cycles=7084652 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5646] hook_D8Present cycles=8870818 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5652] hook_D8DrawPrimitive cycles=6889662 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5667] hook_D8Present cycles=16354294 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5685] hook_D8DrawIndexedPrimitive cycles=10854987 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5685] hook_D8DrawIndexedPrimitive cycles=10022571 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5698] hook_D8CreateTexture cycles=22198834 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5699] hook_IB8Lock cycles=5754406 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27770c
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5714] hook_D8DrawIndexedPrimitive cycles=61559200 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5719] hook_D8Present cycles=8369512 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5723] hook_VB8Lock cycles=27818427 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5743] hook_D8DrawIndexedPrimitive cycles=12451413 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5758] hook_D8Present cycles=15413069 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5759] hook_D8BeginScene cycles=6094530 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25da84
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5772] hook_D8DrawPrimitive cycles=9648171 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5773] hook_D8DrawIndexedPrimitive cycles=6513780 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5774] hook_D8DrawPrimitive cycles=5993169 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5797] hook_D8Present cycles=8207432 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5803] hook_D8DrawIndexedPrimitive cycles=6441201 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5826] hook_D8Present cycles=8577933 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5826] hook_VB8Lock cycles=7526766 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5833] hook_D8DrawIndexedPrimitive cycles=6410313 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5841] hook_D8Present cycles=9066917 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5863] hook_D8DrawIndexedPrimitive cycles=6671338 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5891] hook_D8DrawIndexedPrimitive cycles=6720054 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5911] hook_D8Present cycles=8040981 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5921] hook_D8DrawIndexedPrimitive cycles=6975539 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5949] hook_IB8Lock cycles=8348145 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5951] hook_D8DrawIndexedPrimitive cycles=6504576 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5977] hook_D8Present cycles=10618998 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5977] hook_VB8Lock cycles=8335119 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27c7b9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5981] hook_D8DrawIndexedPrimitive cycles=6842355 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=5991] hook_D8Present cycles=6230446 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6011] hook_D8DrawIndexedPrimitive cycles=6434688 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6013] hook_D8Present cycles=5309968 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6041] hook_D8DrawIndexedPrimitive cycles=6191250 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6049] hook_D8Present cycles=8218626 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6060] hook_D8DrawPrimitive cycles=7327254 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6071] hook_D8DrawIndexedPrimitive cycles=15614740 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6071] hook_D8DrawPrimitive cycles=7031258 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6101] hook_D8DrawIndexedPrimitive cycles=7988136 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6106] hook_D8DrawPrimitive cycles=7785882 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6108] hook_D8Present cycles=5227755 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6120] hook_VB8Lock cycles=9055878 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27c7b9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6130] hook_D8Present cycles=15650999 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6130] hook_VB8Lock cycles=10194639 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6147] hook_D8DrawIndexedPrimitive cycles=8868093 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6156] hook_D8DrawIndexedPrimitive cycles=5908305 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6170] hook_D8Present cycles=6917742 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6185] hook_D8DrawIndexedPrimitive cycles=10168119 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6191] hook_VB8Lock cycles=8000768 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6209] hook_D8Present cycles=7160707 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6215] hook_D8DrawIndexedPrimitive cycles=5953350 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6217] hook_D8Present cycles=8430084 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6245] hook_D8DrawIndexedPrimitive cycles=6739590 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6249] hook_D8DrawPrimitive cycles=10826239 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6256] hook_D8Present cycles=16735524 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6268] hook_VB8Lock cycles=6235242 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6275] hook_D8DrawIndexedPrimitive cycles=7272530 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6276] hook_IB8Lock cycles=12892265 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6279] hook_D8Present cycles=6289413 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6307] hook_D8CreateTexture cycles=19346612 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6307] hook_D8DrawIndexedPrimitive cycles=6329310 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6334] hook_D8DrawIndexedPrimitive cycles=5779176 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6336] hook_D8CreateTexture cycles=19903730 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6364] hook_D8DrawIndexedPrimitive cycles=8432346 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6371] hook_D8Present cycles=6779408 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6383] hook_D8CreateIB cycles=9430510 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2275cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6393] hook_D8DrawIndexedPrimitive cycles=5874804 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6399] hook_D8Present cycles=15102555 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6421] hook_D8CreateIB cycles=10115664 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2275cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6421] hook_D8DrawIndexedPrimitive cycles=12958491 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6422] hook_D8DrawPrimitive cycles=6994177 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x265fff
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6444] hook_D8Present cycles=7139067 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6444] hook_VB8Lock cycles=8065668 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6451] hook_D8DrawIndexedPrimitive cycles=6323147 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6451] hook_D8DrawPrimitive cycles=7448649 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6469] hook_D8Present cycles=11199786 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6480] hook_D8DrawIndexedPrimitive cycles=8147216 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6488] hook_D8Present cycles=6352164 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6502] hook_D8DrawPrimitive cycles=8264957 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6510] hook_D8DrawIndexedPrimitive cycles=5701254 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6511] hook_D8CreateTexture cycles=5086229 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x227a07
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6536] hook_D8DrawIndexedPrimitive cycles=6320262 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6539] hook_D8Present cycles=6641388 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6540] hook_IB8Lock cycles=7513935 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6560] hook_D8DrawIndexedPrimitive cycles=5808390 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6565] hook_D8Present cycles=17719913 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6589] hook_D8DrawIndexedPrimitive cycles=14060641 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6592] hook_D8Present cycles=6596526 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6618] hook_D8DrawIndexedPrimitive cycles=6370455 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6627] hook_D8Present cycles=8847099 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6648] hook_D8DrawIndexedPrimitive cycles=5925504 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6652] hook_VB8Lock cycles=5548686 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6671] hook_D8Present cycles=6591312 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6677] hook_D8DrawIndexedPrimitive cycles=5431179 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6677] hook_D8DrawPrimitive cycles=7336207 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6679] hook_D8Present cycles=20213583 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6686] hook_IB8Lock cycles=8562640 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27770c
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6687] hook_D8CreateIB cycles=5382702 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2275cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6700] hook_VB8Lock cycles=12238322 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27c7b9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6704] hook_D8DrawIndexedPrimitive cycles=5289102 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6705] hook_D8Present cycles=12706941 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6728] hook_D8DrawIndexedPrimitive cycles=7192609 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6732] hook_D8Present cycles=5288906 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6735] hook_D8DrawPrimitive cycles=7557454 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6755] hook_D8DrawIndexedPrimitive cycles=5921257 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6757] hook_D8Present cycles=8629218 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6766] hook_IB8Lock cycles=12190113 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6778] hook_VB8Lock cycles=19564428 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27c7b9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6784] hook_D8DrawIndexedPrimitive cycles=6342726 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6807] hook_D8DrawIndexedPrimitive cycles=11444757 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6809] hook_D8Present cycles=42711746 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6817] hook_D8DrawPrimitive cycles=13328689 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6827] hook_D8DrawIndexedPrimitive cycles=5759715 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6830] hook_D8Present cycles=5126669 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6855] hook_D8DrawPrimitive cycles=8205563 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6857] hook_D8DrawIndexedPrimitive cycles=8299549 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6859] hook_VB8Lock cycles=10243116 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x27c7b9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6860] hook_D8Present cycles=8528832 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6886] hook_D8DrawIndexedPrimitive cycles=5279976 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6893] hook_D8CreateIB cycles=7805772 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2275cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6900] hook_D8Present cycles=7442604 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6916] hook_D8DrawIndexedPrimitive cycles=5184582 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6927] hook_IB8Lock cycles=13567671 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6928] hook_D8Present cycles=5672550 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6945] hook_D8DrawIndexedPrimitive cycles=8545407 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6953] hook_D8Present cycles=13124046 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6960] hook_VB8Lock cycles=11143587 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6975] hook_D8DrawIndexedPrimitive cycles=7531446 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6990] hook_D8Present cycles=8907600 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=6993] hook_D8DrawPrimitive cycles=5101122 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7005] hook_D8DrawIndexedPrimitive cycles=5687604 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7010] hook_D8Present cycles=9176310 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7023] hook_D8CreateIB cycles=5503719 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2275cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7035] hook_D8DrawIndexedPrimitive cycles=5711316 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7042] hook_D8Present cycles=10481991 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7058] hook_VB8Lock cycles=6300372 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7065] hook_D8DrawIndexedPrimitive cycles=18158946 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7066] hook_D8Present cycles=6358287 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7076] hook_IB8Lock cycles=8251854 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7090] hook_VB8Lock cycles=7957209 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7095] hook_D8DrawIndexedPrimitive cycles=5706675 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7108] hook_VB8Lock cycles=9970857 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2601fe
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7123] hook_D8Present cycles=6098859 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7124] hook_D8DrawIndexedPrimitive cycles=18357300 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7131] hook_D8Present cycles=7499505 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7154] hook_D8DrawIndexedPrimitive cycles=5324982 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7164] hook_D8Present cycles=10009740 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7164] hook_IB8Lock cycles=6019699 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x26692b
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7170] hook_D8DrawPrimitive cycles=9595794 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7184] hook_D8DrawIndexedPrimitive cycles=6187935 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7191] hook_D8Present cycles=6086296 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7214] hook_D8DrawIndexedPrimitive cycles=5298579 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25f4cd
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7221] hook_D8DrawPrimitive cycles=5861310 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7231] hook_D8Present cycles=6491038 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7254] hook_D8Present cycles=5466434 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7287] hook_D8DrawPrimitive cycles=11980878 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x2664a9
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7318] hook_D8Present cycles=13776516 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7374] hook_D8Present cycles=5690253 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
+[pid=1828 born=134419856944062500 exe=gta-vc.exe tid=1844 frame=7412] hook_D8Present cycles=6092733 hr=0x00000000 ustack_status=ok ustack=gta-vc.exe+0x25ee80
