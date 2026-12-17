@@ -26,7 +26,6 @@
 
 #include "qemu/osdep.h"
 #include "qemu/perf-stats.h"
-#include "qemu/y2kbox-diag-log.h"
 #include "qapi/error.h"
 
 #include "include/vmware_vga_vgpu9.h"
@@ -2418,26 +2417,16 @@ static bool vmsvga3d_dxvk_create_device(VMSVGA3DDxvk *dxvk,
         return false;
     }
 
-    if (y2kbox_get_d3d9_spot_fix() == Y2KBOX_D3D9_SPOT_FIX_SOFTWARE_VP) {
-        dxvk->d3d9_software_vp = true;
-        behavior_flags = VMSVGA3D_DXVK_D3DCREATE_MULTITHREADED |
-                         VMSVGA3D_DXVK_D3DCREATE_SOFTWARE_VERTEXPROCESSING;
-        result = create_device(dxvk->d3d9, VMSVGA3D_DXVK_D3DADAPTER_DEFAULT,
-                               VMSVGA3D_DXVK_D3DDEVTYPE_HAL,
-                               present.device_window, behavior_flags, &present,
-                               &dxvk->d3d9_device);
-    } else {
-        dxvk->d3d9_software_vp = false;
-        behavior_flags = VMSVGA3D_DXVK_D3DCREATE_MULTITHREADED |
-                         VMSVGA3D_DXVK_D3DCREATE_HARDWARE_VERTEXPROCESSING;
+    dxvk->d3d9_software_vp = false;
+    behavior_flags = VMSVGA3D_DXVK_D3DCREATE_MULTITHREADED |
+                     VMSVGA3D_DXVK_D3DCREATE_HARDWARE_VERTEXPROCESSING;
 
-        result = create_device(dxvk->d3d9, VMSVGA3D_DXVK_D3DADAPTER_DEFAULT,
-                               VMSVGA3D_DXVK_D3DDEVTYPE_HAL,
-                               present.device_window, behavior_flags, &present,
-                               &dxvk->d3d9_device);
-    }
+    result = create_device(dxvk->d3d9, VMSVGA3D_DXVK_D3DADAPTER_DEFAULT,
+                           VMSVGA3D_DXVK_D3DDEVTYPE_HAL,
+                           present.device_window, behavior_flags, &present,
+                           &dxvk->d3d9_device);
 
-    if (!dxvk->d3d9_software_vp && (result < 0 || dxvk->d3d9_device == NULL)) {
+    if (result < 0 || dxvk->d3d9_device == NULL) {
         if (dxvk->d3d9_device != NULL) {
             vmsvga3d_dxvk_release(dxvk->d3d9_device,
                                   VMSVGA3D_DXVK_IDIRECT3DDEVICE9_RELEASE);

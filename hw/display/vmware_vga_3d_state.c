@@ -1197,7 +1197,7 @@ static bool vmsvga3d_state_set_light_data(struct vmsvga_state_s *s,
                 " cid=%u index=%u type=%u world=%u pos=%.7g,%.7g,%.7g "
                 "dir=%.7g,%.7g,%.7g diffuse=%.7g,%.7g,%.7g,%.7g "
                 "ambient=%.7g,%.7g,%.7g,%.7g specular=%.7g,%.7g,%.7g,%.7g "
-                "range=%.7g falloff=%.7g att=%.7g,%.7g,%.7g theta=%.7g phi=%.7g spot_fix=%d\n",
+                "range=%.7g falloff=%.7g att=%.7g,%.7g,%.7g theta=%.7g phi=%.7g\n",
                 vmsvga_trace_frame_id(s), vmsvga_trace_event_sequence(s),
                 cid, index, (unsigned)data->type, (unsigned)data->inWorldSpace,
                 (double)data->position[0], (double)data->position[1],
@@ -1212,7 +1212,7 @@ static bool vmsvga3d_state_set_light_data(struct vmsvga_state_s *s,
                 (double)data->range, (double)data->falloff,
                 (double)data->attenuation0, (double)data->attenuation1,
                 (double)data->attenuation2, (double)data->theta,
-                (double)data->phi, y2kbox_get_d3d9_spot_fix());
+                (double)data->phi);
         }
     }
 

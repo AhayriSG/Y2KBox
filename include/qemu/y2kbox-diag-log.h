@@ -200,20 +200,6 @@ static inline void y2k_lb_hex16(Y2KBoxLogBuf *lb, uint64_t v)
 
 void y2k_lb_printf(Y2KBoxLogBuf *lb, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 
-typedef enum Y2KBoxD3D9SpotFixMode {
-    Y2KBOX_D3D9_SPOT_FIX_DEFAULT = 0,
-    Y2KBOX_D3D9_SPOT_FIX_THETA0_ALL = 1,
-    Y2KBOX_D3D9_SPOT_FIX_HEMISPHERE = 2,
-    Y2KBOX_D3D9_SPOT_FIX_AS_POINT = 3,
-    Y2KBOX_D3D9_SPOT_FIX_CLAMP_DIFFUSE = 4,
-    Y2KBOX_D3D9_SPOT_FIX_HALF_INTENSITY = 5,
-    Y2KBOX_D3D9_SPOT_FIX_THETA0_DEGEN_ONLY = 6,
-    Y2KBOX_D3D9_SPOT_FIX_SOFTWARE_VP = 7,
-} Y2KBoxD3D9SpotFixMode;
-
-void y2kbox_set_d3d9_spot_fix(int mode);
-int y2kbox_get_d3d9_spot_fix(void);
-
 #ifdef __cplusplus
 }
 #endif

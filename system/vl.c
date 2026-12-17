@@ -76,7 +76,6 @@
 #include "chardev/char.h"
 #include "qemu/bitmap.h"
 #include "qemu/log.h"
-#include "qemu/y2kbox-diag-log.h"
 #include "system/blockdev.h"
 #include "hw/block/block.h"
 #include "hw/i386/x86.h"
@@ -2998,27 +2997,6 @@ void qemu_init(int argc, char **argv)
                 break;
             case QEMU_OPTION_y2kbox_fullscreen:
                 y2kbox_start_fullscreen = true;
-                break;
-            case QEMU_OPTION_y2kbox_fix1:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_THETA0_ALL);
-                break;
-            case QEMU_OPTION_y2kbox_fix2:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_HEMISPHERE);
-                break;
-            case QEMU_OPTION_y2kbox_fix3:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_AS_POINT);
-                break;
-            case QEMU_OPTION_y2kbox_fix4:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_CLAMP_DIFFUSE);
-                break;
-            case QEMU_OPTION_y2kbox_fix5:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_HALF_INTENSITY);
-                break;
-            case QEMU_OPTION_y2kbox_fix6:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_THETA0_DEGEN_ONLY);
-                break;
-            case QEMU_OPTION_y2kbox_fix7:
-                y2kbox_set_d3d9_spot_fix(Y2KBOX_D3D9_SPOT_FIX_SOFTWARE_VP);
                 break;
             case QEMU_OPTION_y2kboxdebugmode:
                 if (g_str_equal(optarg, "on") ||
