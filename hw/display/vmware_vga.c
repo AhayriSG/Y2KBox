@@ -40,6 +40,7 @@
 #include "qemu/error-report.h"
 #include "qemu/main-loop.h"
 #include "qemu/mem-reentrancy.h"
+#include "qemu/processor.h"
 #include "qemu/rcu.h"
 #include "qemu/timer.h"
 #ifdef __SSE2__
@@ -51,6 +52,7 @@
 #include "include/vmware_vga_compat.h"
 #include "include/vmware_vga_gmr.h"
 #include "include/vmsvga_fifo_sync.h"
+#include "include/vmsvga_bql_sync.h"
 #include "include/includeCheck.h"
 #pragma pack(push, 1)
 #include "include/svga_types.h"
@@ -725,11 +727,14 @@ struct vmsvga_state_s {
     bool device_lock_initialized;
     bool device_lock_owned;
     bool bql_released;
+    bool sync_fast_closed;
     bool gbo_has_non_direct;
     bool fifo_stop_deferred;
     MemReentrancyGuard *reentrancy_guard;
     bool saved_engaged_in_io;
     uint32_t io_waiters;
+    uint32_t lockless_sync_inflight;
+    uint64_t config_generation;
 };
 DECLARE_INSTANCE_CHECKER(struct pci_vmsvga_state_s, VMVGA, "vmvga")
 
@@ -749,46 +754,125 @@ DECLARE_INSTANCE_CHECKER(struct pci_vmsvga_state_s, VMVGA, "vmvga")
  * BQL and bump s->io_waiters so the FIFO loop yields at the next command
  * boundary.  Under KVM (!tcg_enabled()), all helpers are zero-cost no-ops.
  */
-static inline void vmsvga_io_lock(struct vmsvga_state_s *s)
+static bool vmsvga_bql_ops_is_bql_locked(void *opaque)
 {
-    if (!tcg_enabled() || !s->device_lock_initialized) {
-        return;
-    }
-    if (unlikely(qatomic_load_acquire(&s->bql_released))) {
-        qatomic_inc(&s->io_waiters);
-        qemu_mutex_lock(&s->device_lock);
-        qatomic_dec(&s->io_waiters);
-    } else {
-        qemu_mutex_lock(&s->device_lock);
-    }
-    qatomic_set(&s->device_lock_owned, true);
+    (void)opaque;
+    return bql_locked();
 }
 
-static inline void vmsvga_io_unlock(struct vmsvga_state_s *s)
+static void vmsvga_bql_ops_bql_lock(void *opaque)
 {
-    if (!tcg_enabled() || !s->device_lock_initialized) {
-        return;
-    }
-    qatomic_set(&s->device_lock_owned, false);
+    (void)opaque;
+    bql_lock();
+}
+
+static void vmsvga_bql_ops_bql_unlock(void *opaque)
+{
+    (void)opaque;
+    bql_unlock();
+}
+
+static void vmsvga_bql_ops_device_lock(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    qemu_mutex_lock(&s->device_lock);
+}
+
+static void vmsvga_bql_ops_device_unlock(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
     qemu_mutex_unlock(&s->device_lock);
 }
 
-static inline bool vmsvga_bql_release_begin(struct vmsvga_state_s *s)
+static bool vmsvga_bql_ops_load_acq_bql_released(void *opaque)
 {
-    /*
-     * Never drop BQL while a batched GART MemoryRegion transaction is open or
-     * a TCG BAR1 GART IOMMU unmap notification is pending: the vCPU could
-     * otherwise resume with stale CPUTLB entries for newly remapped GART pages
-     * or observe an uncommitted memory-region transaction without BQL.
-     */
-    if (!tcg_enabled() || !s->device_lock_initialized || !bql_locked() ||
-        qatomic_read(&s->device_lock_owned) ||
-        qatomic_read(&s->io_waiters) != 0 ||
-        s->gart_txn_active || s->gart_iommu_dirty) {
-        return false;
-    }
-    qemu_mutex_lock(&s->device_lock);
-    qatomic_set(&s->device_lock_owned, true);
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_load_acquire(&s->bql_released);
+}
+
+static void vmsvga_bql_ops_store_rel_bql_released(void *opaque, bool released)
+{
+    struct vmsvga_state_s *s = opaque;
+    qatomic_store_release(&s->bql_released, released);
+}
+
+static bool vmsvga_bql_ops_load_device_lock_owned(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_read(&s->device_lock_owned);
+}
+
+static void vmsvga_bql_ops_store_device_lock_owned(void *opaque, bool owned)
+{
+    struct vmsvga_state_s *s = opaque;
+    qatomic_set(&s->device_lock_owned, owned);
+}
+
+static uint32_t vmsvga_bql_ops_load_io_waiters(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_read(&s->io_waiters);
+}
+
+static void vmsvga_bql_ops_inc_io_waiters(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    qatomic_inc(&s->io_waiters);
+}
+
+static void vmsvga_bql_ops_dec_io_waiters(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    qatomic_dec(&s->io_waiters);
+}
+
+static bool vmsvga_bql_ops_load_acq_sync_fast_closed(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_load_acquire(&s->sync_fast_closed);
+}
+
+static void vmsvga_bql_ops_store_rel_sync_fast_closed(void *opaque, bool closed)
+{
+    struct vmsvga_state_s *s = opaque;
+    qatomic_store_release(&s->sync_fast_closed, closed);
+}
+
+static uint32_t vmsvga_bql_ops_inc_lockless_sync_inflight(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_fetch_inc(&s->lockless_sync_inflight) + 1u;
+}
+
+static uint32_t vmsvga_bql_ops_dec_lockless_sync_inflight(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_fetch_dec(&s->lockless_sync_inflight) - 1u;
+}
+
+static uint32_t vmsvga_bql_ops_load_acq_lockless_sync_inflight(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    return qatomic_load_acquire(&s->lockless_sync_inflight);
+}
+
+static void vmsvga_bql_ops_memory_barrier(void *opaque)
+{
+    (void)opaque;
+    smp_mb();
+}
+
+static void vmsvga_bql_ops_cpu_relax(void *opaque)
+{
+    (void)opaque;
+    cpu_relax();
+}
+
+static bool vmsvga_bql_ops_save_and_clear_engaged_in_io(void *opaque)
+{
+    struct vmsvga_state_s *s = opaque;
+    bool saved = false;
+
     if (s->reentrancy_guard != NULL) {
         /*
          * vmsvga_fifo_bh is a guarded BH, so aio_bh_call() sets
@@ -802,24 +886,84 @@ static inline bool vmsvga_bql_release_begin(struct vmsvga_state_s *s)
          * serialize normally through s->device_lock, and restore it after
          * bql_lock() before any non-whitelisted command or DMA can run.
          */
-        s->saved_engaged_in_io = s->reentrancy_guard->engaged_in_io;
+        saved = s->reentrancy_guard->engaged_in_io;
         s->reentrancy_guard->engaged_in_io = false;
     }
-    qatomic_store_release(&s->bql_released, true);
-    bql_unlock();
-    return true;
+    return saved;
+}
+
+static void vmsvga_bql_ops_restore_engaged_in_io(void *opaque, bool saved)
+{
+    struct vmsvga_state_s *s = opaque;
+
+    if (s->reentrancy_guard != NULL) {
+        s->reentrancy_guard->engaged_in_io = saved;
+    }
+}
+
+static const VmsvgaBqlSyncOps vmsvga_bql_sync_ops = {
+    .is_bql_locked = vmsvga_bql_ops_is_bql_locked,
+    .bql_lock = vmsvga_bql_ops_bql_lock,
+    .bql_unlock = vmsvga_bql_ops_bql_unlock,
+    .device_lock = vmsvga_bql_ops_device_lock,
+    .device_unlock = vmsvga_bql_ops_device_unlock,
+    .load_acq_bql_released = vmsvga_bql_ops_load_acq_bql_released,
+    .store_rel_bql_released = vmsvga_bql_ops_store_rel_bql_released,
+    .load_device_lock_owned = vmsvga_bql_ops_load_device_lock_owned,
+    .store_device_lock_owned = vmsvga_bql_ops_store_device_lock_owned,
+    .load_io_waiters = vmsvga_bql_ops_load_io_waiters,
+    .inc_io_waiters = vmsvga_bql_ops_inc_io_waiters,
+    .dec_io_waiters = vmsvga_bql_ops_dec_io_waiters,
+    .load_acq_sync_fast_closed = vmsvga_bql_ops_load_acq_sync_fast_closed,
+    .store_rel_sync_fast_closed = vmsvga_bql_ops_store_rel_sync_fast_closed,
+    .inc_lockless_sync_inflight = vmsvga_bql_ops_inc_lockless_sync_inflight,
+    .dec_lockless_sync_inflight = vmsvga_bql_ops_dec_lockless_sync_inflight,
+    .load_acq_lockless_sync_inflight =
+        vmsvga_bql_ops_load_acq_lockless_sync_inflight,
+    .memory_barrier = vmsvga_bql_ops_memory_barrier,
+    .cpu_relax = vmsvga_bql_ops_cpu_relax,
+    .save_and_clear_engaged_in_io =
+        vmsvga_bql_ops_save_and_clear_engaged_in_io,
+    .restore_engaged_in_io = vmsvga_bql_ops_restore_engaged_in_io,
+};
+
+static inline void vmsvga_io_lock(struct vmsvga_state_s *s)
+{
+    if (!tcg_enabled() || !s->device_lock_initialized) {
+        return;
+    }
+    vmsvga_bql_io_lock_with_ops(&vmsvga_bql_sync_ops, s);
+}
+
+static inline void vmsvga_io_unlock(struct vmsvga_state_s *s)
+{
+    if (!tcg_enabled() || !s->device_lock_initialized) {
+        return;
+    }
+    vmsvga_bql_io_unlock_with_ops(&vmsvga_bql_sync_ops, s);
+}
+
+static inline bool vmsvga_bql_release_begin(struct vmsvga_state_s *s)
+{
+    /*
+     * Never drop BQL while a batched GART MemoryRegion transaction is open or
+     * a TCG BAR1 GART IOMMU unmap notification is pending: the vCPU could
+     * otherwise resume with stale CPUTLB entries for newly remapped GART pages
+     * or observe an uncommitted memory-region transaction without BQL.
+     */
+    bool eligible = tcg_enabled() && s->device_lock_initialized &&
+                    !s->gart_txn_active && !s->gart_iommu_dirty;
+
+    return vmsvga_bql_release_try_begin_with_ops(&vmsvga_bql_sync_ops, s,
+                                                 eligible,
+                                                 &s->saved_engaged_in_io);
 }
 
 static inline void vmsvga_bql_release_end(struct vmsvga_state_s *s)
 {
-    qatomic_set(&s->device_lock_owned, false);
-    qatomic_store_release(&s->bql_released, false);
-    qemu_mutex_unlock(&s->device_lock);
-    bql_lock();
-    if (s->reentrancy_guard != NULL) {
-        s->reentrancy_guard->engaged_in_io = s->saved_engaged_in_io;
-        s->saved_engaged_in_io = false;
-    }
+    bool saved = s->saved_engaged_in_io;
+    s->saved_engaged_in_io = false;
+    vmsvga_bql_release_finish_with_ops(&vmsvga_bql_sync_ops, s, saved);
 }
 
 static inline bool vmsvga_vgpu9_modern_3d_capable(
@@ -5342,28 +5486,17 @@ static inline int vmsvga_fifo_length(struct vmsvga_state_s *s)
 
     s->fifo_min = le32_to_cpu(s->fifo[SVGA_FIFO_MIN]);
     s->fifo_max = le32_to_cpu(s->fifo[SVGA_FIFO_MAX]);
-    if ((s->fifo_min | s->fifo_max | s->fifo_next | s->fifo_stop) & 3) {
+    num = (int)vmsvga_fifo_ring_word_count(s->fifo_min, s->fifo_max,
+                                           s->fifo_next, s->fifo_stop,
+                                           s->fifo_size);
+    if (num == 0) {
         return 0;
     }
 
-    if (s->fifo_min < sizeof(uint32_t) * 4 || s->fifo_min >= s->fifo_max ||
-        s->fifo_max > s->fifo_size || s->fifo_next < s->fifo_min ||
-        s->fifo_next >= s->fifo_max || s->fifo_stop < s->fifo_min ||
-        s->fifo_stop >= s->fifo_max || s->fifo_max - s->fifo_min < 10 * 1024) {
-        return 0;
-    }
+    VPRINT("fifo_min: %u, fifo_max: %u, fifo_next: %u, fifo_stop: %u, ret: %d\n",
+           s->fifo_min, s->fifo_max, s->fifo_next, s->fifo_stop, num);
 
-    num = (int)s->fifo_next - (int)s->fifo_stop;
-    if (num < 0) {
-        num += s->fifo_max - s->fifo_min;
-    }
-
-    VPRINT("fifo_min: %u, fifo_max: %u, fifo_next: %u, fifo_stop: %u, num: %d, "
-           "ret: %d\n",
-           s->fifo_min, s->fifo_max, s->fifo_next, s->fifo_stop, num,
-           num / (int)sizeof(uint32_t));
-
-    return num / sizeof(uint32_t);
+    return num;
 }
 
 static inline bool vmsvga_fifo_pending(struct vmsvga_state_s *s)
@@ -5709,6 +5842,7 @@ static void vmsvga_fifo_run(struct vmsvga_state_s *s, bool flush_damage,
 static SVGACBStatus vmsvga_command_buffer_process(
     struct vmsvga_state_s *s, uint32_t dx_context, const void *commands,
     uint32_t size, uint32_t *error_offset);
+static void vmsvga_fifo_finish_after_cb(struct vmsvga_state_s *s);
 
 #include "vmware_vga_gmr.c"
 #include "vmware_vga_3d.c"
@@ -6368,14 +6502,16 @@ static void vmsvga_trace_gmr2_sample(struct vmsvga_state_s *s)
 }
 
 static bool vmsvga_fifo_reacquire_bql(struct vmsvga_state_s *s,
-                                      bool *bql_released, int32_t *len)
+                                      bool *bql_released, int32_t *len,
+                                      uint64_t start_config_gen)
 {
     if (*bql_released) {
         vmsvga_bql_release_end(s);
         *bql_released = false;
     }
     if (!s->enable || !s->config || s->fifo == NULL ||
-        s->cb_fifo_scratch_in_use) {
+        s->cb_fifo_scratch_in_use ||
+        s->config_generation != start_config_gen) {
         *len = 0;
         return false;
     }
@@ -6427,6 +6563,20 @@ static const VmsvgaFifoSyncOps vmsvga_fifo_sync_ops = {
     .schedule_bh = vmsvga_fifo_sync_schedule_bh,
 };
 
+static void vmsvga_fifo_finish_after_cb(struct vmsvga_state_s *s)
+{
+    if (!s->enable || !s->config) {
+        return;
+    }
+    /*
+     * A FIFO pass that ran while cb_yield_waiting was set publishes
+     * SVGA_FIFO_BUSY = 1 even if the legacy ring was empty.  Once command
+     * buffers drain, run the Dekker completion transition so either pending
+     * FIFO work is scheduled or stale SVGA_FIFO_BUSY = 1 is cleared safely.
+     */
+    vmsvga_fifo_finish_live_pass(&vmsvga_fifo_sync_ops, s, false, false);
+}
+
 static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
                             uint32_t dx_context)
 {
@@ -6448,7 +6598,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     bool bql_released = false;
     bool can_release_bql;
     bool fifo_stalled = false;
-    uint32_t initial_stop;
+    uint32_t cmds_completed = 0;
+    uint64_t start_config_gen = s->config_generation;
 
     /* Keep register-command-buffer and legacy FIFO side effects ordered.
      * Private FIFO parsing for a queued command buffer sets
@@ -6501,7 +6652,6 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     }
 
     vmsvga_fifo_sync_set_busy(s, true);
-    initial_stop = s->fifo_stop;
 
     saved_gart_txn_batch_allowed = s->gart_txn_batch_allowed;
     s->gart_txn_batch_allowed = true;
@@ -6519,7 +6669,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
         bool cmd_bql_free;
 
         if (bql_released && qatomic_read(&s->io_waiters) != 0) {
-            if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len)) {
+            if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len,
+                                           start_config_gen)) {
                 break;
             }
             can_release_bql =
@@ -6529,7 +6680,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
 
         if (s->fifo_upload.active) {
             if (bql_released) {
-                if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len)) {
+                if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len,
+                                               start_config_gen)) {
                     break;
                 }
                 if (!s->fifo_upload.active) {
@@ -6542,6 +6694,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
             consumed = vmsvga_fifo_upload_consume(s, (uint32_t)len);
             len -= (int32_t)consumed;
             if (s->fifo_stop != fifo_start) {
+                cmds_completed++;
                 irq_status =
                     SVGA_IRQFLAG_FIFO_PROGRESS & s->irq_mask & ~s->irq_status;
                 if (irq_status) {
@@ -6586,7 +6739,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
             vmsvga3d_gart_txn_flush(s);
             bql_released = vmsvga_bql_release_begin(s);
         } else if (!cmd_bql_free && bql_released) {
-            if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len)) {
+            if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len,
+                                           start_config_gen)) {
                 break;
             }
             can_release_bql =
@@ -6610,7 +6764,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
             /* Guard against a guest mutating an already-committed FIFO word. */
             s->fifo_stop = fifo_start;
             s->fifo_stop_deferred = false;
-            if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len)) {
+            if (!vmsvga_fifo_reacquire_bql(s, &bql_released, &len,
+                                           start_config_gen)) {
                 break;
             }
             can_release_bql =
@@ -8226,6 +8381,7 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
         }
 
         if (s->fifo_stop != fifo_start) {
+            cmds_completed++;
             irq_status |= SVGA_IRQFLAG_FIFO_PROGRESS;
         }
 
@@ -8236,11 +8392,16 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
             bool reacquired_for_irq = false;
 
             if (bql_released) {
+                uint32_t pending_irq = irq_status;
+
                 vmsvga_bql_release_end(s);
                 bql_released = false;
                 reacquired_for_irq = true;
-                irq_status = (s->fifo_stop != fifo_start
-                                  ? SVGA_IRQFLAG_FIFO_PROGRESS : 0);
+                if (s->config_generation != start_config_gen) {
+                    len = 0;
+                    break;
+                }
+                irq_status = pending_irq;
                 irq_status &= s->irq_mask;
                 irq_status &= ~s->irq_status;
             }
@@ -8269,7 +8430,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
             }
             if (reacquired_for_irq) {
                 if (!s->enable || !s->config || s->fifo == NULL ||
-                    s->cb_fifo_scratch_in_use) {
+                    s->cb_fifo_scratch_in_use ||
+                    s->config_generation != start_config_gen) {
                     len = 0;
                     break;
                 }
@@ -8290,7 +8452,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     vmsvga3d_gart_txn_flush(s);
     s->gart_txn_batch_allowed = saved_gart_txn_batch_allowed;
 
-    if (!s->enable || !s->config || s->fifo == NULL) {
+    if (!s->enable || !s->config || s->fifo == NULL ||
+        s->config_generation != start_config_gen) {
         vmsvga_cursor_definition_clear(&cursor);
         return;
     }
@@ -8303,7 +8466,8 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
     cursor_update_from_fifo(s);
 
     if (!s->cb_fifo_scratch_in_use) {
-        bool stalled = fifo_stalled || (s->fifo_stop == initial_stop);
+        bool stalled = vmsvga_fifo_pass_is_stalled(fifo_stalled,
+                                                   cmds_completed);
         bool cb_waiting = s->cb_active_work != NULL && s->cb_yield_waiting;
 
         vmsvga_fifo_finish_live_pass(&vmsvga_fifo_sync_ops, s,
@@ -8777,6 +8941,7 @@ static inline bool vmsvga_try_commit_mode(struct vmsvga_state_s *s)
     s->active_stride = stride;
 
     if (changed) {
+        s->config_generation++;
         if (s->legacy_handoff_active || s->legacy_handoff_rebind) {
             /* Keep the currently visible mirror alive.  The next register
              * handoff can seed the new geometry from that frontend surface. */
@@ -9408,9 +9573,7 @@ static inline void vmsvga_fifo_discard_pending(struct vmsvga_state_s *s)
     min = le32_to_cpu(s->fifo[SVGA_FIFO_MIN]);
     max = le32_to_cpu(s->fifo[SVGA_FIFO_MAX]);
     next = le32_to_cpu(s->fifo[SVGA_FIFO_NEXT_CMD]);
-    if (((min | max | next) & 3) == 0 &&
-        min >= sizeof(uint32_t) * 4 && min < max && max <= s->fifo_size &&
-        next >= min && next < max) {
+    if (vmsvga_fifo_ring_can_discard(min, max, next, s->fifo_size)) {
         s->fifo_stop = next;
         s->fifo[SVGA_FIFO_STOP] = cpu_to_le32(next);
     }
@@ -10463,6 +10626,9 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
               }
               vmsvga_trace_vga_state(s, "svga-disable-after");
           }
+          if (was_enabled != enabled) {
+              s->config_generation++;
+          }
           s->enable = enabled;
           s->hidden = s->enable && !!(value & SVGA_REG_ENABLE_HIDE);
           if (s->enable && vmsvga_try_commit_mode(s)) {
@@ -10524,6 +10690,9 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
             vmsvga3d_command_buffer_drain(s, "config-done-clear");
             (void)vmsvga3d_legacy_present_mode_quiesce_live(s);
             vmsvga3d_legacy_present_reset_live(s);
+        }
+        if (was_config != config) {
+            s->config_generation++;
         }
         s->config = config;
         if (s->config) {
@@ -11205,6 +11374,9 @@ static void vmsvga_reset(DeviceState *dev)
     struct pci_vmsvga_state_s *pci = VMVGA(dev);
     struct vmsvga_state_s *s = &pci->chip;
 
+    vmsvga_io_lock(s);
+    s->config_generation++;
+
     if (s->fifo_bh != NULL) {
         qemu_bh_cancel(s->fifo_bh);
     }
@@ -11335,6 +11507,7 @@ static void vmsvga_reset(DeviceState *dev)
 #ifndef RAISE_IRQ_OFF
     pci_set_irq(PCI_DEVICE(pci), 0);
 #endif
+    vmsvga_io_unlock(s);
 }
 
 static void vmsvga_invalidate_display(void *opaque)
@@ -12285,11 +12458,14 @@ static void vmsvga_init(DeviceState *dev, struct vmsvga_state_s *s,
     s->device_lock_initialized = true;
     s->device_lock_owned = false;
     s->bql_released = false;
+    s->sync_fast_closed = false;
     s->gbo_has_non_direct = false;
     s->fifo_stop_deferred = false;
     s->reentrancy_guard = &dev->mem_reentrancy_guard;
     s->saved_engaged_in_io = false;
     s->io_waiters = 0;
+    s->lockless_sync_inflight = 0;
+    s->config_generation = 0;
     s->fifo_bh = qemu_bh_new_guarded(vmsvga_fifo_bh, s,
                                       &dev->mem_reentrancy_guard);
     s->cb_bh = qemu_bh_new_guarded(vmsvga3d_command_buffer_bh, s,
@@ -12525,15 +12701,19 @@ static void vmsvga_io_write(void *opaque, hwaddr addr, uint64_t data,
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_write SVGA_VALUE_PORT\n");
         if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_SYNC &&
-            qatomic_load_acquire(&s->bql_released)) {
+            vmsvga_bql_lockless_sync_try_enter_with_ops(&vmsvga_bql_sync_ops,
+                                                        s)) {
             /*
-             * While the main thread holds s->device_lock without BQL, the
-             * device is guaranteed enabled and configured, and s->fifo_bh
-             * scheduling is thread-safe.  Avoid stalling the vCPU or bouncing
-             * BQL on high-frequency asynchronous SVGA_REG_SYNC wakeups.
+             * While the main thread holds s->device_lock without BQL and
+             * teardown has not closed the fast-path, s->fifo_bh cannot be
+             * deleted until we leave the inflight gate.  Avoid stalling the
+             * vCPU or bouncing BQL on high-frequency SVGA_REG_SYNC wakeups.
              */
-            qatomic_set(&s->sync, 1);
-            qemu_bh_schedule(s->fifo_bh);
+            if (s->fifo_bh != NULL) {
+                qatomic_set(&s->sync, 1);
+                qemu_bh_schedule(s->fifo_bh);
+            }
+            vmsvga_bql_lockless_sync_leave_with_ops(&vmsvga_bql_sync_ops, s);
             if (unlikely(y2kbox_diag_log_is_active())) {
                 y2kbox_diag_log_note_lockless_sync();
             }
@@ -12697,6 +12877,11 @@ static void pci_vmsvga_realize(PCIDevice *dev, Error **errp)
 static void pci_vmsvga_uninit(PCIDevice *dev)
 {
     struct pci_vmsvga_state_s *s = VMVGA(dev);
+
+    vmsvga_bql_teardown_close_with_ops(
+        &vmsvga_bql_sync_ops, &s->chip,
+        tcg_enabled() && s->chip.device_lock_initialized);
+    s->chip.config_generation++;
 
     vmsvga_trace_flight_histogram(&s->chip, "uninit");
     vmsvga_trace_gmr2_clear(&s->chip);

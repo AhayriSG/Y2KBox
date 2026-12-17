@@ -62,14 +62,17 @@ static void sdl2_gl_render_surface(struct sdl2_console *scon)
     SDL_GL_SwapWindow(scon->real_window);
 }
 
-void sdl2_gl_update(DisplayChangeListener *dcl,
-                    int x, int y, int w, int h)
+void sdl2_gl_update_main(struct sdl2_console *scon,
+                         int x, int y, int w, int h)
 {
-    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
-
     assert(scon->opengl);
 
-    if (!scon->real_window) {
+    if (!scon->real_window || !scon->surface) {
+        return;
+    }
+    if (!sdl2_deferred_clamp_rect(&x, &y, &w, &h,
+                                  surface_width(scon->surface),
+                                  surface_height(scon->surface))) {
         return;
     }
 
@@ -87,13 +90,38 @@ void sdl2_gl_update(DisplayChangeListener *dcl,
     }
 }
 
-void sdl2_gl_switch(DisplayChangeListener *dcl,
-                    DisplaySurface *new_surface)
+void sdl2_gl_update(DisplayChangeListener *dcl,
+                    int x, int y, int w, int h)
 {
     struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
-    DisplaySurface *old_surface = scon->surface;
 
     assert(scon->opengl);
+    if (!sdl2_on_main_thread()) {
+        sdl2_deferred_queue_update(&scon->deferred, x, y, w, h);
+        scon->display_activity = true;
+        scon->display_idle_counter = 0;
+        sdl2_schedule_main_thread_bh(scon);
+        return;
+    }
+    if (scon->deferred.pending_switch) {
+        sdl2_flush_deferred_ops(scon);
+        return;
+    }
+    sdl2_gl_update_main(scon, x, y, w, h);
+}
+
+void sdl2_gl_switch_main(struct sdl2_console *scon,
+                         DisplaySurface *new_surface)
+{
+    DisplayChangeListener *dcl = &scon->dcl;
+
+    assert(scon->opengl);
+    if (!new_surface) {
+        return;
+    }
+    sdl2_resize_note_surface_size(&scon->deferred,
+                                  surface_width(new_surface),
+                                  surface_height(new_surface));
 
     SDL_GL_MakeCurrent(scon->real_window, scon->winctx);
     surface_gl_destroy_texture(scon->gls, scon->surface);
@@ -110,13 +138,28 @@ void sdl2_gl_switch(DisplayChangeListener *dcl,
     if (!scon->real_window) {
         sdl2_window_create(scon);
         scon->gls = qemu_gl_init_shader();
-    } else if (old_surface &&
-               ((surface_width(old_surface)  != surface_width(new_surface)) ||
-                (surface_height(old_surface) != surface_height(new_surface)))) {
+    } else {
         sdl2_window_resize(scon);
     }
 
     surface_gl_create_texture(scon->gls, scon->surface);
+}
+
+void sdl2_gl_switch(DisplayChangeListener *dcl,
+                    DisplaySurface *new_surface)
+{
+    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
+
+    assert(scon->opengl);
+    if (!sdl2_on_main_thread()) {
+        scon->surface = new_surface;
+        sdl2_deferred_queue_switch(&scon->deferred);
+        sdl2_schedule_main_thread_bh(scon);
+        return;
+    }
+    scon->deferred.pending_switch = false;
+    scon->deferred.pending_update = false;
+    sdl2_gl_switch_main(scon, new_surface);
 }
 
 void sdl2_gl_refresh(DisplayChangeListener *dcl)
@@ -125,7 +168,9 @@ void sdl2_gl_refresh(DisplayChangeListener *dcl)
 
     assert(scon->opengl);
 
+    sdl2_flush_deferred_ops(scon);
     qemu_console_hw_update(dcl->con);
+    sdl2_flush_deferred_ops(scon);
     if (scon->updates && scon->real_window) {
         scon->updates = 0;
         sdl2_gl_render_surface(scon);

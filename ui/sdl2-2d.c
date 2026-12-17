@@ -48,16 +48,20 @@ static void sdl2_2d_present(struct sdl2_console *scon)
     SDL_RenderPresent(scon->real_renderer);
 }
 
-void sdl2_2d_update(DisplayChangeListener *dcl,
-                    int x, int y, int w, int h)
+void sdl2_2d_update_main(struct sdl2_console *scon,
+                         int x, int y, int w, int h)
 {
-    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
     DisplaySurface *surf = scon->surface;
     SDL_Rect rect;
     size_t surface_data_offset;
     assert(!scon->opengl);
 
-    if (!scon->texture) {
+    if (!scon->texture || !surf) {
+        return;
+    }
+    if (!sdl2_deferred_clamp_rect(&x, &y, &w, &h,
+                                  surface_width(surf),
+                                  surface_height(surf))) {
         return;
     }
 
@@ -83,16 +87,42 @@ void sdl2_2d_update(DisplayChangeListener *dcl,
     }
 }
 
-void sdl2_2d_switch(DisplayChangeListener *dcl,
-                    DisplaySurface *new_surface)
+void sdl2_2d_update(DisplayChangeListener *dcl,
+                    int x, int y, int w, int h)
 {
     struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
+
+    assert(!scon->opengl);
+    if (!sdl2_on_main_thread()) {
+        sdl2_deferred_queue_update(&scon->deferred, x, y, w, h);
+        scon->display_activity = true;
+        scon->display_idle_counter = 0;
+        sdl2_schedule_main_thread_bh(scon);
+        return;
+    }
+    if (scon->deferred.pending_switch) {
+        sdl2_flush_deferred_ops(scon);
+        return;
+    }
+    sdl2_2d_update_main(scon, x, y, w, h);
+}
+
+void sdl2_2d_switch_main(struct sdl2_console *scon,
+                         DisplaySurface *new_surface)
+{
+    DisplayChangeListener *dcl = &scon->dcl;
     int format = 0;
-    int width = surface_width(new_surface);
-    int height = surface_height(new_surface);
+    int width;
+    int height;
     int result;
 
     assert(!scon->opengl);
+    if (!new_surface) {
+        return;
+    }
+    width = surface_width(new_surface);
+    height = surface_height(new_surface);
+    sdl2_resize_note_surface_size(&scon->deferred, width, height);
 
     y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
         "Y2KBOX-DIAG SDL_2D_SWITCH begin console=%d size=%dx%d format=%08x "
@@ -140,6 +170,10 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
         y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
             "Y2KBOX-DIAG SDL_WINDOW_RESIZE_CALL end console=%d",
             scon->idx) : NULL);
+    }
+
+    if (!scon->real_renderer) {
+        return;
     }
 
     /*
@@ -219,7 +253,23 @@ void sdl2_2d_switch(DisplayChangeListener *dcl,
     y2kbox_sdl_log_full_capture_message(y2kbox_sdl_full_capture_enabled() ? g_strdup_printf(
         "Y2KBOX-DIAG SDL_2D_SWITCH end console=%d size=%dx%d",
         scon->idx, width, height) : NULL);
+}
 
+void sdl2_2d_switch(DisplayChangeListener *dcl,
+                    DisplaySurface *new_surface)
+{
+    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
+
+    assert(!scon->opengl);
+    if (!sdl2_on_main_thread()) {
+        scon->surface = new_surface;
+        sdl2_deferred_queue_switch(&scon->deferred);
+        sdl2_schedule_main_thread_bh(scon);
+        return;
+    }
+    scon->deferred.pending_switch = false;
+    scon->deferred.pending_update = false;
+    sdl2_2d_switch_main(scon, new_surface);
 }
 
 void sdl2_2d_refresh(DisplayChangeListener *dcl)
@@ -228,7 +278,9 @@ void sdl2_2d_refresh(DisplayChangeListener *dcl)
     bool overlay_before;
 
     assert(!scon->opengl);
+    sdl2_flush_deferred_ops(scon);
     qemu_console_hw_update(dcl->con);
+    sdl2_flush_deferred_ops(scon);
     sdl2_poll_events(scon);
 
     overlay_before = scon->idx == 0 && y2kbox_ui_has_active_overlay();
