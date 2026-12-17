@@ -253,3 +253,9 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 196
 - **Session 196 — PR #36 merged: D3D8 guest attribution and issue #29 diagnostics:** added bounded guest D3D8/D3D9 stage/resource/device tracing, frame pacing percentiles, process/system CPU and top-thread telemetry, CreateDevice context and Present-sequence correlation. Final CI run #2201 passed all 7 jobs. Owner's real Vice City capture showed guest process/top-thread saturation at one vCPU and frame pacing deterioration (P50 ~129k to ~242k guest-kcycles; P95 up to ~448k), validating the diagnostic direction without proving a specific kernel driver root cause. Opened separate PR #38 to distinguish VMVGA VB-ring upgrade/method/Lock/Unlock failures in capture-stop summaries; no per-upload logging or rendering behavior changes. CPL0/module attribution remains a bounded feasibility investigation. See Session 196 in `WORKLOG.md`.
+
+## Session 197
+- **Session 197 — PR #38 merged:** added bounded guest CPU-detail telemetry, D3D8 user-stack context and XP kernel-module inventory, plus categorized VMVGA vertex-buffer ring-failure summaries. Final CI passed 7/7 and owner XP validation confirmed the new diagnostics work; no specific kernel-driver root cause has yet been established. See Session 197 in WORKLOG.md.
+
+## Session 198
+- **Session 198 — PR #39:** normalized D3D9 spotlights to a bounded linear hemisphere (unit direction, theta=0, phi=pi, falloff=1) to avoid degenerate spotlight-cone blow-outs. Owner XP testing fixed The Sims 2 Create-A-Sim overexposure without the IGI 2 regression from the narrower candidate; local validation passed, while hosted CI remains pending. Added T35 for transient geometry stretching and missing-water anomalies across The Sims 2, GTA: Vice City, and Joint Operations. See Session 198 in WORKLOG.md.

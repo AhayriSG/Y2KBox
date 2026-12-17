@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–194; older context above is retained for continuity.
+> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–198; older context above is retained for continuity.
 
 ## How to use this file
 
@@ -282,3 +282,16 @@
 - Merged PR #33 at `c6c9bfe497e25965a0ab39292150647789d297cb` (final head `e19bdfc22f88c68c815e449edc86e3052d1cc2d8`). Fixed Sims 2 native hardware D3D9 compatibility across texture planning, PS 3.0 constant uploads, shader/state handling, and VMware XP driver `ValidateDevice`; added opt-in guest D3D9 device tracing and SVGA3D `SPOT2` spotlight translation (`e70ae98`).
 - Owner XP testing: Sims 2 hardware rendering approximately 99% fixed; Create-A-Sim camera-rotation flickering/shadow issue fixed; many games tested with no major regressions. A separate Create-A-Sim spotlight-overexposure issue remains (the Sim and nearby scene objects are washed out by excessive spotlight brightness); it is deferred to a dedicated Sims 2 follow-up PR. The investigation should compare host light cone/attenuation state with guest `IDirect3DDevice9::SetLight` inputs. Similar behavior is reported on modern hardware/OS ([ModTheSims](https://modthesims.info/t/687247)). Hitman 2's Padre Emilio Vittorio spotlight/shading issue is distinct from Session 152's older completely-black rendering bug.
 - Final-head CI run `49531819396`: all 7 jobs passed. Codacy's six annotations were file-length / parameter-count maintainability warnings plus a fixed-width `DWORD`/float `memcpy` false positive.
+
+### Session 196 — PR #36 merged: D3D8 guest attribution and richer issue #29 diagnostics
+- Added bounded guest D3D8/D3D9 stage/resource/device tracing, frame-pacing percentiles, process/system CPU and top-thread telemetry, CreateDevice context, and Present-sequence correlation.
+- Owner's Vice City capture showed guest process/top-thread saturation at one guest vCPU and frame-pacing deterioration; this supports the diagnostic direction but does not prove a specific kernel-driver root cause. PR #38 was opened separately for VMVGA vertex-buffer ring-failure attribution.
+
+### Session 197 — PR #38 merged: guest CPU/module attribution and VMVGA ring-failure diagnostics
+- Added bounded D3D8 caller context, one-shot XP kernel-module inventory, guest CPU-detail telemetry, and categorized VMVGA vertex-buffer ring failures. Final CI passed 7/7; owner XP validation confirmed the new trace paths work, while the exact guest kernel-heavy root cause remains unproven.
+- T28 remains IN PROGRESS for capture-synchronized guest signalling and guest/host frame correlation.
+
+### Session 198 — PR #39: D3D9 spotlight sanitization and T35 transient geometry tracking
+- Added a bounded D3D9 spotlight normalization path for spotlights: normalized direction and a linear hemisphere cone (theta=0, phi=pi, falloff=1) avoid degenerate cone division and pow() blow-outs.
+- Owner Windows XP A/B testing found the hemisphere approach fixes The Sims 2 Create-A-Sim overexposure without the IGI 2 lighting regression seen with the narrower theta=0 candidate. Local git diff --check, hxtool, and ASan/UBSan spotlight unit tests passed; hosted CI remains pending for this PR.
+- Added T35 to track transient guest-side vertex stretching in The Sims 2 CAS and GTA: Vice City, plus missing water in Joint Operations Base Assault.
