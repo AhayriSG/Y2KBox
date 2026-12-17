@@ -24,7 +24,7 @@ Y2KBox uses one unified **Detailed** capture mode:
   `.png` snapshot of the last CPU-side guest display surface beside the log.
   Builds without those features report that the snapshot is unavailable.
 - The host log and PNG are separate from guest-side files such as
-  `C:\\y2kbox_d3d8_trace.txt` and `C:\\y2kbox_d3d9_trace.txt`; guest traces
+  `C:\y2kbox_d3d8_trace.txt` and `C:\y2kbox_d3d9_trace.txt`; guest traces
   are not automatically included in the host capture.
 
 See [the diagnostic workflow and capture details](../../docs/DIAGNOSTICS.md)
