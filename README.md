@@ -69,6 +69,8 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
 
    **Note — Windows TCG CPU verification and Pentium 4 Northwood reference testing**
 
+   [Full steps are explained here](docs/DIAGNOSTICS.md).
+
    If the investigation suggests that a graphical or compatibility issue originates from CPU emulation under **Windows TCG**, you can also ask the coding agent to improve Y2KBox's CPU verification system by adding new, targeted test cases strictly for CI verification. Relevant coverage includes:
 
    - x87/FPU verification
