@@ -92,8 +92,6 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
 
    This would allow Y2KBox to benefit from both sides of the verification process: modern x86 host CPU references from GitHub Actions and actual Pentium 4 Northwood reference results from physical hardware. It would give us a much stronger way to verify that our emulated Northwood-class guest CPU behaves as expected on real period hardware.
 
-[Full steps are explained here](docs/DIAGNOSTICS.md).
-
 ### Contributors and coding agents
 
 Start with [AGENTS.md](AGENTS.md), the shared repository policy for Claude, Gemini, Codex, and other agents. For a fresh session, read only the onboarding sections of [docs/HANDOFF.md](docs/HANDOFF.md), the task overview and relevant entry in [docs/TASKS.md](docs/TASKS.md), [docs/WORKLOAD_ACTIVE_SESSION.md](docs/WORKLOAD_ACTIVE_SESSION.md), and [docs/WORKLOG_INDEX.md](docs/WORKLOG_INDEX.md). Consult only relevant sections of the append-only [docs/WORKLOG.md](docs/WORKLOG.md); never load the full archive by default. [CLAUDE.md](CLAUDE.md) and [GEMINI.md](GEMINI.md) are short tool-specific entrypoints.
