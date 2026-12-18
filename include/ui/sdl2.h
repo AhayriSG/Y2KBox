@@ -22,6 +22,7 @@
 #endif
 
 #include "ui/kbd-state.h"
+#include "ui/sdl2-refresh.h"
 #ifdef CONFIG_OPENGL
 # include "ui/egl-helpers.h"
 #endif
@@ -47,6 +48,9 @@ struct sdl2_console {
     bool display_activity;
     bool present_dirty;
     int ui_present_frames;
+    QEMUBH *main_thread_bh;
+    QEMUCursor *pending_cursor;
+    Sdl2DeferredState deferred;
     SDL_GLContext winctx;
     QKbdState *kbd;
     bool has_dmabuf;
@@ -63,6 +67,19 @@ void sdl2_window_create(struct sdl2_console *scon);
 void sdl2_window_destroy(struct sdl2_console *scon);
 void sdl2_window_resize(struct sdl2_console *scon);
 void sdl2_poll_events(struct sdl2_console *scon);
+bool sdl2_on_main_thread(void);
+void sdl2_schedule_main_thread_bh(struct sdl2_console *scon);
+void sdl2_flush_deferred_ops(struct sdl2_console *scon);
+void sdl2_2d_switch_main(struct sdl2_console *scon,
+                         DisplaySurface *new_surface);
+void sdl2_2d_update_main(struct sdl2_console *scon,
+                         int x, int y, int w, int h);
+#ifdef CONFIG_OPENGL
+void sdl2_gl_switch_main(struct sdl2_console *scon,
+                         DisplaySurface *new_surface);
+void sdl2_gl_update_main(struct sdl2_console *scon,
+                         int x, int y, int w, int h);
+#endif
 
 void sdl2_process_key(struct sdl2_console *scon,
                       SDL_KeyboardEvent *ev);

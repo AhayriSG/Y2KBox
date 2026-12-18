@@ -43,6 +43,7 @@
 #include "qemu/error-report.h"
 #include "qom/object.h"
 #include "qemu-main.h"
+#include "qemu/main-loop.h"
 #include "qemu/timer.h"
 
 #if defined(CONFIG_PNG) && defined(CONFIG_PIXMAN)
@@ -61,6 +62,21 @@
 
 static int sdl2_num_outputs;
 static struct sdl2_console *sdl2_console;
+static SDL_threadID sdl2_main_thread_id;
+static bool sdl2_main_thread_id_valid;
+
+bool sdl2_on_main_thread(void)
+{
+    return !sdl2_main_thread_id_valid ||
+           SDL_ThreadID() == sdl2_main_thread_id;
+}
+
+void sdl2_schedule_main_thread_bh(struct sdl2_console *scon)
+{
+    if (scon && scon->main_thread_bh) {
+        qemu_bh_schedule(scon->main_thread_bh);
+    }
+}
 static bool sdl2_ui_suppressed_keys[SDL_NUM_SCANCODES];
 static Uint32 sdl2_ui_suppressed_mouse_buttons;
 
@@ -253,6 +269,7 @@ void sdl2_window_resize(struct sdl2_console *scon)
 
 static void sdl2_redraw(struct sdl2_console *scon)
 {
+    sdl2_flush_deferred_ops(scon);
     if (scon->opengl) {
 #ifdef CONFIG_OPENGL
         sdl2_gl_redraw(scon);
@@ -991,8 +1008,11 @@ static void absolute_mouse_grab(struct sdl2_console *scon)
     }
 }
 
-static void sdl_mouse_mode_change(Notifier *notify, void *data)
+static void sdl_mouse_mode_change_main(void)
 {
+    if (!sdl2_console || sdl2_num_outputs <= 0) {
+        return;
+    }
     if (qemu_input_is_absolute(sdl2_console[0].dcl.con)) {
         if (!absolute_enabled) {
             absolute_enabled = 1;
@@ -1005,6 +1025,20 @@ static void sdl_mouse_mode_change(Notifier *notify, void *data)
         }
         absolute_enabled = 0;
     }
+}
+
+static void sdl_mouse_mode_change(Notifier *notify, void *data)
+{
+    if (!sdl2_console || sdl2_num_outputs <= 0) {
+        return;
+    }
+    if (!sdl2_on_main_thread()) {
+        sdl2_deferred_queue_mouse_mode(&sdl2_console[0].deferred);
+        sdl2_schedule_main_thread_bh(&sdl2_console[0]);
+        return;
+    }
+    sdl2_console[0].deferred.pending_mouse_mode = false;
+    sdl_mouse_mode_change_main();
 }
 
 static void sdl_send_mouse_event(struct sdl2_console *scon, int dx, int dy,
@@ -1057,6 +1091,11 @@ static void toggle_full_screen(struct sdl2_console *scon)
             sdl_grab_end(scon);
         }
         SDL_SetWindowFullscreen(scon->real_window, 0);
+        if (scon->surface) {
+            sdl2_resize_note_surface_size(&scon->deferred,
+                                          surface_width(scon->surface),
+                                          surface_height(scon->surface));
+        }
         sdl2_window_resize(scon);
     }
     sdl_update_caption(scon);
@@ -1382,9 +1421,11 @@ static void handle_windowevent(SDL_Event *ev)
          * size changes must never feed back into guest display geometry.
          * Reassert the guest size if a window manager changes it anyway.
          */
-        if (!gui_fullscreen && scon->surface &&
-            (ev->window.data1 != surface_width(scon->surface) ||
-             ev->window.data2 != surface_height(scon->surface))) {
+        if (scon->surface &&
+            sdl2_resize_should_reassert(&scon->deferred, gui_fullscreen,
+                                        ev->window.data1, ev->window.data2,
+                                        surface_width(scon->surface),
+                                        surface_height(scon->surface))) {
             sdl2_window_resize(scon);
         }
         sdl2_redraw(scon);
@@ -1459,6 +1500,7 @@ void sdl2_poll_events(struct sdl2_console *scon)
     SDL_Event ev1, *ev = &ev1;
     bool allow_close = true;
     int idle = 1;
+    int events_polled = 0;
 
     if (scon->last_vm_running != runstate_is_running()) {
         scon->last_vm_running = runstate_is_running();
@@ -1466,7 +1508,8 @@ void sdl2_poll_events(struct sdl2_console *scon)
         scon->present_dirty = true;
     }
 
-    while (SDL_PollEvent(ev)) {
+    while (events_polled < SDL2_MAX_EVENTS_PER_POLL && SDL_PollEvent(ev)) {
+        events_polled++;
         bool ui_mouse_before = y2kbox_ui_wants_capture_mouse();
         bool ui_kbd_before = y2kbox_ui_wants_capture_keyboard();
         bool ui_overlay_before = y2kbox_ui_has_active_overlay();
@@ -1602,6 +1645,9 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         }
     }
+    if (events_polled >= SDL2_MAX_EVENTS_PER_POLL) {
+        idle = 0;
+    }
 
     if (!(scon->real_window &&
           (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
@@ -1619,8 +1665,8 @@ void sdl2_poll_events(struct sdl2_console *scon)
     }
 }
 
-static void sdl_mouse_warp(DisplayChangeListener *dcl,
-                           int x, int y, bool on)
+static void sdl_mouse_warp_main(DisplayChangeListener *dcl,
+                                int x, int y, bool on)
 {
     struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
     bool was_guest_cursor = guest_cursor;
@@ -1648,8 +1694,22 @@ static void sdl_mouse_warp(DisplayChangeListener *dcl,
     }
 }
 
-static void sdl_mouse_define(DisplayChangeListener *dcl,
-                             QEMUCursor *c)
+static void sdl_mouse_warp(DisplayChangeListener *dcl,
+                           int x, int y, bool on)
+{
+    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
+
+    if (!sdl2_on_main_thread()) {
+        sdl2_deferred_queue_mouse_warp(&scon->deferred, x, y, on);
+        sdl2_schedule_main_thread_bh(scon);
+        return;
+    }
+    scon->deferred.pending_mouse_warp = false;
+    sdl_mouse_warp_main(dcl, x, y, on);
+}
+
+static void sdl_mouse_define_main(DisplayChangeListener *dcl,
+                                  QEMUCursor *c)
 {
     int hot_x;
     int hot_y;
@@ -1680,16 +1740,111 @@ static void sdl_mouse_define(DisplayChangeListener *dcl,
     hot_y = c->hot_y >= c->height ? c->height - 1 : (int)c->hot_y;
     guest_sprite = SDL_CreateColorCursor(guest_sprite_surface,
                                          hot_x, hot_y);
+    /*
+     * SDL_CreateColorCursor copies the pixel buffer immediately; free the
+     * wrapper surface now so it never retains a dangling pointer to c->data.
+     */
+    SDL_FreeSurface(guest_sprite_surface);
+    guest_sprite_surface = NULL;
     if (!guest_sprite) {
         fprintf(stderr, "Failed to make color cursor from %p\n", c);
-        SDL_FreeSurface(guest_sprite_surface);
-        guest_sprite_surface = NULL;
         return;
     }
     if (guest_cursor &&
         (gui_grab || qemu_input_is_absolute(dcl->con) || absolute_enabled)) {
         SDL_SetCursor(guest_sprite);
     }
+}
+
+static void sdl_mouse_define(DisplayChangeListener *dcl,
+                             QEMUCursor *c)
+{
+    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
+
+    if (!sdl2_on_main_thread()) {
+        if (scon->pending_cursor) {
+            cursor_unref(scon->pending_cursor);
+            scon->pending_cursor = NULL;
+        }
+        if (c) {
+            scon->pending_cursor = cursor_ref(c);
+        }
+        sdl2_deferred_queue_cursor_define(&scon->deferred);
+        sdl2_schedule_main_thread_bh(scon);
+        return;
+    }
+    g_clear_pointer(&scon->pending_cursor, cursor_unref);
+    scon->deferred.pending_cursor_define = false;
+    sdl_mouse_define_main(dcl, c);
+}
+
+void sdl2_flush_deferred_ops(struct sdl2_console *scon)
+{
+    if (!scon || !sdl2_on_main_thread() ||
+        !sdl2_deferred_has_pending(&scon->deferred)) {
+        return;
+    }
+
+    if (scon->deferred.pending_switch) {
+        scon->deferred.pending_switch = false;
+        scon->deferred.pending_update = false;
+        if (scon->surface) {
+            if (scon->opengl) {
+#ifdef CONFIG_OPENGL
+                sdl2_gl_switch_main(scon, scon->surface);
+#endif
+            } else {
+                sdl2_2d_switch_main(scon, scon->surface);
+            }
+        }
+    } else if (scon->deferred.pending_update) {
+        int x = scon->deferred.update_x;
+        int y = scon->deferred.update_y;
+        int w = scon->deferred.update_w;
+        int h = scon->deferred.update_h;
+        scon->deferred.pending_update = false;
+        if (scon->surface &&
+            sdl2_deferred_clamp_rect(&x, &y, &w, &h,
+                                     surface_width(scon->surface),
+                                     surface_height(scon->surface))) {
+            if (scon->opengl) {
+#ifdef CONFIG_OPENGL
+                sdl2_gl_update_main(scon, x, y, w, h);
+#endif
+            } else {
+                sdl2_2d_update_main(scon, x, y, w, h);
+            }
+        }
+    }
+
+    if (scon->deferred.pending_cursor_define) {
+        QEMUCursor *c = scon->pending_cursor;
+        scon->pending_cursor = NULL;
+        scon->deferred.pending_cursor_define = false;
+        sdl_mouse_define_main(&scon->dcl, c);
+        if (c) {
+            cursor_unref(c);
+        }
+    }
+
+    if (scon->deferred.pending_mouse_warp) {
+        int x = scon->deferred.mouse_warp_x;
+        int y = scon->deferred.mouse_warp_y;
+        bool on = scon->deferred.mouse_warp_on;
+        scon->deferred.pending_mouse_warp = false;
+        sdl_mouse_warp_main(&scon->dcl, x, y, on);
+    }
+
+    if (scon->deferred.pending_mouse_mode) {
+        scon->deferred.pending_mouse_mode = false;
+        sdl_mouse_mode_change_main();
+    }
+}
+
+static void sdl2_main_thread_bh(void *opaque)
+{
+    struct sdl2_console *scon = opaque;
+    sdl2_flush_deferred_ops(scon);
 }
 
 static void sdl_cleanup(void)
@@ -1716,12 +1871,20 @@ static void sdl_cleanup(void)
     qemu_remove_mouse_mode_change_notifier(&mouse_mode_notifier);
 
     for (i = 0; i < sdl2_num_outputs; i++) {
+        if (sdl2_console[i].main_thread_bh) {
+            qemu_bh_cancel(sdl2_console[i].main_thread_bh);
+            qemu_bh_delete(sdl2_console[i].main_thread_bh);
+            sdl2_console[i].main_thread_bh = NULL;
+        }
+        g_clear_pointer(&sdl2_console[i].pending_cursor, cursor_unref);
+        sdl2_deferred_reset(&sdl2_console[i].deferred);
         qemu_console_unregister_listener(&sdl2_console[i].dcl);
         qkbd_state_free(sdl2_console[i].kbd);
         sdl2_window_destroy(&sdl2_console[i]);
     }
     g_clear_pointer(&sdl2_console, g_free);
     sdl2_num_outputs = 0;
+    sdl2_main_thread_id_valid = false;
 
     g_clear_pointer(&guest_sprite, SDL_FreeCursor);
     g_clear_pointer(&guest_sprite_surface, SDL_FreeSurface);
@@ -1834,6 +1997,8 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
                 SDL_GetError());
         exit(1);
     }
+    sdl2_main_thread_id = SDL_ThreadID();
+    sdl2_main_thread_id_valid = true;
 #ifdef SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR /* only available since SDL 2.0.8 */
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
 #endif
@@ -1890,6 +2055,9 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
         sdl2_console[i].opengl = 0;
 #endif
         sdl2_console[i].kbd = qkbd_state_init(con);
+        sdl2_deferred_reset(&sdl2_console[i].deferred);
+        sdl2_console[i].main_thread_bh =
+            qemu_bh_new(sdl2_main_thread_bh, &sdl2_console[i]);
 #ifdef CONFIG_OPENGL
         if (display_opengl) {
             qemu_console_set_display_gl_ctx(con, &sdl2_console[i].dgc);

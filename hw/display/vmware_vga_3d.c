@@ -12385,11 +12385,8 @@ static void vmsvga3d_command_buffer_bh(void *opaque)
     } else if (!s->cb_yield_waiting &&
                s->cb_active_work == NULL &&
                s->cb_queue_count == 0 &&
-               s->enable && s->config &&
-               vmsvga_fifo_pending(s) &&
-               s->fifo_bh != NULL) {
-        qatomic_set(&s->sync, 1);
-        qemu_bh_schedule(s->fifo_bh);
+               s->enable && s->config) {
+        vmsvga_fifo_finish_after_cb(s);
     }
 }
 
@@ -17071,6 +17068,7 @@ vmsvga3d_screen_target_async_poll_present_impl(
 
     {
         uint32_t surface_sid = surface->sid;
+        uint64_t start_config_gen = s->config_generation;
         bool bql_dropped = vmsvga_bql_release_begin(s);
 
         if (d3d9_resident && !d3d11_resident) {
@@ -17102,7 +17100,8 @@ vmsvga3d_screen_target_async_poll_present_impl(
 
         if (bql_dropped) {
             vmsvga_bql_release_end(s);
-            if (!s->enable || !s->config || !s->active_valid ||
+            if (s->config_generation != start_config_gen ||
+                !s->enable || !s->config || !s->active_valid ||
                 s->svga3d == NULL || surface_sid >= SVGA3D_MAX_SURFACE_IDS ||
                 s->svga3d->surfaces[surface_sid] != surface ||
                 surface->dxvk_surface == NULL) {
