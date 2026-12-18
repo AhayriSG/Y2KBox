@@ -35,6 +35,8 @@
 #  define RES_REG       r13
 #  define SP_REG        rsp
 #  define PUSHF_OP      pushfq
+#  define POPF_OP       popfq
+#  define PUSH_AX       push rax
 #  define POP_AX        pop rax
 #  define X87_SYM       x87_hw_exec_case
 #  define X87_TRAP_SYM  x87_hw_get_trap_addrs
@@ -43,6 +45,8 @@
 #  define RES_REG       edi
 #  define SP_REG        esp
 #  define PUSHF_OP      pushfd
+#  define POPF_OP       popfd
+#  define PUSH_AX       push eax
 #  define POP_AX        pop eax
 #  if defined(_WIN32) || defined(__CYGWIN__)
 #    define X87_SYM      _x87_hw_exec_case
@@ -148,7 +152,7 @@ X87_SYM:
 
     /* Bounds check op_id (< 110) */
     movzx eax, word ptr [TC_REG + 4]
-    cmp eax, 110
+    cmp eax, 129
     jae .L_invalid_op
 
     /* Explicit empty-stack flag (X87_CASE_EMPTY_ST0 = 1 << 3) */
@@ -619,6 +623,209 @@ X87_SYM:
     fnstsw word ptr [RES_REG + 46]
     jmp .L_fwait_then_fninit
 
+/* Conditional moves (all 8 IA-32 FCMOVcc variants) (110) */
+.L_op_110:
+    /* Optional single-element stack (ST1 empty) when extra bit 6 is set */
+    test word ptr [TC_REG + 46], 64
+    jz .L_cmov_stack_ready
+    fstp st(0)
+.L_cmov_stack_ready:
+    /* Build desired CF(0)/PF(2)/ZF(6) from extra[5:3] without touching IF/DF/TF */
+    movzx ecx, word ptr [TC_REG + 46]
+    shr ecx, 3
+    xor edx, edx
+    test ecx, 1
+    jz .L_cmov_no_cf
+    or edx, 0x01
+.L_cmov_no_cf:
+    test ecx, 2
+    jz .L_cmov_no_pf
+    or edx, 0x04
+.L_cmov_no_pf:
+    test ecx, 4
+    jz .L_cmov_no_zf
+    or edx, 0x40
+.L_cmov_no_zf:
+    mov word ptr [RES_REG + 14], dx
+    PUSHF_OP
+    POP_AX
+    and eax, 0xFFFFFFBA
+    or eax, edx
+    PUSH_AX
+    movzx ecx, word ptr [TC_REG + 46]
+    and ecx, 7
+    cmp ecx, 0
+    je .L_cmov_0
+    cmp ecx, 1
+    je .L_cmov_1
+    cmp ecx, 2
+    je .L_cmov_2
+    cmp ecx, 3
+    je .L_cmov_3
+    cmp ecx, 4
+    je .L_cmov_4
+    cmp ecx, 5
+    je .L_cmov_5
+    cmp ecx, 6
+    je .L_cmov_6
+    POPF_OP
+    fcmovnu st(0), st(1)
+    jmp .L_finish
+.L_cmov_0: POPF_OP; fcmovb   st(0), st(1); jmp .L_finish
+.L_cmov_1: POPF_OP; fcmove   st(0), st(1); jmp .L_finish
+.L_cmov_2: POPF_OP; fcmovbe  st(0), st(1); jmp .L_finish
+.L_cmov_3: POPF_OP; fcmovu   st(0), st(1); jmp .L_finish
+.L_cmov_4: POPF_OP; fcmovnb  st(0), st(1); jmp .L_finish
+.L_cmov_5: POPF_OP; fcmovne  st(0), st(1); jmp .L_finish
+.L_cmov_6: POPF_OP; fcmovnbe st(0), st(1); jmp .L_finish
+
+/* Complete integer-memory arithmetic (m16 & m32) (111..121) */
+.L_op_111: fiadd  word ptr  [TC_REG + 44]; jmp .L_finish
+.L_op_112: fisub  dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_113: fisub  word ptr  [TC_REG + 44]; jmp .L_finish
+.L_op_114: fisubr dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_115: fisubr word ptr  [TC_REG + 44]; jmp .L_finish
+.L_op_116: fimul  dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_117: fimul  word ptr  [TC_REG + 44]; jmp .L_finish
+.L_op_118: fidiv  dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_119: fidiv  word ptr  [TC_REG + 44]; jmp .L_finish
+.L_op_120: fidivr dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_121: fidivr word ptr  [TC_REG + 44]; jmp .L_finish
+
+/* Complete integer-memory comparisons (m16 & m32) (122..125) */
+.L_op_122: ficom  dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_123: ficom  word ptr  [TC_REG + 44]; jmp .L_finish
+.L_op_124: ficomp dword ptr [TC_REG + 40]; jmp .L_finish
+.L_op_125: ficomp word ptr  [TC_REG + 44]; jmp .L_finish
+
+/* Self-aliasing ST(0) operations (126) */
+.L_op_126:
+    movzx eax, word ptr [TC_REG + 46]
+    and eax, 7
+    cmp eax, 0
+    je .L_sa_0
+    cmp eax, 1
+    je .L_sa_1
+    cmp eax, 2
+    je .L_sa_2
+    cmp eax, 3
+    je .L_sa_3
+    cmp eax, 4
+    je .L_sa_4
+    cmp eax, 5
+    je .L_sa_5
+    cmp eax, 6
+    je .L_sa_6
+    fsubr st(0), st(0)
+    jmp .L_finish
+.L_sa_0: fadd st(0), st(0); jmp .L_finish
+.L_sa_1: fsub st(0), st(0); jmp .L_finish
+.L_sa_2: fmul st(0), st(0); jmp .L_finish
+.L_sa_3: fdiv st(0), st(0); jmp .L_finish
+.L_sa_4: fld  st(0);        jmp .L_finish
+.L_sa_5: fxch st(0);        jmp .L_finish
+.L_sa_6: fst  st(0);        jmp .L_finish
+
+/* Live FCOMI/FUCOMI -> FCMOVcc -> FADD m64 pipeline (127) */
+.L_op_127:
+    test word ptr [TC_REG + 46], 16
+    jnz .L_s127_direct
+    test word ptr [TC_REG + 46], 8
+    jnz .L_s127_fucomi
+    fcomi st(0), st(1)
+    jmp .L_s127_cap
+.L_s127_fucomi:
+    fucomi st(0), st(1)
+.L_s127_cap:
+    fnstsw word ptr [RES_REG + 46]
+    PUSHF_OP
+    POP_AX
+    mov edx, eax
+    and edx, 0x45
+    mov word ptr [RES_REG + 14], dx
+    PUSH_AX
+    movzx ecx, word ptr [TC_REG + 46]
+    and ecx, 7
+    cmp ecx, 0
+    je .L_s127_0
+    cmp ecx, 1
+    je .L_s127_1
+    cmp ecx, 2
+    je .L_s127_2
+    cmp ecx, 3
+    je .L_s127_3
+    cmp ecx, 4
+    je .L_s127_4
+    cmp ecx, 5
+    je .L_s127_5
+    cmp ecx, 6
+    je .L_s127_6
+    POPF_OP
+    fcmovnu st(0), st(1)
+    jmp .L_s127_after
+.L_s127_0: POPF_OP; fcmovb   st(0), st(1); jmp .L_s127_after
+.L_s127_1: POPF_OP; fcmove   st(0), st(1); jmp .L_s127_after
+.L_s127_2: POPF_OP; fcmovbe  st(0), st(1); jmp .L_s127_after
+.L_s127_3: POPF_OP; fcmovu   st(0), st(1); jmp .L_s127_after
+.L_s127_4: POPF_OP; fcmovnb  st(0), st(1); jmp .L_s127_after
+.L_s127_5: POPF_OP; fcmovne  st(0), st(1); jmp .L_s127_after
+.L_s127_6: POPF_OP; fcmovnbe st(0), st(1); jmp .L_s127_after
+.L_s127_direct:
+    /* Back-to-back FCOMI/FUCOMI -> FCMOVcc with ZERO intervening instructions */
+    test word ptr [TC_REG + 46], 1
+    jnz .L_s127_direct_nb
+    fcomi st(0), st(1)
+    fcmovb st(0), st(1)
+    jmp .L_s127_direct_cap
+.L_s127_direct_nb:
+    fucomi st(0), st(1)
+    fcmovnb st(0), st(1)
+.L_s127_direct_cap:
+    PUSHF_OP
+    POP_AX
+    and eax, 0x45
+    mov word ptr [RES_REG + 14], ax
+    fnstsw word ptr [RES_REG + 46]
+.L_s127_after:
+    fnstsw word ptr [RES_REG + 48]
+    fadd qword ptr [TC_REG + 32]
+    jmp .L_finish
+
+/* Classic Win32/D3D9 compare -> FNSTSW AX -> SAHF sequence (128) */
+.L_op_128:
+    test word ptr [TC_REG + 46], 4
+    jz .L_s128_no_pre
+    fadd st(0), st(1)
+.L_s128_no_pre:
+    movzx ecx, word ptr [TC_REG + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .L_s128_fcom
+    cmp ecx, 1
+    je .L_s128_fucom
+    cmp ecx, 2
+    je .L_s128_ftst
+    fxam
+    jmp .L_s128_sw
+.L_s128_fcom:
+    fcom st(1)
+    jmp .L_s128_sw
+.L_s128_fucom:
+    fucom st(1)
+    jmp .L_s128_sw
+.L_s128_ftst:
+    ftst
+.L_s128_sw:
+    fnstsw ax
+    mov word ptr [RES_REG + 46], ax
+    sahf
+    PUSHF_OP
+    POP_AX
+    and eax, 0x45
+    mov word ptr [RES_REG + 14], ax
+    fnstsw word ptr [RES_REG + 48]
+    jmp .L_finish
+
 /* Guarded waiting instructions: signal/VEH handler redirects IP in [begin, end) to recover */
 .L_fwait_begin:
 .L_fwait_only:
@@ -798,6 +1005,25 @@ x87_hw_exec_case_jt:
     .long .L_op_107 - .L_jt
     .long .L_op_108 - .L_jt
     .long .L_op_109 - .L_jt
+    .long .L_op_110 - .L_jt
+    .long .L_op_111 - .L_jt
+    .long .L_op_112 - .L_jt
+    .long .L_op_113 - .L_jt
+    .long .L_op_114 - .L_jt
+    .long .L_op_115 - .L_jt
+    .long .L_op_116 - .L_jt
+    .long .L_op_117 - .L_jt
+    .long .L_op_118 - .L_jt
+    .long .L_op_119 - .L_jt
+    .long .L_op_120 - .L_jt
+    .long .L_op_121 - .L_jt
+    .long .L_op_122 - .L_jt
+    .long .L_op_123 - .L_jt
+    .long .L_op_124 - .L_jt
+    .long .L_op_125 - .L_jt
+    .long .L_op_126 - .L_jt
+    .long .L_op_127 - .L_jt
+    .long .L_op_128 - .L_jt
 
 /*
  * PIC-safe (0-relocation) accessor returning the guarded FWAIT code range and

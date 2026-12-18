@@ -40,14 +40,15 @@ if ! grep -q "<${SYM}>:" "$DISASM"; then
     exit 1
 fi
 
-# 1. Verify all 70 required real x87 instructions are present
+# 1. Verify all 85 required real x87 instructions are present
 required_ops=(
     fadd faddp fsub fsubr fsubp fsubrp fmul fmulp fdiv fdivr fdivp fdivrp
     fsqrt fchs fabs frndint fprem fprem1
     fsin fcos fsincos fptan fpatan f2xm1 fyl2x fyl2xp1 fscale fxtract
-    fld fst fstp fild fiadd fist fistp fbld fbstp
+    fld fst fstp fild fiadd fisub fisubr fimul fidiv fidivr fist fistp fbld fbstp
     fld1 fldz fldpi fldl2t fldl2e fldlg2 fldln2
-    fxam fcom fcomp fcompp fucom fucomp fucompp ftst fcomi fcomip fucomi fucomip
+    fxam fcom fcomp fcompp fucom fucomp fucompp ficom ficomp ftst fcomi fcomip fucomi fucomip
+    fcmovb fcmove fcmovbe fcmovu fcmovnb fcmovne fcmovnbe fcmovnu
     fxch fincstp fdecstp ffree
     fldcw fnstcw fnstsw fnstenv fldenv fnsave frstor fnclex fninit fwait
 )

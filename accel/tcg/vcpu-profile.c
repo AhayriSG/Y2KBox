@@ -1525,11 +1525,29 @@ static void vcpu_profile_report(VcpuProfState *st)
     pe_sym_table_free(&pe);
 }
 
+static bool vcpu_prof_env_flag_enabled(const char *val)
+{
+    if (!val || val[0] == '\0') {
+        return false;
+    }
+    if (strcmp(val, "0") == 0 ||
+        g_ascii_strcasecmp(val, "false") == 0 ||
+        g_ascii_strcasecmp(val, "no") == 0 ||
+        g_ascii_strcasecmp(val, "off") == 0) {
+        return false;
+    }
+    return true;
+}
+
 static void vcpu_profile_start(void)
 {
     CPUState *cpu;
     DWORD tid;
     HANDLE h;
+    const char *no_hx87;
+    bool hx87_off;
+    bool hx87_jit_off;
+    bool sse_fast_off;
 
     if (vcpu_prof.active) {
         return;
@@ -1575,8 +1593,18 @@ static void vcpu_profile_start(void)
     qemu_thread_create(&vcpu_prof.sampler_thread, "vcpu-prof",
                        vcpu_profile_thread_fn, &vcpu_prof,
                        QEMU_THREAD_JOINABLE);
+    no_hx87 = getenv("Y2KBOX_NO_HX87");
+    hx87_off = vcpu_prof_env_flag_enabled(no_hx87 != NULL
+                                          ? no_hx87
+                                          : getenv("XPQEMU_NO_HX87"));
+    hx87_jit_off = vcpu_prof_env_flag_enabled(getenv("Y2KBOX_NO_HX87_JIT"));
+    sse_fast_off = vcpu_prof_env_flag_enabled(getenv("Y2KBOX_NO_SSE_FAST"));
     y2kbox_diag_log_printf_guaranteed(
-            "Y2KBOX-PROF-STATUS available=1 sampler=windows_x64_tcg\n");
+            "Y2KBOX-PROF-STATUS available=1 sampler=windows_x64_tcg"
+            " hx87_fast=%d hx87_jit=%d sse_fast=%d\n",
+            hx87_off ? 0 : 1,
+            (hx87_off || hx87_jit_off) ? 0 : 1,
+            sse_fast_off ? 0 : 1);
 }
 
 static void vcpu_profile_stop(void)

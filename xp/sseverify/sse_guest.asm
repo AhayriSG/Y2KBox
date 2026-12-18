@@ -238,7 +238,7 @@ exec_one_case:
     movzx eax, word [esi + 4]
     mov [edi + 4], ax
 
-    cmp eax, 117
+    cmp eax, 123
     jae .invalid_op
 
     ; Initialize clean x87 state; load tc->x87_cw if non-zero
@@ -1747,6 +1747,365 @@ exec_one_case:
     mov [edi + 6], ax
     jmp .finish
 
+; I. Memory-Operand FP, Immediate Shifts, Self-Aliasing, XMM Cache Pressure & SSE1/2 MMX (117..122)
+.op_117:
+    movdqa [scratch_buf], xmm1
+    movzx ecx, word [esi + 14]
+    and ecx, 15
+    cmp ecx, 0
+    je .mfa_0
+    cmp ecx, 1
+    je .mfa_1
+    cmp ecx, 2
+    je .mfa_2
+    cmp ecx, 3
+    je .mfa_3
+    cmp ecx, 4
+    je .mfa_4
+    cmp ecx, 5
+    je .mfa_5
+    cmp ecx, 6
+    je .mfa_6
+    cmp ecx, 7
+    je .mfa_7
+    cmp ecx, 8
+    je .mfa_8
+    cmp ecx, 9
+    je .mfa_9
+    cmp ecx, 10
+    je .mfa_10
+    cmp ecx, 11
+    je .mfa_11
+    cmp ecx, 12
+    je .mfa_12
+    cmp ecx, 13
+    je .mfa_13
+    cmp ecx, 14
+    je .mfa_14
+    divsd xmm0, qword [scratch_buf]
+    jmp .finish
+.mfa_0:  addps xmm0, [scratch_buf]
+    jmp .finish
+.mfa_1:  subps xmm0, [scratch_buf]
+    jmp .finish
+.mfa_2:  mulps xmm0, [scratch_buf]
+    jmp .finish
+.mfa_3:  divps xmm0, [scratch_buf]
+    jmp .finish
+.mfa_4:  addss xmm0, dword [scratch_buf]
+    jmp .finish
+.mfa_5:  subss xmm0, dword [scratch_buf]
+    jmp .finish
+.mfa_6:  mulss xmm0, dword [scratch_buf]
+    jmp .finish
+.mfa_7:  divss xmm0, dword [scratch_buf]
+    jmp .finish
+.mfa_8:  addpd xmm0, [scratch_buf]
+    jmp .finish
+.mfa_9:  subpd xmm0, [scratch_buf]
+    jmp .finish
+.mfa_10: mulpd xmm0, [scratch_buf]
+    jmp .finish
+.mfa_11: divpd xmm0, [scratch_buf]
+    jmp .finish
+.mfa_12: addsd xmm0, qword [scratch_buf]
+    jmp .finish
+.mfa_13: subsd xmm0, qword [scratch_buf]
+    jmp .finish
+.mfa_14: mulsd xmm0, qword [scratch_buf]
+    jmp .finish
+
+.op_118:
+    movdqa [scratch_buf], xmm1
+    movzx ecx, word [esi + 14]
+    and ecx, 7
+    cmp ecx, 0
+    je .mfc_0
+    cmp ecx, 1
+    je .mfc_1
+    cmp ecx, 2
+    je .mfc_2
+    cmp ecx, 3
+    je .mfc_3
+    cmp ecx, 4
+    je .mfc_4
+    cmp ecx, 5
+    je .mfc_5
+    cmp ecx, 6
+    je .mfc_6
+    ucomisd xmm0, qword [scratch_buf]
+    jmp .mfc_eflags
+.mfc_0: minps xmm0, [scratch_buf]
+    jmp .finish
+.mfc_1: maxps xmm0, [scratch_buf]
+    jmp .finish
+.mfc_2: minpd xmm0, [scratch_buf]
+    jmp .finish
+.mfc_3: maxpd xmm0, [scratch_buf]
+    jmp .finish
+.mfc_4: comiss xmm0, dword [scratch_buf]
+    jmp .mfc_eflags
+.mfc_5: ucomiss xmm0, dword [scratch_buf]
+    jmp .mfc_eflags
+.mfc_6: comisd xmm0, qword [scratch_buf]
+.mfc_eflags:
+    pushfd
+    pop eax
+    and eax, 0x08D5
+    mov [edi + 6], ax
+    jmp .finish
+
+.op_119:
+    movzx ecx, word [esi + 14]
+    cmp ecx, 0
+    je .psi_0
+    cmp ecx, 1
+    je .psi_1
+    cmp ecx, 2
+    je .psi_2
+    cmp ecx, 3
+    je .psi_3
+    cmp ecx, 4
+    je .psi_4
+    cmp ecx, 5
+    je .psi_5
+    cmp ecx, 6
+    je .psi_6
+    cmp ecx, 7
+    je .psi_7
+    cmp ecx, 8
+    je .psi_8
+    cmp ecx, 9
+    je .psi_9
+    cmp ecx, 10
+    je .psi_10
+    cmp ecx, 11
+    je .psi_11
+    cmp ecx, 12
+    je .psi_12
+    cmp ecx, 13
+    je .psi_13
+    cmp ecx, 14
+    je .psi_14
+    cmp ecx, 15
+    je .psi_15
+    cmp ecx, 16
+    je .psi_16
+    psrldq xmm0, 16
+    jmp .finish
+.psi_0:  psllw xmm0, 5
+    jmp .finish
+.psi_1:  psllw xmm0, 16
+    jmp .finish
+.psi_2:  pslld xmm0, 7
+    jmp .finish
+.psi_3:  pslld xmm0, 32
+    jmp .finish
+.psi_4:  psllq xmm0, 13
+    jmp .finish
+.psi_5:  psllq xmm0, 64
+    jmp .finish
+.psi_6:  psrlw xmm0, 5
+    jmp .finish
+.psi_7:  psrlw xmm0, 16
+    jmp .finish
+.psi_8:  psrld xmm0, 7
+    jmp .finish
+.psi_9:  psrld xmm0, 32
+    jmp .finish
+.psi_10: psrlq xmm0, 13
+    jmp .finish
+.psi_11: psrlq xmm0, 64
+    jmp .finish
+.psi_12: psraw xmm0, 5
+    jmp .finish
+.psi_13: psraw xmm0, 16
+    jmp .finish
+.psi_14: psrad xmm0, 7
+    jmp .finish
+.psi_15: psrad xmm0, 32
+    jmp .finish
+.psi_16: pslldq xmm0, 16
+    jmp .finish
+
+.op_120:
+    movdqa [scratch_buf], xmm1
+    movzx ecx, word [esi + 14]
+    cmp ecx, 0
+    je .sam_0
+    cmp ecx, 1
+    je .sam_1
+    cmp ecx, 2
+    je .sam_2
+    cmp ecx, 3
+    je .sam_3
+    cmp ecx, 4
+    je .sam_4
+    cmp ecx, 5
+    je .sam_5
+    cmp ecx, 6
+    je .sam_6
+    cmp ecx, 7
+    je .sam_7
+    cmp ecx, 8
+    je .sam_8
+    cmp ecx, 9
+    je .sam_9
+    cmp ecx, 10
+    je .sam_10
+    packuswb xmm0, [scratch_buf]
+    jmp .finish
+.sam_0:  shufps xmm0, xmm0, 0x00
+    jmp .finish
+.sam_1:  shufps xmm0, xmm0, 0x1B
+    jmp .finish
+.sam_2:  shufps xmm0, xmm0, 0xB1
+    jmp .finish
+.sam_3:  shufps xmm0, [scratch_buf], 0x8D
+    jmp .finish
+.sam_4:  pshufd xmm0, xmm0, 0x4E
+    jmp .finish
+.sam_5:  pshufd xmm0, [scratch_buf], 0xB1
+    jmp .finish
+.sam_6:  pshuflw xmm0, xmm0, 0x1B
+    jmp .finish
+.sam_7:  pshufhw xmm0, xmm0, 0xE1
+    jmp .finish
+.sam_8:  punpckldq xmm0, xmm0
+    jmp .finish
+.sam_9:  punpckhdq xmm0, xmm0
+    jmp .finish
+.sam_10: packssdw xmm0, xmm0
+    jmp .finish
+
+.op_121:
+    test word [esi + 14], 1
+    jnz .xcp_barriers
+    movdqa xmm2, xmm0
+    paddd xmm2, xmm1
+    movdqa xmm3, xmm0
+    psubd xmm3, xmm1
+    movdqa xmm4, xmm0
+    pxor xmm4, xmm1
+    movdqa xmm5, xmm2
+    punpckldq xmm5, xmm3
+    movdqa xmm6, xmm3
+    punpckhdq xmm6, xmm4
+    movdqa xmm7, xmm5
+    packssdw xmm7, xmm6
+    pshufd xmm2, xmm2, 0xB1
+    psrld xmm3, 3
+    pcmpeqd xmm4, xmm5
+    pcmpgtd xmm5, xmm6
+    pmullw xmm6, xmm7
+    por xmm2, xmm4
+    pand xmm3, xmm5
+    shufps xmm0, xmm7, 0x8D
+    paddd xmm0, xmm2
+    pxor xmm0, xmm3
+    psubd xmm1, xmm6
+    paddd xmm1, xmm7
+    jmp .finish
+.xcp_barriers:
+    movdqa xmm2, xmm0
+    paddd xmm2, xmm1
+    movdqa xmm3, xmm1
+    pxor xmm3, xmm2
+    movdqa xmm4, xmm2
+    punpckldq xmm4, xmm3
+    movdqa xmm5, xmm3
+    punpckhdq xmm5, xmm2
+    movdqa xmm6, xmm4
+    packuswb xmm6, xmm5
+    movdqa xmm7, xmm5
+    pshufd xmm7, xmm7, 0x4E
+    movdqa [scratch_buf], xmm6
+    addps xmm0, xmm1
+    paddd xmm2, xmm7
+    movd eax, xmm2
+    movd xmm3, eax
+    mulps xmm0, xmm1
+    pxor xmm0, [scratch_buf]
+    paddd xmm1, xmm3
+    pxor xmm1, xmm7
+    jmp .finish
+
+.op_122:
+    movq mm0, [esi + 16]
+    movq mm1, [esi + 32]
+    movzx ecx, word [esi + 14]
+    and ecx, 15
+    cmp ecx, 0
+    je .mmi_0
+    cmp ecx, 1
+    je .mmi_1
+    cmp ecx, 2
+    je .mmi_2
+    cmp ecx, 3
+    je .mmi_3
+    cmp ecx, 4
+    je .mmi_4
+    cmp ecx, 5
+    je .mmi_5
+    cmp ecx, 6
+    je .mmi_6
+    cmp ecx, 7
+    je .mmi_7
+    cmp ecx, 8
+    je .mmi_8
+    cmp ecx, 9
+    je .mmi_9
+    cmp ecx, 10
+    je .mmi_10
+    cmp ecx, 11
+    je .mmi_11
+    cmp ecx, 12
+    je .mmi_12
+    cmp ecx, 13
+    je .mmi_13
+    cmp ecx, 14
+    je .mmi_14
+    mov edx, [esi + 52]
+    pinsrw mm0, edx, 1
+    jmp .mmi_done
+.mmi_0:  pshufw mm0, mm1, 0x1B
+    jmp .mmi_done
+.mmi_1:  pshufw mm0, mm0, 0xB1
+    jmp .mmi_done
+.mmi_2:  pavgb mm0, mm1
+    jmp .mmi_done
+.mmi_3:  pavgw mm0, mm1
+    jmp .mmi_done
+.mmi_4:  pminub mm0, mm1
+    jmp .mmi_done
+.mmi_5:  pmaxub mm0, mm1
+    jmp .mmi_done
+.mmi_6:  pminsw mm0, mm1
+    jmp .mmi_done
+.mmi_7:  pmaxsw mm0, mm1
+    jmp .mmi_done
+.mmi_8:  pmulhuw mm0, mm1
+    jmp .mmi_done
+.mmi_9:  psadbw mm0, mm1
+    jmp .mmi_done
+.mmi_10: paddq mm0, mm1
+    jmp .mmi_done
+.mmi_11: psubq mm0, mm1
+    jmp .mmi_done
+.mmi_12: pmuludq mm0, mm1
+    jmp .mmi_done
+.mmi_13:
+    pmovmskb eax, mm0
+    movd xmm1, eax
+    jmp .mmi_done
+.mmi_14:
+    pextrw eax, mm0, 2
+    movd xmm1, eax
+.mmi_done:
+    movq [scratch8], mm0
+    movq xmm0, [scratch8]
+    jmp .mmx_emms_finish
+
 .mmx_emms_finish:
     fxsave [fxsave_buf]
     movzx ecx, byte [fxsave_buf + 4]
@@ -1906,6 +2265,12 @@ op_jt:
     dd exec_one_case.op_114
     dd exec_one_case.op_115
     dd exec_one_case.op_116
+    dd exec_one_case.op_117
+    dd exec_one_case.op_118
+    dd exec_one_case.op_119
+    dd exec_one_case.op_120
+    dd exec_one_case.op_121
+    dd exec_one_case.op_122
 
 align 16
 res_hdr:       db "SSERES01", 0, 0, 0, 0, 0, 0, 0, 0

@@ -81,7 +81,7 @@ required_ops=(
     packsswb packuswb packssdw
     punpcklbw punpcklwd punpckldq punpcklqdq
     punpckhbw punpckhwd punpckhdq punpckhqdq
-    pshufd pshuflw pshufhw
+    pshufw pshufd pshuflw pshufhw
     movd movq movq2dq movdq2q pmovmskb pextrw pinsrw
     # Non-temporal stores, masked byte stores, memory fences & prefetch hints
     movntps movntpd movntdq movntq movnti

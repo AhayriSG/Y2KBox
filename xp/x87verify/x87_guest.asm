@@ -170,7 +170,7 @@ exec_one_case:
     fnstcw word [edi + 6]        ; cw_before
 
     movzx eax, word [esi + 4]
-    cmp eax, 110
+    cmp eax, 129
     jae .invalid_op
 
     ; Explicit empty-stack flag (X87_CASE_EMPTY_ST0 = 1 << 3)
@@ -247,7 +247,10 @@ align 4
     dd .op_80,  .op_81,  .op_82,  .op_83,  .op_84,  .op_85,  .op_86,  .op_87
     dd .op_88,  .op_89,  .op_90,  .op_91,  .op_92,  .op_93,  .op_94,  .op_95
     dd .op_96,  .op_97,  .op_98,  .op_99,  .op_100, .op_101, .op_102, .op_103
-    dd .op_104, .op_105, .op_106, .op_107, .op_108, .op_109
+    dd .op_104, .op_105, .op_106, .op_107, .op_108, .op_109, .op_110, .op_111
+    dd .op_112, .op_113, .op_114, .op_115, .op_116, .op_117, .op_118, .op_119
+    dd .op_120, .op_121, .op_122, .op_123, .op_124, .op_125, .op_126, .op_127
+    dd .op_128
 
 ; Core reg-reg arithmetic (0..15)
 .op_0:  fadd st0, st1
@@ -721,6 +724,270 @@ align 4
 .t9_wait:
     fnstsw word [edi + 46]
     jmp .mf_fwait_then_fninit
+
+; Conditional moves (all 8 IA-32 FCMOVcc variants) (110)
+.op_110:
+    test word [esi + 46], 64
+    jz .cmov_stack_ready
+    fstp st0
+.cmov_stack_ready:
+    movzx ecx, word [esi + 46]
+    shr ecx, 3
+    xor edx, edx
+    test ecx, 1
+    jz .cmov_no_cf
+    or edx, 0x01
+.cmov_no_cf:
+    test ecx, 2
+    jz .cmov_no_pf
+    or edx, 0x04
+.cmov_no_pf:
+    test ecx, 4
+    jz .cmov_no_zf
+    or edx, 0x40
+.cmov_no_zf:
+    mov [edi + 14], dx
+    pushfd
+    pop eax
+    and eax, 0xFFFFFFBA
+    or eax, edx
+    push eax
+    movzx ecx, word [esi + 46]
+    and ecx, 7
+    cmp ecx, 0
+    je .cmov_0
+    cmp ecx, 1
+    je .cmov_1
+    cmp ecx, 2
+    je .cmov_2
+    cmp ecx, 3
+    je .cmov_3
+    cmp ecx, 4
+    je .cmov_4
+    cmp ecx, 5
+    je .cmov_5
+    cmp ecx, 6
+    je .cmov_6
+    popfd
+    fcmovnu st0, st1
+    jmp .finish
+.cmov_0:
+    popfd
+    fcmovb st0, st1
+    jmp .finish
+.cmov_1:
+    popfd
+    fcmove st0, st1
+    jmp .finish
+.cmov_2:
+    popfd
+    fcmovbe st0, st1
+    jmp .finish
+.cmov_3:
+    popfd
+    fcmovu st0, st1
+    jmp .finish
+.cmov_4:
+    popfd
+    fcmovnb st0, st1
+    jmp .finish
+.cmov_5:
+    popfd
+    fcmovne st0, st1
+    jmp .finish
+.cmov_6:
+    popfd
+    fcmovnbe st0, st1
+    jmp .finish
+
+; Complete integer-memory arithmetic (m16 & m32) (111..121)
+.op_111: fiadd word [esi + 44]
+    jmp .finish
+.op_112: fisub dword [esi + 40]
+    jmp .finish
+.op_113: fisub word [esi + 44]
+    jmp .finish
+.op_114: fisubr dword [esi + 40]
+    jmp .finish
+.op_115: fisubr word [esi + 44]
+    jmp .finish
+.op_116: fimul dword [esi + 40]
+    jmp .finish
+.op_117: fimul word [esi + 44]
+    jmp .finish
+.op_118: fidiv dword [esi + 40]
+    jmp .finish
+.op_119: fidiv word [esi + 44]
+    jmp .finish
+.op_120: fidivr dword [esi + 40]
+    jmp .finish
+.op_121: fidivr word [esi + 44]
+    jmp .finish
+
+; Complete integer-memory comparisons (m16 & m32) (122..125)
+.op_122: ficom dword [esi + 40]
+    jmp .finish
+.op_123: ficom word [esi + 44]
+    jmp .finish
+.op_124: ficomp dword [esi + 40]
+    jmp .finish
+.op_125: ficomp word [esi + 44]
+    jmp .finish
+
+; Self-aliasing ST(0) operations (126)
+.op_126:
+    movzx eax, word [esi + 46]
+    and eax, 7
+    cmp eax, 0
+    je .sa_0
+    cmp eax, 1
+    je .sa_1
+    cmp eax, 2
+    je .sa_2
+    cmp eax, 3
+    je .sa_3
+    cmp eax, 4
+    je .sa_4
+    cmp eax, 5
+    je .sa_5
+    cmp eax, 6
+    je .sa_6
+    fsubr st0, st0
+    jmp .finish
+.sa_0: fadd st0, st0
+    jmp .finish
+.sa_1: fsub st0, st0
+    jmp .finish
+.sa_2: fmul st0, st0
+    jmp .finish
+.sa_3: fdiv st0, st0
+    jmp .finish
+.sa_4: fld st0
+    jmp .finish
+.sa_5: fxch st0
+    jmp .finish
+.sa_6: fst st0
+    jmp .finish
+
+; Live FCOMI/FUCOMI -> FCMOVcc -> FADD m64 pipeline (127)
+.op_127:
+    test word [esi + 46], 16
+    jnz .s127_direct
+    test word [esi + 46], 8
+    jnz .s127_fucomi
+    fcomi st0, st1
+    jmp .s127_cap
+.s127_fucomi:
+    fucomi st0, st1
+.s127_cap:
+    fnstsw word [edi + 46]
+    pushfd
+    pop eax
+    mov edx, eax
+    and edx, 0x45
+    mov [edi + 14], dx
+    push eax
+    movzx ecx, word [esi + 46]
+    and ecx, 7
+    cmp ecx, 0
+    je .s127_0
+    cmp ecx, 1
+    je .s127_1
+    cmp ecx, 2
+    je .s127_2
+    cmp ecx, 3
+    je .s127_3
+    cmp ecx, 4
+    je .s127_4
+    cmp ecx, 5
+    je .s127_5
+    cmp ecx, 6
+    je .s127_6
+    popfd
+    fcmovnu st0, st1
+    jmp .s127_after
+.s127_0:
+    popfd
+    fcmovb st0, st1
+    jmp .s127_after
+.s127_1:
+    popfd
+    fcmove st0, st1
+    jmp .s127_after
+.s127_2:
+    popfd
+    fcmovbe st0, st1
+    jmp .s127_after
+.s127_3:
+    popfd
+    fcmovu st0, st1
+    jmp .s127_after
+.s127_4:
+    popfd
+    fcmovnb st0, st1
+    jmp .s127_after
+.s127_5:
+    popfd
+    fcmovne st0, st1
+    jmp .s127_after
+.s127_6:
+    popfd
+    fcmovnbe st0, st1
+    jmp .s127_after
+.s127_direct:
+    test word [esi + 46], 1
+    jnz .s127_direct_nb
+    fcomi st0, st1
+    fcmovb st0, st1
+    jmp .s127_direct_cap
+.s127_direct_nb:
+    fucomi st0, st1
+    fcmovnb st0, st1
+.s127_direct_cap:
+    pushfd
+    pop eax
+    and eax, 0x45
+    mov [edi + 14], ax
+    fnstsw word [edi + 46]
+.s127_after:
+    fnstsw word [edi + 48]
+    fadd qword [esi + 32]
+    jmp .finish
+
+; Classic Win32/D3D9 compare -> FNSTSW AX -> SAHF sequence (128)
+.op_128:
+    test word [esi + 46], 4
+    jz .s128_no_pre
+    fadd st0, st1
+.s128_no_pre:
+    movzx ecx, word [esi + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .s128_fcom
+    cmp ecx, 1
+    je .s128_fucom
+    cmp ecx, 2
+    je .s128_ftst
+    fxam
+    jmp .s128_sw
+.s128_fcom:
+    fcom st1
+    jmp .s128_sw
+.s128_fucom:
+    fucom st1
+    jmp .s128_sw
+.s128_ftst:
+    ftst
+.s128_sw:
+    fnstsw ax
+    mov [edi + 46], ax
+    sahf
+    pushfd
+    pop eax
+    and eax, 0x45
+    mov [edi + 14], ax
+    fnstsw word [edi + 48]
+    jmp .finish
 
 ; Guarded waiting instructions: isr_mf redirects EIP in [begin, end) to mf_trap_recover
 .mf_fwait_begin:

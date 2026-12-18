@@ -166,7 +166,36 @@ typedef enum X87OpId {
     OP_SEQ_FWAIT_PENDING_TRAP = 108, /* extra: 0=fdiv, 1=fmul, 2=fadd, 3=fsqrt */
     OP_SEQ_FINIT_PENDING_TRAP = 109, /* extra: 0=fdiv, 1=fmul, 2=fadd, 3=fsqrt */
 
-    OP_COUNT = 110
+    OP_LEGACY_BASE_COUNT = 110,
+
+    /* Conditional moves (all 8 IA-32 FCMOVcc variants) (110) */
+    OP_FCMOVCC_ST0_ST1 = 110, /* extra[2:0]=cond(0..7), extra[5:3]=CF/PF/ZF, extra[6]=empty ST1 */
+
+    /* Complete integer-memory arithmetic (m16 & m32) (111..121) */
+    OP_FIADD_M16  = 111,
+    OP_FISUB_M32  = 112,
+    OP_FISUB_M16  = 113,
+    OP_FISUBR_M32 = 114,
+    OP_FISUBR_M16 = 115,
+    OP_FIMUL_M32  = 116,
+    OP_FIMUL_M16  = 117,
+    OP_FIDIV_M32  = 118,
+    OP_FIDIV_M16  = 119,
+    OP_FIDIVR_M32 = 120,
+    OP_FIDIVR_M16 = 121,
+
+    /* Complete integer-memory comparisons (m16 & m32) (122..125) */
+    OP_FICOM_M32  = 122,
+    OP_FICOM_M16  = 123,
+    OP_FICOMP_M32 = 124,
+    OP_FICOMP_M16 = 125,
+
+    /* Self-aliasing ST(0) & live FCOMI/FCMOV + FNSTSW/SAHF pipelines (126..128) */
+    OP_SELF_ALIAS_ST0 = 126, /* extra[2:0]: 0=fadd,1=fsub,2=fmul,3=fdiv,4=fld,5=fxch,6=fst,7=fsubr */
+    OP_SEQ_FCOMI_FCMOV = 127, /* extra[2:0]=cond, extra[3]=fucomi, extra[4]=direct back-to-back */
+    OP_SEQ_FNSTSW_SAHF = 128, /* extra[1:0]=0:fcom,1:fucom,2:ftst,3:fxam; extra[2]=pre-fadd */
+
+    OP_COUNT = 129
 } X87OpId;
 
 /* Comparison policy classes */

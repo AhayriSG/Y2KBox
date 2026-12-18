@@ -208,6 +208,16 @@ typedef enum {
     SSE_OP_FENCE,              /* extra=0: sfence, 1: lfence, 2: mfence (decode + coherence) */
     SSE_OP_PREFETCH,           /* extra=0..3: prefetchnta/t0/t1/t2 (non-faulting hint) */
 
+    SSE_OP_BASE_COUNT,
+
+    /* I. Memory-Operand FP, Immediate Shifts, Self-Aliasing, XMM Cache Pressure & SSE1/2 MMX (117..122) */
+    SSE_OP_MEM_FP_ARITH = SSE_OP_BASE_COUNT, /* extra=0..15: add/sub/mul/div ps/ss/pd/sd [mem] */
+    SSE_OP_MEM_FP_CMP,         /* extra=0..7: min/max ps/pd [mem], comis/ucomis s/d [mem] */
+    SSE_OP_PSHIFT_IMM,         /* extra=0..17: psll/psrl/psra w/d/q + pslldq/psrldq imm (incl. >=width) */
+    SSE_OP_SHUF_ALIAS_MEM,     /* extra=0..11: self-alias & [mem] shufps/pshufd/lw/hw/punpck/pack */
+    SSE_OP_SEQ_XMM_CACHE_PRESSURE, /* extra=0..1: 8-reg xmm0..xmm7 cache eviction & barrier chain */
+    SSE_OP_MMX_SSE_INT,        /* extra=0..15: pshufw/pavg/pmin/pmax/pmulhuw/psadbw/paddq/psubq/pmuludq/pmovmskb/pextrw/pinsrw + EMMS */
+
     SSE_OP_COUNT
 } SseOpId;
 

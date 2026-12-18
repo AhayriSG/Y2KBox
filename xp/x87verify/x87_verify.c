@@ -331,6 +331,33 @@ static const X87OpMeta OP_META[OP_COUNT] = {
     { OP_SEQ_FWAIT_NO_PENDING,    "seq_fwait_no_pending",    CMP_CLASS_EXACT, 0, 0, 1, X87_CC_C1,   1, 0, 0, 0 },
     { OP_SEQ_FWAIT_PENDING_TRAP,  "seq_fwait_pending_trap",  CMP_CLASS_EXACT, 0, 0, 1, X87_CC_C1,   1, 0, 0, 0 },
     { OP_SEQ_FINIT_PENDING_TRAP,  "seq_finit_pending_trap",  CMP_CLASS_EXACT, 0, 0, 1, X87_CC_C1,   1, 0, 0, 0 },
+
+    /* Conditional moves (all 8 IA-32 FCMOVcc variants) (110) */
+    { OP_FCMOVCC_ST0_ST1,         "fcmovcc_st0_st1",         CMP_CLASS_EXACT, 0, 1, 0, X87_CC_C1,   1, 0, 0, 0 },
+
+    /* Complete integer-memory arithmetic (m16 & m32) (111..121) */
+    { OP_FIADD_M16,               "fiadd_m16",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+    { OP_FISUB_M32,               "fisub_m32",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 1, 0 },
+    { OP_FISUB_M16,               "fisub_m16",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+    { OP_FISUBR_M32,              "fisubr_m32",              CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 1, 0 },
+    { OP_FISUBR_M16,              "fisubr_m16",              CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+    { OP_FIMUL_M32,               "fimul_m32",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 1, 0 },
+    { OP_FIMUL_M16,               "fimul_m16",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+    { OP_FIDIV_M32,               "fidiv_m32",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 1, 0 },
+    { OP_FIDIV_M16,               "fidiv_m16",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+    { OP_FIDIVR_M32,              "fidivr_m32",              CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 1, 0 },
+    { OP_FIDIVR_M16,              "fidivr_m16",              CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+
+    /* Complete integer-memory comparisons (m16 & m32) (122..125) */
+    { OP_FICOM_M32,               "ficom_m32",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 0, 1, 0 },
+    { OP_FICOM_M16,               "ficom_m16",               CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 1, 0, 0, 0 },
+    { OP_FICOMP_M32,              "ficomp_m32",              CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 0, 0, 1, 0 },
+    { OP_FICOMP_M16,              "ficomp_m16",              CMP_CLASS_EXACT, 0, 0, 0, X87_CC_FCOM, 0, 0, 0, 0 },
+
+    /* Self-aliasing ST(0) & live FCOMI/FCMOV + FNSTSW/SAHF pipelines (126..128) */
+    { OP_SELF_ALIAS_ST0,          "self_alias_st0",          CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
+    { OP_SEQ_FCOMI_FCMOV,         "seq_fcomi_fcmov",         CMP_CLASS_EXACT, 0, 1, 1, X87_CC_C1,   1, 1, 0, 0 },
+    { OP_SEQ_FNSTSW_SAHF,         "seq_fnstsw_sahf",         CMP_CLASS_EXACT, 0, 1, 1, X87_CC_ALL,  1, 0, 0, 0 },
 };
 
 static const char *cmp_class_name(X87CompareClass c)
@@ -3034,7 +3061,7 @@ static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
         uint16_t cw = ALL_12_CW[prng_next(&prng) % 12];
         uint16_t cw2 = ALL_12_CW[prng_next(&prng) % 12];
 
-        for (int op = 0; op < OP_COUNT; op++) {
+        for (int op = 0; op < OP_LEGACY_BASE_COUNT; op++) {
             memset(&tc, 0, sizeof(tc));
             tc.op_id = (uint16_t)op;
             tc.cw = cw;
@@ -3117,6 +3144,308 @@ static void generate_random_cases(CaseVec *cv, uint64_t seed, int trials)
                     make_x80(tc.op_b, 0x4000, 0xC000000000000000ULL);
                     break;
                 }
+            }
+            cv_push(cv, &tc);
+        }
+    }
+}
+
+/* ============================================================================
+ * T35 x87 verification extension (ops 110..128):
+ *   - All 8 IA-32 FCMOVcc instructions (taken/not-taken, NaN/denorm, empty ST0/ST1)
+ *   - All 11 missing integer-memory arithmetic ops (FIADD m16, FISUB/FISUBR/FIMUL/
+ *     FIDIV/FIDIVR m16 & m32) across INT16/INT32 boundaries & all 12 PC/RC CWs
+ *   - All 4 integer-memory compare ops (FICOM/FICOMP m16 & m32)
+ *   - Self-aliasing ST(0) ops (FADD/FSUB/FMUL/FDIV/FLD/FXCH/FST/FSUBR st0,st0)
+ *   - Live FCOMI/FUCOMI -> FCMOVcc -> FADD m64 & FNSTSW AX -> SAHF pipelines
+ * Appended after legacy generators with an independent PRNG stream so historical
+ * case IDs (ops 0..109) remain 100% invariant.
+ * ============================================================================ */
+static void generate_t35_x87_extension_cases(CaseVec *cv, uint64_t seed, int trials)
+{
+    X87TestCase tc;
+    static const struct { uint16_t se; uint64_t sig; } edge_x80[] = {
+        { 0x0000u, 0x0000000000000000ULL }, /* +0.0 */
+        { 0x8000u, 0x0000000000000000ULL }, /* -0.0 */
+        { 0x3FFFu, 0x8000000000000000ULL }, /* +1.0 */
+        { 0xBFFFu, 0x8000000000000000ULL }, /* -1.0 */
+        { 0x4000u, 0xC000000000000000ULL }, /* +3.0 */
+        { 0xC00Eu, 0x8000000000000000ULL }, /* -32768.0 */
+        { 0x400Du, 0xFFFE000000000000ULL }, /* +32767.0 */
+        { 0xC01Eu, 0x8000000000000000ULL }, /* -2147483648.0 */
+        { 0x401Du, 0xFFFFFFFE00000000ULL }, /* +2147483647.0 */
+        { 0x0000u, 0x0000000000000001ULL }, /* +min subnormal */
+        { 0x7FFEu, 0xFFFFFFFFFFFFFFFFULL }, /* +max finite */
+        { 0x7FFFu, 0x8000000000000000ULL }, /* +Inf */
+        { 0xFFFFu, 0x8000000000000000ULL }, /* -Inf */
+        { 0x7FFFu, 0xC000000000000123ULL }, /* +QNaN */
+        { 0x7FFFu, 0x8000000000000456ULL }, /* +SNaN */
+    };
+    static const uint32_t edge_i32[] = {
+        0u, 1u, 0xFFFFFFFFu, 2u, 3u, 0xFFFFFFFDu,
+        32767u, 0xFFFF8000u, 0x7FFFFFFFu, 0x80000000u,
+    };
+    static const uint16_t edge_i16[] = {
+        0u, 1u, 0xFFFFu, 2u, 3u, 0xFFFDu, 0x7FFFu, 0x8000u,
+    };
+
+    /* 1. All 8 FCMOVcc x all 8 CF/PF/ZF EFLAGS patterns (64 directed cases)
+     *    + NaN/subnormal/signed-zero + empty ST(0) & single-element empty ST(1) */
+    for (int cond = 0; cond < 8; cond++) {
+        for (int fpat = 0; fpat < 8; fpat++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FCMOVCC_ST0_ST1;
+            tc.cw = 0x037Fu;
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x3FFFu, 0x921FB54442D18469ULL); /* ~1.14159 */
+            make_x80(tc.op_b, 0xC001u, 0xC90FDAA22168C235ULL); /* ~-6.28318 */
+            tc.extra = (uint16_t)(cond | (fpat << 3));
+            cv_push(cv, &tc);
+        }
+        /* SNaN/denormal/signed-zero source preservation (FCMOVcc must NOT silence SNaN or set #I/#D) */
+        for (int special = 0; special < 4; special++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FCMOVCC_ST0_ST1;
+            tc.cw = 0x037Fu;
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x8000u, 0x0000000000000000ULL);
+            if (special == 0) {
+                make_x80(tc.op_b, 0x7FFFu, 0x8000000000000456ULL); /* +SNaN */
+            } else if (special == 1) {
+                make_x80(tc.op_b, 0x0000u, 0x0000000000000001ULL); /* +min subnorm */
+            } else if (special == 2) {
+                make_x80(tc.op_b, 0x0000u, 0x0000000000000000ULL); /* +0.0 vs -0.0 */
+            } else {
+                make_x80(tc.op_b, 0xFFFFu, 0xC000000000000789ULL); /* -QNaN */
+            }
+            /* Pick taken pattern (0x07 for 0..3, 0x00 for 4..7) */
+            int fpat = (cond < 4) ? 7 : 0;
+            tc.extra = (uint16_t)(cond | (fpat << 3));
+            cv_push(cv, &tc);
+        }
+        /* Stack underflow (#IS): empty ST(0)+ST(1) and valid ST(0)+empty ST(1) (taken & not-taken) */
+        for (int taken = 0; taken < 2; taken++) {
+            int fpat = ((cond < 4) == (taken != 0)) ? 7 : 0;
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FCMOVCC_ST0_ST1;
+            tc.cw = 0x037Fu;
+            tc.flags = X87_CASE_DIRECTED | X87_CASE_EMPTY_ST0;
+            tc.extra = (uint16_t)(cond | (fpat << 3));
+            cv_push(cv, &tc);
+
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_FCMOVCC_ST0_ST1;
+            tc.cw = 0x037Fu;
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x3FFFu, 0x8000000000000000ULL);
+            make_x80(tc.op_b, 0x4000u, 0xA000000000000000ULL);
+            tc.extra = (uint16_t)(cond | (fpat << 3) | 64); /* ST1 empty */
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 2. All 11 missing integer-memory arithmetic ops (m32 & m16) */
+    static const X87OpId fi_m32_ops[] = {
+        OP_FISUB_M32, OP_FISUBR_M32, OP_FIMUL_M32, OP_FIDIV_M32, OP_FIDIVR_M32
+    };
+    static const X87OpId fi_m16_ops[] = {
+        OP_FIADD_M16, OP_FISUB_M16, OP_FISUBR_M16, OP_FIMUL_M16, OP_FIDIV_M16, OP_FIDIVR_M16
+    };
+    for (size_t oi = 0; oi < sizeof(fi_m32_ops) / sizeof(fi_m32_ops[0]); oi++) {
+        for (size_t xi = 0; xi < sizeof(edge_x80) / sizeof(edge_x80[0]); xi++) {
+            for (size_t ii = 0; ii < sizeof(edge_i32) / sizeof(edge_i32[0]); ii++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = (uint16_t)fi_m32_ops[oi];
+                tc.cw = ALL_12_CW[(oi + xi + ii) % 12];
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, edge_x80[xi].se, edge_x80[xi].sig);
+                make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                tc.mem32 = edge_i32[ii];
+                cv_push(cv, &tc);
+            }
+        }
+        /* All 12 PC/RC CWs on inexact boundary (3.0 op 2147483647) + empty stack #IS */
+        for (int ci = 0; ci < 12; ci++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = (uint16_t)fi_m32_ops[oi];
+            tc.cw = ALL_12_CW[ci];
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x4000u, 0xC000000000000001ULL);
+            make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+            tc.mem32 = 0x7FFFFFFFu;
+            cv_push(cv, &tc);
+        }
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = (uint16_t)fi_m32_ops[oi];
+        tc.cw = 0x037Fu;
+        tc.flags = X87_CASE_DIRECTED | X87_CASE_EMPTY_ST0;
+        tc.mem32 = 7u;
+        cv_push(cv, &tc);
+    }
+    for (size_t oi = 0; oi < sizeof(fi_m16_ops) / sizeof(fi_m16_ops[0]); oi++) {
+        for (size_t xi = 0; xi < sizeof(edge_x80) / sizeof(edge_x80[0]); xi++) {
+            for (size_t ii = 0; ii < sizeof(edge_i16) / sizeof(edge_i16[0]); ii++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = (uint16_t)fi_m16_ops[oi];
+                tc.cw = ALL_12_CW[(oi + xi + ii) % 12];
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, edge_x80[xi].se, edge_x80[xi].sig);
+                make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                tc.mem16 = edge_i16[ii];
+                cv_push(cv, &tc);
+            }
+        }
+        for (int ci = 0; ci < 12; ci++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = (uint16_t)fi_m16_ops[oi];
+            tc.cw = ALL_12_CW[ci];
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, 0x4000u, 0xC000000000000001ULL);
+            make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+            tc.mem16 = 0x7FFFu;
+            cv_push(cv, &tc);
+        }
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = (uint16_t)fi_m16_ops[oi];
+        tc.cw = 0x037Fu;
+        tc.flags = X87_CASE_DIRECTED | X87_CASE_EMPTY_ST0;
+        tc.mem16 = 7u;
+        cv_push(cv, &tc);
+    }
+
+    /* 3. All 4 integer-memory comparisons (FICOM/FICOMP m32 & m16) */
+    static const X87OpId ficom_ops[] = {
+        OP_FICOM_M32, OP_FICOM_M16, OP_FICOMP_M32, OP_FICOMP_M16
+    };
+    for (size_t oi = 0; oi < 4; oi++) {
+        bool is_m32 = (ficom_ops[oi] == OP_FICOM_M32 || ficom_ops[oi] == OP_FICOMP_M32);
+        size_t n_int = is_m32 ? (sizeof(edge_i32) / sizeof(edge_i32[0]))
+                              : (sizeof(edge_i16) / sizeof(edge_i16[0]));
+        for (size_t xi = 0; xi < sizeof(edge_x80) / sizeof(edge_x80[0]); xi++) {
+            for (size_t ii = 0; ii < n_int; ii++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = (uint16_t)ficom_ops[oi];
+                tc.cw = 0x037Fu;
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, edge_x80[xi].se, edge_x80[xi].sig);
+                make_x80(tc.op_b, 0x4001u, 0x9000000000000000ULL);
+                if (is_m32) tc.mem32 = edge_i32[ii];
+                else tc.mem16 = edge_i16[ii];
+                cv_push(cv, &tc);
+            }
+        }
+        memset(&tc, 0, sizeof(tc));
+        tc.op_id = (uint16_t)ficom_ops[oi];
+        tc.cw = 0x037Fu;
+        tc.flags = X87_CASE_DIRECTED | X87_CASE_EMPTY_ST0;
+        tc.mem32 = 1u;
+        tc.mem16 = 1u;
+        cv_push(cv, &tc);
+    }
+
+    /* 4. Self-aliasing ST(0) ops (all 8 variants x all edge inputs x RC modes) */
+    for (int sub = 0; sub < 8; sub++) {
+        for (size_t xi = 0; xi < sizeof(edge_x80) / sizeof(edge_x80[0]); xi++) {
+            for (int rc = 0; rc < 4; rc++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_SELF_ALIAS_ST0;
+                tc.cw = ALL_12_CW[8 + rc]; /* PC=64, RC=0..3 */
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, edge_x80[xi].se, edge_x80[xi].sig);
+                make_x80(tc.op_b, 0x4002u, 0xA000000000000000ULL);
+                tc.extra = (uint16_t)sub;
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 5. Live FCOMI/FUCOMI -> FCMOVcc -> FADD m64 pipeline (all 8 conds x <,=,>,unord + direct) */
+    static const struct { uint16_t a_se; uint64_t a_sig; uint16_t b_se; uint64_t b_sig; } cmp_pairs[] = {
+        { 0x3FFFu, 0x8000000000000000ULL, 0x4000u, 0x8000000000000000ULL }, /* 1.0 < 2.0 */
+        { 0x4000u, 0x8000000000000000ULL, 0x4000u, 0x8000000000000000ULL }, /* 2.0 == 2.0 */
+        { 0x4001u, 0xC000000000000000ULL, 0x4000u, 0x8000000000000000ULL }, /* 6.0 > 2.0 */
+        { 0x0000u, 0x0000000000000000ULL, 0x8000u, 0x0000000000000000ULL }, /* +0.0 == -0.0 */
+        { 0x7FFFu, 0xC000000000000123ULL, 0x3FFFu, 0x8000000000000000ULL }, /* QNaN ? 1.0 */
+        { 0x7FFFu, 0x8000000000000456ULL, 0x3FFFu, 0x8000000000000000ULL }, /* SNaN ? 1.0 */
+        { 0xFFFFu, 0x8000000000000000ULL, 0x7FFFu, 0x8000000000000000ULL }, /* -Inf < +Inf */
+        { 0x0000u, 0x0000000000000001ULL, 0x0000u, 0x0000000000000002ULL }, /* subnorm < subnorm */
+    };
+    for (size_t pi = 0; pi < sizeof(cmp_pairs) / sizeof(cmp_pairs[0]); pi++) {
+        for (int fu = 0; fu < 2; fu++) {
+            for (int cond = 0; cond < 8; cond++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_SEQ_FCOMI_FCMOV;
+                tc.cw = 0x037Fu;
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, cmp_pairs[pi].a_se, cmp_pairs[pi].a_sig);
+                make_x80(tc.op_b, cmp_pairs[pi].b_se, cmp_pairs[pi].b_sig);
+                tc.mem64 = 0x3FD0000000000000ULL; /* +0.25 */
+                tc.extra = (uint16_t)(cond | (fu << 3));
+                cv_push(cv, &tc);
+            }
+        }
+        /* Direct back-to-back FCOMI->FCMOVB and FUCOMI->FCMOVNB */
+        for (int d = 0; d < 2; d++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = OP_SEQ_FCOMI_FCMOV;
+            tc.cw = 0x037Fu;
+            tc.flags = X87_CASE_DIRECTED;
+            make_x80(tc.op_a, cmp_pairs[pi].a_se, cmp_pairs[pi].a_sig);
+            make_x80(tc.op_b, cmp_pairs[pi].b_se, cmp_pairs[pi].b_sig);
+            tc.mem64 = 0xBFE0000000000000ULL; /* -0.5 */
+            tc.extra = (uint16_t)(16 | d);
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* 6. Classic Win32/D3D9 compare -> FNSTSW AX -> SAHF sequence */
+    for (size_t pi = 0; pi < sizeof(cmp_pairs) / sizeof(cmp_pairs[0]); pi++) {
+        for (int pre = 0; pre < 2; pre++) {
+            for (int sub = 0; sub < 4; sub++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = OP_SEQ_FNSTSW_SAHF;
+                tc.cw = 0x037Fu;
+                tc.flags = X87_CASE_DIRECTED;
+                make_x80(tc.op_a, cmp_pairs[pi].a_se, cmp_pairs[pi].a_sig);
+                make_x80(tc.op_b, cmp_pairs[pi].b_se, cmp_pairs[pi].b_sig);
+                tc.extra = (uint16_t)(sub | (pre << 2));
+                cv_push(cv, &tc);
+            }
+        }
+    }
+
+    /* 7. Deterministic randomized trials for all 19 new ops (110..128) */
+    Prng ext_prng = { .state = seed ^ 0x5433355838374558ULL };
+    int ext_trials = (trials < 16) ? trials : 16;
+    for (int t = 0; t < ext_trials; t++) {
+        uint8_t opa[10], opb[10];
+        prng_x80(&ext_prng, opa, true);
+        prng_x80(&ext_prng, opb, true);
+        uint32_t i32 = ((t & 3) == 0) ? prng_i32_special(&ext_prng)
+                                      : (uint32_t)prng_next(&ext_prng);
+        uint16_t i16 = (uint16_t)prng_next(&ext_prng);
+        uint64_t m64 = ((t & 3) == 0) ? prng_f64_special(&ext_prng)
+                                      : ((prng_next(&ext_prng) & 0x800FFFFFFFFFFFFFULL) | 0x3FF0000000000000ULL);
+        uint16_t cw = ALL_12_CW[prng_next(&ext_prng) % 12];
+
+        for (int op = OP_LEGACY_BASE_COUNT; op < OP_COUNT; op++) {
+            memset(&tc, 0, sizeof(tc));
+            tc.op_id = (uint16_t)op;
+            tc.cw = cw;
+            tc.flags = X87_CASE_RANDOM;
+            memcpy(tc.op_a, opa, 10);
+            memcpy(tc.op_b, opb, 10);
+            tc.mem64 = m64;
+            tc.mem32 = i32;
+            tc.mem16 = i16;
+            if (op == OP_FCMOVCC_ST0_ST1) {
+                tc.extra = (uint16_t)(prng_next(&ext_prng) & 0x3Fu);
+            } else if (op == OP_SELF_ALIAS_ST0) {
+                tc.extra = (uint16_t)(prng_next(&ext_prng) & 7u);
+            } else if (op == OP_SEQ_FCOMI_FCMOV) {
+                tc.extra = (uint16_t)(prng_next(&ext_prng) & 0x1Fu);
+            } else if (op == OP_SEQ_FNSTSW_SAHF) {
+                tc.extra = (uint16_t)(prng_next(&ext_prng) & 7u);
             }
             cv_push(cv, &tc);
         }
@@ -4090,6 +4419,7 @@ int main(int argc, char **argv)
         generate_x87_stack_regression_cases(&cv);
         generate_pr24_arch_regression_cases(&cv);
         generate_pr28_precision_regression_cases(&cv);
+        generate_t35_x87_extension_cases(&cv, seed, trials);
         n_dir += cv.len - (n_dir + n_rnd);
         if (!write_cases_file(arg1, cv.data, cv.len, seed)) {
             free(cv.data);
