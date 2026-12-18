@@ -1073,9 +1073,9 @@ Root-cause performance investigation across the four committed detailed captures
 * **DoD:** Met — PR #40 merged (`e3c0f89e`), PR CI 7/7 green (`50071388738`), and owner Windows XP validation confirmed stutter elimination with zero regressions.
 
 
-## T33b (P0) SVGA FIFO Synchronization, BQL and SDL2 Concurrency Reliability — 🟡 IMPLEMENTED
+## T33b (P0) SVGA FIFO Synchronization, BQL and SDL2 Concurrency Reliability — 🟢 DONE
 
-**Status:** IMPLEMENTED on branch `reliability/t33b-fifo-bql-sdl2-concurrency` (provisional task name `T36` in request; tracked as `T33b` alongside `T33` because `T36` was already assigned to merged PR #40). Local verification Layers A–D (`-O2 -Wall -Wextra -Werror`, ASan+LSan+UBSan, ThreadSanitizer, and 5-seed multi-threaded stress) passed cleanly in ~12 s; hosted Linux/Windows CI and owner Windows XP stress testing (repeated guest video-mode changes and *Need for Speed Underground 2* replay mode) remain pending.
+**Status:** DONE 2026-12-18 (PR #41 merged as `3be19a8ce7c8866a40446751f9662fdf03220ed1`). Local Layers A–D verification and hosted Linux/Windows CI passed. Owner Windows XP stress testing repeatedly exercised guest video-mode changes and *Need for Speed Underground 2* replay mode, aggressively attempting to trigger the freezes/deadlocks; the emulator remained responsive and the previously observed freezes and deadlocks were no longer reproducible. T33b's definition of done is satisfied.
 
 * **Target intermittent freeze classes:**
   * **Rare guest video-mode change freezes (~1% failure rate; ~99% succeed).**
