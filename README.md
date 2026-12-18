@@ -67,9 +67,9 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
 
    Once the additional instrumentation is available, reproduce the issue again, collect the improved diagnostics and continue the investigation using the new evidence. Repeat this process as necessary. **The goal is to make every investigation more informative and every proposed fix verifiable, even when a fix cannot be found.**
 
-   **Note — Windows TCG CPU verification and Pentium 4 Northwood reference testing**
-
    [Full steps are explained here](docs/DIAGNOSTICS.md).
+
+   **Note — Windows TCG CPU verification and Pentium 4 Northwood reference testing**
 
    If the investigation suggests that a graphical or compatibility issue originates from CPU emulation under **Windows TCG**, you can also ask the coding agent to improve Y2KBox's CPU verification system by adding new, targeted test cases strictly for CI verification. Relevant coverage includes:
 
