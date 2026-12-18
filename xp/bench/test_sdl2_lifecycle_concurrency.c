@@ -330,6 +330,38 @@ static bool evq_pop(MockEventQueue *q, MockEvent *out)
     return ok;
 }
 
+static uint32_t evq_push_batch(MockEventQueue *q, const MockEvent *events,
+                               uint32_t count)
+{
+    uint32_t pushed = 0;
+    pthread_mutex_lock(&q->lock);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t next = (q->tail + 1u) % EVENT_RING_CAP;
+        if (next != q->head) {
+            q->ring[q->tail] = events[i];
+            q->tail = next;
+            pushed++;
+        } else {
+            q->dropped += (count - i);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&q->lock);
+    return pushed;
+}
+
+static int evq_pop_batch(MockEventQueue *q, MockEvent *out, int max_count)
+{
+    int popped = 0;
+    pthread_mutex_lock(&q->lock);
+    while (popped < max_count && q->head != q->tail) {
+        out[popped++] = q->ring[q->head];
+        q->head = (q->head + 1u) % EVENT_RING_CAP;
+    }
+    pthread_mutex_unlock(&q->lock);
+    return popped;
+}
+
 typedef struct MockSdlConsole {
     uint32_t magic;
     bool alive;
@@ -755,12 +787,14 @@ static void sdl_poll_events_main(Sdl2Env *env, MockSdlConsole *scon,
                                  bool *input_active_out)
 {
     assert_sdl_main_thread(env, "sdl_poll_events_main");
-    int count = 0;
-    MockEvent ev;
+    MockEvent batch[SDL2_MAX_EVENTS_PER_POLL];
+    MockEvent reassert_evs[SDL2_MAX_EVENTS_PER_POLL];
+    uint32_t reassert_count = 0;
+    int count = evq_pop_batch(&env->evq, batch, SDL2_MAX_EVENTS_PER_POLL);
     bool got_input = false;
 
-    while (count < SDL2_MAX_EVENTS_PER_POLL && evq_pop(&env->evq, &ev)) {
-        count++;
+    for (int i = 0; i < count; i++) {
+        MockEvent ev = batch[i];
         scon->events_polled++;
         switch (ev.kind) {
         case EV_MOUSE_MOTION:
@@ -786,13 +820,16 @@ static void sdl_poll_events_main(Sdl2Env *env, MockSdlConsole *scon,
                 scon->win_h = scon->surface.height;
                 scon->resize_reasserts_issued++;
                 /* Simulate a stubborn WM clamping the size right back! */
-                MockEvent clamp_ev = { EV_WM_SIZE_CHANGED, ev.a, ev.b };
-                evq_push(&env->evq, clamp_ev);
+                reassert_evs[reassert_count++] =
+                    (MockEvent){ EV_WM_SIZE_CHANGED, ev.a, ev.b };
             }
             break;
         case EV_NONE:
             break;
         }
+    }
+    if (reassert_count > 0) {
+        (void)evq_push_batch(&env->evq, reassert_evs, reassert_count);
     }
     if (count == SDL2_MAX_EVENTS_PER_POLL) {
         scon->poll_cap_hits++;
@@ -925,7 +962,7 @@ static void *bql_worker_thread_fn(void *arg)
         pthread_mutex_unlock(&env->bql);
 
         atomic_fetch_add(&env->bql_release_cycles, 1);
-        tiny_pause(&rng, false);
+        sched_yield();
     }
 
     atomic_store(&env->bql_worker_done, true);
@@ -942,28 +979,36 @@ static void *event_flood_thread_fn(void *arg)
         sched_yield();
     }
 
+    MockEvent motion_burst[512];
+    for (int k = 0; k < 512; k++) {
+        motion_burst[k] = (MockEvent){ EV_MOUSE_MOTION, k, k & 255 };
+    }
+    MockEvent resize_burst[8];
+    for (int k = 0; k < 8; k++) {
+        resize_burst[k] = (MockEvent){ EV_WM_SIZE_CHANGED, 800, 540 };
+    }
+    MockEvent fs_ev = { EV_FULLSCREEN_TOGGLE, 0, 0 };
+
     uint32_t bursts = 0;
     while (!atomic_load(&env->vcpu_done) && !atomic_load(&env->stop_all)) {
         uint64_t kind = xorshift64(&rng) % 10u;
+        uint32_t pushed = 0;
+        uint32_t wanted = 1u;
         if (kind < 6u) {
             /* Mouse-motion burst (512 events > SDL2_MAX_EVENTS_PER_POLL). */
-            for (int k = 0; k < 512; k++) {
-                MockEvent ev = { EV_MOUSE_MOTION, k, k & 255 };
-                evq_push(&env->evq, ev);
-            }
+            wanted = 512u;
+            pushed = evq_push_batch(&env->evq, motion_burst, wanted);
         } else if (kind < 8u) {
             /* Stubborn host WM clamping size to 800x540. */
-            for (int k = 0; k < 8; k++) {
-                MockEvent ev = { EV_WM_SIZE_CHANGED, 800, 540 };
-                evq_push(&env->evq, ev);
-            }
+            wanted = 8u;
+            pushed = evq_push_batch(&env->evq, resize_burst, wanted);
         } else {
             /* Repeated fullscreen / windowed transition. */
-            MockEvent ev = { EV_FULLSCREEN_TOGGLE, 0, 0 };
-            evq_push(&env->evq, ev);
+            wanted = 1u;
+            pushed = evq_push_batch(&env->evq, &fs_ev, 1u);
         }
         bursts++;
-        if ((bursts & 7u) == 0) {
+        if (pushed < wanted || (bursts & 3u) == 0) {
             tiny_pause(&rng, true);
         } else {
             sched_yield();
@@ -1060,7 +1105,10 @@ static void *sdl_main_thread_fn(void *arg)
         if (atomic_load(&env->vcpu_done) && rebuild_count >= g_lifecycle_cycles) {
             break;
         }
-        tiny_pause(&rng, false);
+        sched_yield();
+        if ((tick & 7u) == 0) {
+            tiny_pause(&rng, true);
+        }
     }
 
     /* Final shutdown while pending BH/cursor may still be queued. */
