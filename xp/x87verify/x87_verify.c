@@ -3655,6 +3655,41 @@ static void generate_t35_x87_extension_cases(CaseVec *cv, uint64_t seed, int tri
             }
         }
 
+        /* 8E2. Session 208 directed x87 memory-operand SNaN propagation matrix
+         *      (QNaN + m64/m32 SNaN -> QNaN; SNaN + m64/m32 SNaN -> larger sig;
+         *       unnormal + m64/m32 SNaN -> QNaN Indefinite; 1.0 + SNaN -> silenced SNaN) */
+        {
+            static const EdgeX80 nan_st0[] = {
+                { 0xFFFF, 0xC000000000000000ULL }, /* QNaN Indefinite (smaller than quietened SNaN) */
+                { 0x7FFF, 0xDDE299DD07778800ULL }, /* QNaN (smaller than quietened f32 SNaN 0xEA0F...) */
+                { 0x7FFF, 0x8000000000000001ULL }, /* tiny SNaN */
+                { 0x7FFF, 0xBFFFFFFFFFFFFFFFULL }, /* max SNaN */
+                { 0x052C, 0x49500B535D06079DULL }, /* unsupported unnormal */
+            };
+            for (int op = OP_FADD_M64; op <= OP_FDIVR_M64; op++) {
+                for (size_t i = 0; i < 5; i++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = (uint16_t)op;
+                    tc.cw = 0x037F;
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, nan_st0[i].se, nan_st0[i].sig);
+                    tc.mem64 = 0x7FF636635F4DB521ULL; /* f64 SNaN */
+                    cv_push(cv, &tc);
+                }
+            }
+            for (int op = OP_FADD_M32; op <= OP_FDIVR_M32; op++) {
+                for (size_t i = 0; i < 5; i++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = (uint16_t)op;
+                    tc.cw = 0x0A7F;
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, nan_st0[i].se, nan_st0[i].sig);
+                    tc.mem32 = 0xFFAA0F1FU; /* f32 SNaN */
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
         /* 8F. Randomized trials for ops 129..132 (separate PRNG stream) */
         Prng ext2_prng = { .state = seed ^ 0x5332303558383732ULL };
         int ext2_trials = (trials < 600) ? (trials * 2) : 600;
