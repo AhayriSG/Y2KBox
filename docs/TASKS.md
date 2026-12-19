@@ -425,6 +425,51 @@ T12's agreed product scope is implemented: Y2KBox is a **single integrated appli
 **Deferred / outside this milestone:** multi-instance management; alternative virtual GPU backends (including VBoxVGA/SharedOpenGL); alternate CPU identity profiles; further optional hardware selectors; and other future frontend enhancements. These are not required for the current single-machine Y2KBox product scope and must be separately evaluated/tracked before implementation.
 
 **Historical note:** An intermittent FIFA 2003 launch/display-transition freeze was previously reported on older commits within PR #3. The owner now confirms it has not occurred for a long time. Treat that report as historical context, not as an active issue or a blocker for T12.
+
+## T12a (P1) Grab-mode mouse capture, 1:1 guest tracking, and fullscreen smoothness — 🔴 TODO
+
+**Status:** TODO (owner-reported 2026-12-19; grab-mode input fidelity and fullscreen presentation issues need investigation)
+
+**Goal:** Make Y2KBox mouse behavior deliberately guest-centric, following the focused, captured-mouse model used by 86Box: **the guest mouse is tracked only while Y2KBox is in grab mode** (entered through the existing mouse-grab behavior and released with **Ctrl+Alt+G**). Do not spend effort preserving or improving non-grabbed host-mouse tracking as a product requirement. While grabbed, mouse input must remain captured by the XP guest, map accurately to the guest display, and feel smooth and responsive at the guest's actual refresh rate in both windowed and fullscreen modes.
+
+### Reported symptoms
+
+* **Mouse escapes into the Dear ImGui menu bar while grabbed:** Moving the captured guest pointer to the top of the window can interact with or be consumed by the ImGui menu bar. Menu hover/click handling can steal input that should remain directed to the guest. In grab mode, ordinary guest mouse movement and clicks must not be diverted to the host menu/UI.
+* **Fullscreen tracking stutters:** Mouse movement feels noticeably less smooth in fullscreen than in windowed mode. The owner reports that even with the XP guest configured for 85 Hz, fullscreen mouse response does not feel like it is tracking at 85 Hz.
+* **UI/display composition:** The Dear ImGui menu bar currently overlaps or occupies the guest-output area. The desired layout is a distinct menu strip stacked above the guest display, with the guest viewport below it, rather than drawing the menu over the guest output.
+* **Coordinate-transform fragility:** Post-processing overlays, bezels, scaling, viewport offsets, and similar presentation transforms can break guest coordinate mapping if input coordinates are not transformed through the exact inverse of the displayed guest viewport. The owner considers 86Box's grabbed-mode tracking a useful behavioral reference, but its internal implementation should be inspected rather than assumed.
+
+### Required behavior and design direction
+
+* **Grab-only tracking contract:** Guest mouse tracking is active only while the mouse is grabbed. When not grabbed, Y2KBox does not need to provide host-pointer tracking or translate ordinary host mouse movement into guest movement. Keep the existing explicit release shortcut, **Ctrl+Alt+G**, reliable and immediate.
+* **Capture ownership:** While grabbed, keep pointer capture/relative motion directed to the guest regardless of whether the pointer visually reaches the top edge or the Dear ImGui menu region. Host UI interaction must not silently steal guest clicks or movement. Host shortcuts and the explicit ungrab action must remain available.
+* **True guest-viewport mapping:** Define one authoritative guest-display rectangle and map grabbed input against that same rectangle. Account explicitly for guest resolution, letterboxing, scaling, fullscreen/windowed viewport changes, high-DPI drawable dimensions, and any presentation transforms. If overlays, bezels, or post-processing are introduced, their transforms must have a well-defined inverse for input mapping; do not apply ad hoc offsets or assume the whole host window equals the guest display.
+* **1:1 accuracy:** Preserve the guest's intended pointer displacement and position without acceleration, smoothing filters, dropped deltas, duplicated deltas, or frame-dependent scaling that changes the effective movement. For relative input, preserve accumulated deltas and correct sensitivity/scale; for any absolute-coordinate path, map to the exact guest viewport and guest coordinate range. Verify edges, corners, clipping, and transitions between display modes.
+* **Refresh-rate-aligned smoothness:** Investigate the complete input-to-guest-to-display path, including SDL mouse event delivery, relative/raw input where supported, event accumulation, guest input injection, guest display refresh/presentation, and fullscreen swap/pacing behavior. Ensure movement remains continuous and responsive at the guest's configured refresh rate (including an 85 Hz test), rather than being quantized or visibly stuttered by host presentation timing. Do not assume the guest refresh setting alone proves the host presentation path is synchronized correctly.
+* **Consistent windowed/fullscreen behavior:** Find and fix the reason fullscreen is less smooth than windowed mode. Preserve the same guest-relative movement fidelity in both modes, including entering/exiting fullscreen and changing guest resolution or refresh rate.
+* **Menu layout:** Place the Dear ImGui menu bar in a dedicated strip above the guest display so it does not cover or intercept the guest output. Recalculate the guest viewport and input transform from the resulting layout. Keep the menu usable when ungrabbed, and prevent it from consuming guest input while grabbed.
+* **Use 86Box as a behavioral reference:** Examine its grabbed-mode capture, event handling, guest-coordinate mapping, and refresh/presentation behavior as useful reference material. Reproduce the desired behavior, not an assumed implementation detail. Y2KBox's non-grabbed host-mouse tracking is explicitly out of scope.
+* **Preserve product constraints:** Keep SDL2 + Dear ImGui and the existing single-window frontend architecture unless measurements demonstrate a necessary, narrowly scoped change. Do not add a second SDL event pump or treat an SDL3 migration as the default solution.
+
+### Investigation and verification
+
+* Trace mouse events from SDL host input through grab/capture, coordinate conversion, guest input injection, and guest-visible pointer movement. Identify where menu capture, fullscreen scheduling, or viewport transforms cause loss, distortion, or timing jitter.
+* Compare windowed and fullscreen behavior under the same guest resolution, guest refresh rate, host display mode, and repeatable mouse-motion pattern. Include an 85 Hz guest test and record the host presentation configuration.
+* Test grab/ungrab, pointer movement at all four edges and corners, menu-bar boundary behavior, guest-resolution changes, fullscreen transitions, and any letterboxed/scaled viewport.
+* Verify that a fixed physical mouse displacement produces the expected guest displacement consistently, with no acceleration or transform-dependent drift. Check both slow fine movement and fast movement.
+* Measure or instrument event-to-injection and injection-to-presentation timing sufficiently to distinguish input-event loss/quantization from display-present pacing. Avoid broad always-on tracing or instrumentation that materially changes scheduling.
+* Inspect 86Box's implementation for relevant design lessons and document the comparison; do not claim parity solely because the UI behavior looks similar.
+* Add focused automated tests for coordinate transforms, viewport boundaries, scaling/letterboxing, and grab-state routing where practical. Perform owner Windows XP guest testing for subjective smoothness and actual game/menu interaction.
+
+### Definition of done
+
+* Guest mouse movement is routed to the XP guest only while grabbed; non-grabbed host-pointer tracking is not required.
+* While grabbed, the pointer cannot leak into or have guest clicks consumed by the Dear ImGui menu bar; Ctrl+Alt+G reliably releases capture.
+* Guest input maps accurately and consistently to the displayed guest viewport, including scaling, letterboxing, fullscreen/windowed changes, and display-mode transitions.
+* Mouse movement is smooth and responsive in both windowed and fullscreen modes at the guest's configured refresh rate, including owner validation at 85 Hz; fullscreen no longer has the reported extra stutter.
+* The ImGui menu bar occupies a separate strip above the guest output and does not overlap the guest display.
+* Coordinate-transform and grab-routing regression tests pass, Linux and Windows builds/CI pass, and owner Windows XP testing confirms accurate, smooth grabbed-mode tracking without input regressions.
+
 ## T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
 **Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
 
