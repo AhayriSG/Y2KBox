@@ -3427,3 +3427,10 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - This provides the missing live Linux-host guest validation beyond CI's lavapipe headless smoke test. Marked T10 DONE; Windows owner gameplay validation was already accepted.
 - The approximately 12–17 FPS reported in issue #29 remains a separate guest-side performance limitation/investigation. It does not invalidate the fact that the Linux backend renders live guest workloads. Render-thread pinning remains under T14.
 
+
+
+## Session 209 — T32 native host-x87 JIT trampoline recovery marked DONE
+
+- Re-reviewed T32 against the merged recovery PR #30 (`dc722b22398c6f573b7857c4024123d791a11334`). The recovered native host-x87 JIT trampoline implementation is on `main`; hosted Linux/Windows builds and the x87/FPU and SSE/SSE2 verification workflows passed.
+- Owner confirmed continued use of post-T32 Windows XP builds with the recovered implementation enabled. F1 Challenge '99-'02 and Joint Operations were subsequently run without reported regressions. No controlled before/after A/B game benchmark values were collected; the documentation explicitly records that limitation and makes no quantitative performance-gain claim.
+- Marked T32 DONE because implementation, automated verification, and owner runtime use are established. A/B benchmark figures are additional performance evidence, not a remaining implementation-completion gate. Separate physical Pentium 4 Northwood silicon validation was not performed and remains an independent hardware-validation item.
