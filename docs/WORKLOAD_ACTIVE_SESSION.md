@@ -338,3 +338,9 @@
 - Squash-merged PR #44 as `0b1a4a260f6fb2b464c5b5cece92488ff9f87869`. The T35 legacy MMX/SSE CR0 exception-gating fix and 72-test Ring-0 lazy-FPU regression guest passed hosted CI (19/21 checks; only the two unavailable physical Pentium 4 self-hosted jobs were skipped).
 - Owner Windows XP validation confirmed the T35 *Joint Operations: Typhoon Rising* main-menu flicker and Base Assault missing-water issues are fixed. Broad testing of other games found no regressions. T35 is DONE.
 - Added T37 (P3): rare game-level loading-scene stalls in *Need for Speed Underground 2* replay mode and *GTA: Vice City* New Game. The NFSU2 stall was finally reproduced once after many attempts; the Vice City issue is longstanding and has been noticed on the first New Game start. In both cases Y2KBox remains responsive and the game can be ended via XP Task Manager. T33b commit `3be19a8ce7c8866a40446751f9662fdf03220ed1` prevents the NFSU2 case from freezing/deadlocking the emulator. Investigate the titles independently; root cause is unknown.
+
+### Session 208 — T10 (P2): Linux and Windows 3D host backend validation completed
+- Reviewed contributor report [issue #29](https://github.com/AhayriSG/Y2KBox/issues/29), which documents actual Windows XP guest game workloads rendered on Linux/KVM through Y2KBox's DXVK/Vulkan path (*Hidden & Dangerous 2* and *Crazy Taxi*). The contributor followed up with fresh logs from the latest unmodified Linux build.
+- This closes the missing live Linux-host guest validation; CI headless lavapipe smoke testing and Windows owner gameplay validation were already recorded. T10 is now DONE.
+- The issue's ~12–17 FPS results describe a separate guest-side performance ceiling, not a failure of the Linux backend to render. Keep performance investigation separate; render-thread pinning remains tracked under T14.
+
