@@ -286,13 +286,12 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     [ -n "$SUMMARY_MD" ] && S2C_ARGS+=(--summary-md "$SUMMARY_MD")
     "$HOST_BIN" "${S2C_ARGS[@]}"
 
-    # Deterministic replay verification (combined fast path run 2 must be byte-identical)
+    # Deterministic replay verification (combined fast path run 2 must be 100% bit-exact)
     run_qemu_guest "$WORK_DIR/mmx_guest.bin" "$WORK_DIR/cases.bin" \
         "$WORK_DIR/fast_both_replay.bin" "$WORK_DIR/fast_both_replay.stats" \
         Y2KBOX_NO_HX87=0 Y2KBOX_NO_HX87_JIT=0 Y2KBOX_NO_SSE_FAST=0
-    if ! cmp -s "$WORK_DIR/fast_both.bin" "$WORK_DIR/fast_both_replay.bin"; then
-        echo "run_mmx_verify: FAIL — non-deterministic replay detected in combined fast-path MMX run!" >&2
-        exit 1
-    fi
-    echo "mmx-replay: PASS — combined fast-path deterministic replay is 100% byte-identical"
+    "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" \
+        "$WORK_DIR/fast_both_replay.bin" "$WORK_DIR/fast_both.bin" \
+        --label "Stage 2d: MMX Deterministic Replay"
+    echo "mmx-replay: PASS — combined fast-path deterministic replay is 100% bit-exact"
 fi

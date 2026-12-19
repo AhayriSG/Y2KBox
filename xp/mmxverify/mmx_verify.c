@@ -834,6 +834,30 @@ static MmxTestResult *read_results_file(const char *path, uint32_t *out_count)
 {
     FILE *f = fopen(path, "rb");
     if (!f) { perror(path); exit(1); }
+    /* Scan forward for MMXRES01 header (QEMU isa-debugcon captures SeaBIOS banner first) */
+    if (fseek(f, 0, SEEK_END) != 0) { perror(path); exit(1); }
+    long fsize = ftell(f);
+    if (fsize < (long)sizeof(MmxResultFileHeader)) {
+        fprintf(stderr, "MMX result file too small (%ld bytes): %s\n", fsize, path);
+        exit(1);
+    }
+    rewind(f);
+    long scan_max = (fsize < 131072L) ? fsize : 131072L;
+    uint8_t *scan_buf = (uint8_t *)malloc((size_t)scan_max);
+    if (!scan_buf) { fprintf(stderr, "OOM\n"); exit(1); }
+    size_t scan_rd = fread(scan_buf, 1, (size_t)scan_max, f);
+    long found_off = -1;
+    for (size_t k = 0; k + 8 <= scan_rd; k++) {
+        if (memcmp(scan_buf + k, MMXV_RES_MAGIC, 8) == 0) {
+            found_off = (long)k;
+            break;
+        }
+    }
+    free(scan_buf);
+    if (found_off < 0 || fseek(f, found_off, SEEK_SET) != 0) {
+        fprintf(stderr, "MMXRES01 magic not found in %s (file size=%ld)\n", path, fsize);
+        exit(1);
+    }
     MmxResultFileHeader hdr;
     if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, MMXV_RES_MAGIC, 8) != 0) {
         fprintf(stderr, "Invalid MMX result file header in %s\n", path);
