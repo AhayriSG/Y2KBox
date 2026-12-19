@@ -5327,6 +5327,10 @@ static void do_xsave_chk(CPUX86State *env, target_ulong ptr, uintptr_t ra)
         raise_exception_ra(env, EXCP06_ILLOP, ra);
     }
 
+    if (env->hflags & HF_TS_MASK) {
+        raise_exception_ra(env, EXCP07_PREX, ra);
+    }
+
     /* The operand must be 64 byte aligned.  */
     if (ptr & 63) {
         raise_exception_ra(env, EXCP0D_GPF, ra);

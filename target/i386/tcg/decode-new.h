@@ -117,6 +117,7 @@ typedef enum X86CPUIDFeature {
     X86_FEAT_FMA,
     X86_FEAT_FSGSBASE,
     X86_FEAT_FXSR,
+    X86_FEAT_MMX,
     X86_FEAT_MOVBE,
     X86_FEAT_PCLMULQDQ,
     X86_FEAT_POPCNT,
@@ -291,6 +292,9 @@ typedef enum X86EVEXClass {
     X86_EVEX_APX_cmp = 129,
     X86_EVEX_APX_pp2 = 130,
     X86_EVEX_APX_zu = 131,
+    /* Legacy non-VEX MMX/3DNow! and SSE instructions (must reject VEX/EVEX and check CR0.TS/EM).  */
+    X86_LEGACY_MMX = 132,
+    X86_LEGACY_SSE = 133,
 } X86EVEXClass;
 
 typedef struct X86OpEntry  X86OpEntry;

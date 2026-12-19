@@ -263,6 +263,8 @@
 #define evex_apx_cmp .vex_class = X86_EVEX_APX_cmp,
 #define evex_apx_pp2 .vex_class = X86_EVEX_APX_pp2,
 #define evex_apx_zu .vex_class = X86_EVEX_APX_zu,
+#define legacy_mmx .vex_class = X86_LEGACY_MMX,
+#define legacy_sse .vex_class = X86_LEGACY_SSE,
 
 #define chk(a) .check = X86_CHECK_##a,
 #define chk2(a, b) .check = X86_CHECK_##a | X86_CHECK_##b,
@@ -603,8 +605,11 @@ static void decode_0F70(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 
 static void decode_0F77(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
+    entry->valid_prefix = P_00;
     if (!(s->prefix & PREFIX_VEX)) {
         entry->gen = gen_EMMS;
+        entry->cpuid = X86_FEAT_MMX;
+        entry->vex_class = X86_LEGACY_MMX;
     } else if (!s->vex_l) {
         entry->gen = gen_VZEROUPPER;
         entry->vex_class = 8;
@@ -617,9 +622,9 @@ static void decode_0F77(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 static void decode_0F78(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
     static const X86OpEntry opcodes_0F78_f2 =
-        X86_OP_ENTRY3(INSERTQ_i,     V,x, U,x, I,w,        cpuid(SSE4A)); /* AMD extension */
+        X86_OP_ENTRY3(INSERTQ_i,     V,x, U,x, I,w,        legacy_sse cpuid(SSE4A)); /* AMD extension */
     static const X86OpEntry opcodes_0F78_66 =
-        X86_OP_ENTRY3(EXTRQ_i,       U,x, None,None, I,w,  cpuid(SSE4A)); /* AMD extension */
+        X86_OP_ENTRY3(EXTRQ_i,       U,x, None,None, I,w,  legacy_sse cpuid(SSE4A)); /* AMD extension */
 
     entry->gen = NULL;
     if (s->prefix & PREFIX_REPNZ) {
@@ -715,8 +720,8 @@ static void decode_0FD6(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
     static const X86OpEntry movq[4] = {
         {},
         X86_OP_ENTRY3(MOVQ,    W,dq, None, None, V,q, vex5),
-        X86_OP_ENTRY3(MOVq_dq, V,dq, None, None, N,q),
-        X86_OP_ENTRY3(MOVq_dq, P,q,  None, None, U,q),
+        X86_OP_ENTRY3(MOVq_dq, V,dq, None, None, N,q, legacy_sse cpuid(SSE2)),
+        X86_OP_ENTRY3(MOVq_dq, P,q,  None, None, U,q, legacy_sse cpuid(SSE2)),
     };
 
     *entry = *decode_by_prefix(s, movq);
@@ -858,12 +863,12 @@ static const X86OpEntry opcodes_0F38_00toEF[240] = {
     [0xbe] = X86_OP_ENTRY3(VFNMSUB231Px, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
     [0xbf] = X86_OP_ENTRY3(VFNMSUB231Sx, V,x,  H,x, W,x,  vex6 cpuid(FMA) p_66),
 
-    [0xc8] = X86_OP_ENTRY2(SHA1NEXTE,   V,dq, W,dq, cpuid(SHA_NI)),
-    [0xc9] = X86_OP_ENTRY2(SHA1MSG1,    V,dq, W,dq, cpuid(SHA_NI)),
-    [0xca] = X86_OP_ENTRY2(SHA1MSG2,    V,dq, W,dq, cpuid(SHA_NI)),
-    [0xcb] = X86_OP_ENTRY2(SHA256RNDS2, V,dq, W,dq, cpuid(SHA_NI)),
-    [0xcc] = X86_OP_ENTRY2(SHA256MSG1,  V,dq, W,dq, cpuid(SHA_NI)),
-    [0xcd] = X86_OP_ENTRY2(SHA256MSG2,  V,dq, W,dq, cpuid(SHA_NI)),
+    [0xc8] = X86_OP_ENTRY2(SHA1NEXTE,   V,dq, W,dq, legacy_sse cpuid(SHA_NI)),
+    [0xc9] = X86_OP_ENTRY2(SHA1MSG1,    V,dq, W,dq, legacy_sse cpuid(SHA_NI)),
+    [0xca] = X86_OP_ENTRY2(SHA1MSG2,    V,dq, W,dq, legacy_sse cpuid(SHA_NI)),
+    [0xcb] = X86_OP_ENTRY2(SHA256RNDS2, V,dq, W,dq, legacy_sse cpuid(SHA_NI)),
+    [0xcc] = X86_OP_ENTRY2(SHA256MSG1,  V,dq, W,dq, legacy_sse cpuid(SHA_NI)),
+    [0xcd] = X86_OP_ENTRY2(SHA256MSG2,  V,dq, W,dq, legacy_sse cpuid(SHA_NI)),
 
     [0xdb] = X86_OP_ENTRY3(VAESIMC,     V,dq, None,None, W,dq, vex4 cpuid(AES) p_66),
     [0xdc] = X86_OP_ENTRY3(VAESENC,     V,x,  H,x,       W,x,  vex4 cpuid(AES) p_66),
@@ -1030,7 +1035,7 @@ static const X86OpEntry opcodes_0F3A[256] = {
     [0x4b] = X86_OP_ENTRY4(VBLENDVPD, V,x,  H,x,  W,x,   vex6 chk(W0) cpuid(AVX) p_66),
     [0x4c] = X86_OP_ENTRY4(VPBLENDVB, V,x,  H,x,  W,x,   vex6 chk(W0) cpuid(AVX) p_66 avx2_256),
 
-    [0xcc] = X86_OP_ENTRY3(SHA1RNDS4,  V,dq, W,dq, I,b,  cpuid(SHA_NI)),
+    [0xcc] = X86_OP_ENTRY3(SHA1RNDS4,  V,dq, W,dq, I,b,  legacy_sse cpuid(SHA_NI)),
 
     [0xdf] = X86_OP_ENTRY3(VAESKEYGEN, V,dq, W,dq, I,b,  vex4 cpuid(AES) p_66),
 
@@ -1162,8 +1167,8 @@ static void decode_0F16(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 static void decode_0F2A(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
 {
     static const X86OpEntry opcodes_0F2A[4] = {
-        X86_OP_ENTRY3(CVTPI2Px,  V,x,  None,None, Q,q),
-        X86_OP_ENTRY3(CVTPI2Px,  V,x,  None,None, Q,q),
+        X86_OP_ENTRY3(CVTPI2Px,  V,x,  None,None, Q,q, legacy_sse cpuid(SSE)),
+        X86_OP_ENTRY3(CVTPI2Px,  V,x,  None,None, Q,q, legacy_sse cpuid(SSE2)),
         X86_OP_ENTRY3(VCVTSI2Sx, V,x,  H,x, E,y,        vex3),
         X86_OP_ENTRY3(VCVTSI2Sx, V,x,  H,x, E,y,        vex3),
     };
@@ -1187,8 +1192,8 @@ static void decode_0F2C(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 {
     static const X86OpEntry opcodes_0F2C[4] = {
         /* Listed as ps/pd in the manual, but CVTTPS2PI only reads 64-bit.  */
-        X86_OP_ENTRY3(CVTTPx2PI,  P,q,  None,None, W,q),
-        X86_OP_ENTRY3(CVTTPx2PI,  P,q,  None,None, W,dq),
+        X86_OP_ENTRY3(CVTTPx2PI,  P,q,  None,None, W,q,  legacy_sse cpuid(SSE)),
+        X86_OP_ENTRY3(CVTTPx2PI,  P,q,  None,None, W,dq, legacy_sse cpuid(SSE2)),
         X86_OP_ENTRY3(VCVTTSx2SI, G,y,  None,None, W,ss, vex3),
         X86_OP_ENTRY3(VCVTTSx2SI, G,y,  None,None, W,sd, vex3),
     };
@@ -1199,8 +1204,8 @@ static void decode_0F2D(DisasContext *s, CPUX86State *env, X86OpEntry *entry, ui
 {
     static const X86OpEntry opcodes_0F2D[4] = {
         /* Listed as ps/pd in the manual, but CVTPS2PI only reads 64-bit.  */
-        X86_OP_ENTRY3(CVTPx2PI,  P,q,  None,None, W,q),
-        X86_OP_ENTRY3(CVTPx2PI,  P,q,  None,None, W,dq),
+        X86_OP_ENTRY3(CVTPx2PI,  P,q,  None,None, W,q,  legacy_sse cpuid(SSE)),
+        X86_OP_ENTRY3(CVTPx2PI,  P,q,  None,None, W,dq, legacy_sse cpuid(SSE2)),
         X86_OP_ENTRY3(VCVTSx2SI, G,y,  None,None, W,ss, vex3),
         X86_OP_ENTRY3(VCVTSx2SI, G,y,  None,None, W,sd, vex3),
     };
@@ -1427,7 +1432,7 @@ static const X86OpEntry opcodes_0F[256] = {
     [0x09] = X86_OP_ENTRY0(NOP,           svm(WBINVD)),
     [0x0b] = X86_OP_ENTRY0(UD),           /* UD2 */
     [0x0d] = X86_OP_ENTRY1(NOP,  M,v),    /* 3DNow! prefetch */
-    [0x0e] = X86_OP_ENTRY0(EMMS,                              cpuid(3DNOW)), /* femms */
+    [0x0e] = X86_OP_ENTRY0(EMMS,                              legacy_mmx cpuid(3DNOW)), /* femms */
     /*
      * 3DNow!'s opcode byte comes *after* modrm and displacements, making it
      * more like an Ib operand.  Dispatch to the right helper in a single gen_*
@@ -1484,7 +1489,7 @@ static const X86OpEntry opcodes_0F[256] = {
     [0x6f] = X86_OP_GROUP0(0F6F),
 
     [0x78] = X86_OP_GROUP0(0F78),
-    [0x79] = X86_OP_GROUP2(0F79,       V,x, U,x,       cpuid(SSE4A)),
+    [0x79] = X86_OP_GROUP2(0F79,       V,x, U,x,       legacy_sse cpuid(SSE4A)),
     [0x7c] = X86_OP_ENTRY3(VHADD,      V,x, H,x, W,x,  vex2 cpuid(SSE3) p_66_f2),
     [0x7d] = X86_OP_ENTRY3(VHSUB,      V,x, H,x, W,x,  vex2 cpuid(SSE3) p_66_f2),
     [0x7e] = X86_OP_GROUP0(0F7E),
@@ -2929,6 +2934,8 @@ static bool has_cpuid_feature(DisasContext *s, X86CPUIDFeature cpuid)
         return (s->cpuid_features & CPUID_CX8);
     case X86_FEAT_FXSR:
         return (s->cpuid_features & CPUID_FXSR);
+    case X86_FEAT_MMX:
+        return (s->cpuid_features & CPUID_MMX);
     case X86_FEAT_CX16:
         return (s->cpuid_ext_features & CPUID_EXT_CX16);
     case X86_FEAT_F16C:
@@ -3204,6 +3211,17 @@ static bool validate_vex(DisasContext *s, X86DecodedInsn *decode)
             return false;
         }
         return true;
+    case X86_LEGACY_MMX:
+        if (s->prefix & (PREFIX_VEX | PREFIX_EVEX)) {
+            goto illegal;
+        }
+        break;
+    case X86_LEGACY_SSE:
+        if ((s->prefix & (PREFIX_VEX | PREFIX_EVEX)) ||
+            !(s->flags & HF_OSFXSR_MASK)) {
+            goto illegal;
+        }
+        break;
     }
 
     if (s->vex_v != 0 && !s->vex_ndd) {
@@ -3231,12 +3249,12 @@ static bool validate_cr0_exceptions(DisasContext *s, X86DecodedInsn *decode)
         break;
     }
 
-    if (s->flags & HF_TS_MASK) {
-        gen_NM_exception(s);
-        return false;
-    }
     if (s->flags & HF_EM_MASK) {
         gen_illegal_opcode(s);
+        return false;
+    }
+    if (s->flags & HF_TS_MASK) {
+        gen_NM_exception(s);
         return false;
     }
     return true;
