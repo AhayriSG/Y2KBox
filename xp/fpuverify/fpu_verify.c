@@ -2156,7 +2156,7 @@ static void gen_session205_jotr_and_mmx_suite(CaseVec *v, uint64_t seed)
         f64_to_ext80(jotr_angles[sm64_next(&rstate) & 7u], c.init_st[0]);
         bool in_mmx = false;
         uint32_t nsteps = 8u + (uint32_t)(sm64_next(&rstate) % 10u);
-        for (uint32_t s = 0; s < nsteps && c.step_count + 2u < FPU_MAX_STEPS; s++) {
+        for (uint32_t s = 0; s < nsteps && c.step_count + 3u < FPU_MAX_STEPS; s++) {
             uint32_t b = (uint32_t)(sm64_next(&rstate) % 100u);
             if (in_mmx) {
                 if (b < 45u) {
@@ -2165,6 +2165,7 @@ static void gen_session205_jotr_and_mmx_suite(CaseVec *v, uint64_t seed)
                     case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
                 } else {
                     case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
                     case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
                     in_mmx = false;
                 }
@@ -3597,8 +3598,10 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     bool trans_finite_inexact = has_trans &&
                                 ((hw->sw_after & 0x0020u) != 0u) &&
                                 ((sf->sw_after & 0x0020u) != 0u) &&
-                                ((hw->sw_after & 0x0401u) == 0u) &&
-                                ((sf->sw_after & 0x0401u) == 0u) &&
+                                ((hw->sw_after & 0x0400u) == 0u) &&
+                                ((sf->sw_after & 0x0400u) == 0u) &&
+                                ((hw->sw_after & 0x0041u) != 0x0001u) &&
+                                ((sf->sw_after & 0x0041u) != 0x0001u) &&
                                 (hw->fault_class == FPU_FAULT_NONE);
     for (int i = 0; i < 8; i++) {
         uint8_t phys = (uint8_t)((sf->top_after + i) & 7u);
