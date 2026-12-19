@@ -7,12 +7,14 @@ instruction set (**SSE + SSE2 only** — zero SSE3, SSSE3, SSE4, AVX, AVX2, or `
 instructions, and zero x86-64-only 64-bit GPR forms).
 
 > **Coverage Honesty:** The suite verifies a **targeted, high-value subset** of the IA-32
-> SSE/SSE2 ISA (**123 operation IDs**, **181 audited real SSE/SSE2 mnemonics**, **23,609 CI cases**),
+> SSE/SSE2 ISA (**126 operation IDs**, **181 audited real SSE/SSE2 mnemonics**, **24,029 CI cases**),
 > including **all 12 native host-SSE2 fast-path operations** (register and memory-operand forms),
 > **all 22 IA-32 SSE/SSE2 conversion instructions**, floating-point arithmetic/comparisons,
 > 128-bit packed integer ops, immediate-count shifts, self-aliasing/memory inline shuffles,
-> 8-register `xmm_cache` pressure & barrier chains, SSE1/SSE2 64-bit MMX integer ops (including `PSHUFW`),
+> 8-register `xmm_cache` pressure & all-op eviction/barrier chains, scalar upper-lane preservation,
+> unaligned memory-operand arithmetic/loads, SSE1/SSE2 64-bit MMX integer ops (including `PSHUFW`),
 > non-temporal and masked stores, memory fences, prefetch hints, MXCSR/FXSAVE, and fault/cross-unit sequences.
+> Legacy Pentium-MMX baseline ops are covered by the dedicated two-stage suite in [`xp/mmxverify/`](../mmxverify/README.md).
 > It is **not** a claim of exhaustive coverage of every instruction or addressing mode in the entire SSE/SSE2 ISA;
 > intentional exclusions and limitations are listed explicitly below.
 
@@ -28,7 +30,7 @@ QEMU SoftFloat proves equivalence between two software implementations, but does
    and runtime `Y2KBOX_FP_PATH_STATS=1` path counters, asserting bit-identical guest
    checksums (`SSE=666D99E3 X87=4B27C885 ISO=FB5F2B3B`) and exact counter dispatch.
 2. **Stage 1 — Physical SSE/SSE2 Hardware Reference vs QEMU SoftFloat/TCG:**
-   Executes the shared binary corpus (`SSECAS01`, **23,609 CI cases** across **123 ops**)
+   Executes the shared binary corpus (`SSECAS01`, **24,029 CI cases** across **126 ops**)
    directly on real x86 SSE/SSE2 silicon via a pure-assembly execution kernel
    (`sse_hw_ops.S`) and compares every case against `qemu-system-i386 -accel tcg -cpu xp-p4`
    with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1`. Stage 1 **always runs first**; if
@@ -37,7 +39,7 @@ QEMU SoftFloat proves equivalence between two software implementations, but does
    Re-executes the exact same corpus with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0`,
    asserting `sse_fast > 0` and `hx87_fast == 0` via `Y2KBOX_FP_PATH_STATS=1`, and
    requiring **100% 64-byte bit-exact equality** (`memcmp == 0`, zero exemptions)
-   across all 23,609 cases.
+   across all 24,029 cases.
 4. **Stage 2a — Per-Operation Native Fast-Path Accounting & CI Gate (All 12 Native Ops):**
    Extracts each of the 12 native fast-path operations individually (`--extract-op`) and
    executes it under `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0 Y2KBOX_FP_PATH_STATS=1` against
@@ -71,7 +73,7 @@ Direct audit of `target/i386/ops_sse.h` (`SSE_HELPER_S_FAST`) and
   on both Linux and Windows in `SEQ_X87_MF_SSE2`.
 - All other SSE/SSE2 instructions execute via QEMU SoftFloat helpers or TCG-inlined ops.
 
-## Verified Operation Subset (123 Operations, 181 Audited Mnemonics, 23,609 CI Cases)
+## Verified Operation Subset (126 Operations, 181 Audited Mnemonics, 24,029 CI Cases)
 
 Every test input is constructed from explicit raw IEEE-754 bit patterns (zero host C FP
 arithmetic) plus a deterministic SplitMix64 PRNG (`--seed 0x59324B4253534501`):
@@ -86,10 +88,10 @@ arithmetic) plus a deterministic SplitMix64 PRNG (`--seed 0x59324B4253534501`):
 | **F. SSE2 128-bit Packed Integer & MMX/XMM Transfer** | 20 | `PADD{B,W,D,Q}`, `PADD{S,US}{B,W}`, `PSUB{B,W,D,Q}`, `PSUB{S,US}{B,W}`, `PMULLW/PMULHW/PMULHUW/PMULUDQ`, `PMADDWD`, `PSADBW`, `PAVG{B,W}`, `PMIN/PMAX` (`UB/SW`), `PCMPEQ/PCMPGT` (`B/W/D`), `PAND/PANDN/POR/PXOR`, `PSLL/PSRL/PSRA/PSLLDQ/PSRLDQ`, `PACK*/PUNPCK*`, `PSHUF{D,LW,HW}`, `MOVD/MOVQ/MOVQ2DQ/MOVDQ2Q/PMOVMSKB/PEXTRW/PINSRW` (with MMX/EMMS verification on `MOVQ2DQ`/`MOVDQ2Q`), `ANDPD/ANDNPD/ORPD/XORPD` |
 | **G. MXCSR, Traps & Cross-Unit Sequences** | 10 | `SEQ_MXCSR_RT` (`LDMXCSR`/`STMXCSR`/`FXSAVE` `mxcsr_mask`), `SEQ_MXCSR_STICKY`, `SEQ_MXCSR_VS_X87CW` (opposing x87 CW vs MXCSR), `SEQ_DAZ_FTZ` (4-way matrix), `SEQ_FAST_TRANS` (`fast -> slow -> fast`), `SEQ_ALIGN_GP` (all 9 unaligned 16B-aligned moves: `MOVAPS`/`MOVAPD`/`MOVDQA` ld+st & `MOVNTPS`/`MOVNTPD`/`MOVNTDQ` st -> `#GP(13)`), `SEQ_MXCSR_RES_GP` (reserved MXCSR -> `#GP(13)`), `SEQ_UNMASKED_XM` (all 6 exceptions -> `#XM(19)`), `SEQ_X87_MF_SSE2` (SSE2 fast -> x87 `#MF` -> SSE2 fast), `SEQ_FXSAVE_XMM` (`xmm0..xmm7` + MXCSR round-trip) |
 | **H. Non-Temporal/Masked Stores, Fences & Prefetch** | 5 | `MOVNT` (`MOVNTPS`, `MOVNTPD`, `MOVNTDQ`, `MOVNTQ` + MMX/EMMS, `MOVNTI` aligned & `+1` unaligned, verifying written bytes and untouched canary neighbors), `MASKMOVDQU` (16B selective byte store), `MASKMOVQ` (8B MMX selective byte store + MMX/EMMS) across `0x00`/`0xFF`/`0x7F`/`0x80`/checkerboard/boundary masks and `0/+1/+3/+7` alignments, `FENCE` (`SFENCE`, `LFENCE`, `MFENCE` decode, store-to-load coherence, and `EFLAGS`/`MXCSR` preservation), `PREFETCH` (`PREFETCHNTA`, `PREFETCHT0`, `PREFETCHT1`, `PREFETCHT2` decode, non-faulting behavior on aligned, `+3` unaligned, and canonical `NULL`, and `EFLAGS`/`MXCSR` preservation) |
-| **I. Memory-Operand FP, Immediate Shifts, Self-Aliasing, XMM Cache Pressure & SSE1/2 MMX** | 6 | `MEM_FP_ARITH` (16 memory-operand `ADD/SUB/MUL/DIV` × `PS/SS/PD/SD [mem]` variants), `MEM_FP_CMP` (8 memory-operand `MIN/MAX PS/PD` & `COMIS/UCOMIS S/D [mem]` variants), `PSHIFT_IMM` (18 immediate-count `PSLL/PSRL/PSRA W/D/Q` + `PSLLDQ/PSRLDQ` including `>=width` saturation & `gen_PSRLD_i`), `SHUF_ALIAS_MEM` (12 self-aliasing `xmm0,xmm0` & `[mem]` T04 inline `SHUFPS/PSHUF*/PUNPCK*/PACK*`), `SEQ_XMM_CACHE_PRESSURE` (straight-line 8-register `xmm0..xmm7` cache eviction & FP/mem/GPR barrier chains exercising Win64 5-reg `xmm_cache`), `MMX_SSE_INT` (16 SSE1/SSE2 64-bit MMX integer variants incl. `PSHUFW`, `PAVG*`, `PMIN/PMAX*`, `PMULHUW`, `PSADBW`, `PADDQ/PSUBQ/PMULUDQ`, `PMOVMSKB/PEXTRW/PINSRW` + `FXSAVE`/`EMMS` verify) |
+| **I. Memory-Operand FP, Immediate Shifts, Self-Aliasing, XMM Cache Pressure & SSE1/2 MMX** | 9 | `MEM_FP_ARITH` (16 memory-operand `ADD/SUB/MUL/DIV` × `PS/SS/PD/SD [mem]` variants), `MEM_FP_CMP` (8 memory-operand `MIN/MAX PS/PD` & `COMIS/UCOMIS S/D [mem]` variants), `PSHIFT_IMM` (18 immediate-count `PSLL/PSRL/PSRA W/D/Q` + `PSLLDQ/PSRLDQ` including `>=width` saturation & `gen_PSRLD_i`), `SHUF_ALIAS_MEM` (12 self-aliasing `xmm0,xmm0` & `[mem]` T04 inline `SHUFPS/PSHUF*/PUNPCK*/PACK*`), `SEQ_XMM_CACHE_PRESSURE` (straight-line 8-register `xmm0..xmm7` cache eviction & FP/mem/GPR barrier chains exercising Win64 5-reg `xmm_cache`), `MMX_SSE_INT` (16 SSE1/SSE2 64-bit MMX integer variants incl. `PSHUFW`, `PAVG*`, `PMIN/PMAX*`, `PMULHUW`, `PSADBW`, `PADDQ/PSUBQ/PMULUDQ`, `PMOVMSKB/PEXTRW/PINSRW` + `FXSAVE`/`EMMS` verify), plus Session 205 ops `SSE_OP_XMM_CACHE_ALL_OPS` (10 variants hitting every `xmm_cacheable_insn` family across `xmm0..xmm7`), `SSE_OP_SCALAR_UPPER_PRESERVE` (12 scalar `SS`/`SD` reg & mem ops asserting exact upper-96/upper-64-bit canary preservation), and `SSE_OP_UNALIGNED_MEM_OPS` (8 unaligned `+1/+3/+5/+7` scalar/packed loads, stores, and `MOVL/HPS`/`MOVL/HPD` ops) |
 
-Tiers: `--tier fast` (25 random trials/op), `--tier ci` (100 trials/op, **23,609** total:
-12,949 directed + 10,660 random; legacy 117 ops remain bit-identical against `references/intel_f6_m85_s7_xeon8273cl_ci.json`), `--tier nightly` (1,000 trials/op).
+Tiers: `--tier fast` (25 random trials/op), `--tier ci` (100 trials/op, **24,029** total:
+13,369 directed + 10,660 random; legacy 117 ops remain bit-identical against `references/intel_f6_m85_s7_xeon8273cl_ci.json`), `--tier nightly` (1,000 trials/op).
 
 ## Intentional Exclusions & Architectural Verification Limits
 
