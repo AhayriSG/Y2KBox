@@ -3413,3 +3413,10 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Verification:**
   - Local pre-push checks: `nasm -fbin -Werror xp/fpuverify/fpu_cr0_guest.asm` (0 warnings), `bash -n xp/fpuverify/run_fpu_verify.sh`, `xp/fpuverify/` harness build + `check_hw_asm.sh` PASS, and `git diff --check` clean.
   - Full QEMU compilation and Ring-0 runtime execution verified via GitHub Actions Linux CI on the PR; owner Windows XP retesting of *Joint Operations* (menu + Base Assault water), *The Sims 2* CAS, and *GTA: Vice City* remains pending (T35 stays `IN PROGRESS`). Physical Pentium 4 Northwood silicon validation remains separate.
+
+
+## Session 207 — T35 closed after PR #44; new P3 loading-scene investigation
+
+- **PR #44 merged:** Squash-merged `fix/x86-cr0-ts-nm-emms-mmx-sse` as `0b1a4a260f6fb2b464c5b5cece92488ff9f87869`. The change fixes the legacy MMX/SSE exception-gating bug behind the Windows XP lazy-FPU/`EMMS` corruption and adds the 72-test Ring-0 regression guest. Hosted CI reported 19/21 checks successful; the only two skipped checks were the physical Pentium 4 Northwood self-hosted reference jobs (runner unavailable).
+- **Owner Windows XP acceptance:** Owner confirmed the T35 *Joint Operations: Typhoon Rising* menu flicker and Base Assault missing-water anomalies are fixed after the merge. Additional testing across many other games found no regressions. Marked T35 DONE.
+- **New T37 (P3):** Record two separate, rare game-level loading-scene stalls for investigation: (1) *Need for Speed Underground 2* replay mode, finally reproduced once after many attempts; (2) *Grand Theft Auto: Vice City* when starting a New Game, reportedly present for a long time and observed on the first New Game start. Both leave Y2KBox responsive and recoverable; the game can be ended through Windows XP Task Manager. The T33b fix in PR #41 / `3be19a8ce7c8866a40446751f9662fdf03220ed1` prevents the former replay issue from deadlocking/freezing the whole emulator. Root cause is unknown; investigate the titles independently and do not assume a shared cause.
