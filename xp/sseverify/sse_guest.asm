@@ -238,7 +238,7 @@ exec_one_case:
     movzx eax, word [esi + 4]
     mov [edi + 4], ax
 
-    cmp eax, 123
+    cmp eax, 126
     jae .invalid_op
 
     ; Initialize clean x87 state; load tc->x87_cw if non-zero
@@ -2124,6 +2124,253 @@ exec_one_case:
     mov [edi + 48], eax
     jmp .finish
 
+.op_123: ; XMM_CACHE_ALL_OPS (extra 0..3)
+    pshufd xmm2, xmm0, 0x1B
+    pshufd xmm3, xmm1, 0x4E
+    movdqa xmm4, xmm0
+    pxor   xmm4, xmm3
+    movdqa xmm5, xmm1
+    paddd  xmm5, xmm2
+    movdqa xmm6, xmm2
+    psubd  xmm6, xmm1
+    movdqa xmm7, xmm3
+    por    xmm7, xmm0
+    movzx ecx, word [esi + 14]
+    and ecx, 3
+    cmp ecx, 0
+    je .s123_m0
+    cmp ecx, 1
+    je .s123_m1
+    cmp ecx, 2
+    je .s123_m2
+    addps  xmm0, xmm4
+    mulps  xmm1, xmm5
+    subps  xmm2, xmm6
+    addps  xmm3, xmm7
+    shufps xmm4, xmm2, 0x8D
+    shufps xmm5, xmm3, 0x27
+    mulps  xmm6, xmm0
+    addps  xmm7, xmm1
+    xorps  xmm0, xmm6
+    xorps  xmm0, xmm4
+    xorps  xmm1, xmm7
+    xorps  xmm1, xmm5
+    jmp .finish
+.s123_m0:
+    paddb  xmm0, xmm4
+    paddw  xmm1, xmm5
+    paddd  xmm2, xmm6
+    paddq  xmm3, xmm7
+    psubd  xmm4, xmm2
+    pmullw xmm5, xmm1
+    pslld  xmm6, 3
+    psrld  xmm7, 5
+    punpckldq xmm0, xmm6
+    punpckhdq xmm1, xmm7
+    pxor   xmm0, xmm4
+    pxor   xmm0, xmm2
+    pxor   xmm1, xmm5
+    pxor   xmm1, xmm3
+    jmp .finish
+.s123_m1:
+    paddd  xmm0, xmm7
+    psubd  xmm1, xmm6
+    pshufd xmm4, xmm2, 0x39
+    pshufd xmm5, xmm3, 0xC6
+    movdq2q mm0, xmm4
+    movdq2q mm1, xmm5
+    pmulhw mm0, mm1
+    movq2dq xmm6, mm0
+    emms
+    pxor   xmm0, xmm6
+    paddd  xmm0, xmm4
+    pxor   xmm1, xmm7
+    paddd  xmm1, xmm5
+    jmp .finish
+.s123_m2:
+    movdqa [scratch_buf], xmm6
+    pshufd xmm6, xmm7, 0xB1
+    paddq  xmm4, xmm5
+    fld1
+    fadd st0, st0
+    fstp st0
+    pxor   xmm0, [scratch_buf]
+    paddd  xmm0, xmm4
+    pxor   xmm1, xmm6
+    paddd  xmm1, xmm7
+    jmp .finish
+
+.op_124: ; SCALAR_UPPER_PRESERVE (extra 0..15)
+    movzx ecx, word [esi + 14]
+    and ecx, 15
+    cmp ecx, 0
+    je .s124_0
+    cmp ecx, 1
+    je .s124_1
+    cmp ecx, 2
+    je .s124_2
+    cmp ecx, 3
+    je .s124_3
+    cmp ecx, 4
+    je .s124_4
+    cmp ecx, 5
+    je .s124_5
+    cmp ecx, 6
+    je .s124_6
+    cmp ecx, 7
+    je .s124_7
+    cmp ecx, 8
+    je .s124_8
+    cmp ecx, 9
+    je .s124_9
+    cmp ecx, 10
+    je .s124_10
+    cmp ecx, 11
+    je .s124_11
+    cmp ecx, 12
+    je .s124_12
+    cmp ecx, 13
+    je .s124_13
+    cmp ecx, 14
+    je .s124_14
+    cvtss2sd xmm0, xmm1
+    jmp .finish
+.s124_0:  addss  xmm0, xmm1
+    jmp .finish
+.s124_1:  subss  xmm0, xmm1
+    jmp .finish
+.s124_2:  mulss  xmm0, xmm1
+    jmp .finish
+.s124_3:  divss  xmm0, xmm1
+    jmp .finish
+.s124_4:  sqrtss xmm0, xmm1
+    jmp .finish
+.s124_5:  minss  xmm0, xmm1
+    jmp .finish
+.s124_6:  maxss  xmm0, xmm1
+    jmp .finish
+.s124_7:  movss  xmm0, xmm1
+    jmp .finish
+.s124_8:  addsd  xmm0, xmm1
+    jmp .finish
+.s124_9:  subsd  xmm0, xmm1
+    jmp .finish
+.s124_10: mulsd  xmm0, xmm1
+    jmp .finish
+.s124_11: divsd  xmm0, xmm1
+    jmp .finish
+.s124_12: sqrtsd xmm0, xmm1
+    jmp .finish
+.s124_13: minsd  xmm0, xmm1
+    jmp .finish
+.s124_14: maxsd  xmm0, xmm1
+    jmp .finish
+
+.op_125: ; UNALIGNED_MEM_OPS (extra 0..15)
+    movdqa [scratch_buf], xmm0
+    movdqa [scratch_buf + 16], xmm1
+    movzx ecx, word [esi + 14]
+    and ecx, 15
+    cmp ecx, 0
+    je .s125_0
+    cmp ecx, 1
+    je .s125_1
+    cmp ecx, 2
+    je .s125_2
+    cmp ecx, 3
+    je .s125_3
+    cmp ecx, 4
+    je .s125_4
+    cmp ecx, 5
+    je .s125_5
+    cmp ecx, 6
+    je .s125_6
+    cmp ecx, 7
+    je .s125_7
+    cmp ecx, 8
+    je .s125_8
+    cmp ecx, 9
+    je .s125_9
+    cmp ecx, 10
+    je .s125_10
+    cmp ecx, 11
+    je .s125_11
+    cmp ecx, 12
+    je .s125_12
+    cmp ecx, 13
+    je .s125_13
+    cmp ecx, 14
+    je .s125_14
+    movdqu [scratch_buf + 7], xmm1
+    movdqu xmm0, [scratch_buf + 7]
+    movdqu [scratch_buf + 1], xmm0
+    movdqu xmm1, [scratch_buf + 1]
+    jmp .finish
+.s125_0:
+    movups [scratch_buf + 1], xmm0
+    pxor xmm0, xmm0
+    movups xmm0, [scratch_buf + 1]
+    jmp .finish
+.s125_1:
+    movupd [scratch_buf + 3], xmm0
+    pxor xmm0, xmm0
+    movupd xmm0, [scratch_buf + 3]
+    jmp .finish
+.s125_2:
+    movdqu [scratch_buf + 5], xmm0
+    pxor xmm0, xmm0
+    movdqu xmm0, [scratch_buf + 5]
+    jmp .finish
+.s125_3:
+    movdqu [scratch_buf + 7], xmm1
+    movups xmm0, [scratch_buf + 7]
+    jmp .finish
+.s125_4:
+    movss dword [scratch_buf + 1], xmm0
+    movss xmm1, dword [scratch_buf + 1]
+    jmp .finish
+.s125_5:
+    movsd qword [scratch_buf + 3], xmm0
+    movsd xmm1, qword [scratch_buf + 3]
+    jmp .finish
+.s125_6:
+    movlps qword [scratch_buf + 1], xmm0
+    movlps xmm1, qword [scratch_buf + 1]
+    jmp .finish
+.s125_7:
+    movhps qword [scratch_buf + 3], xmm0
+    movhps xmm1, qword [scratch_buf + 3]
+    jmp .finish
+.s125_8:
+    movlpd qword [scratch_buf + 5], xmm0
+    movlpd xmm1, qword [scratch_buf + 5]
+    jmp .finish
+.s125_9:
+    movhpd qword [scratch_buf + 7], xmm0
+    movhpd xmm1, qword [scratch_buf + 7]
+    jmp .finish
+.s125_10:
+    movq qword [scratch_buf + 1], xmm0
+    movq xmm1, qword [scratch_buf + 1]
+    jmp .finish
+.s125_11:
+    movd dword [scratch_buf + 3], xmm0
+    movd xmm1, dword [scratch_buf + 3]
+    jmp .finish
+.s125_12:
+    movups xmm0, [scratch_buf + 5]
+    jmp .finish
+.s125_13:
+    movdqu [scratch_buf + 3], xmm0
+    movlps xmm1, qword [scratch_buf + 3]
+    movhps xmm1, qword [scratch_buf + 11]
+    jmp .finish
+.s125_14:
+    movdqu [scratch_buf + 5], xmm0
+    movlpd xmm1, qword [scratch_buf + 5]
+    movhpd xmm1, qword [scratch_buf + 13]
+    jmp .finish
+
 .finish:
     stmxcsr [edi + 12]
     movdqu [edi + 16], xmm0
@@ -2271,6 +2518,9 @@ op_jt:
     dd exec_one_case.op_120
     dd exec_one_case.op_121
     dd exec_one_case.op_122
+    dd exec_one_case.op_123
+    dd exec_one_case.op_124
+    dd exec_one_case.op_125
 
 align 16
 res_hdr:       db "SSERES01", 0, 0, 0, 0, 0, 0, 0, 0

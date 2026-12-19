@@ -364,6 +364,10 @@ static const SseOpMeta OP_META[SSE_OP_COUNT] = {
     { SSE_OP_SHUF_ALIAS_MEM,        "SHUF_ALIAS_MEM",        "int", SSE_CMP_EXACT, CHK_INT,   0, 0 },
     { SSE_OP_SEQ_XMM_CACHE_PRESSURE,"SEQ_XMM_CACHE_PRESSURE","seq", SSE_CMP_EXACT, CHK_FP,    0, 0 },
     { SSE_OP_MMX_SSE_INT,           "MMX_SSE_INT",           "int", SSE_CMP_EXACT, CHK_GPR,   0, 0 },
+    /* J. Exhaustive XMM Cache Op-Mix, Scalar Upper-Lane Preservation & Unaligned Mem Ops (123..125) */
+    { SSE_OP_XMM_CACHE_ALL_OPS,     "XMM_CACHE_ALL_OPS",     "seq", SSE_CMP_EXACT, CHK_FP,    0, 0 },
+    { SSE_OP_SCALAR_UPPER_PRESERVE, "SCALAR_UPPER_PRESERVE", "fp",  SSE_CMP_EXACT, CHK_FP,    0, 0 },
+    { SSE_OP_UNALIGNED_MEM_OPS,     "UNALIGNED_MEM_OPS",     "mov", SSE_CMP_EXACT, CHK_INT,   0, 0 },
 };
 
 static int find_op_by_name(const char *name)
@@ -2379,10 +2383,10 @@ static void generate_t35_sse_extension_cases(CaseVec *cv, uint32_t trials_per_op
         }
     }
 
-    /* 7. Deterministic randomized trials for all 6 new ops (117..122) */
+    /* 7. Deterministic randomized trials for ops 117..122 (preserves PRNG stream) */
     uint64_t rng = seed ^ 0x5433355353454558ULL;
     uint32_t n = (trials_per_op < 64u) ? trials_per_op : 64u;
-    for (SseOpId op = SSE_OP_BASE_COUNT; op < SSE_OP_COUNT; op++) {
+    for (SseOpId op = SSE_OP_BASE_COUNT; op < SSE_OP_XMM_CACHE_ALL_OPS; op++) {
         for (uint32_t t = 0; t < n; t++) {
             uint64_t r = splitmix64(&rng);
             uint32_t mx = RC_MODES[r & 3u];
@@ -2446,6 +2450,119 @@ static void generate_t35_sse_extension_cases(CaseVec *cv, uint32_t trials_per_op
                 fill_rand_bytes16(tc.op_b, &rng);
             }
             cv_push(cv, &tc);
+        }
+    }
+
+    /* 8. Session 205 ops 123..125 (separate PRNG stream so ops 0..122 stay bit-identical) */
+    {
+        /* 8A. XMM_CACHE_ALL_OPS: all 4 modes x 5 boundary patterns + FP/MXCSR mixes */
+        for (uint16_t mode = 0; mode < 4; mode++) {
+            for (size_t pi = 0; pi < 5; pi++) {
+                uint32_t mx = (mode == 3) ? (SSE_MXCSR_DEFAULT | SSE_MXCSR_PE) : SSE_MXCSR_DEFAULT;
+                SseTestCase tc = make_base_case(SSE_OP_XMM_CACHE_ALL_OPS, SSE_CASE_DIRECTED, mx, mode);
+                if (mode == 3) {
+                    put_u32x4(tc.op_a, f32_edges[pi], f32_edges[pi + 2], f32_edges[pi + 4], f32_edges[pi + 6]);
+                    put_u32x4(tc.op_b, f32_edges[pi + 1], f32_edges[pi + 3], f32_edges[pi + 5], f32_edges[pi + 7]);
+                } else {
+                    put_u32x4(tc.op_a, int_pats[pi][0], int_pats[pi][1], int_pats[pi][2], int_pats[pi][3]);
+                    put_u32x4(tc.op_b, int_pats[(pi + 1) % 5][0], int_pats[(pi + 1) % 5][1],
+                              int_pats[(pi + 1) % 5][2], int_pats[(pi + 1) % 5][3]);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+
+        /* 8B. SCALAR_UPPER_PRESERVE: all 16 ops x sentinel upper lanes x edge scalar values x RC/DAZ/FTZ */
+        static const uint32_t scalar_f32[] = {
+            0x3F800000u, /* +1.0 */
+            0xBF800000u, /* -1.0 */
+            0x00000000u, /* +0.0 */
+            0x80000000u, /* -0.0 */
+            0x00000001u, /* min subnormal */
+            0x7F800000u, /* +Inf */
+            0x7FC12345u, /* qNaN payload */
+            0x40490FDBu, /* pi */
+        };
+        static const uint64_t scalar_f64[] = {
+            0x3FF0000000000000ULL, /* +1.0 */
+            0xBFF0000000000000ULL, /* -1.0 */
+            0x0000000000000000ULL, /* +0.0 */
+            0x8000000000000000ULL, /* -0.0 */
+            0x0000000000000001ULL, /* min subnormal */
+            0x7FF0000000000000ULL, /* +Inf */
+            0x7FF8000012345678ULL, /* qNaN payload */
+            0x400921FB54442D18ULL, /* pi */
+        };
+        static const uint32_t sup_mxcsrs[] = {
+            SSE_MXCSR_DEFAULT,
+            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE,
+            SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN,
+            SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ | SSE_MXCSR_FTZ,
+        };
+        for (uint16_t extra = 0; extra < 16; extra++) {
+            for (size_t ei = 0; ei < 8; ei++) {
+                uint32_t mx = sup_mxcsrs[(extra + ei) & 3u];
+                SseTestCase tc = make_base_case(SSE_OP_SCALAR_UPPER_PRESERVE, SSE_CASE_DIRECTED, mx, extra);
+                if (extra < 8) {
+                    /* Sentinel non-zero lanes 1..3 in op_a and op_b */
+                    put_u32x4(tc.op_a, scalar_f32[ei], 0xDEADBEEFu, 0xCAFEBABEu, 0xA5A55A5Au);
+                    put_u32x4(tc.op_b, scalar_f32[(ei + 3) & 7u], 0x11223344u, 0x55667788u, 0x99AABBCCu);
+                } else {
+                    put_u64x2(tc.op_a, scalar_f64[ei], 0xDEADBEEFCAFEBABEULL);
+                    put_u64x2(tc.op_b, scalar_f64[(ei + 3) & 7u], 0x0123456789ABCDEFULL);
+                }
+                cv_push(cv, &tc);
+            }
+        }
+
+        /* 8C. UNALIGNED_MEM_OPS: all 16 variants x 5 distinct byte patterns */
+        for (uint16_t extra = 0; extra < 16; extra++) {
+            for (size_t pi = 0; pi < 5; pi++) {
+                SseTestCase tc = make_base_case(SSE_OP_UNALIGNED_MEM_OPS, SSE_CASE_DIRECTED,
+                                                SSE_MXCSR_DEFAULT, extra);
+                put_u32x4(tc.op_a, int_pats[pi][0], int_pats[pi][1], int_pats[pi][2], int_pats[pi][3]);
+                put_u32x4(tc.op_b, int_pats[(pi + 2) % 5][0], int_pats[(pi + 2) % 5][1],
+                          int_pats[(pi + 2) % 5][2], int_pats[(pi + 2) % 5][3]);
+                cv_push(cv, &tc);
+            }
+        }
+
+        /* 8D. Deterministic randomized trials for ops 123..125 */
+        uint64_t rng2 = seed ^ 0x5332303553534532ULL;
+        for (SseOpId op = SSE_OP_XMM_CACHE_ALL_OPS; op < SSE_OP_COUNT; op++) {
+            for (uint32_t t = 0; t < n; t++) {
+                uint64_t r = splitmix64(&rng2);
+                uint32_t mx = RC_MODES[r & 3u];
+                uint16_t extra = 0;
+                if (op == SSE_OP_XMM_CACHE_ALL_OPS) {
+                    extra = (uint16_t)((r >> 8) & 3u);
+                    if (extra == 3) {
+                        mx = SSE_MXCSR_DEFAULT | SSE_MXCSR_PE;
+                    }
+                } else {
+                    extra = (uint16_t)((r >> 8) & 15u);
+                    if (op == SSE_OP_SCALAR_UPPER_PRESERVE && ((r >> 2) & 1u)) {
+                        mx = SSE_MXCSR_DEFAULT | SSE_MXCSR_PE;
+                    }
+                }
+                SseTestCase tc = make_base_case(op, SSE_CASE_RANDOM, mx, extra);
+                if (op == SSE_OP_XMM_CACHE_ALL_OPS && extra == 3) {
+                    fill_rand_f32x4_safe_fast(tc.op_a, &rng2, true);
+                    fill_rand_f32x4_safe_fast(tc.op_b, &rng2, true);
+                } else if (op == SSE_OP_SCALAR_UPPER_PRESERVE) {
+                    if (extra < 8) {
+                        fill_rand_f32x4(tc.op_a, &rng2, false);
+                        fill_rand_f32x4(tc.op_b, &rng2, false);
+                    } else {
+                        fill_rand_f64x2(tc.op_a, &rng2, false);
+                        fill_rand_f64x2(tc.op_b, &rng2, false);
+                    }
+                } else {
+                    fill_rand_bytes16(tc.op_a, &rng2);
+                    fill_rand_bytes16(tc.op_b, &rng2);
+                }
+                cv_push(cv, &tc);
+            }
         }
     }
 }

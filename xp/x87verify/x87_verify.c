@@ -358,6 +358,12 @@ static const X87OpMeta OP_META[OP_COUNT] = {
     { OP_SELF_ALIAS_ST0,          "self_alias_st0",          CMP_CLASS_EXACT, 0, 0, 0, X87_CC_C1,   1, 0, 0, 0 },
     { OP_SEQ_FCOMI_FCMOV,         "seq_fcomi_fcmov",         CMP_CLASS_EXACT, 0, 1, 1, X87_CC_C1,   1, 1, 0, 0 },
     { OP_SEQ_FNSTSW_SAHF,         "seq_fnstsw_sahf",         CMP_CLASS_EXACT, 0, 1, 1, X87_CC_ALL,  1, 0, 0, 0 },
+
+    /* Extended trig quadrant/boundary, FLDCW toggle, FPREM loop & wide-conv chains (129..132) */
+    { OP_TRIG_QUADRANT_STRESS,     "trig_quadrant_stress",    CMP_CLASS_TRANSCENDENTAL_ULP, 0,  0, 0, X87_CC_C1 | X87_CC_C2, 1, 0, 0, 0 },
+    { OP_SEQ_FLDCW_TOGGLE_CHAIN,   "seq_fldcw_toggle_chain",  CMP_CLASS_EXACT,              8,  0, 1, X87_CC_C1,             1, 1, 1, 0 },
+    { OP_SEQ_FPREM_REDUCTION_CHAIN,"seq_fprem_reduction_chain",CMP_CLASS_EXACT,             0,  0, 1, X87_CC_ALL,            1, 0, 0, 0 },
+    { OP_SEQ_WIDE_CONV_CHAIN,      "seq_wide_conv_chain",     CMP_CLASS_EXACT,              10, 0, 0, X87_CC_C1,             0, 1, 0, 0 },
 };
 
 static const char *cmp_class_name(X87CompareClass c)
@@ -705,6 +711,36 @@ static uint32_t f32_bits(float f)
     uint32_t u;
     memcpy(&u, &f, sizeof(u));
     return u;
+}
+
+static void f64_to_x80(double d, uint8_t out[10])
+{
+    uint64_t u = f64_bits(d);
+    uint16_t sign = (uint16_t)((u >> 48) & 0x8000u);
+    uint32_t exp  = (uint32_t)((u >> 52) & 0x7FFu);
+    uint64_t frac = u & 0x000FFFFFFFFFFFFFULL;
+    if (exp == 0u) {
+        if (frac == 0u) {
+            make_x80(out, sign, 0ULL);
+            return;
+        }
+        int shift = 0;
+        while ((frac & (1ULL << 52)) == 0ULL) {
+            frac <<= 1;
+            shift++;
+        }
+        uint16_t e80 = (uint16_t)(16383 - 1022 - shift);
+        make_x80(out, (uint16_t)(sign | e80), frac << 11);
+        return;
+    }
+    if (exp == 0x7FFu) {
+        uint64_t sig = 0x8000000000000000ULL | (frac << 11);
+        make_x80(out, (uint16_t)(sign | 0x7FFFu), sig);
+        return;
+    }
+    uint16_t e80 = (uint16_t)(exp - 1023u + 16383u);
+    uint64_t sig = 0x8000000000000000ULL | (frac << 11);
+    make_x80(out, (uint16_t)(sign | e80), sig);
 }
 
 /* ============================================================================
@@ -3428,7 +3464,7 @@ static void generate_t35_x87_extension_cases(CaseVec *cv, uint64_t seed, int tri
                                       : ((prng_next(&ext_prng) & 0x800FFFFFFFFFFFFFULL) | 0x3FF0000000000000ULL);
         uint16_t cw = ALL_12_CW[prng_next(&ext_prng) % 12];
 
-        for (int op = OP_LEGACY_BASE_COUNT; op < OP_COUNT; op++) {
+        for (int op = OP_LEGACY_BASE_COUNT; op < OP_TRIG_QUADRANT_STRESS; op++) {
             memset(&tc, 0, sizeof(tc));
             tc.op_id = (uint16_t)op;
             tc.cw = cw;
@@ -3448,6 +3484,184 @@ static void generate_t35_x87_extension_cases(CaseVec *cv, uint64_t seed, int tri
                 tc.extra = (uint16_t)(prng_next(&ext_prng) & 7u);
             }
             cv_push(cv, &tc);
+        }
+    }
+
+    /* 8. Extended ops 129..132 (Session 205: trig quadrants, FLDCW toggle, FPREM loop, wide conv) */
+    {
+        /* 8A. OP_TRIG_QUADRANT_STRESS: k*pi/2 ± offsets, tiny, large, and out-of-range across all 4 ops x 12 CWs */
+        static const double kHalfPi = 1.57079632679489661923;
+        static const int kMults[] = { 0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 63, 64, 127, 255, 256 };
+        static const double kOffsets[] = { 0.0, 1e-6, -1e-6, 1e-3, -1e-3 };
+        for (size_t mi = 0; mi < sizeof(kMults) / sizeof(kMults[0]); mi++) {
+            for (size_t oi = 0; oi < sizeof(kOffsets) / sizeof(kOffsets[0]); oi++) {
+                double val = (double)kMults[mi] * kHalfPi + kOffsets[oi];
+                for (int sign = 0; sign < 2; sign++) {
+                    double v = sign ? -val : val;
+                    uint8_t x80[10];
+                    f64_to_x80(v, x80);
+                    for (uint16_t sub = 0; sub < 4; sub++) {
+                        memset(&tc, 0, sizeof(tc));
+                        tc.op_id = OP_TRIG_QUADRANT_STRESS;
+                        tc.cw = ALL_12_CW[(mi + oi + sub + (size_t)sign) % 12];
+                        tc.flags = X87_CASE_DIRECTED;
+                        memcpy(tc.op_a, x80, 10);
+                        make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                        tc.extra = sub;
+                        cv_push(cv, &tc);
+                    }
+                }
+            }
+        }
+        static const struct { uint16_t se; uint64_t sig; } trig_bounds[] = {
+            { 0x3FBBu, 0x8000000000000000ULL }, /* +2^-68 */
+            { 0xBFBBu, 0x8000000000000000ULL }, /* -2^-68 */
+            { 0x3FD7u, 0x8000000000000000ULL }, /* +2^-40 */
+            { 0xBFD7u, 0x8000000000000000ULL }, /* -2^-40 */
+            { 0x4009u, 0xA2F9836E4E44152AULL }, /* ~2^10 * 1.273 */
+            { 0x401Eu, 0x921FB54442D18469ULL }, /* ~2^31 * 1.14 */
+            { 0x4031u, 0xC90FDAA22168C235ULL }, /* ~2^50 * 1.57 */
+            { 0x403Du, 0x8000000000000001ULL }, /* +2^62 + ulp */
+            { 0x403Eu, 0x8000000000000000ULL }, /* +2^63 (C2=1) */
+            { 0xC03Eu, 0x8000000000000000ULL }, /* -2^63 (C2=1) */
+            { 0x403Fu, 0x8000000000000000ULL }, /* +2^64 (C2=1) */
+        };
+        for (size_t bi = 0; bi < sizeof(trig_bounds) / sizeof(trig_bounds[0]); bi++) {
+            for (uint16_t sub = 0; sub < 4; sub++) {
+                for (int cwi = 0; cwi < 4; cwi++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = OP_TRIG_QUADRANT_STRESS;
+                    tc.cw = ALL_12_CW[8 + cwi];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, trig_bounds[bi].se, trig_bounds[bi].sig);
+                    make_x80(tc.op_b, 0x3FFFu, 0x8000000000000000ULL);
+                    tc.extra = sub;
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* 8B. OP_SEQ_FLDCW_TOGGLE_CHAIN: all 4 modes x CW/CW2 pairs x edge values */
+        static const uint16_t cw_pairs[][2] = {
+            { 0x037Fu, 0x0F7Fu }, /* 64b RN <-> 64b RZ (classic C/DirectX float-to-int!) */
+            { 0x027Fu, 0x0E7Fu }, /* 53b RN <-> 53b RZ (Direct3D FPU_PRESERVE=0 default!) */
+            { 0x007Fu, 0x0C7Fu }, /* 24b RN <-> 24b RZ (D3D9 single-precision mode!) */
+            { 0x037Fu, 0x077Fu }, /* 64b RN <-> 64b RD */
+            { 0x037Fu, 0x0B7Fu }, /* 64b RN <-> 64b RU */
+            { 0x027Fu, 0x007Fu }, /* 53b RN <-> 24b RN (PC downgrade mid-chain!) */
+        };
+        static const double fldcw_vals[] = {
+            1.5, -1.5, 2.5, -2.5, 0.125, -3.75, 1024.375, -0.0, 1e-6, 65535.75
+        };
+        for (uint16_t mode = 0; mode < 4; mode++) {
+            for (size_t ci = 0; ci < sizeof(cw_pairs) / sizeof(cw_pairs[0]); ci++) {
+                for (size_t vi = 0; vi < sizeof(fldcw_vals) / sizeof(fldcw_vals[0]); vi++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = OP_SEQ_FLDCW_TOGGLE_CHAIN;
+                    tc.cw = cw_pairs[ci][0];
+                    tc.cw2 = cw_pairs[ci][1];
+                    tc.flags = X87_CASE_DIRECTED;
+                    f64_to_x80(fldcw_vals[vi], tc.op_a);
+                    f64_to_x80(fldcw_vals[(vi + 3) % 10], tc.op_b);
+                    double m64d = fldcw_vals[(vi + 1) % 10];
+                    float  m32f = (float)fldcw_vals[(vi + 2) % 10];
+                    memcpy(&tc.mem64, &m64d, 8);
+                    memcpy(&tc.mem32, &m32f, 4);
+                    tc.extra = mode;
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* 8C. OP_SEQ_FPREM_REDUCTION_CHAIN: huge exponent gaps for FPREM & FPREM1 */
+        static const struct { uint16_t a_se; uint64_t a_sig; uint16_t b_se; uint64_t b_sig; } prem_pairs[] = {
+            { 0x4063u, 0x8000000000000000ULL, 0x4000u, 0xC000000000000000ULL }, /* 2^100 / 3.0 */
+            { 0xC063u, 0xFEDCBA9876543210ULL, 0x4000u, 0xC90FDAA22168C235ULL }, /* -~2^101 / pi */
+            { 0x4080u, 0x921FB54442D18469ULL, 0x3FFEu, 0xA000000000000000ULL }, /* 2^129 / 0.625 */
+            { 0x4040u, 0x8000000000000000ULL, 0x4001u, 0x8000000000000000ULL }, /* 2^65 / 4.0 (exact) */
+            { 0x4050u, 0xFFFFFFFFFFFFFFFFULL, 0xBFFFu, 0xC000000000000000ULL }, /* 2^81 / -1.5 */
+            { 0x40C0u, 0x8000000000000001ULL, 0x3F80u, 0x8000000000000000ULL }, /* 2^193 / 2^-127 (stays C2=1 after 4 steps) */
+            { 0x3FFFu, 0xE000000000000000ULL, 0x3FFEu, 0xC000000000000000ULL }, /* 1.75 / 0.75 */
+            { 0x0000u, 0x0000000000000001ULL, 0x0000u, 0x0000000000000002ULL }, /* subnorm / subnorm */
+        };
+        for (uint16_t sub = 0; sub < 2; sub++) {
+            for (size_t pi = 0; pi < sizeof(prem_pairs) / sizeof(prem_pairs[0]); pi++) {
+                for (int rc = 0; rc < 4; rc++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = OP_SEQ_FPREM_REDUCTION_CHAIN;
+                    tc.cw = ALL_12_CW[8 + rc];
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, prem_pairs[pi].a_se, prem_pairs[pi].a_sig);
+                    make_x80(tc.op_b, prem_pairs[pi].b_se, prem_pairs[pi].b_sig);
+                    tc.extra = sub;
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* 8D. OP_SEQ_WIDE_CONV_CHAIN: m64 integer, 80-bit BCD, FSCALE, FXTRACT */
+        static const uint64_t wide_i64[] = {
+            0ULL, 1ULL, 0xFFFFFFFFFFFFFFFFULL, 0x7FFFFFFFFFFFFFFFULL, 0x8000000000000000ULL,
+            0x0000000100000000ULL, 0xFFFFFFFFFFF00001ULL, 0x123456789ABCDEF0ULL
+        };
+        static const uint8_t bcd_edges[4][10] = {
+            { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* +0 */
+            { 0x78, 0x56, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* +12345678 */
+            { 0x78, 0x56, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80 }, /* -12345678 */
+            { 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x00 }, /* +999999999999999999 */
+        };
+        for (uint16_t mode = 0; mode < 4; mode++) {
+            for (size_t wi = 0; wi < sizeof(wide_i64) / sizeof(wide_i64[0]); wi++) {
+                for (int rc = 0; rc < 4; rc++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = OP_SEQ_WIDE_CONV_CHAIN;
+                    tc.cw = ALL_12_CW[8 + rc];
+                    tc.flags = X87_CASE_DIRECTED;
+                    f64_to_x80((wi & 1) ? -0.5 : 0.5, tc.op_a);
+                    f64_to_x80((double)((int)wi - 3), tc.op_b);
+                    tc.mem64 = wide_i64[wi];
+                    memcpy(tc.bcd, bcd_edges[wi & 3], 10);
+                    tc.extra = mode;
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* 8E. Randomized trials for ops 129..132 (separate PRNG stream) */
+        Prng ext2_prng = { .state = seed ^ 0x5332303558383732ULL };
+        int ext2_trials = (trials < 32) ? trials : 32;
+        for (int t = 0; t < ext2_trials; t++) {
+            for (int op = OP_TRIG_QUADRANT_STRESS; op < OP_COUNT; op++) {
+                memset(&tc, 0, sizeof(tc));
+                tc.op_id = (uint16_t)op;
+                tc.cw = ALL_12_CW[prng_next(&ext2_prng) % 12];
+                tc.cw2 = ALL_12_CW[prng_next(&ext2_prng) % 12];
+                tc.flags = X87_CASE_RANDOM;
+                prng_x80(&ext2_prng, tc.op_a, true);
+                prng_x80(&ext2_prng, tc.op_b, true);
+                tc.mem64 = prng_next(&ext2_prng);
+                tc.mem32 = (uint32_t)prng_next(&ext2_prng);
+                if (op == OP_TRIG_QUADRANT_STRESS) {
+                    /* Bias 75% toward in-range angles so FSIN/FCOS/FSINCOS/FPTAN actually evaluate */
+                    if ((t & 3) != 0) {
+                        double ang = ((double)((int64_t)(prng_next(&ext2_prng) % 200001ULL) - 100000)) * 0.0157079632679;
+                        f64_to_x80(ang, tc.op_a);
+                    }
+                    tc.extra = (uint16_t)(prng_next(&ext2_prng) & 3u);
+                } else if (op == OP_SEQ_FLDCW_TOGGLE_CHAIN) {
+                    double m64d = ((double)((int32_t)(prng_next(&ext2_prng) % 2001u) - 1000)) * 0.125;
+                    float  m32f = (float)(((int32_t)(prng_next(&ext2_prng) % 2001u) - 1000) * 0.125);
+                    memcpy(&tc.mem64, &m64d, 8);
+                    memcpy(&tc.mem32, &m32f, 4);
+                    tc.extra = (uint16_t)(prng_next(&ext2_prng) & 3u);
+                } else if (op == OP_SEQ_FPREM_REDUCTION_CHAIN) {
+                    tc.extra = (uint16_t)(prng_next(&ext2_prng) & 1u);
+                } else {
+                    memcpy(tc.bcd, bcd_edges[prng_next(&ext2_prng) & 3u], 10);
+                    tc.extra = (uint16_t)(prng_next(&ext2_prng) & 3u);
+                }
+                cv_push(cv, &tc);
+            }
         }
     }
 }
@@ -3878,14 +4092,16 @@ static int eval_stage1_case(const X87TestCase *tc, const X87TestResult *hw,
         bool core_sw_eq = ((hw->sw_after & (sw_mask & ~0x0200u)) ==
                            (soft->sw_after & (sw_mask & ~0x0200u)));
         if (finite_inexact && cw_eq && tw_eq && top_eq && env_eq && flt_eq && core_sw_eq) {
-            if (tc->op_id == OP_FSINCOS) {
+            if (tc->op_id == OP_FSINCOS ||
+                (tc->op_id == OP_TRIG_QUADRANT_STRESS && (tc->extra & 3u) == 2u)) {
                 bool comp0 = false, comp1 = false;
                 uint64_t ulp0 = x80_ulp_distance(hw->st0, soft->st0, &comp0);
                 uint64_t ulp1 = x80_ulp_distance(hw->st1, soft->st1, &comp1);
                 if (comp0 && ulp0 <= 2 && comp1 && ulp1 <= 2) {
                     return 0; /* Architecturally compliant (<= 2 extended ULPs on cos & sin, exact flags) */
                 }
-            } else if (tc->op_id == OP_FPTAN) {
+            } else if (tc->op_id == OP_FPTAN ||
+                       (tc->op_id == OP_TRIG_QUADRANT_STRESS && (tc->extra & 3u) == 3u)) {
                 bool comp1 = false;
                 uint64_t ulp1 = x80_ulp_distance(hw->st1, soft->st1, &comp1);
                 if (st0_eq && comp1 && ulp1 <= 2) {
