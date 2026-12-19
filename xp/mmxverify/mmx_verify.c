@@ -553,14 +553,14 @@ static void fill_random_mmx_inputs(MmxTestCase *tc, Rng *rng)
 static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
                             int trials_override, int op_filter)
 {
-    int rand_per_op = 60;
-    int seq_rand    = 120;
+    int rand_per_op = 220;
+    int seq_rand    = 500;
     if (strcmp(tier, "fast") == 0) {
         rand_per_op = 16;
         seq_rand    = 32;
     } else if (strcmp(tier, "nightly") == 0) {
-        rand_per_op = 240;
-        seq_rand    = 400;
+        rand_per_op = 500;
+        seq_rand    = 1000;
     }
     if (trials_override > 0) {
         rand_per_op = trials_override;
@@ -576,10 +576,12 @@ static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
 
         /* 1. Directed edge cases for every op & every submode */
         if (op >= MMX_OP_CVTPI2PS && op <= MMX_OP_CVTTPD2PI) {
-            /* Exhaustive MXCSR RC/DAZ/FTZ x edge inputs x reg/mem */
+            /* Exhaustive MXCSR RC/DAZ/FTZ x ALL curated edge inputs x reg/mem */
+            size_t n_edges = (op == MMX_OP_CVTPD2PI || op == MMX_OP_CVTTPD2PI)
+                             ? kNumF64Edges : kNumF32Edges;
             for (int m = 0; m < 8; m++) {
                 for (int sub = 0; sub < 2; sub++) {
-                    for (size_t e = 0; e < 12; e++) {
+                    for (size_t e = 0; e < n_edges; e++) {
                         MmxTestCase tc = make_base_case(op, (uint16_t)sub, MMX_CASE_DIRECTED);
                         tc.mxcsr = kMxcsrModes[m];
                         put_u64(tc.mm_in[0], kMmxEdge64[e % kNumEdge64]);
@@ -605,7 +607,7 @@ static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
             }
         } else if (op == MMX_OP_SEQ_X87_ALIAS) {
             for (int sub = 0; sub < 8; sub++) {
-                for (size_t e = 0; e < 10; e++) {
+                for (size_t e = 0; e < 16; e++) {
                     MmxTestCase tc = make_base_case(op, (uint16_t)sub, MMX_CASE_DIRECTED);
                     put_f80_from_double(tc.x87_preload, kSafeTrigPreloads[e % 12]);
                     put_u64(tc.mm_in[0], kMmxEdge64[e % kNumEdge64]);
@@ -634,7 +636,7 @@ static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
         } else if (op == MMX_OP_SEQ_XMM_CACHE_MIX) {
             for (int sub = 0; sub < 4; sub++) {
                 for (int m = 0; m < 4; m++) {
-                    for (int e = 0; e < 8; e++) {
+                    for (int e = 0; e < 14; e++) {
                         MmxTestCase tc = make_base_case(op, (uint16_t)sub, MMX_CASE_DIRECTED);
                         tc.mxcsr = kMxcsrModes[m];
                         tc.x87_cw = kX87Cws[m];
@@ -658,7 +660,7 @@ static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
                 }
             }
         } else if (op == MMX_OP_SEQ_8REG_PIPELINE) {
-            for (size_t e = 0; e < 16; e++) {
+            for (size_t e = 0; e < 32; e++) {
                 MmxTestCase tc = make_base_case(op, 0, MMX_CASE_DIRECTED);
                 for (int k = 0; k < 4; k++) {
                     put_u64(tc.mm_in[k], kMmxEdge64[(e + k * 5) % kNumEdge64]);
@@ -668,7 +670,7 @@ static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
             }
         } else if (op == MMX_OP_SEQ_DEFER_ENTER_MMX) {
             for (int sub = 0; sub < 4; sub++) {
-                for (size_t pi = 0; pi < 8; pi++) {
+                for (size_t pi = 0; pi < 12; pi++) {
                     MmxTestCase tc = make_base_case(op, (uint16_t)sub, MMX_CASE_DIRECTED);
                     put_f80_from_double(tc.x87_preload, kSafeTrigPreloads[pi]);
                     cv_push(out, &tc);
@@ -676,7 +678,7 @@ static void generate_corpus(CaseVec *out, const char *tier, uint64_t seed,
             }
         } else {
             /* Standard MMX / SSE1-MMX / SSE2-MMX ops: sweep every submode x curated edges */
-            int pairs = (d->submodes >= 8) ? 6 : 10;
+            int pairs = (d->submodes >= 8) ? 10 : 16;
             for (int sub = 0; sub < d->submodes; sub++) {
                 for (int p = 0; p < pairs; p++) {
                     MmxTestCase tc = make_base_case(op, (uint16_t)sub, MMX_CASE_DIRECTED);

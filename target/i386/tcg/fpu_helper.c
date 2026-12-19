@@ -844,23 +844,56 @@ static inline bool fx_arith_do(CPUX86State *env, int op, floatx80 *res,
     return fx_arith_slow(env, op, res, a, b);
 }
 
+/*
+ * Convert an IEEE binary64/binary32 memory operand to floatx80 for x87 memory
+ * arithmetic (FADD/FSUB/FSUBR/FMUL/FDIV/FDIVR m32/m64) without prematurely
+ * silencing an SNaN. Real x87 hardware passes the memory operand's SNaN class
+ * into the binary op so NaN propagation follows Intel SDM Table 4-7 (QNaN +
+ * SNaN -> QNaN; two SNaNs -> larger significand silenced; unnormal + SNaN ->
+ * QNaN Indefinite) and raises #IA inside the operation itself.
+ */
+static inline floatx80 fx_arith_conv64_raw_nan(uint64_t val,
+                                               float_status *conv_st)
+{
+    uint32_t e = (val >> 52) & 0x7ff;
+    uint64_t frac = val & 0x000fffffffffffffULL;
+
+    if (unlikely(e == 0x7ff && frac != 0)) {
+        floatx80 r;
+        r.high = ((val >> 63) << 15) | 0x7fff;
+        r.low = (1ULL << 63) | (frac << 11);
+        return r;
+    }
+    return float64_to_floatx80(make_float64(val), conv_st);
+}
+
+static inline floatx80 fx_arith_conv32_raw_nan(uint32_t val,
+                                               float_status *conv_st)
+{
+    uint32_t e = (val >> 23) & 0xff;
+    uint32_t frac = val & 0x007fffffU;
+
+    if (unlikely(e == 0xff && frac != 0)) {
+        floatx80 r;
+        r.high = ((val >> 31) << 15) | 0x7fff;
+        r.low = (1ULL << 63) | ((uint64_t)frac << 40);
+        return r;
+    }
+    return float32_to_floatx80(make_float32(val), conv_st);
+}
+
 static __attribute__((noinline, cold)) void
 fx_arith_m64_slow(CPUX86State *env, int op, uint64_t val)
 {
     int old_flags = save_exception_flags(env);
     float_status conv_st = env->fp_status;
-    union {
-        float64 f;
-        uint64_t i;
-    } u;
     floatx80 va = ST0;
     floatx80 b, out;
     int conv_flags, new_flags, pre_flags;
 
-    u.i = val;
     conv_st.floatx80_rounding_precision = floatx80_precision_x;
     conv_st.float_exception_flags = 0;
-    b = float64_to_floatx80(u.f, &conv_st);
+    b = fx_arith_conv64_raw_nan(val, &conv_st);
     conv_flags = conv_st.float_exception_flags;
 
     fx_enable_unmasked_rebias(env);
@@ -965,18 +998,13 @@ fx_arith_m32_slow(CPUX86State *env, int op, uint32_t val)
 {
     int old_flags = save_exception_flags(env);
     float_status conv_st = env->fp_status;
-    union {
-        float32 f;
-        uint32_t i;
-    } u;
     floatx80 va = ST0;
     floatx80 b, out;
     int conv_flags, new_flags, pre_flags;
 
-    u.i = val;
     conv_st.floatx80_rounding_precision = floatx80_precision_x;
     conv_st.float_exception_flags = 0;
-    b = float32_to_floatx80(u.f, &conv_st);
+    b = fx_arith_conv32_raw_nan(val, &conv_st);
     conv_flags = conv_st.float_exception_flags;
 
     fx_enable_unmasked_rebias(env);

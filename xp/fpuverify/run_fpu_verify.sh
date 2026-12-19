@@ -306,15 +306,21 @@ run_cr0_guest() {
     echo "  CR0/Lazy-FPU ($label): $pass_line"
 }
 
-echo "=== [Ring-0 CR0/CR4 & Lazy FPU Switch] Testing CR0.TS (#NM), CR0.EM (#UD), CR4.OSFXSR, and KiTrap07 EMMS/MMX/SSE switch ==="
+echo "=== [Ring-0 CR0/CR4, Fault Atomicity & Preemptive Lazy-FPU Switch] Testing all 4 TCG configs + KVM ==="
 run_cr0_guest "tcg-softfloat" "$WORK_DIR/cr0_soft.log" tcg xp-p4 Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
+run_cr0_guest "tcg-x87fast"   "$WORK_DIR/cr0_x87.log"  tcg xp-p4 Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
+run_cr0_guest "tcg-ssefast"   "$WORK_DIR/cr0_sse.log"  tcg xp-p4 Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
 run_cr0_guest "tcg-combined"  "$WORK_DIR/cr0_comb.log" tcg xp-p4 Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
+grep '^PASS g' "$WORK_DIR/cr0_comb.log" | tr -d '\r' | sed 's/^/    /'
 CR0_KVM_STATUS="skipped (no /dev/kvm)"
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     run_cr0_guest "kvm-host" "$WORK_DIR/cr0_kvm.log" kvm host
+    grep '^PASS g' "$WORK_DIR/cr0_kvm.log" | tr -d '\r' | sed 's/^/    /'
     CR0_KVM_STATUS="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_kvm.log" | tr -d '\r' | head -n 1)"
 fi
 CR0_SOFT_LINE="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_soft.log" | tr -d '\r' | head -n 1)"
+CR0_X87_LINE="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_x87.log" | tr -d '\r' | head -n 1)"
+CR0_SSE_LINE="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_sse.log" | tr -d '\r' | head -n 1)"
 CR0_COMB_LINE="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_comb.log" | tr -d '\r' | head -n 1)"
 
 T_QEMU_SEC=$((SECONDS - T_QEMU_START))
@@ -354,7 +360,7 @@ if [ -n "$SUMMARY_MD" ]; then
         echo "| Combined-Fast \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | \`$S2_COMB\` |"
         echo "| Double-Run Replay \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | \`$S2_REPLAY\` |"
         echo ""
-        echo "- **Ring-0 CR0.TS (#NM) / CR0.EM (#UD) / CR4.OSFXSR / Lazy FPU Switch:** SoftFloat=\`$CR0_SOFT_LINE\`, Combined=\`$CR0_COMB_LINE\`, KVM=\`$CR0_KVM_STATUS\`"
+        echo "- **Ring-0 CR0/CR4, Fault Atomicity & PIT Preemptive Lazy-FPU Switch:** SoftFloat=\`$CR0_SOFT_LINE\`, x87-Fast=\`$CR0_X87_LINE\`, SSE2-Fast=\`$CR0_SSE_LINE\`, Combined=\`$CR0_COMB_LINE\`, KVM=\`$CR0_KVM_STATUS\`"
         echo "- **Measured Wall-Clock Runtime:** total \`${T_TOTAL}s\` (native HW: \`${T_HW_SEC}s\`, 4-config QEMU + replay: \`${T_QEMU_SEC}s\`)"
         echo ""
     } >> "$SUMMARY_MD"

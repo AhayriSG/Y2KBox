@@ -3452,7 +3452,7 @@ static void generate_t35_x87_extension_cases(CaseVec *cv, uint64_t seed, int tri
 
     /* 7. Deterministic randomized trials for all 19 new ops (110..128) */
     Prng ext_prng = { .state = seed ^ 0x5433355838374558ULL };
-    int ext_trials = (trials < 16) ? trials : 16;
+    int ext_trials = (trials < 120) ? trials : 120;
     for (int t = 0; t < ext_trials; t++) {
         uint8_t opa[10], opb[10];
         prng_x80(&ext_prng, opa, true);
@@ -3627,9 +3627,72 @@ static void generate_t35_x87_extension_cases(CaseVec *cv, uint64_t seed, int tri
             }
         }
 
-        /* 8E. Randomized trials for ops 129..132 (separate PRNG stream) */
+        /* 8E. Session 208 extra directed FLDCW all-PC/RC tie sweep & FPREM exact-quotient edges */
+        {
+            static const double tie_vals[] = {
+                0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 3.5, -3.5,
+                0.25, -0.25, 1e-12, -1e-12, 16777215.5, -16777215.5
+            };
+            for (int c0 = 0; c0 < 12; c0++) {
+                for (int c1 = 0; c1 < 12; c1++) {
+                    if (c0 == c1) continue;
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = OP_SEQ_FLDCW_TOGGLE_CHAIN;
+                    tc.cw = ALL_12_CW[c0];
+                    tc.cw2 = ALL_12_CW[c1];
+                    tc.flags = X87_CASE_DIRECTED;
+                    double va = tie_vals[(size_t)(c0 + c1) % (sizeof(tie_vals) / sizeof(tie_vals[0]))];
+                    double vb = tie_vals[(size_t)(c0 * 3 + c1 + 1) % (sizeof(tie_vals) / sizeof(tie_vals[0]))];
+                    f64_to_x80(va, tc.op_a);
+                    f64_to_x80(vb, tc.op_b);
+                    double m64d = va + 0.125;
+                    float  m32f = (float)vb;
+                    memcpy(&tc.mem64, &m64d, 8);
+                    memcpy(&tc.mem32, &m32f, 4);
+                    tc.extra = (uint16_t)((c0 + c1) & 3);
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* 8E2. Session 208 directed x87 memory-operand SNaN propagation matrix
+         *      (QNaN + m64/m32 SNaN -> QNaN; SNaN + m64/m32 SNaN -> larger sig;
+         *       unnormal + m64/m32 SNaN -> QNaN Indefinite; 1.0 + SNaN -> silenced SNaN) */
+        {
+            static const EdgeX80 nan_st0[] = {
+                { 0xFFFF, 0xC000000000000000ULL }, /* QNaN Indefinite (smaller than quietened SNaN) */
+                { 0x7FFF, 0xDDE299DD07778800ULL }, /* QNaN (smaller than quietened f32 SNaN 0xEA0F...) */
+                { 0x7FFF, 0x8000000000000001ULL }, /* tiny SNaN */
+                { 0x7FFF, 0xBFFFFFFFFFFFFFFFULL }, /* max SNaN */
+                { 0x052C, 0x49500B535D06079DULL }, /* unsupported unnormal */
+            };
+            for (int op = OP_FADD_M64; op <= OP_FDIVR_M64; op++) {
+                for (size_t i = 0; i < 5; i++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = (uint16_t)op;
+                    tc.cw = 0x037F;
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, nan_st0[i].se, nan_st0[i].sig);
+                    tc.mem64 = 0x7FF636635F4DB521ULL; /* f64 SNaN */
+                    cv_push(cv, &tc);
+                }
+            }
+            for (int op = OP_FADD_M32; op <= OP_FDIVR_M32; op++) {
+                for (size_t i = 0; i < 5; i++) {
+                    memset(&tc, 0, sizeof(tc));
+                    tc.op_id = (uint16_t)op;
+                    tc.cw = 0x0A7F;
+                    tc.flags = X87_CASE_DIRECTED;
+                    make_x80(tc.op_a, nan_st0[i].se, nan_st0[i].sig);
+                    tc.mem32 = 0xFFAA0F1FU; /* f32 SNaN */
+                    cv_push(cv, &tc);
+                }
+            }
+        }
+
+        /* 8F. Randomized trials for ops 129..132 (separate PRNG stream) */
         Prng ext2_prng = { .state = seed ^ 0x5332303558383732ULL };
-        int ext2_trials = (trials < 32) ? trials : 32;
+        int ext2_trials = (trials < 600) ? (trials * 2) : 600;
         for (int t = 0; t < ext2_trials; t++) {
             for (int op = OP_TRIG_QUADRANT_STRESS; op < OP_COUNT; op++) {
                 memset(&tc, 0, sizeof(tc));
@@ -4526,7 +4589,7 @@ int main(int argc, char **argv)
     const char *ref_out = NULL;
     const char *summary_md = NULL;
     const char *op_filter = NULL;
-    int trials = 250; /* default ci tier */
+    int trials = 380; /* default ci tier */
     uint64_t seed = 0x59324B4258383701ULL;
     int64_t case_id_filter = -1;
     bool strict_hw = false;
@@ -4565,7 +4628,7 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--tier") == 0 && i + 1 < argc) {
             const char *t = argv[++i];
             if (strcmp(t, "fast") == 0) trials = 50;
-            else if (strcmp(t, "ci") == 0) trials = 250;
+            else if (strcmp(t, "ci") == 0) trials = 380;
             else if (strcmp(t, "nightly") == 0) trials = 2500;
             else {
                 fprintf(stderr, "x87_verify: unknown tier '%s' (use fast|ci|nightly)\n", t);

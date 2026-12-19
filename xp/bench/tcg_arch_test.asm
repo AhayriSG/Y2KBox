@@ -23,9 +23,9 @@ mbr_start:
     mov ss, ax
     mov sp, 0x7000
 
-    ; Load 8 sectors (4096 bytes) starting at sector 2 into 0000:7e00
+    ; Load 12 sectors (6144 bytes) starting at sector 2 into 0000:7e00
     mov ah, 0x02
-    mov al, 8
+    mov al, 12
     xor ch, ch
     mov cl, 2
     xor dh, dh
@@ -166,14 +166,27 @@ pm32_start:
     loop .fill_pt0
 
     ; Fill PT2 entries
-    mov dword [0x22000 + 0], 0x00024000        ; 0x00800000: P=0
-    mov dword [0x22000 + 4], 0x00025007        ; 0x00801000: P|W|U
-    mov dword [0x22000 + 8], 0x00026003        ; 0x00802000: P|W (supervisor)
+    mov dword [0x22000 + 0],  0x00024000       ; 0x00800000: P=0
+    mov dword [0x22000 + 4],  0x00025007       ; 0x00801000: P|W|U
+    mov dword [0x22000 + 8],  0x00026003       ; 0x00802000: P|W (supervisor)
+    mov dword [0x22000 + 12], 0x00027107       ; 0x00803000: P|W|U|G (4 KiB Global)
+    mov dword [0x22000 + 16], 0x00029007       ; 0x00804000: P|W|U   (4 KiB Non-Global)
+    mov dword [0x22000 + 20], 0x0002b005       ; 0x00805000: P|U     (RO User)
+    mov dword [0x22000 + 24], 0x0002c001       ; 0x00806000: P       (RO Supervisor)
 
     ; Fill PD entries
     mov dword [0x20000 + 0],  0x00021007       ; 0x00000000..0x003fffff -> PT0
     mov dword [0x20000 + 8],  0x00022007       ; 0x00800000..0x00bfffff -> PT2
     mov dword [0x20000 + 12], 0x00e00087       ; 0x00c00000: 4 MiB PSE, bit 21=1 (RSVD), P|W|U
+    mov dword [0x20000 + 16], 0x00400187       ; 0x01000000: 4 MiB PSE + Global -> phys 0x00400000
+
+    ; Initialize distinct physical page sentinels for CR4.PGE tests (before paging!)
+    mov dword [0x00027000], 0xAAAAAAAA
+    mov dword [0x00028000], 0xBBBBBBBB
+    mov dword [0x00029000], 0xCCCCCCCC
+    mov dword [0x0002a000], 0xDDDDDDDD
+    mov dword [0x00400000], 0x11112222
+    mov dword [0x00800000], 0x33334444
 
     ; Enable CR4.PSE (bit 4) and CR0.PG (bit 31), keep CR0.AM=0 initially
     mov eax, cr4
@@ -457,7 +470,165 @@ pm32_start:
     cmp dword [got_err], 0
     jne fail
 
-    ; All 25 subtests passed!
+    ; ========================================================================
+    ; ISSUE 5: CR4.PGE Global TLB (4 KiB & 4 MiB PSE), MOV CR3, INVLPG, Toggle
+    ; ========================================================================
+    mov eax, cr4
+    or eax, (1 << 7)            ; CR4.PGE = 1
+    mov cr4, eax
+
+    ; 5a (Z): Load 4 KiB global (0x00803000) & non-global (0x00804000), remap both,
+    ;         reload CR3 -> non-global page MUST see new backing 0xDDDDDDDD!
+    mov byte [cur_case], 'Z'
+    cmp dword [0x00803000], 0xAAAAAAAA
+    jne fail
+    cmp dword [0x00804000], 0xCCCCCCCC
+    jne fail
+    mov dword [0x22000 + 12], 0x00028107       ; remap global -> 0x00028000 (0xBBBBBBBB)
+    mov dword [0x22000 + 16], 0x0002a007       ; remap non-global -> 0x0002a000 (0xDDDDDDDD)
+    mov eax, cr3
+    mov cr3, eax
+    cmp dword [0x00804000], 0xDDDDDDDD
+    jne fail
+
+    ; 5b (0): INVLPG on 4 KiB Global page MUST flush global entry -> sees 0xBBBBBBBB!
+    mov byte [cur_case], '0'
+    invlpg [0x00803000]
+    cmp dword [0x00803000], 0xBBBBBBBB
+    jne fail
+
+    ; 5c (1): CR4.PGE 1->0->1 toggle MUST flush 4 KiB Global entry -> sees 0xAAAAAAAA!
+    mov byte [cur_case], '1'
+    mov dword [0x22000 + 12], 0x00027107       ; remap global back -> 0x00027000
+    mov eax, cr4
+    and eax, ~(1 << 7)          ; CR4.PGE = 0 (flushes all global TLB entries!)
+    mov cr4, eax
+    or eax, (1 << 7)            ; CR4.PGE = 1
+    mov cr4, eax
+    cmp dword [0x00803000], 0xAAAAAAAA
+    jne fail
+
+    ; 5d (2): 4 MiB PSE + Global page (0x01000000): INVLPG and CR4.PGE toggle flush!
+    mov byte [cur_case], '2'
+    cmp dword [0x01000000], 0x11112222
+    jne fail
+    mov dword [0x20000 + 16], 0x00800187       ; remap 4 MiB global -> phys 0x00800000
+    invlpg [0x01000000]
+    cmp dword [0x01000000], 0x33334444
+    jne fail
+    mov dword [0x20000 + 16], 0x00400187       ; remap 4 MiB global back -> phys 0x00400000
+    mov eax, cr4
+    and eax, ~(1 << 7)
+    mov cr4, eax
+    or eax, (1 << 7)
+    mov cr4, eax
+    cmp dword [0x01000000], 0x11112222
+    jne fail
+
+    ; ========================================================================
+    ; ISSUE 6: CR0.WP (bit 16) Ring-0 Write-Protect Enforcement
+    ; ========================================================================
+
+    ; 6a (3): CR0.WP=0 -> Ring-0 writes to RO user & RO supervisor pages succeed
+    mov byte [cur_case], '3'
+    mov eax, cr0
+    and eax, ~(1 << 16)         ; WP = 0
+    mov cr0, eax
+    mov eax, r0_wp_write_user_ro
+    call run_ring0_fault
+    cmp dword [got_vec], 0
+    jne fail
+    mov eax, r0_wp_write_sup_ro
+    call run_ring0_fault
+    cmp dword [got_vec], 0
+    jne fail
+
+    ; Enable CR0.WP=1
+    mov eax, cr0
+    or eax, (1 << 16)
+    mov cr0, eax
+
+    ; 6b (4): CR0.WP=1 -> Ring-0 write to RO user page -> #PF(14), err=0x03
+    mov byte [cur_case], '4'
+    mov eax, r0_wp_write_user_ro
+    call run_ring0_fault
+    cmp dword [got_vec], 14
+    jne fail
+    cmp dword [got_err], 0x03
+    jne fail
+    cmp dword [got_cr2], 0x00805000
+    jne fail
+
+    ; 6c (5): CR0.WP=1 -> Ring-0 write to RO supervisor page -> #PF(14), err=0x03
+    mov byte [cur_case], '5'
+    mov eax, r0_wp_write_sup_ro
+    call run_ring0_fault
+    cmp dword [got_vec], 14
+    jne fail
+    cmp dword [got_err], 0x03
+    jne fail
+    cmp dword [got_cr2], 0x00806000
+    jne fail
+
+    ; 6d (6): CR0.WP=1 -> Ring-0 read from RO user & RO supervisor pages succeeds
+    mov byte [cur_case], '6'
+    mov eax, r0_wp_read_ro
+    call run_ring0_fault
+    cmp dword [got_vec], 0
+    jne fail
+
+    ; Disable CR0.WP cleanly
+    mov eax, cr0
+    and eax, ~(1 << 16)
+    mov cr0, eax
+
+    ; ========================================================================
+    ; ISSUE 7: Ring-3 x87 / MMX #AC(17) & SSE Segment-Limit #GP(0) Precedence
+    ; ========================================================================
+    ; Enable CR4.OSFXSR=1 and clear CR0.EM/TS so x87/MMX/SSE execute cleanly
+    mov eax, cr0
+    and eax, ~((1 << 2) | (1 << 3))
+    or eax, (1 << 1) | (1 << 5)
+    mov cr0, eax
+    mov eax, cr4
+    or eax, (1 << 9)
+    mov cr4, eax
+    fninit
+
+    ; 7a (7): Ring-3 FLD qword unaligned (AM=1, AC=1) -> #AC(17), aligned -> OK
+    mov byte [cur_case], '7'
+    mov eax, r3_ac_fld64_unal
+    mov ebx, 0x00040002
+    call run_ring3
+    cmp dword [got_vec], 17
+    jne fail
+    cmp dword [got_err], 0
+    jne fail
+    mov eax, r3_ac_fld64_al
+    mov ebx, 0x00040002
+    call run_ring3
+    cmp dword [got_vec], 0x80
+    jne fail
+
+    ; 7b (8): Ring-3 MMX MOVQ unaligned (AM=1, AC=1) -> #AC(17);
+    ;         Ring-3 SSE MOVUPS crossing DS=0x33 limit over non-present -> #GP(0) > #PF!
+    mov byte [cur_case], '8'
+    mov eax, r3_ac_movq_unal
+    mov ebx, 0x00040002
+    call run_ring3
+    cmp dword [got_vec], 17
+    jne fail
+    cmp dword [got_err], 0
+    jne fail
+    mov eax, r3_sse_cross_lim
+    mov ebx, 0x00000002
+    call run_ring3
+    cmp dword [got_vec], 13
+    jne fail
+    cmp dword [got_err], 0
+    jne fail
+
+    ; All 35 subtests passed!
     mov dx, 0x402
     mov al, 'O'
     out dx, al
@@ -749,6 +920,45 @@ r3_seg_beats_ac:
     mov eax, [ebx]
     int 0x80
 
+r0_wp_write_user_ro:
+    mov dword [0x00805000], 0x12345678
+    ret
+
+r0_wp_write_sup_ro:
+    mov dword [0x00806000], 0x87654321
+    ret
+
+r0_wp_read_ro:
+    mov eax, [0x00805000]
+    mov edx, [0x00806000]
+    ret
+
+r3_ac_fld64_unal:
+    R3_INIT
+    fld qword [0x00801002]
+    fstp st0
+    int 0x80
+
+r3_ac_fld64_al:
+    R3_INIT
+    fld qword [0x00801008]
+    fstp st0
+    int 0x80
+
+r3_ac_movq_unal:
+    R3_INIT
+    movq mm0, [0x00801004]
+    emms
+    int 0x80
+
+r3_sse_cross_lim:
+    R3_INIT
+    mov ax, 0x33                ; base=0x00800000 (non-present!), lim=0x500
+    mov ds, ax
+    mov ebx, 0x4f8              ; 16B load 0x4f8..0x507 crosses limit -> #GP(0) > #PF!
+    movups xmm0, [ebx]
+    int 0x80
+
 ; ============================================================================
 ; Data & Descriptor Tables
 ; ============================================================================
@@ -791,5 +1001,5 @@ idt_desc:
     dw 256 * 8 - 1
     dd 0x13000
 
-; Pad total image to 9 sectors (512 + 4096 = 4608 bytes)
-times 4608-($-$$) db 0
+; Pad total image to 13 sectors (512 + 6144 = 6656 bytes)
+times 6656-($-$$) db 0
