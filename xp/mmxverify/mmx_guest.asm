@@ -63,7 +63,7 @@ RES_MEM_OUT equ 240
     %2 mm0, mm1
     jmp capture_state
 %%mem:
-    %2 mm0, qword [memin_buf]
+    %2 mm0, [memin_buf]
     jmp capture_state
 %%self:
     %2 mm0, mm0
@@ -79,7 +79,7 @@ RES_MEM_OUT equ 240
     %2 mm0, mm1
     jmp capture_state
 %%mem:
-    %2 mm0, dword [memin_buf]
+    %2 mm0, [memin_buf]
     jmp capture_state
 %%self:
     %2 mm0, mm0
@@ -141,6 +141,7 @@ mb_header:
 
 _start:
     cli
+    cld
     mov esp, 0x00090000
 
     ; Enable x87 FPU (clear EM=bit2, TS=bit3; set MP=bit1, NE=bit5)
@@ -157,15 +158,15 @@ _start:
     ; Multiboot module list: [ebx+20]=mods_count, [ebx+24]=mods_addr
     mov eax, [ebx + 20]
     test eax, eax
-    jz .fatal
+    jz fatal
     mov esi, [ebx + 24]
     mov ebp, [esi + 0]              ; mod_start -> MmxCaseFileHeader
 
     ; Verify header magic "MMXCAS01"
     cmp dword [ebp + 0], 0x43584D4D ; "MMXC"
-    jne .fatal
+    jne fatal
     cmp dword [ebp + 4], 0x31305341 ; "AS01"
-    jne .fatal
+    jne fatal
 
     mov ecx, [ebp + 8]              ; case count
     mov [case_count], ecx
@@ -182,9 +183,9 @@ _start:
 
     mov ecx, [case_count]
     test ecx, ecx
-    jz .done_all
+    jz done_all
 
-.case_loop:
+case_loop:
     mov [case_rem], ecx
     mov esi, [case_ptr]             ; esi = MmxTestCase*
     mov ebx, res_buf                ; ebx = MmxTestResult*
@@ -415,7 +416,7 @@ op_61: ; PSHUFW
     pshufw mm0, mm1, 0x4E
     jmp capture_state
 .m6:
-    pshufw mm0, qword [memin_buf], 0x39
+    pshufw mm0, [memin_buf], 0x39
     jmp capture_state
 
 op_62: ; PINSRW
@@ -562,7 +563,7 @@ op_71: ; SEQ_X87_ALIAS
     cmp edx, 6
     je .m6
     movq mm0, [esi + TC_MM0]
-    punpcklbw mm0, dword [memin_buf]
+    punpcklbw mm0, [memin_buf]
     movq mm2, [esi + TC_MM1]
     jmp capture_state
 .m0:
@@ -843,9 +844,9 @@ capture_state:
     add dword [case_ptr], 128
     mov ecx, [case_rem]
     dec ecx
-    jnz .case_loop
+    jnz case_loop
 
-.done_all:
+done_all:
     ; Emit 8-byte "MMXEND01" trailer
     mov esi, end_magic
     mov ecx, 8
@@ -855,15 +856,15 @@ capture_state:
     ; Clean exit (QEMU isa-debug-exit: exit code = (0 << 1) | 1 = 1)
     xor eax, eax
     out 0xf4, eax
-    jmp .halt
+    jmp halt
 
-.fatal:
+fatal:
     mov eax, 1
     out 0xf4, eax
-.halt:
+halt:
     cli
     hlt
-    jmp .halt
+    jmp halt
 
 align 4
 op_jtbl:

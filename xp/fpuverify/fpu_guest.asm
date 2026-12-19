@@ -1282,13 +1282,13 @@ exec_one_case:
     pshufw mm3, mm1, 0x39
     jmp .step_next
 .mmx_17:
-    punpcklbw mm0, dword [edx]
+    punpcklbw mm0, [edx]
     jmp .step_next
 .mmx_18:
-    punpcklwd mm0, dword [edx]
+    punpcklwd mm0, [edx]
     jmp .step_next
 .mmx_19:
-    punpckldq mm0, dword [edx]
+    punpckldq mm0, [edx]
     jmp .step_next
 .mmx_20:
     psraw mm0, 3
