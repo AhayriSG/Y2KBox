@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–206; older context above is retained for continuity.
+> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–207; older context above is retained for continuity.
 
 ## How to use this file
 
@@ -332,3 +332,9 @@
 - Owner merged PR #43 (`f1c64db`) and ran JOTR menu A/B captures (`y2kbox-log-20261219-144034.{log.gz,png}` Default & `y2kbox-log-20261219-144852.{log.gz,png}` SoftFloat-only), both reproducing identical 1-frame `sid=51` `x=nan..nan, u=nan..nan` overlay corruption (with `y, z, v` intact and `enter_mmx` at `5.21%`), isolating an always-on core i386 TCG bug rather than opt-in FP fast paths.
 - Root-caused in `target/i386/tcg/decode-new.c.inc`: `validate_cr0_exceptions()` returned immediately when `vex_class == 0`, silently bypassing `CR0.TS` (`#NM`), `CR0.EM` (`#UD`), and `CR4.OSFXSR` (`#UD`) on `EMMS`, `FEMMS`, `MOVQ2DQ`/`MOVDQ2Q`, `CVTPI2PS/PD`, `CVTTPS2PI/PD2PI`, `CVTPS2PI/PD2PI`, `INSERTQ`/`EXTRQ`, and `SHA*` (plus missing `HF_TS_MASK` `#NM` in `do_xsave_chk()`). Under Windows XP lazy FPU context switching, skipping `#NM` on `EMMS` leaves `Jointops.exe`'s saved `FXSAVE` with `FTW=0xFF`, so the next x87 `FLD` after `KiTrap07` `FXRSTOR` overflows the 8-slot stack to `QNaN Indefinite` (`NaN`), explaining both the JOTR menu `x=nan/u=nan` flicker and Base Assault 1–2 frame missing water in both Default and SoftFloat modes.
 - Fixed in `target/i386/tcg/{decode-new.h,decode-new.c.inc,emit.c.inc,fpu_helper.c}` (`X86_LEGACY_MMX`/`X86_LEGACY_SSE`, `X86_FEAT_MMX`, `P_00` on `0F 77`, `CR0.EM`-before-`CR0.TS` priority, `m128` `#GP(0)` alignment, `do_xsave_chk` `#NM`) and added 72-test bare-metal Ring-0 guest `xp/fpuverify/fpu_cr0_guest.asm` (wired into `run_fpu_verify.sh` for SoftFloat/Combined/KVM). Hosted CI & owner Windows XP retest pending; T35 stays `IN PROGRESS`.
+
+
+### Session 207 — T35 closed; T37 loading-scene investigation opened
+- Squash-merged PR #44 as `0b1a4a260f6fb2b464c5b5cece92488ff9f87869`. The T35 legacy MMX/SSE CR0 exception-gating fix and 72-test Ring-0 lazy-FPU regression guest passed hosted CI (19/21 checks; only the two unavailable physical Pentium 4 self-hosted jobs were skipped).
+- Owner Windows XP validation confirmed the T35 *Joint Operations: Typhoon Rising* main-menu flicker and Base Assault missing-water issues are fixed. Broad testing of other games found no regressions. T35 is DONE.
+- Added T37 (P3): rare game-level loading-scene stalls in *Need for Speed Underground 2* replay mode and *GTA: Vice City* New Game. The NFSU2 stall was finally reproduced once after many attempts; the Vice City issue is longstanding and has been noticed on the first New Game start. In both cases Y2KBox remains responsive and the game can be ended via XP Task Manager. T33b commit `3be19a8ce7c8866a40446751f9662fdf03220ed1` prevents the NFSU2 case from freezing/deadlocking the emulator. Investigate the titles independently; root cause is unknown.
