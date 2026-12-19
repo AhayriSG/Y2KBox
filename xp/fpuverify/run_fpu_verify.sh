@@ -86,6 +86,7 @@ echo "=== [Pre-flight] Building unified x87/MMX/SSE/SSE2 sequence harness & 32-b
 "$HERE/check_hw_asm.sh" "$WORK_DIR/fpu_hw_ops.o"
 "$CC" -std=c11 -O2 -Wall -Wextra -Werror "$HERE/fpu_verify.c" "$WORK_DIR/fpu_hw_ops.o" -lm -o "$HOST_BIN"
 nasm -fbin "$HERE/fpu_guest.asm" -o "$WORK_DIR/fpu_guest.bin"
+nasm -fbin -Werror "$HERE/fpu_cr0_guest.asm" -o "$WORK_DIR/fpu_cr0_guest.bin"
 
 CPU_JSON="${CPU_OUT:-$WORK_DIR/cpu_provenance.json}"
 CPU_LINE="$("$HOST_BIN" --cpu-info "$CPU_JSON" | tr -d '\r')"
@@ -273,6 +274,49 @@ if [ "$S2_FAIL" -ne 0 ]; then
     exit 1
 fi
 
+run_cr0_guest() {
+    # $1=label $2=out_file $3=accel $4=cpu $5...=env vars
+    local label="$1" out="$2" accel="$3" cpu="$4"
+    shift 4
+    rm -f "$out"
+    local args=(
+        -L "$PCBIOS_DIR" -accel "$accel" -cpu "$cpu" -m 64
+        -display none -monitor none -serial none -no-reboot
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04
+        -kernel "$WORK_DIR/fpu_cr0_guest.bin"
+        -chardev "file,id=d,path=$out"
+        -device isa-debugcon,iobase=0x402,chardev=d
+    )
+    set +e
+    env "$@" timeout 60 "$QEMU_BIN" "${args[@]}" >/dev/null 2>&1
+    local rc=$?
+    set -e
+    if [ "$rc" -ne 1 ] && [ "$rc" -ne 0 ]; then
+        echo "run_fpu_verify: FAIL — Ring-0 CR0/Lazy-FPU test ($label) exited with code $rc" >&2
+        [ -f "$out" ] && cat "$out" >&2
+        exit 1
+    fi
+    if [ ! -s "$out" ] || ! grep -q '^CR0_TEST_PASS ' "$out" || grep -q '^FAIL ' "$out"; then
+        echo "run_fpu_verify: FAIL — Ring-0 CR0/Lazy-FPU test ($label) reported failures:" >&2
+        [ -f "$out" ] && cat "$out" >&2
+        exit 1
+    fi
+    local pass_line
+    pass_line="$(grep '^CR0_TEST_PASS ' "$out" | tr -d '\r' | head -n 1)"
+    echo "  CR0/Lazy-FPU ($label): $pass_line"
+}
+
+echo "=== [Ring-0 CR0/CR4 & Lazy FPU Switch] Testing CR0.TS (#NM), CR0.EM (#UD), CR4.OSFXSR, and KiTrap07 EMMS/MMX/SSE switch ==="
+run_cr0_guest "tcg-softfloat" "$WORK_DIR/cr0_soft.log" tcg xp-p4 Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1
+run_cr0_guest "tcg-combined"  "$WORK_DIR/cr0_comb.log" tcg xp-p4 Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
+CR0_KVM_STATUS="skipped (no /dev/kvm)"
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    run_cr0_guest "kvm-host" "$WORK_DIR/cr0_kvm.log" kvm host
+    CR0_KVM_STATUS="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_kvm.log" | tr -d '\r' | head -n 1)"
+fi
+CR0_SOFT_LINE="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_soft.log" | tr -d '\r' | head -n 1)"
+CR0_COMB_LINE="$(grep '^CR0_TEST_PASS ' "$WORK_DIR/cr0_comb.log" | tr -d '\r' | head -n 1)"
+
 T_QEMU_SEC=$((SECONDS - T_QEMU_START))
 T_TOTAL=$((SECONDS - T_START))
 echo "=== [Done] Unified x87/MMX/SSE/SSE2 Verification PASSED (hw=${T_HW_SEC}s qemu_4cfg+replay=${T_QEMU_SEC}s total=${T_TOTAL}s) ==="
@@ -310,6 +354,7 @@ if [ -n "$SUMMARY_MD" ]; then
         echo "| Combined-Fast \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | \`$S2_COMB\` |"
         echo "| Double-Run Replay \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | \`$S2_REPLAY\` |"
         echo ""
+        echo "- **Ring-0 CR0.TS (#NM) / CR0.EM (#UD) / CR4.OSFXSR / Lazy FPU Switch:** SoftFloat=\`$CR0_SOFT_LINE\`, Combined=\`$CR0_COMB_LINE\`, KVM=\`$CR0_KVM_STATUS\`"
         echo "- **Measured Wall-Clock Runtime:** total \`${T_TOTAL}s\` (native HW: \`${T_HW_SEC}s\`, 4-config QEMU + replay: \`${T_QEMU_SEC}s\`)"
         echo ""
     } >> "$SUMMARY_MD"

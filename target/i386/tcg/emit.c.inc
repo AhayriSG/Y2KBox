@@ -238,6 +238,7 @@ static bool sse_needs_alignment(DisasContext *s, X86DecodedInsn *decode, MemOp o
         }
         /* fall through */
     case 1:
+    case X86_LEGACY_SSE:
         return ot >= MO_128;
 
     default:
@@ -619,12 +620,12 @@ static void gen_3dnow(DisasContext *s, X86DecodedInsn *decode)
         gen_illegal_opcode(s);
         return;
     }
-    if (s->flags & HF_TS_MASK) {
-        gen_NM_exception(s);
-        return;
-    }
     if (s->flags & HF_EM_MASK) {
         gen_illegal_opcode(s);
+        return;
+    }
+    if (s->flags & HF_TS_MASK) {
+        gen_NM_exception(s);
         return;
     }
 
