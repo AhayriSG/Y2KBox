@@ -291,3 +291,7 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 ## Session 208
 - **Session 208 — T10 (P2) 3D host backend completed:** accepted contributor's live Linux/KVM + Windows XP guest workload evidence in [issue #29](https://github.com/AhayriSG/Y2KBox/issues/29), including fresh logs from the latest unmodified Linux build. Linux DXVK/Vulkan guest rendering is now validated in addition to CI's headless smoke test and existing Windows owner gameplay validation. Marked T10 DONE; the reported 12–17 FPS guest-side ceiling is separate performance work, and render-thread pinning remains under T14. See Session 208 in WORKLOG.md.
 
+
+
+## Session 209
+- **Session 209 — T32 (P1) native host-x87 JIT trampoline recovery marked DONE:** PR #30 (`dc722b22`) is merged; hosted Linux/Windows builds and x87/FPU plus SSE/SSE2 verification passed. Owner has used post-T32 Windows XP builds with the recovered path enabled, with F1 Challenge and Joint Operations subsequently run without reported regressions. No controlled before/after A/B benchmark figures were collected, and no quantitative gain is claimed; benchmarks are recorded as additional evidence rather than a completion gate. Physical Pentium 4 Northwood silicon validation remains separate and was not performed. See Session 209 in `WORKLOG.md`.
