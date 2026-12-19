@@ -195,7 +195,13 @@ typedef enum X87OpId {
     OP_SEQ_FCOMI_FCMOV = 127, /* extra[2:0]=cond, extra[3]=fucomi, extra[4]=direct back-to-back */
     OP_SEQ_FNSTSW_SAHF = 128, /* extra[1:0]=0:fcom,1:fucom,2:ftst,3:fxam; extra[2]=pre-fadd */
 
-    OP_COUNT = 129
+    /* Extended trig quadrant/boundary, FLDCW toggle, FPREM loop & wide-conv chains (129..132) */
+    OP_TRIG_QUADRANT_STRESS    = 129, /* extra[1:0]: 0=fsin, 1=fcos, 2=fsincos, 3=fptan */
+    OP_SEQ_FLDCW_TOGGLE_CHAIN  = 130, /* extra[1:0]: JOTR-style FLDCW + FISTP/FSTS/FADD/FMUL toggle chains */
+    OP_SEQ_FPREM_REDUCTION_CHAIN = 131, /* extra[0]: 0=fprem loop, 1=fprem1 loop (up to 4 iterations) */
+    OP_SEQ_WIDE_CONV_CHAIN     = 132, /* extra[1:0]: 0=fild64+fistp64, 1=fbld+fbstp, 2=fscale+fistp64, 3=fxtract+fscale */
+
+    OP_COUNT = 133
 } X87OpId;
 
 /* Comparison policy classes */

@@ -657,6 +657,8 @@ exec_one_case:
     je .op_sse_mem_st
     cmp eax, 29
     je .op_sse_x87_bridge
+    cmp eax, 30
+    je .op_x87_trig
     jmp .step_next
 
 ; --- op 0: NOP ---
@@ -1204,6 +1206,26 @@ exec_one_case:
     je .mmx_10
     cmp ecx, 11
     je .mmx_11
+    cmp ecx, 12
+    je .mmx_12
+    cmp ecx, 13
+    je .mmx_13
+    cmp ecx, 14
+    je .mmx_14
+    cmp ecx, 15
+    je .mmx_15
+    cmp ecx, 16
+    je .mmx_16
+    cmp ecx, 17
+    je .mmx_17
+    cmp ecx, 18
+    je .mmx_18
+    cmp ecx, 19
+    je .mmx_19
+    cmp ecx, 20
+    je .mmx_20
+    cmp ecx, 21
+    je .mmx_21
     jmp .step_next
 .mmx_0:
     paddd mm0, mm1
@@ -1243,6 +1265,38 @@ exec_one_case:
     jmp .step_next
 .mmx_11:
     pinsrw mm5, word [edx], 1
+    jmp .step_next
+.mmx_12:
+    pmulhw mm0, mm1
+    jmp .step_next
+.mmx_13:
+    pmulhuw mm2, mm3
+    jmp .step_next
+.mmx_14:
+    pmaddwd mm4, mm5
+    jmp .step_next
+.mmx_15:
+    packuswb mm0, mm2
+    jmp .step_next
+.mmx_16:
+    pshufw mm3, mm1, 0x39
+    jmp .step_next
+.mmx_17:
+    punpcklbw mm0, [edx]
+    jmp .step_next
+.mmx_18:
+    punpcklwd mm0, [edx]
+    jmp .step_next
+.mmx_19:
+    punpckldq mm0, [edx]
+    jmp .step_next
+.mmx_20:
+    psraw mm0, 3
+    psrad mm2, 5
+    jmp .step_next
+.mmx_21:
+    pmovmskb eax, mm0
+    movd mm6, eax
     jmp .step_next
 
 ; --- op 17: MMX_XMM_CVT ---
@@ -1624,6 +1678,14 @@ exec_one_case:
     je .ssi_6
     cmp ecx, 7
     je .ssi_7
+    cmp ecx, 8
+    je .ssi_8
+    cmp ecx, 9
+    je .ssi_9
+    cmp ecx, 10
+    je .ssi_10
+    cmp ecx, 11
+    je .ssi_11
     jmp .step_next
 .ssi_0:
     shufps xmm0, xmm1, 0x4E
@@ -1648,6 +1710,46 @@ exec_one_case:
     jmp .step_next
 .ssi_7:
     movaps xmm0, xmm6
+    jmp .step_next
+.ssi_8:
+    paddd xmm0, xmm4
+    psubd xmm1, xmm5
+    pxor  xmm2, xmm6
+    paddw xmm3, xmm7
+    pshufd xmm4, xmm0, 0x1B
+    pshufd xmm5, xmm1, 0x4E
+    paddq xmm6, xmm2
+    psubq xmm7, xmm3
+    jmp .step_next
+.ssi_9:
+    addps xmm0, xmm4
+    mulps xmm1, xmm5
+    subps xmm2, xmm6
+    addps xmm3, xmm7
+    shufps xmm4, xmm2, 0x8D
+    shufps xmm5, xmm3, 0x27
+    addps xmm6, xmm0
+    mulps xmm7, xmm1
+    jmp .step_next
+.ssi_10:
+    shufps xmm0, xmm7, 0xE4
+    shufpd xmm1, xmm6, 0x01
+    pshufd xmm2, xmm5, 0x39
+    pshufd xmm3, xmm4, 0xC6
+    xorps xmm4, xmm0
+    xorps xmm5, xmm1
+    paddd xmm6, xmm2
+    psubd xmm7, xmm3
+    jmp .step_next
+.ssi_11:
+    punpckldq xmm0, xmm4
+    punpckhdq xmm1, xmm5
+    packssdw  xmm2, xmm6
+    packuswb  xmm3, xmm7
+    movdqa    xmm4, xmm0
+    movdqa    xmm5, xmm1
+    pxor      xmm6, xmm2
+    por       xmm7, xmm3
     jmp .step_next
 
 ; --- op 27: SSE_MEM_LD ---
@@ -1784,6 +1886,30 @@ exec_one_case:
 .brg_3:
     movsd qword [bridge_buf], xmm0
     fld qword [bridge_buf]
+    jmp .step_next
+
+; --- op 30: X87_TRIG ---
+.op_x87_trig:
+    cmp ecx, 0
+    je .trig_0
+    cmp ecx, 1
+    je .trig_1
+    cmp ecx, 2
+    je .trig_2
+    cmp ecx, 3
+    je .trig_3
+    jmp .step_next
+.trig_0:
+    fsin
+    jmp .step_next
+.trig_1:
+    fcos
+    jmp .step_next
+.trig_2:
+    fsincos
+    jmp .step_next
+.trig_3:
+    fptan
     jmp .step_next
 
 .step_next:

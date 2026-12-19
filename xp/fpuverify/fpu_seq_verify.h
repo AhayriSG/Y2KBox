@@ -122,7 +122,7 @@ typedef enum FpuSeqOpId {
     FSEQ_OP_X87_CMP_BR    = 14, /* a=0:fcomi 1:fucomi 2:fcomip 3:fucomip 4:fcom+sahf 5:ftst+sahf; b=1 push branch val */
     FSEQ_OP_X87_ENV_RT    = 15, /* a=0:fnstenv+clobber+fldenv 1:fnsave+clobber+frstor 2:fxsave+clobber+fxrstor */
 
-    FSEQ_OP_MMX_ALU       = 16, /* a=0..7:alu/movq 8:movntq st 9:movd st 10:movd ld 11:pinsrw ld */
+    FSEQ_OP_MMX_ALU       = 16, /* a=0..11:base 12:pmulhw 13:pmulhuw 14:pmaddwd 15:packuswb 16:pshufw 17..19:punpckl{bw,wd,dq} m32 20:psra 21:pmovmskb */
     FSEQ_OP_MMX_XMM_CVT   = 17, /* a=0:cvtpi2ps 1:cvtps2pi 2:cvttps2pi 3:cvtpi2pd 4:cvtpd2pi 5:cvttpd2pi 6:movq2dq 7:movdq2q */
     FSEQ_OP_EMMS          = 18, /* emms */
 
@@ -133,12 +133,13 @@ typedef enum FpuSeqOpId {
     FSEQ_OP_SSE_MINMAX_CMP= 23, /* a=0:minps 1:maxps 2:minpd 3:maxpd 4:comiss 5:ucomiss 6:comisd 7:ucomisd */
     FSEQ_OP_SSE_CVT_FP    = 24, /* a=0:ps2pd 1:pd2ps 2:ss2sd 3:sd2ss 4:dq2ps 5:ps2dq 6:ttps2dq 7:dq2pd 8:pd2dq 9:ttpd2dq */
     FSEQ_OP_SSE_CVT_GPR   = 25, /* a=0:ss2si 1:ttss2si 2:sd2si 3:ttsd2si 4:si2ss 5:si2sd */
-    FSEQ_OP_SSE_SHUF_INT  = 26, /* a=0:shufps 1:shufpd 2:pshufd(2,3) 3:paddd(4,5) 4:xorps 5:movaps(6,0) 6:movaps(7,1) 7:movaps(0,6) */
+    FSEQ_OP_SSE_SHUF_INT  = 26, /* a=0..7:base 8..11:8-reg xmm0..xmm7 cache eviction bursts (int/fp/shuf/pack) */
     FSEQ_OP_SSE_MEM_LD    = 27, /* guarded arena load: a=0:movaps 1:movups 2:movapd 3:movupd 4:movdqa 5:movdqu 6:movss 7:movsd */
     FSEQ_OP_SSE_MEM_ST    = 28, /* guarded arena store: a=0:movaps 1:movups 2:movapd 3:movupd 4:movdqa 5:movdqu 6:movss 7:movsd 8:movntps 9:movntdq */
     FSEQ_OP_SSE_X87_BRIDGE= 29, /* a=0:x87->f32->xmm0 1:x87->f64->xmm0 2:xmm0->f32->x87 3:xmm0->f64->x87 */
+    FSEQ_OP_X87_TRIG      = 30, /* a=0:fsin 1:fcos 2:fsincos 3:fptan */
 
-    FSEQ_OP_COUNT         = 30
+    FSEQ_OP_COUNT         = 31
 } FpuSeqOpId;
 
 typedef struct __attribute__((packed)) FPUSeqStep {

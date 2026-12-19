@@ -40,12 +40,14 @@ required_ops=(
     # x87 arithmetic, unary, stack, compare, env, control
     fldcw fnstcw fninit fnclex fwait
     fadd faddp fsub fsubp fsubrp fmul fmulp fdiv fdivp fdivrp
-    fsqrt fchs fabs frndint fscale fprem fsin fcos
+    fsqrt fchs fabs frndint fscale fprem fsin fcos fsincos fptan
     fxch fld fst fstp fild fist fistp ffree fincstp fdecstp fld1 fldz
     fcomi fucomi fcomip fucomip fcom ftst fnstsw sahf
     fnstenv fldenv fnsave frstor
     # MMX + EMMS + MMX/XMM conversions
-    paddd psubd pmullw pxor movq movntq movd pinsrw emms
+    paddd psubd pmullw pmulhw pmulhuw pmaddwd packuswb pshufw
+    punpcklbw punpcklwd punpckldq psraw psrad pmovmskb
+    pxor movq movntq movd pinsrw emms
     cvtpi2ps cvtps2pi cvttps2pi cvtpi2pd cvtpd2pi cvttpd2pi movq2dq movdq2q
     # SSE/SSE2 arithmetic, div/sqrt, minmax, cmp, conversions, shuffles, mem, control
     addps addss addpd addsd subps subss subpd subsd

@@ -209,6 +209,20 @@ jobs:
           name: sse-hw-ref-linux-x86_64
           path: build/sse-hw-ref-linux.json
           retention-days: 30
+      - name: MMX two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
+        run: |
+          bash xp/mmxverify/check_i386_collector.sh build/mmx-i386-audit
+          bash xp/mmxverify/run_mmx_verify.sh build \
+            --tier ci \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/mmx-hw-ref-linux.json
+      - name: Upload Stage 1 MMX hardware reference corpus (Linux)
+        if: always() && hashFiles('build/mmx-hw-ref-linux.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmx-hw-ref-linux-x86_64
+          path: build/mmx-hw-ref-linux.json
+          retention-days: 30
       - name: Unified x87/MMX/SSE/SSE2 extended verification (Linux)
         run: |
           bash xp/fpuverify/check_i386_collector.sh build/fpu-i386-audit --require-full-link
@@ -439,6 +453,19 @@ jobs:
         with:
           name: sse-hw-ref-windows-x86_64
           path: build/sse-hw-ref-windows.json
+          retention-days: 30
+      - name: MMX two-stage verification (Isolation -> Stage 1 HW vs SoftFloat -> Stage 2 Fast vs SoftFloat)
+        run: |
+          bash xp/mmxverify/run_mmx_verify.sh build \
+            --tier ci \
+            --summary-md "$GITHUB_STEP_SUMMARY" \
+            --ref-out build/mmx-hw-ref-windows.json
+      - name: Upload Stage 1 MMX hardware reference corpus (Windows)
+        if: always() && hashFiles('build/mmx-hw-ref-windows.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmx-hw-ref-windows-x86_64
+          path: build/mmx-hw-ref-windows.json
           retention-days: 30
       - name: Unified x87/MMX/SSE/SSE2 extended verification (Windows)
         run: |

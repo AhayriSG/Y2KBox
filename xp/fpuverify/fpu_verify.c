@@ -184,7 +184,7 @@ static const char *op_name(uint8_t op)
         "X87_MEM_LD", "X87_MEM_ST", "X87_CMP_BR", "X87_ENV_RT", "MMX_ALU",
         "MMX_XMM_CVT", "EMMS", "SSE_ADD", "SSE_SUB", "SSE_MUL", "SSE_DIV_SQRT",
         "SSE_MINMAX_CMP", "SSE_CVT_FP", "SSE_CVT_GPR", "SSE_SHUF_INT",
-        "SSE_MEM_LD", "SSE_MEM_ST", "SSE_X87_BRIDGE"
+        "SSE_MEM_LD", "SSE_MEM_ST", "SSE_X87_BRIDGE", "X87_TRIG"
     };
     return (op < FSEQ_OP_COUNT) ? names[op] : "UNKNOWN_OP";
 }
@@ -2055,6 +2055,142 @@ static void gen_pr28_precision_suite(CaseVec *v, uint64_t seed)
     }
 }
 
+/* Session 205 directed + randomized JOTR/MMX/xmm_cache suite (appended after gen_pr28_precision_suite):
+ *   1. Exact 4-byte Page 1->2 guard-edge proof for PUNPCKL{BW,WD,DQ} m32:
+ *      - 0x1FFC MUST succeed with 0 fault (reads bytes 0x1FFC..0x1FFF only)
+ *      - 0x1FFD MUST #PF at CR2=0x2000 (crosses into guard Page 2)
+ *   2. Expanded MMX ALU matrix (pmulhw/pmulhuw/pmaddwd/packuswb/pshufw/psraw/psrad/pmovmskb)
+ *   3. JOTR hot-profile mixed FLDCW + x87 trig (fsin/fcos/fsincos/fptan) + MMX + EMMS + 8-reg xmm_cache bursts
+ *   4. 400 extra cross-unit randomized sequences exercising all new opcodes & subops. */
+static void gen_session205_jotr_and_mmx_suite(CaseVec *v, uint64_t seed)
+{
+    FPUSeqCase c;
+
+    /* 1. Exact 4-byte Page 1->2 guard-edge proof for PUNPCKL{BW,WD,DQ} m32 (a=17,18,19) */
+    for (uint8_t a = 17; a <= 19; a++) {
+        /* 0x1FFC: last 4 bytes of writable Page 1 -> MUST NOT fault! */
+        case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed + 0x205000u + a);
+        c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+        c.mem_mode = FPU_MEM_PAGE12_CROSS;
+        c.mem_offset = 0x1FFCu;
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 6, 0);
+        case_add_step(&c, FSEQ_OP_MMX_ALU, a, 0);
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 12, 0);
+        case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+        cv_push(v, &c);
+
+        /* 0x1FFD: crosses 1 byte into unmapped Page 2 -> MUST #PF at CR2=0x2000! */
+        case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed + 0x205010u + a);
+        c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+        c.mem_mode = FPU_MEM_PAGE12_CROSS;
+        c.mem_offset = 0x1FFDu;
+        c.expected_fault = FPU_FAULT_PF_NP_READ;
+        c.expected_cr2_off = 0x2000u;
+        case_add_step(&c, FSEQ_OP_MMX_ALU, 6, 0);
+        case_add_step(&c, FSEQ_OP_MMX_ALU, a, 0);
+        cv_push(v, &c);
+    }
+
+    /* 2. Expanded MMX ALU matrix + 8-reg xmm_cache eviction bursts */
+    for (uint8_t a = 12; a <= 21; a++) {
+        for (uint8_t ssi = 8; ssi <= 11; ssi++) {
+            case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87, seed + 0x205100u + (uint64_t)a * 16u + ssi);
+            c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+            c.mem_mode = FPU_MEM_PAGE0_ALIGNED;
+            c.mem_offset = 0x0040u;
+            case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, ssi, 0);
+            case_add_step(&c, FSEQ_OP_MMX_ALU, 7, 0);
+            case_add_step(&c, FSEQ_OP_MMX_ALU, a, 0);
+            case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, (uint8_t)(a & 7u), 0);
+            case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + ((ssi + 1u) & 3u)), 0);
+            case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+            case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+            case_add_step(&c, FSEQ_OP_X87_FADD, 3, 0);
+            cv_push(v, &c);
+        }
+    }
+
+    /* 3. JOTR hot-profile mixed FLDCW + trig (fsin/fcos/fsincos/fptan) + MMX + EMMS + 8-reg xmm_cache */
+    static const double jotr_angles[8] = {
+        0.0, 0.25, -0.5, 0.7853981633974483, 1.5, -2.25, 3.0, 6.0
+    };
+    static const uint16_t jotr_cws[4] = { 0x037Fu, 0x0F7Fu, 0x027Fu, 0x077Fu };
+    for (uint8_t trig = 0; trig < 4; trig++) {
+        for (uint8_t ai = 0; ai < 8; ai++) {
+            case_init_default(&c, FPU_CAT_MIX_FAST_SOFT, seed + 0x205200u + (uint64_t)trig * 16u + ai);
+            c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+            c.init_x87_depth = 3;
+            c.init_x87_cw = jotr_cws[ai & 3u];
+            c.alt_x87_cw  = jotr_cws[(ai + 1u) & 3u];
+            f64_to_ext80(jotr_angles[ai], c.init_st[0]);
+            f64_to_ext80(1.25, c.init_st[1]);
+            f64_to_ext80(-0.75, c.init_st[2]);
+            case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (trig & 3u)), 0);
+            case_add_step(&c, FSEQ_OP_FLDCW_ALT, 0, 0);
+            case_add_step(&c, FSEQ_OP_X87_TRIG, trig, 0);
+            if (trig == 2u || trig == 3u) {
+                /* fsincos / fptan push 1 value -> combine ST0 & ST1 then store f32 */
+                case_add_step(&c, FSEQ_OP_X87_FADD, 2, 0);
+            }
+            case_add_step(&c, FSEQ_OP_X87_MEM_ST, 1, 0); /* fstp m32 */
+            case_add_step(&c, FSEQ_OP_FLDCW_ALT, 1, 0);
+            case_add_step(&c, FSEQ_OP_SSE_MUL, (uint8_t)(ai & 7u), 0);
+            case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(12u + (ai % 10u)), 0);
+            case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+            case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + ((trig + 2u) & 3u)), 0);
+            cv_push(v, &c);
+        }
+    }
+
+    /* 4. 400 extra deterministic cross-unit randomized sequences exercising new MMX/SSE/trig ops */
+    uint64_t rstate = seed ^ 0x5332303546505551ULL;
+    for (uint32_t i = 0; i < 400u; i++) {
+        uint64_t cs = sm64_next(&rstate);
+        case_init_default(&c, FPU_CAT_RANDOM_SEQ, cs);
+        c.flags = FPU_CASE_RANDOM | FPU_CASE_CHECK_CANARIES;
+        c.init_x87_depth = (uint8_t)(2u + (sm64_next(&rstate) % 4u));
+        c.init_x87_cw = jotr_cws[sm64_next(&rstate) & 3u];
+        c.alt_x87_cw  = jotr_cws[sm64_next(&rstate) & 3u];
+        c.mem_mode = FPU_MEM_PAGE0_ALIGNED;
+        c.mem_offset = (uint16_t)(0x0040u + ((sm64_next(&rstate) & 3u) * 16u));
+        f64_to_ext80(jotr_angles[sm64_next(&rstate) & 7u], c.init_st[0]);
+        bool in_mmx = false;
+        uint32_t nsteps = 8u + (uint32_t)(sm64_next(&rstate) % 10u);
+        for (uint32_t s = 0; s < nsteps && c.step_count + 3u < FPU_MAX_STEPS; s++) {
+            uint32_t b = (uint32_t)(sm64_next(&rstate) % 100u);
+            if (in_mmx) {
+                if (b < 45u) {
+                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(12u + (sm64_next(&rstate) % 10u)), 0);
+                } else if (b < 75u) {
+                    case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
+                } else {
+                    case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                    in_mmx = false;
+                }
+            } else {
+                if (b < 25u) {
+                    case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
+                } else if (b < 45u) {
+                    case_add_step(&c, FSEQ_OP_FLDCW_ALT, (uint8_t)(sm64_next(&rstate) & 1u), 0);
+                    case_add_step(&c, FSEQ_OP_X87_FADD, (uint8_t)(sm64_next(&rstate) % 5u), 0);
+                } else if (b < 60u) {
+                    uint8_t tr = (uint8_t)(sm64_next(&rstate) & 1u); /* fsin/fcos */
+                    case_add_step(&c, FSEQ_OP_X87_TRIG, tr, 0);
+                } else if (b < 80u) {
+                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(12u + (sm64_next(&rstate) % 10u)), 0);
+                    in_mmx = true;
+                } else {
+                    case_add_step(&c, (uint8_t)(FSEQ_OP_SSE_ADD + (sm64_next(&rstate) % 3u)),
+                                  (uint8_t)(sm64_next(&rstate) & 7u), 0);
+                }
+            }
+        }
+        cv_push(v, &c);
+    }
+}
+
 static void gen_random_sequences(CaseVec *v, uint32_t count, uint64_t seed)
 {
     static const uint16_t masked_cws[12] = {
@@ -2938,8 +3074,10 @@ typedef struct X87StackModel {
     bool sf_live;
     bool last_c1_from_of;
     bool last_c1_may_roundup;
+    bool last_c1_from_trans;
     bool mid_last_c1_from_of;
     bool mid_last_c1_may_roundup;
+    bool mid_last_c1_from_trans;
 } X87StackModel;
 
 static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87StackModel *out)
@@ -2962,8 +3100,8 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
     uint16_t scnt = tc->step_count > FPU_MAX_STEPS ? FPU_MAX_STEPS : tc->step_count;
 
 #define ST_PHYS(idx)  ((uint8_t)((top + (idx)) & 7u))
-#define RECORD_UF() do {     if (!out->ever_uf && !out->ever_of) out->uf_first = true;     out->ever_uf = true; out->sf_live = true;     out->last_c1_from_of = false; out->last_c1_may_roundup = false; } while (0)
-#define RECORD_OF() do {     if (!out->ever_uf && !out->ever_of) out->of_first = true;     out->ever_of = true; out->sf_live = true;     out->last_c1_from_of = true; out->last_c1_may_roundup = false; } while (0)
+#define RECORD_UF() do {     if (!out->ever_uf && !out->ever_of) out->uf_first = true;     out->ever_uf = true; out->sf_live = true;     out->last_c1_from_of = false; out->last_c1_may_roundup = false; out->last_c1_from_trans = false; } while (0)
+#define RECORD_OF() do {     if (!out->ever_uf && !out->ever_of) out->of_first = true;     out->ever_of = true; out->sf_live = true;     out->last_c1_from_of = true; out->last_c1_may_roundup = false; out->last_c1_from_trans = false; } while (0)
 
     for (uint16_t r = 0; r < reps; r++) {
         for (uint16_t s = 0; s < scnt; s++) {
@@ -2985,6 +3123,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
             case FSEQ_OP_SNAP_MID:
                 out->mid_last_c1_from_of = out->last_c1_from_of;
                 out->mid_last_c1_may_roundup = out->last_c1_may_roundup;
+                out->mid_last_c1_from_trans = out->last_c1_from_trans;
                 break;
 
             case FSEQ_OP_FNCLEX:
@@ -3002,6 +3141,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = true;
+                        out->last_c1_from_trans = false;
                     }
                 } else {
                     bool pop = (a == 2u || a == 5u);
@@ -3018,6 +3158,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = true;
+                        out->last_c1_from_trans = false;
                         if (pop) {
                             valid[ST_PHYS(0)] = false;
                             top = (uint8_t)((top + 1u) & 7u);
@@ -3037,6 +3178,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     /* fsqrt(0)/frndint(3)/fscale(4) set C1=round-up; fchs(1)/fabs(2) clear C1=0;
                      * fprem(5) sets C1=q0; fsin(6)/fcos(7) are transcendentals. */
                     out->last_c1_may_roundup = (a == 0u || a == 3u || a == 4u);
+                    out->last_c1_from_trans = (a == 6u || a == 7u);
                 }
                 break;
             }
@@ -3053,6 +3195,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 2u || a == 3u) { /* fld st0 / fld st1 */
                     uint8_t src = (a == 2u) ? 0u : 1u;
@@ -3074,6 +3217,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 4u) { /* fst st1 */
                     if (!valid[ST_PHYS(0)]) {
@@ -3083,6 +3227,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[ST_PHYS(1)] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 5u) { /* fstp st0 */
                     if (!valid[ST_PHYS(0)]) {
@@ -3096,19 +3241,23 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         top = (uint8_t)((top + 1u) & 7u);
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 6u) { /* ffree st0: clears C1=0 on x86 hardware */
                     valid[ST_PHYS(0)] = false;
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 } else if (a == 7u) { /* fincstp */
                     top = (uint8_t)((top + 1u) & 7u);
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 } else if (a == 8u) { /* fdecstp */
                     top = (uint8_t)((top - 1u) & 7u);
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 } else if (a == 9u || a == 10u) { /* fld1 / fldz */
                     uint8_t next_top = (uint8_t)((top - 1u) & 7u);
                     if (valid[next_top]) {
@@ -3122,6 +3271,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 }
                 break;
@@ -3140,6 +3290,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     valid[top] = true;
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 }
                 break;
             }
@@ -3159,6 +3310,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     }
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = (a != 4u); /* fstp m80 never rounds */
+                    out->last_c1_from_trans = false;
                 }
                 break;
             }
@@ -3182,6 +3334,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     if (a >= 4u) {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 }
                 break;
@@ -3190,6 +3343,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
             case FSEQ_OP_X87_ENV_RT:
                 out->last_c1_from_of = false;
                 out->last_c1_may_roundup = false;
+                out->last_c1_from_trans = false;
                 break;
 
             case FSEQ_OP_MMX_ALU:
@@ -3213,6 +3367,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = true;
+                        out->last_c1_from_trans = false;
                     }
                 } else { /* xmm0 -> fld m32/m64 */
                     uint8_t next_top = (uint8_t)((top - 1u) & 7u);
@@ -3227,9 +3382,38 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 }
                 break;
+
+            case FSEQ_OP_X87_TRIG: {
+                bool pushes = (a == 2u || a == 3u); /* fsincos / fptan push 1 slot */
+                if (!valid[ST_PHYS(0)]) {
+                    RECORD_UF();
+                    if (im_masked) valid[ST_PHYS(0)] = true;
+                } else if (pushes) {
+                    uint8_t next_top = (uint8_t)((top - 1u) & 7u);
+                    if (valid[next_top]) {
+                        RECORD_OF();
+                        if (im_masked) {
+                            top = next_top;
+                            valid[top] = true;
+                        }
+                    } else {
+                        top = next_top;
+                        valid[top] = true;
+                        out->last_c1_from_of = false;
+                        out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = true;
+                    }
+                } else {
+                    out->last_c1_from_of = false;
+                    out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = true;
+                }
+                break;
+            }
 
             default:
                 break;
@@ -3347,7 +3531,12 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     }
 
     (void)strict_hw; /* PR #28 resolved the final remaining GAP-001 and GAP-005 exemptions: all checks are strict. */
-    bool has_trans = seq_has_op(tc, FSEQ_OP_X87_UNARY, 6) || seq_has_op(tc, FSEQ_OP_X87_UNARY, 7);
+    bool has_trans = seq_has_op(tc, FSEQ_OP_X87_UNARY, 6) ||
+                     seq_has_op(tc, FSEQ_OP_X87_UNARY, 7) ||
+                     seq_has_op(tc, FSEQ_OP_X87_TRIG, 0) ||
+                     seq_has_op(tc, FSEQ_OP_X87_TRIG, 1) ||
+                     seq_has_op(tc, FSEQ_OP_X87_TRIG, 2) ||
+                     seq_has_op(tc, FSEQ_OP_X87_TRIG, 3);
 
     if ((!intel_mmx_store_pf_top0 && hw->top_after != sf->top_after) ||
         hw->ftw_after != sf->ftw_after || hw->tw_after != sf->tw_after) {
@@ -3364,7 +3553,7 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     if (has_trans) {
         sw_mask |= 0x0400u;
     }
-    if ((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u) ||
+    if ((((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u)) && !stk_model.last_c1_from_trans) ||
         (!has_trans && stk_model.last_c1_may_roundup && hw->fault_class == FPU_FAULT_NONE)) {
         sw_mask |= 0x0200u;
     }
@@ -3383,7 +3572,7 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     if (has_trans) {
         sw_mid_mask |= 0x0400u;
     }
-    if ((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u) ||
+    if ((((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u)) && !stk_model.mid_last_c1_from_trans) ||
         (!has_trans && stk_model.mid_last_c1_may_roundup)) {
         sw_mid_mask |= 0x0200u;
     }
@@ -3409,8 +3598,10 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     bool trans_finite_inexact = has_trans &&
                                 ((hw->sw_after & 0x0020u) != 0u) &&
                                 ((sf->sw_after & 0x0020u) != 0u) &&
-                                ((hw->sw_after & 0x0401u) == 0u) &&
-                                ((sf->sw_after & 0x0401u) == 0u) &&
+                                ((hw->sw_after & 0x0400u) == 0u) &&
+                                ((sf->sw_after & 0x0400u) == 0u) &&
+                                ((hw->sw_after & 0x0041u) != 0x0001u) &&
+                                ((sf->sw_after & 0x0041u) != 0x0001u) &&
                                 (hw->fault_class == FPU_FAULT_NONE);
     for (int i = 0; i < 8; i++) {
         uint8_t phys = (uint8_t)((sf->top_after + i) & 7u);
@@ -4194,6 +4385,7 @@ int main(int argc, char **argv)
         uint32_t random_cnt = v.count - directed_cnt;
         gen_pr25_sse_arch_suite(&v, seed);
         gen_pr28_precision_suite(&v, seed);
+        gen_session205_jotr_and_mmx_suite(&v, seed);
         directed_cnt = v.count - random_cnt;
 
         write_case_file(out_path, &v, seed);

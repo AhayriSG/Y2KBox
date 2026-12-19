@@ -150,9 +150,9 @@ X87_SYM:
     fldcw word ptr [TC_REG + 6]
     fnstcw word ptr [RES_REG + 6]  /* cw_before */
 
-    /* Bounds check op_id (< 110) */
+    /* Bounds check op_id (< 133) */
     movzx eax, word ptr [TC_REG + 4]
-    cmp eax, 129
+    cmp eax, 133
     jae .L_invalid_op
 
     /* Explicit empty-stack flag (X87_CASE_EMPTY_ST0 = 1 << 3) */
@@ -826,6 +826,131 @@ X87_SYM:
     fnstsw word ptr [RES_REG + 48]
     jmp .L_finish
 
+/* Extended trig quadrant/boundary stress (129): extra[1:0] = 0:fsin, 1:fcos, 2:fsincos, 3:fptan */
+.L_op_129:
+    movzx ecx, word ptr [TC_REG + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .L_s129_sin
+    cmp ecx, 1
+    je .L_s129_cos
+    cmp ecx, 2
+    je .L_s129_sincos
+    fptan
+    jmp .L_finish
+.L_s129_sin:
+    fsin
+    jmp .L_finish
+.L_s129_cos:
+    fcos
+    jmp .L_finish
+.L_s129_sincos:
+    fsincos
+    jmp .L_finish
+
+/* JOTR-style FLDCW toggle + FISTP/FST/FADD/FMUL chains (130) */
+.L_op_130:
+    movzx ecx, word ptr [TC_REG + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .L_s130_m0
+    cmp ecx, 1
+    je .L_s130_m1
+    cmp ecx, 2
+    je .L_s130_m2
+    fldcw word ptr [TC_REG + 30]
+    fsub qword ptr [TC_REG + 32]
+    fld st(0)
+    fistp qword ptr [RES_REG + 36]
+    fnstsw word ptr [RES_REG + 46]
+    fldcw word ptr [TC_REG + 6]
+    fmul dword ptr [TC_REG + 40]
+    jmp .L_finish
+.L_s130_m0:
+    fldcw word ptr [TC_REG + 30]
+    fadd qword ptr [TC_REG + 32]
+    fld st(0)
+    fistp dword ptr [RES_REG + 36]
+    fnstsw word ptr [RES_REG + 46]
+    fldcw word ptr [TC_REG + 6]
+    fmul dword ptr [TC_REG + 40]
+    jmp .L_finish
+.L_s130_m1:
+    fldcw word ptr [TC_REG + 30]
+    fst dword ptr [RES_REG + 36]
+    fnstsw word ptr [RES_REG + 46]
+    fldcw word ptr [TC_REG + 6]
+    fadd dword ptr [TC_REG + 40]
+    fst qword ptr [RES_REG + 36]
+    jmp .L_finish
+.L_s130_m2:
+    fmul st(0), st(1)
+    fldcw word ptr [TC_REG + 30]
+    fld st(0)
+    fistp word ptr [RES_REG + 36]
+    fnstsw word ptr [RES_REG + 46]
+    fldcw word ptr [TC_REG + 6]
+    fadd qword ptr [TC_REG + 32]
+    jmp .L_finish
+
+/* Multi-iteration FPREM / FPREM1 reduction chain (131): extra[0]=0:fprem, 1:fprem1 */
+.L_op_131:
+    movzx edx, word ptr [TC_REG + 46]
+    and edx, 1
+    mov ecx, 4
+.L_s131_loop:
+    test edx, edx
+    jnz .L_s131_p1
+    fprem
+    jmp .L_s131_chk
+.L_s131_p1:
+    fprem1
+.L_s131_chk:
+    fnstsw ax
+    cmp ecx, 4
+    jne .L_s131_notfirst
+    mov word ptr [RES_REG + 46], ax
+.L_s131_notfirst:
+    test ax, 0x0400
+    jz .L_s131_done
+    dec ecx
+    jnz .L_s131_loop
+.L_s131_done:
+    fnstsw word ptr [RES_REG + 48]
+    jmp .L_finish
+
+/* Wide conversion & scaling chains (132): 0=fild64+fistp64, 1=fbld+fbstp, 2=fscale+fistp64, 3=fxtract+fscale */
+.L_op_132:
+    movzx ecx, word ptr [TC_REG + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .L_s132_m0
+    cmp ecx, 1
+    je .L_s132_m1
+    cmp ecx, 2
+    je .L_s132_m2
+    fxtract
+    fxch st(1)
+    fscale
+    fstp tbyte ptr [RES_REG + 36]
+    jmp .L_finish
+.L_s132_m0:
+    fild qword ptr [TC_REG + 32]
+    fadd st(0), st(1)
+    fld st(0)
+    fistp qword ptr [RES_REG + 36]
+    jmp .L_finish
+.L_s132_m1:
+    fbld tbyte ptr [TC_REG + 48]
+    fld st(0)
+    fbstp tbyte ptr [RES_REG + 36]
+    jmp .L_finish
+.L_s132_m2:
+    fscale
+    fld st(0)
+    fistp qword ptr [RES_REG + 36]
+    jmp .L_finish
+
 /* Guarded waiting instructions: signal/VEH handler redirects IP in [begin, end) to recover */
 .L_fwait_begin:
 .L_fwait_only:
@@ -1024,6 +1149,10 @@ x87_hw_exec_case_jt:
     .long .L_op_126 - .L_jt
     .long .L_op_127 - .L_jt
     .long .L_op_128 - .L_jt
+    .long .L_op_129 - .L_jt
+    .long .L_op_130 - .L_jt
+    .long .L_op_131 - .L_jt
+    .long .L_op_132 - .L_jt
 
 /*
  * PIC-safe (0-relocation) accessor returning the guarded FWAIT code range and

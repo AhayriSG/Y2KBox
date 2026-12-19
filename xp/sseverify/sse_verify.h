@@ -218,6 +218,11 @@ typedef enum {
     SSE_OP_SEQ_XMM_CACHE_PRESSURE, /* extra=0..1: 8-reg xmm0..xmm7 cache eviction & barrier chain */
     SSE_OP_MMX_SSE_INT,        /* extra=0..15: pshufw/pavg/pmin/pmax/pmulhuw/psadbw/paddq/psubq/pmuludq/pmovmskb/pextrw/pinsrw + EMMS */
 
+    /* J. Exhaustive XMM Cache Op-Mix, Scalar Upper-Lane Preservation & Unaligned Mem Ops (123..125) */
+    SSE_OP_XMM_CACHE_ALL_OPS,      /* extra=0..3: every xmm_cacheable_insn op across xmm0..xmm7 + Win64 eviction & MMX/FP barriers */
+    SSE_OP_SCALAR_UPPER_PRESERVE,  /* extra=0..15: scalar ss/sd/cvt upper-lane [127:32]/[127:64] preservation under edge inputs */
+    SSE_OP_UNALIGNED_MEM_OPS,      /* extra=0..15: unaligned +1/+3/+5/+7 movups/upd/dqu/ss/sd/lps/hps/lpd/hpd/movq/movd */
+
     SSE_OP_COUNT
 } SseOpId;
 

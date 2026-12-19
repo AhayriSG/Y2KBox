@@ -63,8 +63,11 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
   - Removed the final Stage 1 exemptions for `fpuverify GAP-001(c1_roundup)` and `fpuverify GAP-005/009(trans)`, actively enforced `SW.C1` on all non-transcendental rounding sequences (both `sw_after` and `sw_mid`) and `SW.C2` on `FSIN`/`FCOS` sequences, and tightened finite-inexact transcendental tolerance from `8192` to `<= 2` extended ULPs.
   - Expanded `STAGE0_VERIFIER_SELF_TEST` from `27` to `29` (`+2` negative tests proving `GAP-001` missing `SW.C1` and `GAP-005` 53-bit `FSIN` deviation now hard-fail with `S1_FAIL`).
   - Appended `+20` directed PR #28 precision regressions after PR #26 (`50,150 -> 50,170` total extended cases: `490` directed + `49,680` random, preserving all `0..50,149` historical `case_id`s).
-  - Hosted Linux and Windows CI (`--tier extended`) now achieve **`50,170 / 50,170` Stage 1 pass, `0` known gaps, `0` failures**, and **`50,170 / 50,170` bit-exact Stage 2 equivalence** across all 4 configs (`x87-fast` `hx87_fast=155,713`, `sse2-fast` `sse_fast=15,797`, `combined`, and `deterministic-replay`).
-- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (~50k cases) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~199k cases by default).
+  - Hosted Linux and Windows CI (`--tier extended`) achieved `50,170 / 50,170` Stage 1 pass, `0` known gaps, `0` failures, and `50,170 / 50,170` bit-exact Stage 2 equivalence on PR #28.
+- **Session 205 JOTR, MMX 32-Bit Page-Edge, XMM-Cache Burst & 80-Bit Trig Sequence Expansion (`31` ops, `140` audited mnemonics):**
+  - Added `FSEQ_OP_X87_TRIG = 30` (`FSIN`, `FCOS`, `FSINCOS`, `FPTAN`) for mixed x87/SSE/MMX sequences, expanded `FSEQ_OP_MMX_ALU` (`a=12..21`, adding `PSHUFW`, `PMULHW`, `PMULHUW`, `PMADDWD`, `PACKUSWB`, `PACKSSDW`, `PUNPCKHWD`, and **32-bit `PUNPCKL{BW,WD,DQ} m32`**), and expanded `FSEQ_OP_SSE_SHUF_INT` (`a=8..11`, adding straight-line 8-register `xmm0..xmm7` `xmm_cache` bursts interleaved with `PSHUF*/PACK*/PUNPCK*`, MMX, and x87).
+  - Appended `gen_session205_jotr_and_mmx_suite()` (`+478` directed cases -> **`2,648`** CI cases: `968` directed + `1,680` random; **`50,648`** extended cases: `968` directed + `49,680` random, preserving all `0..50,169` historical `case_id`s): exercises 32-bit `PUNPCKL{BW,WD,DQ} m32` at exact `0x1FFC` (valid 4-byte read on Page 1 -> `EMMS` reached, `0` fault) vs. `0x1FFD` (1-byte overflow onto Guard Page 2 -> `#PF` with `CR2=0x2000`), `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` interleaved with `FLDCW` `PC`/`RC` toggles and `FXSAVE`/`FNSAVE`, 8-register `xmm_cache` eviction bursts across MMX/`EMMS`/x87 boundaries, and JOTR-style mixed `MMX -> EMMS -> x87 -> SSE2` pipelines.
+- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (`50,648` cases) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~200k cases by default).
 
 ## Usage & Reproducing / Minimizing Failures
 
@@ -72,7 +75,7 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
 # Run Stage 0 verifier self-test standalone (29 negative comparator checks)
 build/fpuverify-work/fpu_verify --verifier-self-test
 
-# Run standard PR CI extended tier locally (50,170 cases)
+# Run standard PR CI extended tier locally (50,648 cases)
 bash xp/fpuverify/run_fpu_verify.sh build --tier extended
 
 # Run nightly (10k) or extended (50k large deterministic stress campaign)

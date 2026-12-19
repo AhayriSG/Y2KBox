@@ -170,7 +170,7 @@ exec_one_case:
     fnstcw word [edi + 6]        ; cw_before
 
     movzx eax, word [esi + 4]
-    cmp eax, 129
+    cmp eax, 133
     jae .invalid_op
 
     ; Explicit empty-stack flag (X87_CASE_EMPTY_ST0 = 1 << 3)
@@ -250,7 +250,7 @@ align 4
     dd .op_104, .op_105, .op_106, .op_107, .op_108, .op_109, .op_110, .op_111
     dd .op_112, .op_113, .op_114, .op_115, .op_116, .op_117, .op_118, .op_119
     dd .op_120, .op_121, .op_122, .op_123, .op_124, .op_125, .op_126, .op_127
-    dd .op_128
+    dd .op_128, .op_129, .op_130, .op_131, .op_132
 
 ; Core reg-reg arithmetic (0..15)
 .op_0:  fadd st0, st1
@@ -987,6 +987,131 @@ align 4
     and eax, 0x45
     mov [edi + 14], ax
     fnstsw word [edi + 48]
+    jmp .finish
+
+; Extended trig quadrant/boundary stress (129)
+.op_129:
+    movzx ecx, word [esi + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .s129_sin
+    cmp ecx, 1
+    je .s129_cos
+    cmp ecx, 2
+    je .s129_sincos
+    fptan
+    jmp .finish
+.s129_sin:
+    fsin
+    jmp .finish
+.s129_cos:
+    fcos
+    jmp .finish
+.s129_sincos:
+    fsincos
+    jmp .finish
+
+; JOTR-style FLDCW toggle + FISTP/FST/FADD/FMUL chains (130)
+.op_130:
+    movzx ecx, word [esi + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .s130_m0
+    cmp ecx, 1
+    je .s130_m1
+    cmp ecx, 2
+    je .s130_m2
+    fldcw word [esi + 30]
+    fsub qword [esi + 32]
+    fld st0
+    fistp qword [edi + 36]
+    fnstsw word [edi + 46]
+    fldcw word [esi + 6]
+    fmul dword [esi + 40]
+    jmp .finish
+.s130_m0:
+    fldcw word [esi + 30]
+    fadd qword [esi + 32]
+    fld st0
+    fistp dword [edi + 36]
+    fnstsw word [edi + 46]
+    fldcw word [esi + 6]
+    fmul dword [esi + 40]
+    jmp .finish
+.s130_m1:
+    fldcw word [esi + 30]
+    fst dword [edi + 36]
+    fnstsw word [edi + 46]
+    fldcw word [esi + 6]
+    fadd dword [esi + 40]
+    fst qword [edi + 36]
+    jmp .finish
+.s130_m2:
+    fmul st0, st1
+    fldcw word [esi + 30]
+    fld st0
+    fistp word [edi + 36]
+    fnstsw word [edi + 46]
+    fldcw word [esi + 6]
+    fadd qword [esi + 32]
+    jmp .finish
+
+; Multi-iteration FPREM / FPREM1 reduction chain (131)
+.op_131:
+    movzx edx, word [esi + 46]
+    and edx, 1
+    mov ecx, 4
+.s131_loop:
+    test edx, edx
+    jnz .s131_p1
+    fprem
+    jmp .s131_chk
+.s131_p1:
+    fprem1
+.s131_chk:
+    fnstsw ax
+    cmp ecx, 4
+    jne .s131_notfirst
+    mov [edi + 46], ax
+.s131_notfirst:
+    test ax, 0x0400
+    jz .s131_done
+    dec ecx
+    jnz .s131_loop
+.s131_done:
+    fnstsw word [edi + 48]
+    jmp .finish
+
+; Wide conversion & scaling chains (132)
+.op_132:
+    movzx ecx, word [esi + 46]
+    and ecx, 3
+    cmp ecx, 0
+    je .s132_m0
+    cmp ecx, 1
+    je .s132_m1
+    cmp ecx, 2
+    je .s132_m2
+    fxtract
+    fxch st1
+    fscale
+    fstp tword [edi + 36]
+    jmp .finish
+.s132_m0:
+    fild qword [esi + 32]
+    fadd st0, st1
+    fld st0
+    fistp qword [edi + 36]
+    jmp .finish
+.s132_m1:
+    fbld tword [esi + 48]
+    fld st0
+    fbstp tword [edi + 36]
+    jmp .finish
+.s132_m2:
+    fscale
+    fld st0
+    fistp qword [edi + 36]
     jmp .finish
 
 ; Guarded waiting instructions: isr_mf redirects EIP in [begin, end) to mf_trap_recover
