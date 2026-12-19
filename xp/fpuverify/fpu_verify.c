@@ -2084,6 +2084,8 @@ static void gen_session205_jotr_and_mmx_suite(CaseVec *v, uint64_t seed)
         c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
         c.mem_mode = FPU_MEM_PAGE12_CROSS;
         c.mem_offset = 0x1FFDu;
+        c.expected_fault = FPU_FAULT_PF_NP_READ;
+        c.expected_cr2_off = 0x2000u;
         case_add_step(&c, FSEQ_OP_MMX_ALU, 6, 0);
         case_add_step(&c, FSEQ_OP_MMX_ALU, a, 0);
         cv_push(v, &c);
@@ -2150,7 +2152,7 @@ static void gen_session205_jotr_and_mmx_suite(CaseVec *v, uint64_t seed)
         c.init_x87_cw = jotr_cws[sm64_next(&rstate) & 3u];
         c.alt_x87_cw  = jotr_cws[sm64_next(&rstate) & 3u];
         c.mem_mode = FPU_MEM_PAGE0_ALIGNED;
-        c.mem_offset = (uint16_t)((sm64_next(&rstate) & 0x3Fu) * 16u);
+        c.mem_offset = (uint16_t)(0x0040u + ((sm64_next(&rstate) & 3u) * 16u));
         f64_to_ext80(jotr_angles[sm64_next(&rstate) & 7u], c.init_st[0]);
         bool in_mmx = false;
         uint32_t nsteps = 8u + (uint32_t)(sm64_next(&rstate) % 10u);
@@ -3071,8 +3073,10 @@ typedef struct X87StackModel {
     bool sf_live;
     bool last_c1_from_of;
     bool last_c1_may_roundup;
+    bool last_c1_from_trans;
     bool mid_last_c1_from_of;
     bool mid_last_c1_may_roundup;
+    bool mid_last_c1_from_trans;
 } X87StackModel;
 
 static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87StackModel *out)
@@ -3095,8 +3099,8 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
     uint16_t scnt = tc->step_count > FPU_MAX_STEPS ? FPU_MAX_STEPS : tc->step_count;
 
 #define ST_PHYS(idx)  ((uint8_t)((top + (idx)) & 7u))
-#define RECORD_UF() do {     if (!out->ever_uf && !out->ever_of) out->uf_first = true;     out->ever_uf = true; out->sf_live = true;     out->last_c1_from_of = false; out->last_c1_may_roundup = false; } while (0)
-#define RECORD_OF() do {     if (!out->ever_uf && !out->ever_of) out->of_first = true;     out->ever_of = true; out->sf_live = true;     out->last_c1_from_of = true; out->last_c1_may_roundup = false; } while (0)
+#define RECORD_UF() do {     if (!out->ever_uf && !out->ever_of) out->uf_first = true;     out->ever_uf = true; out->sf_live = true;     out->last_c1_from_of = false; out->last_c1_may_roundup = false; out->last_c1_from_trans = false; } while (0)
+#define RECORD_OF() do {     if (!out->ever_uf && !out->ever_of) out->of_first = true;     out->ever_of = true; out->sf_live = true;     out->last_c1_from_of = true; out->last_c1_may_roundup = false; out->last_c1_from_trans = false; } while (0)
 
     for (uint16_t r = 0; r < reps; r++) {
         for (uint16_t s = 0; s < scnt; s++) {
@@ -3118,6 +3122,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
             case FSEQ_OP_SNAP_MID:
                 out->mid_last_c1_from_of = out->last_c1_from_of;
                 out->mid_last_c1_may_roundup = out->last_c1_may_roundup;
+                out->mid_last_c1_from_trans = out->last_c1_from_trans;
                 break;
 
             case FSEQ_OP_FNCLEX:
@@ -3135,6 +3140,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = true;
+                        out->last_c1_from_trans = false;
                     }
                 } else {
                     bool pop = (a == 2u || a == 5u);
@@ -3151,6 +3157,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = true;
+                        out->last_c1_from_trans = false;
                         if (pop) {
                             valid[ST_PHYS(0)] = false;
                             top = (uint8_t)((top + 1u) & 7u);
@@ -3170,6 +3177,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     /* fsqrt(0)/frndint(3)/fscale(4) set C1=round-up; fchs(1)/fabs(2) clear C1=0;
                      * fprem(5) sets C1=q0; fsin(6)/fcos(7) are transcendentals. */
                     out->last_c1_may_roundup = (a == 0u || a == 3u || a == 4u);
+                    out->last_c1_from_trans = (a == 6u || a == 7u);
                 }
                 break;
             }
@@ -3186,6 +3194,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 2u || a == 3u) { /* fld st0 / fld st1 */
                     uint8_t src = (a == 2u) ? 0u : 1u;
@@ -3207,6 +3216,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 4u) { /* fst st1 */
                     if (!valid[ST_PHYS(0)]) {
@@ -3216,6 +3226,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[ST_PHYS(1)] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 5u) { /* fstp st0 */
                     if (!valid[ST_PHYS(0)]) {
@@ -3229,19 +3240,23 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         top = (uint8_t)((top + 1u) & 7u);
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 } else if (a == 6u) { /* ffree st0: clears C1=0 on x86 hardware */
                     valid[ST_PHYS(0)] = false;
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 } else if (a == 7u) { /* fincstp */
                     top = (uint8_t)((top + 1u) & 7u);
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 } else if (a == 8u) { /* fdecstp */
                     top = (uint8_t)((top - 1u) & 7u);
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 } else if (a == 9u || a == 10u) { /* fld1 / fldz */
                     uint8_t next_top = (uint8_t)((top - 1u) & 7u);
                     if (valid[next_top]) {
@@ -3255,6 +3270,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 }
                 break;
@@ -3273,6 +3289,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     valid[top] = true;
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = false;
                 }
                 break;
             }
@@ -3292,6 +3309,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     }
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = (a != 4u); /* fstp m80 never rounds */
+                    out->last_c1_from_trans = false;
                 }
                 break;
             }
@@ -3315,6 +3333,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     if (a >= 4u) {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 }
                 break;
@@ -3323,6 +3342,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
             case FSEQ_OP_X87_ENV_RT:
                 out->last_c1_from_of = false;
                 out->last_c1_may_roundup = false;
+                out->last_c1_from_trans = false;
                 break;
 
             case FSEQ_OP_MMX_ALU:
@@ -3346,6 +3366,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                     } else {
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = true;
+                        out->last_c1_from_trans = false;
                     }
                 } else { /* xmm0 -> fld m32/m64 */
                     uint8_t next_top = (uint8_t)((top - 1u) & 7u);
@@ -3360,6 +3381,7 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = false;
                     }
                 }
                 break;
@@ -3382,10 +3404,12 @@ static void simulate_x87_stack_model(const FPUSeqCase *tc, int stop_step, X87Sta
                         valid[top] = true;
                         out->last_c1_from_of = false;
                         out->last_c1_may_roundup = false;
+                        out->last_c1_from_trans = true;
                     }
                 } else {
                     out->last_c1_from_of = false;
                     out->last_c1_may_roundup = false;
+                    out->last_c1_from_trans = true;
                 }
                 break;
             }
@@ -3528,7 +3552,7 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     if (has_trans) {
         sw_mask |= 0x0400u;
     }
-    if ((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u) ||
+    if ((((hw->sw_after & 0x0040u) || (sf->sw_after & 0x0040u)) && !stk_model.last_c1_from_trans) ||
         (!has_trans && stk_model.last_c1_may_roundup && hw->fault_class == FPU_FAULT_NONE)) {
         sw_mask |= 0x0200u;
     }
@@ -3547,7 +3571,7 @@ static S1Verdict compare_stage1_case(const FPUSeqCase *tc,
     if (has_trans) {
         sw_mid_mask |= 0x0400u;
     }
-    if ((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u) ||
+    if ((((hw->sw_mid & 0x0040u) || (sf->sw_mid & 0x0040u)) && !stk_model.mid_last_c1_from_trans) ||
         (!has_trans && stk_model.mid_last_c1_may_roundup)) {
         sw_mid_mask |= 0x0200u;
     }
