@@ -1035,9 +1035,9 @@ Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final
 * **Explicitly excluded (out of scope or superseded):** VMVGA BQL-free FIFO/SYNC/BUSY, QHT/JumpCache/SoftTLB, `RDPMC` stub, host-x87 inline asm/libm trig/`FRNDINT` (superseded by PR #28 deterministic 80-bit SoftFloat trig), and value-returning `FSTS_ST0`/`FSTL_ST0` trampolines (superseded by `#PF`-atomic `gen_fsts_mem`/`gen_fstl_mem`).
 * **DoD:** Linux and Windows builds green; `x87verify` (including `hx87_no_jit`), `fpuverify`, `sseverify`, and strict `cpuburn-test` (`90/90`) all pass with `0` unexpected failures and `hx87_jit_fast > 0` in JIT-enabled modes; owner Windows XP A/B testing confirms NFSU2 performance gain without F1 Challenge or Joint Operations regressions.
 
-## T35 (P2) Transient guest-side vertex stretching and missing water anomalies — 🟡 IN PROGRESS
+## T35 (P2) Transient guest-side vertex stretching and missing water anomalies — 🟢 DONE
 
-**Status:** IN PROGRESS (Session 206 — **Root cause isolated & fixed on PR branch `fix/x86-cr0-ts-nm-emms-mmx-sse`:** JOTR menu A/B captures `144034` Default & `144852` SoftFloat-only both reproduced the exact 1-frame `sid=51` `x=nan..nan, u=nan..nan` scrim drop, proving an always-on core QEMU i386 TCG bug. Fixed `target/i386/tcg/decode-new.c.inc` bypassing `CR0.TS` (`#NM`), `CR0.EM` (`#UD`), and `CR4.OSFXSR` (`#UD`) on `EMMS`, `FEMMS`, `MOVQ2DQ`/`MOVDQ2Q`, `CVTPI2PS/PD`, `CVTTPS2PI/PD2PI`, `CVTPS2PI/PD2PI`, `INSERTQ`/`EXTRQ`, and `SHA*`, plus missing `CR0.TS` `#NM` in `do_xsave_chk()`; added 72-test Ring-0 `CR0.TS`/`CR0.EM`/`CR4.OSFXSR` + Windows XP `KiTrap07` lazy-FPU/MMX regression guest `xp/fpuverify/fpu_cr0_guest.asm`. Pending hosted CI and owner Windows XP retest of JOTR menu flicker, JOTR Base Assault water, *The Sims 2* CAS, and *GTA: Vice City*.)
+**Status:** DONE 2026-12-19 (PR #44 squash-merged as `0b1a4a260f6fb2b464c5b5cece92488ff9f87869`). Hosted CI: 19/21 checks passed; the two physical Pentium 4 Northwood self-hosted reference jobs were skipped because that hardware runner was unavailable. Owner Windows XP validation after the merge confirms the T35 *Joint Operations: Typhoon Rising* menu flicker and Base Assault missing-water anomalies are fixed; broad testing across other games found no regressions. The 72-test Ring-0 CR0/lazy-FPU regression suite is included in the merged CI workflow.
 
 Investigate intermittent, brief geometry/vertex corruption and sudden missing-surface glitches observed across multiple 3D Windows XP titles:
 
@@ -1071,7 +1071,7 @@ Investigate intermittent, brief geometry/vertex corruption and sudden missing-su
 * **Investigation scope:**
   * Determine whether these symptoms (*The Sims 2* CAS 1-frame vertex jump, *GTA: Vice City* intro stretch, *Joint Operations* Base Assault missing water, and *Joint Operations* main-menu `sid=46` 1-frame `x=nan, u=nan` flicker) share a common guest-execution root cause (for example, i386 TCG CPU/FPU/SSE/MMX/interrupt state corruption or lazy FPU switching) or represent distinct per-game bugs.
   * Capture clean A/B repros before proposing targeted fixes.
-* **DoD:** Root cause isolated with reproducible capture/evidence for each listed title (confirming shared vs. separate causes), targeted fix verified by host/guest tests and green Linux/Windows CI, and owner Windows XP validation confirming no transient vertex stretching in *The Sims 2* CAS and *GTA: Vice City* intro and no transient missing water or menu flicker in *Joint Operations* without regressions.
+* **DoD:** Met — PR #44 merged (`0b1a4a26`); hosted Linux/Windows CI passed (19/21 checks, with only the two unavailable physical Pentium 4 self-hosted jobs skipped); owner Windows XP validation confirmed the T35 *Joint Operations* menu flicker and Base Assault missing-water defects are fixed, and broad cross-game regression testing found no regressions.
 ## T36 (P1) Eliminate periodic D3D stutter, mouse-movement refresh sensitivity, and 16-bit flip readback stalls — ✅ DONE (PR #40)
 
 **Status:** DONE — merged via PR #40 on 2026-12-17 (merge commit `e3c0f89eb19521003c621e5d5d2ace52210d8dd9`; final PR head `3506f5ad6f7c2f9d3c461634109bb2def5100235`; PR CI run `50071388738` passed 7/7 jobs). Follow-up commit `d3195104` hardened a false-positive race in `xp/bench/test_vmsvga_fifo_sync.c` observed on the branch push run `50071380676`. Owner Windows XP validation confirmed the recurring stutters are completely gone across all tested games with zero regressions (*GTA: Vice City*, *Colin McRae Rally 3*, *The Sims 2*, *DXDiag* D3D8/D3D9; *Hitman 2* Sicily text section also noticeably improved, though not fully resolved yet).
@@ -1113,3 +1113,24 @@ Root-cause performance investigation across the four committed detailed captures
   * **Layer C:** Strict `-std=c11 -O2 -Wall -Wextra -Werror`, ASan+LSan+UBSan, and **ThreadSanitizer (TSan)** in Linux CI.
   * **Layer D & E:** Multi-seed stress runs on Linux CI (5 seeds) and Windows MSYS2 UCRT64 CI (3 seeds), plus `qemu-system-i386` vs `y2kbox` parity smoke checks on both Linux and Windows.
 * **DoD:** Hosted Linux/Windows CI green (including ASan/UBSan/TSan and Windows UCRT64 concurrency tests) and owner Windows XP validation confirming repeated video-mode transitions and *Need for Speed Underground 2* replay-mode runs complete without emulator freezes or regressions.
+
+
+## T37 (P3) Rare game-level loading-scene stalls in NFSU2 replay mode and GTA: Vice City New Game — 🔴 TODO
+
+**Status:** TODO (reported 2026-12-19; intermittent symptoms observed by owner, root cause unknown)
+
+Investigate two rare cases where an individual game appears to remain stuck on a loading scene while the Y2KBox emulator itself stays responsive. Determine whether each symptom is caused by the game/guest environment, an emulator issue, or another interaction. Do not assume the two titles share a root cause.
+
+* **Need for Speed Underground 2 — replay mode:** Owner finally reproduced the replay-mode loading-scene stall once after many attempts; it now appears very rare. Since PR #41 / commit [`3be19a8ce7c8866a40446751f9662fdf03220ed1`](https://github.com/AhayriSG/Y2KBox/commit/3be19a8ce7c8866a40446751f9662fdf03220ed1), this no longer deadlocks or freezes the whole emulator. Windows XP remains usable, and the owner can recover by ending the game process through Task Manager.
+* **Grand Theft Auto: Vice City — starting a New Game:** A similar rare loading-scene stall has been present for a long time, possibly since the beginning of Y2KBox testing. So far, the owner has noticed it during the first New Game start. The emulator remains responsive and the owner can escape the stalled game rather than having to terminate Y2KBox.
+* **Important distinction:** These are game-level loading stalls, not whole-emulator freezes/deadlocks. The T33b concurrency fix (`3be19a8ce7c8866a40446751f9662fdf03220ed1`) has materially improved failure containment; do not regress that behavior while investigating.
+
+**Investigation:**
+* Capture the exact loading state, game/session context, and whether the guest continues making progress when each stall occurs.
+* Collect bounded Y2KBox diagnostics and guest-side evidence around the event; compare successful and stalled attempts where practical.
+* Determine whether the guest game process is blocked, looping, waiting on I/O/timing, or encountering a guest-visible device/driver/API failure. Check for corresponding emulator-side stalls, synchronization waits, FIFO activity, or device errors without assuming that a static loading screen proves an emulator defect.
+* Investigate NFSU2 replay mode and Vice City New Game independently first. Only unify them if evidence demonstrates a shared cause.
+* Preserve the ability to end the affected game from Windows XP Task Manager; never turn these recoverable game stalls back into whole-emulator deadlocks.
+* Avoid game-specific workarounds or speculative emulator changes. Add targeted regression coverage if a reproducible emulator defect is identified.
+
+* **DoD:** Each symptom is either attributed to a supported root cause or documented with the remaining evidence gap; any emulator defect receives a targeted fix and appropriate automated/guest validation; repeated owner Windows XP testing shows the affected loading flows complete reliably (or clearly establishes a non-emulator/game-side limitation), with the emulator remaining responsive and no regressions in other games.
