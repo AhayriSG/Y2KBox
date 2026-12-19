@@ -407,8 +407,8 @@ the Chromium-based 3D host service from VirtualBox v5.2.x (GPLv2; the service is
 Research notes: HANDOFF 8b. Sub-pieces if ever started: T16a VBoxVGA+HGSMI/VBVA, T16b VMMDev+HGCM,
 T16c GL stream receiver/replay (consider a separate process).
 
-## T12 (P2) Own front end: launcher + display — 🟡 IMPLEMENTED
-**Status:** IMPLEMENTED 2026-11-29 (PR #3; owner-tested on Windows XP guest)
+## T12 (P2) Own front end: launcher + display — 🟢 DONE
+**Status:** DONE 2026-12-19 (PR #3; owner-tested on Windows XP guest; subsequent use confirms no outstanding T12 issues)
 
 T12's agreed product scope is implemented: Y2KBox is a **single integrated application** with an **SDL2 + Dear ImGui** frontend around the existing QEMU/VMVGA runtime. It is not a multi-instance manager. The normal user-facing executable is `y2kbox.exe` on Windows and `y2kbox` on Linux; the product uses the fixed XP machine configuration and does not expose arbitrary QEMU command construction or virtual-hardware selectors.
 
@@ -420,11 +420,11 @@ T12's agreed product scope is implemented: Y2KBox is a **single integrated appli
 * **Diagnostics:** Simple remains the compact performance-capture mode; Full remains the detailed, automatically bounded capture with PNG and asynchronous log compression. Preserve the existing Ctrl+Alt+L semantics and use Simple PERFSTATS—not Full PERFSTATS—for performance comparisons.
 * **CLI:** `-f` forces fullscreen for that launch without changing the saved startup preference; the Display setting controls the persistent next-launch default.
 
-**Owner acceptance (2026-11-29):** The owner reports testing the frontend and its implemented features, with no regressions spotted. The latest PR #3 head passed the GitHub Actions build on Linux and Windows. This is sufficient to mark the T12 frontend milestone **IMPLEMENTED**, not DONE.
+**Owner acceptance:** The owner tested the frontend and its implemented features on Windows XP, with no regressions spotted. The latest PR #3 head passed the GitHub Actions build on Linux and Windows. Subsequent long-term use has not surfaced any outstanding issue within T12's agreed scope. The owner confirms the previously reported FIFA 2003 launch/display-transition freeze has not recurred for a long time; that historical report is not an active T12 blocker. T12 is therefore **DONE**.
 
 **Deferred / outside this milestone:** multi-instance management; alternative virtual GPU backends (including VBoxVGA/SharedOpenGL); alternate CPU identity profiles; further optional hardware selectors; and other future frontend enhancements. These are not required for the current single-machine Y2KBox product scope and must be separately evaluated/tracked before implementation.
 
-**Separate known investigation:** the intermittent FIFA 2003 launch/display-transition freeze previously reproduced on older commits within PR #3 remains a timing-sensitive investigation unless later owner testing establishes it is resolved. Do not claim this frontend milestone fixed that issue; it is not used to describe the current PR as a fully verified fix for the freeze.
+**Historical note:** An intermittent FIFA 2003 launch/display-transition freeze was previously reported on older commits within PR #3. The owner now confirms it has not occurred for a long time. Treat that report as historical context, not as an active issue or a blocker for T12.
 ## T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
 **Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
 
