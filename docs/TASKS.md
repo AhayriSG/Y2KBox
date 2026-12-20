@@ -278,6 +278,124 @@ Implement in independently reviewable increments:
 
 **DoD:** ordinary Linux/Windows CI runs the host deterministic suite; a verified software-rendered D3D8/D3D9 subset runs unattended in CI; successful CI runs publish immutable, versioned reference bundles; the matching Guest Tools build can consume its bundle without manual transcription; XP Guest Tools executes shared tests through the actual VMware SVGA II-compatible guest driver and reports analytic and applicable CI comparisons; guest benchmark/stress/heuristic modes collect real guest/host measurements where available; unsupported and backend-specific differences are classified honestly; correctness and performance are kept separate; all outputs are bounded, reproducible and traceable. No XP guest boot in GitHub CI, VMware Workstation, physical GPU, manual reference machine or self-hosted runner is required.
 
+## T40 (P0) Pentium 4 Northwood CPU compatibility verification expansion — 🔴 TODO
+**Status:** TODO
+
+**Goal:** Expand the existing Y2KBox CPU verification system with targeted, reproducible CI tests for architectural behavior, instruction-family interactions, CPU-state transitions, memory/exception handling and Windows/Linux TCG execution boundaries. The target is the fixed \`xp-p4\` Pentium 4 Northwood non-HT profile: one guest vCPU and SSE2 as the maximum supported SIMD generation.
+
+This is a **CPU compatibility and correctness** task, not an attempt to emulate the physical Pentium 4 at cycle or microarchitectural level. Y2KBox succeeds when the intended Windows XP-era software and games behave correctly and reliably within the supported guest CPU contract. Do not add cycle-accurate timing, undocumented pipeline behavior, bus-level simulation or later x86 extensions as requirements.
+
+### Preserve and extend the existing verification system
+
+* Retain and extend the existing CI checks; do not replace, weaken or silently reduce:
+  * x87/FPU verification.
+  * MMX verification.
+  * SSE/SSE2 verification.
+  * Unified x87/MMX/SSE/SSE2 extended verification.
+  * CPUBurn strict verification (\`cpuburn-test\`) for sustained CPU-emulation stability across supported execution modes.
+* Add targeted tests to the existing \`xp/\` verification infrastructure and wire them into the appropriate GitHub Actions jobs. Prefer reusable, independently reviewable test cases and harness extensions over a parallel verification framework.
+* Keep correctness and stress results distinct. CPUBurn is valuable sustained-workload coverage, but a successful burn run is not an architectural reference test and does not replace directed or differential checks.
+* This task adds **CI verification only**. It must not add guest-facing CPU options, change the fixed machine/CPU configuration, introduce runtime self-tests, or make ordinary users run test tools.
+
+### Northwood non-HT target contract
+
+Use the actual \`xp-p4\` guest-visible CPUID/profile contract as the source of truth. Add explicit tests for CPUID leaves, feature-bit consistency, and corresponding instruction/system behavior where applicable. The target feature inventory includes:
+
+* CPUID and the on-chip x87 FPU.
+* VME, DE, PSE, TSC, MSR, PAE, MCE, CX8 (\`CMPXCHG8B\`), APIC and SEP (\`SYSENTER/SYSEXIT\`).
+* MTRR, PGE, MCA, CMOV, PAT, PSE-36, CLFSH (\`CLFLUSH\`), DS (debug store) and ACPI.
+* MMX, FXSR (\`FXSAVE/FXRSTOR\`), SSE and SSE2.
+* SS (self-snoop), TM (thermal monitor) and PBE (pending break enable).
+
+Verify the applicable advertised feature bits and their architecturally relevant behavior without inventing unsupported capabilities or assuming that every platform/system bit has a standalone instruction test. Preserve the Northwood non-HT product contract: exactly one guest vCPU, no advertised Hyper-Threading capability, and no SSE3 or later ISA extensions. Do not broaden the target to later Pentium 4 revisions or newer processors merely because modern CI hosts support them.
+
+### Instruction-family interaction coverage
+
+Test transitions between instruction families, not only each family in isolation. Build a directed interaction matrix and supplement it with generated sequences. At minimum cover:
+
+* x87 ↔ MMX: x87 register-state aliasing, MMX entry, \`EMMS\`, pending x87 exceptions and correct x87 recovery.
+* x87 ↔ SSE/SSE2: register-state independence, data conversions, exception interaction and control-state preservation.
+* MMX ↔ SSE/SSE2: register aliasing, \`EMMS\`, SIMD state and subsequent operations.
+* SSE ↔ SSE2: packed/scalar operations, conversions, mixed-width use and register preservation.
+* Integer ↔ x87 and Integer ↔ SSE/SSE2: conversions, flags, address calculations, memory operands and conditional control flow.
+* SIMD ↔ memory: aligned/unaligned accesses, operand sizes, page boundaries, protection faults and restart behavior.
+* All instruction families ↔ control flow: calls, returns, conditional/unconditional branches, interrupts, exceptions and translation-block exits.
+
+Include multi-step sequences such as:
+
+* x87 → MMX → \`EMMS\` → SSE → x87.
+* SSE2 → x87 exception → exception handler → SSE2.
+* MMX → interrupt → task switch/context restore → \`EMMS\` → x87.
+* x87 → page fault → fault handler → x87 retry/recovery.
+* SSE → branch → translation-block exit → SSE continuation.
+
+Vary initial register contents, operand classes and memory layouts. Exercise meaningful combinations of rounding modes, precision controls, exception masks, denormals, signed zero, infinities, quiet/signaling NaNs, boundary values and sticky exception flags. Avoid a generator that repeatedly samples a small, easy subset while reporting only a large execution count.
+
+### Architectural state-transition coverage
+
+Add directed transition tests and stateful sequences for the state that controls or affects these instruction families:
+
+* **CR0:** TS, EM, MP and NE changes before/after x87, MMX and SSE/SSE2 operations, including the expected \`#NM\`/exception behavior and recovery.
+* **CR4:** OSFXSR and OSXMMEXCPT changes, including valid/invalid configurations and the resulting SIMD availability and exception behavior.
+* **MXCSR:** all supported rounding modes, exception masks, sticky flags, DAZ/FTZ behavior where supported by the target contract, and reserved-bit validation.
+* **x87 control/status:** rounding and precision control, exception masks, pending exceptions, stack faults, invalid operations and exception delivery.
+* **Paging and memory:** present/non-present pages, read/write protection, cross-page operands, aligned/misaligned SIMD accesses, access faults and instruction restart.
+* **Interrupts and task switching:** lazy-FPU ownership, state preservation, IRQ preemption, task switches immediately before/during/after relevant instruction sequences, and restoration of the correct x87/MMX/SSE state.
+
+For each relevant control-state transition, test the full lifecycle rather than one isolated value: execute under the original state; change the control bit/state; repeat the same operation and verify the expected result or exception; restore the original state; execute again and verify recovery. Include transitions at instruction and translated-code boundaries so stale TCG assumptions or incorrectly restored guest state cannot pass unnoticed.
+
+### TCG execution-boundary coverage
+
+Run equivalent logical sequences through different TCG execution shapes and compare their architectural outcomes:
+
+* Within one translation block where possible.
+* Split across translation-block boundaries.
+* Ending at conditional and unconditional branches.
+* Interrupted by synchronous exceptions or asynchronous interrupts.
+* With single-stepping or deliberate/forced block exits where the harness supports them.
+* After relevant code changes, memory remapping or translation invalidation.
+* Before and after task/state restoration and repeated execution of the same translated path.
+
+Concentrate on lazy-FPU transitions, exception delivery/restart, guest register-state synchronization and x87/MMX/SSE execution paths. Verify that the same logical program produces the same architecturally valid result regardless of translation/block boundaries. Do not treat a guest that merely avoids crashing as a passing test.
+
+### Differential results, reproducibility and failure retention
+
+* Compare against an independent hardware-derived or otherwise independently implemented reference wherever one is available. Preserve reference provenance and host CPU identity. Never derive expected results by calling the Y2KBox code path being tested.
+* Capture intermediate checkpoints as well as final state. Compare general-purpose and SIMD registers; x87 register stack, control and status; EFLAGS and relevant control-register state; memory changes; exception type/priority/delivery; fault address; saved instruction pointer; restart behavior; and state preserved across interrupts/task switches.
+* Distinguish architectural mismatches from unsupported configurations, harness failures and infrastructure failures. Missing coverage or an unobservable state is never an implicit PASS.
+* Every randomized failure must retain its deterministic seed, complete initial architectural state, instruction stream, memory layout, execution mode/TCG configuration, first divergent instruction, expected/actual state and a minimized reproducer suitable for a permanent directed regression test.
+* Ensure failures are reproducible locally from the CI artifact/command line. Preserve the original failing case even after minimization.
+
+### CI growth plan
+
+Treat test volume as a coverage budget, not a correctness percentage. Maintain a coverage matrix for instruction-family transitions, control-state transitions, exception/memory combinations and TCG execution shapes. Use it to identify under-tested combinations and adapt the mix; do not claim a reliability percentage from a raw pass count.
+
+1. **Mandatory PR milestone:** grow the deterministic CI corpus to approximately **250,000–300,000 cases**, including the directed interaction, state-transition, memory/exception and TCG-boundary regressions. Keep this tier bounded and repeatable on the supported CI runners.
+2. **Stateful sequence milestone:** add a deterministic, multi-seed corpus targeting **1,000,000 stateful instruction sequences**. Use the following as initial budget allocations, then adjust based on measured coverage gaps:
+   * 200,000 x87/MMX/SSE/SSE2 cross-family interaction sequences.
+   * 150,000 CR0/CR4/MXCSR/x87 control-state transition sequences.
+   * 150,000 paging, alignment and memory-fault interaction sequences.
+   * 100,000 exception-priority, delivery and recovery sequences.
+   * 100,000 interrupt, task-switch and lazy-FPU sequences.
+   * 150,000 TCG translation-block and execution-boundary sequences.
+   * 150,000 mixed, longer-running randomized sequences.
+3. **Extended stress tier:** after the one-million corpus is stable and its runtime/artifact size are understood, expand scheduled/nightly or other non-blocking CI coverage toward **5–10 million sequences**, with longer instruction streams, broader seeds and initial states. Keep the full extended tier from making ordinary PR checks unbounded.
+
+These allocations are starting points, not substitutes for coverage measurement. Record which transitions and combinations each seed actually exercises; bias generation toward uncovered or historically defect-prone areas. Keep per-PR checks deterministic and practical, and place larger campaigns in the appropriate scheduled/extended workflow.
+
+### Definition of done
+
+* The \`xp-p4\` Northwood non-HT CPUID/feature contract is explicitly checked, including the SSE2 ceiling and single-vCPU/non-HT expectations.
+* Directed interaction tests cover the x87/MMX/\`EMMS\`/SSE/SSE2 transitions and representative integer, memory, control-flow and exception interactions.
+* CR0/CR4, MXCSR, x87 control/status, paging/alignment, exception restart and lazy-FPU/task-switch transitions have targeted regression coverage.
+* Equivalent logical cases are exercised across the supported TCG translation/execution boundaries, with architectural state comparisons.
+* The mandatory PR corpus reaches the 250k–300k milestone, is deterministic/reproducible, and runs through the appropriate Linux/Windows CI paths without weakening existing checks. The one-million stateful corpus and its coverage accounting are available in the extended/scheduled CI tier.
+* Failing seeds and complete reproducer artifacts are retained; at least one test can be replayed and minimized using the documented workflow.
+* Existing x87/FPU, MMX, SSE/SSE2, unified extended and CPUBurn strict checks remain enabled and passing.
+* Documentation explains what the corpus measures, its reference provenance, coverage gaps and why a high pass count is not a numerical guarantee of 99.99% correctness.
+* CI results on modern Intel/AMD runners are identified as such; they are not presented as proof of equivalence to Northwood non-HT silicon. Physical Northwood validation, when available, remains separate evidence and is not a requirement to add cycle-accurate emulation to Y2KBox.
+
+
 ## T04 (P1) Inline PSHUFD / PSHUFLW / PSHUFHW / PUNPCK* / PACK* / SHUFPS — 🟢 DONE
 **Status:** DONE 2026-11-18 (implementation 746dae5; benchmark recorded df28ec6)
 Legacy XMM forms of PSHUFD/PSHUFLW/PSHUFHW, PUNPCK*, PACK* and SHUFPS now
