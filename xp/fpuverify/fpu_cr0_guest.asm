@@ -113,6 +113,7 @@ mb_header:
 %%insn:
     %4
 %%after:
+    mov dword [recover_eip], 0
     inc dword [total_tests]
     cmp dword [last_vec], %2
     jne %%fail_vec
@@ -1286,8 +1287,10 @@ run_group6_mf_enc_align:
     inc dword [g6_count]
     PROBE_INSN str_g6_nw_fxrstor, 0, 0, {fxrstor [fx_scratch]}
     inc dword [g6_count]
+    PROBE_INSN str_g6_nw_fldcw,   0, 0, {fldcw [cw_unmask_zm]}
+    inc dword [g6_count]
 
-    ; Waiting ops MUST raise #MF (vector 16):
+    ; Waiting ops MUST raise #MF (vector 16); invalid x87 opcode MUST still raise #UD (6):
     PROBE_INSN str_g6_w_fwait,    16, 0, {fwait}
     inc dword [g6_count]
     PROBE_INSN str_g6_w_fnop,     16, 0, {fnop}
@@ -1296,9 +1299,15 @@ run_group6_mf_enc_align:
     inc dword [g6_count]
     PROBE_INSN str_g6_w_fadd,     16, 0, {fadd st0, st0}
     inc dword [g6_count]
+    PROBE_INSN str_g6_w_fld_mem,  16, 0, {fld dword [val_f32_1]}
+    inc dword [g6_count]
+    PROBE_INSN str_g6_w_fstp_mem, 16, 0, {fstp dword [scratch32]}
+    inc dword [g6_count]
     PROBE_INSN str_g6_w_fstsw,    16, 0, {db 0x9B, 0xDF, 0xE0} ; fstsw ax (fwait + fnstsw)
     inc dword [g6_count]
     PROBE_INSN str_g6_w_fclex,    16, 0, {db 0x9B, 0xDB, 0xE2} ; fclex (fwait + fnclex)
+    inc dword [g6_count]
+    PROBE_INSN str_g6_ud_over_mf,  6, 0, {db 0xD9, 0xD1}        ; illegal x87 -> #UD beats #MF
     inc dword [g6_count]
 
     ; Non-waiting FNCLEX clears ES/B -> subsequent FWAIT succeeds (vec 0)!
@@ -2037,6 +2046,9 @@ isr_unexpected:
 ; Vector 6 (#UD) — NO error code
 isr_ud:
     push eax
+    mov eax, [recover_eip]
+    test eax, eax
+    jz .ud_unexp
     mov eax, [esp + 4]
     mov [last_eip], eax
     mov dword [last_vec], 6
@@ -2045,6 +2057,9 @@ isr_ud:
     mov [esp + 4], eax
     pop eax
     iretd
+.ud_unexp:
+    pop eax
+    jmp isr_unexpected
 
 ; Vector 7 (#NM) — NO error code
 isr_nm:
@@ -2087,6 +2102,9 @@ isr_nm:
 ; Vector 13 (#GP) — CPU pushes 4-byte error code
 isr_gp:
     push eax
+    mov eax, [recover_eip]
+    test eax, eax
+    jz .gp_unexp
     mov eax, [esp + 8]
     mov [last_eip], eax
     mov eax, [esp + 4]
@@ -2097,6 +2115,9 @@ isr_gp:
     pop eax
     add esp, 4
     iretd
+.gp_unexp:
+    pop eax
+    jmp isr_unexpected
 
 ; Vector 14 (#PF) — CPU pushes 4-byte error code, CR2 = faulting linear addr
 isr_pf:
@@ -2632,12 +2653,16 @@ str_g6_nw_fnstsw:     db "g6_mf_nw_fnstsw_ok", 0
 str_g6_nw_fnstcw:     db "g6_mf_nw_fnstcw_ok", 0
 str_g6_nw_fxsave:     db "g6_mf_nw_fxsave_ok", 0
 str_g6_nw_fxrstor:    db "g6_mf_nw_fxrstor_ok", 0
+str_g6_nw_fldcw:      db "g6_mf_nw_fldcw_ok", 0
 str_g6_w_fwait:       db "g6_mf_w_fwait", 0
 str_g6_w_fnop:        db "g6_mf_w_fnop", 0
 str_g6_w_fld1:        db "g6_mf_w_fld1", 0
 str_g6_w_fadd:        db "g6_mf_w_fadd", 0
+str_g6_w_fld_mem:     db "g6_mf_w_fld_mem", 0
+str_g6_w_fstp_mem:    db "g6_mf_w_fstp_mem", 0
 str_g6_w_fstsw:       db "g6_mf_w_fstsw", 0
 str_g6_w_fclex:       db "g6_mf_w_fclex", 0
+str_g6_ud_over_mf:    db "g6_mf_ud_beats_mf", 0
 str_g6_nw_fnclex:     db "g6_mf_nw_fnclex_ok", 0
 str_g6_fwait_clr:     db "g6_mf_fwait_cleared_ok", 0
 str_g6_hx87_fldcw_mf: db "g6_hx87_fldcw_unmask_mf", 0
@@ -2713,9 +2738,9 @@ unaligned_scratch:resb 32
 
 alignb 16
 g3_out_128:       resb 16
-g3_out_64:        resb 8
 sched_a_chk:      resb 16
 sched_b_chk:      resb 16
+g3_out_64:        resb 8
 sched_a_tmp64:    resb 8
 env_ref:          resb 32
 env_scratch:      resb 32
