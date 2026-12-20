@@ -1167,7 +1167,7 @@ Root-cause performance investigation across the four committed detailed captures
 * **DoD:** Hosted Linux/Windows CI green (including ASan/UBSan/TSan and Windows UCRT64 concurrency tests) and owner Windows XP validation confirming repeated video-mode transitions and *Need for Speed Underground 2* replay-mode runs complete without emulator freezes or regressions.
 
 
-## T37 (P3) Rare game-level loading-scene stalls in NFSU2 replay mode and GTA: Vice City New Game — 🔴 TODO
+## T37 (P3) Rare game-level loading-scene stall in NFSU2 replay mode — 🔴 TODO
 
 **Status:** TODO (reported 2026-12-19; intermittent symptoms observed by owner, root cause unknown)
 
