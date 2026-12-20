@@ -287,39 +287,60 @@ bool y2kbox_preferences_set_host_transfer_directory(const char *path)
     return y2kbox_preferences_set_path("HostTransferDirectory", path);
 }
 
-bool y2kbox_preferences_get_host_transfer_enabled(void)
+int y2kbox_preferences_get_host_transfer_mode(void)
 {
     char *filename = y2kbox_preferences_filename();
     GKeyFile *key_file;
-    bool enabled = false;
+    int mode = Y2KBOX_HOST_TRANSFER_OFF;
 
     if (!filename) {
-        return false;
+        return mode;
     }
     key_file = g_key_file_new();
     if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL)) {
-        enabled = g_key_file_get_boolean(key_file, "System",
-                                         "HostTransferEnabled", NULL);
+        if (g_key_file_has_key(key_file, "System", "HostTransferMode", NULL)) {
+            GError *err = NULL;
+            int raw = g_key_file_get_integer(key_file, "System",
+                                             "HostTransferMode", &err);
+            if (!err && raw >= Y2KBOX_HOST_TRANSFER_OFF &&
+                raw <= Y2KBOX_HOST_TRANSFER_READ_WRITE) {
+                mode = raw;
+            }
+            g_clear_error(&err);
+        } else if (g_key_file_has_key(key_file, "System",
+                                      "HostTransferEnabled", NULL)) {
+            /* Legacy boolean preference enabled writable host-guest transfer. */
+            bool legacy_enabled = g_key_file_get_boolean(
+                key_file, "System", "HostTransferEnabled", NULL);
+            mode = legacy_enabled ? Y2KBOX_HOST_TRANSFER_READ_WRITE
+                                  : Y2KBOX_HOST_TRANSFER_OFF;
+        }
     }
     g_key_file_unref(key_file);
     g_free(filename);
-    return enabled;
+    return mode;
 }
 
-bool y2kbox_preferences_set_host_transfer_enabled(bool enabled)
+bool y2kbox_preferences_set_host_transfer_mode(int mode)
 {
-    char *filename = y2kbox_preferences_filename();
+    char *filename;
     GKeyFile *key_file;
     char *data;
     gsize length;
     bool success;
 
+    if (mode < Y2KBOX_HOST_TRANSFER_OFF ||
+        mode > Y2KBOX_HOST_TRANSFER_READ_WRITE) {
+        return false;
+    }
+    filename = y2kbox_preferences_filename();
     if (!filename) {
         return false;
     }
     key_file = g_key_file_new();
     g_key_file_load_from_file(key_file, filename, G_KEY_FILE_KEEP_COMMENTS, NULL);
-    g_key_file_set_boolean(key_file, "System", "HostTransferEnabled", enabled);
+    g_key_file_set_integer(key_file, "System", "HostTransferMode", mode);
+    g_key_file_remove_key(key_file, "System", "HostTransferEnabled", NULL);
     data = g_key_file_to_data(key_file, &length, NULL);
     success = data && g_file_set_contents(filename, data, length, NULL);
     g_free(data);
@@ -521,6 +542,18 @@ bool y2kbox_preferences_set_start_fullscreen(bool enabled)
     return success;
 }
 
+static int y2kbox_preferences_normalize_gpu_identity(int profile)
+{
+    if (profile == Y2KBOX_GPU_IDENTITY_NATIVE) {
+        return Y2KBOX_GPU_IDENTITY_NATIVE;
+    }
+    /*
+     * Legacy value 1 (retired ATI Radeon X1300) and invalid values migrate to
+     * the default NVIDIA GeForce 6800 GT preset.
+     */
+    return Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT;
+}
+
 int y2kbox_preferences_get_gpu_identity(void)
 {
     char *filename = y2kbox_preferences_filename();
@@ -533,17 +566,18 @@ int y2kbox_preferences_get_gpu_identity(void)
     key_file = g_key_file_new();
     if (g_key_file_load_from_file(key_file, filename, G_KEY_FILE_NONE, NULL) &&
         g_key_file_has_key(key_file, "Display", "GPUIdentity", NULL)) {
-        profile = g_key_file_get_integer(key_file, "Display",
-                                         "GPUIdentity", NULL);
+        GError *err = NULL;
+        int raw = g_key_file_get_integer(key_file, "Display",
+                                         "GPUIdentity", &err);
+        if (!err) {
+            profile = raw;
+        }
+        g_clear_error(&err);
     }
     g_key_file_unref(key_file);
     g_free(filename);
 
-    if (profile < Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT ||
-        profile > Y2KBOX_GPU_IDENTITY_NATIVE) {
-        profile = Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT;
-    }
-    return profile;
+    return y2kbox_preferences_normalize_gpu_identity(profile);
 }
 
 bool y2kbox_preferences_set_gpu_identity(int profile)
@@ -554,8 +588,8 @@ bool y2kbox_preferences_set_gpu_identity(int profile)
     gsize length;
     bool success;
 
-    if (profile < Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT ||
-        profile > Y2KBOX_GPU_IDENTITY_NATIVE) {
+    if (profile != Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT &&
+        profile != Y2KBOX_GPU_IDENTITY_NATIVE) {
         return false;
     }
     filename = y2kbox_preferences_filename();
@@ -575,13 +609,8 @@ bool y2kbox_preferences_set_gpu_identity(int profile)
 
 const char *y2kbox_preferences_gpu_identity_key(int profile)
 {
-    switch (profile) {
-    case Y2KBOX_GPU_IDENTITY_ATI_X1300:
-        return "ati-x1300";
-    case Y2KBOX_GPU_IDENTITY_NATIVE:
+    if (profile == Y2KBOX_GPU_IDENTITY_NATIVE) {
         return "native";
-    case Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT:
-    default:
-        return "nvidia-6800gt";
     }
+    return "nvidia-6800gt";
 }

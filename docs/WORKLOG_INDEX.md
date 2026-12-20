@@ -298,3 +298,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 210
 - **Session 210 — PR #45 comprehensive i386 TCG verification expansion:** fixed three upstream QEMU i386 issues; expanded the Ring-0 architectural/lazy-FPU guest from 72 to 259 checks across 8 groups, the bare-metal architectural suite from 25 to 35 checks, and the four two-stage FP/SIMD reference suites from 125,539 to 178,473 cases. Owner tested the PR build in Windows XP and reported no regressions. Hosted CI status and physical Pentium 4 Northwood silicon validation remain distinct evidence. See Session 210 in `WORKLOG.md`.
+
+## Session 211
+- **Session 211 — Drop ATI Radeon X1300 GPU identity & add 3-mode Host-Guest Transfer controls:** removed ATI Radeon X1300 from GPU Compatibility Identity across preferences, Display Settings, VMPort GuestRPC, and Guest Tools (keeping NVIDIA GeForce 6800 GT default and Native VMware SVGA II with legacy migration for `GPUIdentity=1` / `ati-x1300`). Replaced the Host-Guest Transfer ON/OFF checkbox with three mutually-exclusive checkboxes (`OFF`, `Read-only`, `Read-write`) persisted as `HostTransferMode` (migrating legacy `HostTransferEnabled`), locking the directory picker when `OFF` and attaching Read-only mode via `vvfat` with `readonly=on` (`VIRTIO_BLK_F_RO`). See Session 211 in `WORKLOG.md`.

@@ -41,7 +41,7 @@ static bool y2kbox_ui_show_hdd_browser;
 static bool y2kbox_ui_show_cd_browser;
 static bool y2kbox_ui_show_floppy_browser;
 static bool y2kbox_ui_show_host_transfer_browser;
-static bool y2kbox_ui_host_transfer_enabled;
+static int y2kbox_ui_host_transfer_mode;
 static std::string y2kbox_ui_host_transfer_directory;
 static std::string y2kbox_ui_host_transfer_browser_directory;
 static std::string y2kbox_ui_host_transfer_error;
@@ -391,7 +391,7 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     char *configured_host_transfer = y2kbox_preferences_get_host_transfer_directory();
     y2kbox_ui_host_transfer_directory = configured_host_transfer ? configured_host_transfer : "";
     g_free(configured_host_transfer);
-    y2kbox_ui_host_transfer_enabled = y2kbox_preferences_get_host_transfer_enabled();
+    y2kbox_ui_host_transfer_mode = y2kbox_preferences_get_host_transfer_mode();
     y2kbox_ui_diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
     y2kbox_ui_boot_priority = y2kbox_preferences_get_boot_priority();
     y2kbox_ui_start_fullscreen = y2kbox_preferences_get_start_fullscreen();
@@ -782,24 +782,62 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextUnformatted("Host-Guest Transfer");
-            bool host_transfer_enabled = y2kbox_ui_host_transfer_enabled;
-            if (ImGui::Checkbox("Enable Host-Guest Transfer", &host_transfer_enabled)) {
-                if (y2kbox_preferences_set_host_transfer_enabled(host_transfer_enabled)) {
-                    y2kbox_ui_host_transfer_enabled = host_transfer_enabled;
-                    y2kbox_ui_host_transfer_error.clear();
-                    y2kbox_ui_show_restart_warning = true;
-                } else {
-                    y2kbox_ui_host_transfer_error = "Could not save preferences.ini.";
+            {
+                bool is_off = (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_OFF);
+                bool is_ro = (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_ONLY);
+                bool is_rw = (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_WRITE);
+                int requested_mode = y2kbox_ui_host_transfer_mode;
+
+                if (ImGui::Checkbox("OFF##HostTransfer", &is_off) && is_off) {
+                    requested_mode = Y2KBOX_HOST_TRANSFER_OFF;
+                }
+                ImGui::SameLine();
+                if (ImGui::Checkbox("Read-only##HostTransfer", &is_ro) && is_ro) {
+                    requested_mode = Y2KBOX_HOST_TRANSFER_READ_ONLY;
+                }
+                ImGui::SameLine();
+                if (ImGui::Checkbox("Read-write##HostTransfer", &is_rw) && is_rw) {
+                    requested_mode = Y2KBOX_HOST_TRANSFER_READ_WRITE;
+                }
+
+                if (requested_mode != y2kbox_ui_host_transfer_mode) {
+                    if (y2kbox_preferences_set_host_transfer_mode(requested_mode)) {
+                        y2kbox_ui_host_transfer_mode = requested_mode;
+                        y2kbox_ui_host_transfer_error.clear();
+                        y2kbox_ui_show_restart_warning = true;
+                    } else {
+                        y2kbox_ui_host_transfer_error = "Could not save preferences.ini.";
+                    }
                 }
             }
-            ImGui::TextWrapped("Directory: %s", y2kbox_ui_host_transfer_directory.empty() ? "(not selected)" : y2kbox_ui_host_transfer_directory.c_str());
-            if (ImGui::Button("Select Directory...")) {
-                y2kbox_ui_host_transfer_browser_directory = y2kbox_ui_host_transfer_directory.empty() ? "." : y2kbox_ui_host_transfer_directory;
-                y2kbox_ui_show_host_transfer_browser = true;
+            {
+                bool host_transfer_active =
+                    (y2kbox_ui_host_transfer_mode != Y2KBOX_HOST_TRANSFER_OFF);
+                ImGui::BeginDisabled(!host_transfer_active);
+                ImGui::TextWrapped("Directory: %s",
+                                   y2kbox_ui_host_transfer_directory.empty()
+                                       ? "(not selected)"
+                                       : y2kbox_ui_host_transfer_directory.c_str());
+                if (ImGui::Button("Select Directory...")) {
+                    y2kbox_ui_host_transfer_browser_directory =
+                        y2kbox_ui_host_transfer_directory.empty()
+                            ? "."
+                            : y2kbox_ui_host_transfer_directory;
+                    y2kbox_ui_host_transfer_error.clear();
+                    y2kbox_ui_show_host_transfer_browser = true;
+                }
+                ImGui::EndDisabled();
+                if (host_transfer_active && y2kbox_ui_host_transfer_directory.empty()) {
+                    ImGui::TextWrapped("Select a host directory; without one the shared drive is not attached.");
+                }
             }
-            ImGui::TextDisabled("Choose the directory separately. Enabling or disabling the feature requires restarting Y2KBox.");
-            ImGui::TextWrapped("Transfer timing: Files copied or changed in XP are written back to the host folder by QEMU's virtual FAT disk. Some changes may appear immediately; others may not appear until Y2KBox closes. Files added or changed on the host appear in XP the next time Y2KBox launches. File changes are not synchronized live.");
-            ImGui::TextWrapped("Important: writable VVFAT is a beta/testing feature. While Y2KBox is running with this feature enabled, do not create, modify, rename, move, or delete files in the shared directory from the host. Use ASCII filenames only and do not use VM snapshots with this feature enabled.");
+            ImGui::TextDisabled("Select Read-only or Read-write to unlock the directory picker. Changing the mode requires restarting Y2KBox.");
+            if (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_ONLY) {
+                ImGui::TextWrapped("Read-only mode exposes the selected host folder to XP as a read-only virtual FAT disk (host -> guest copying). Files added or changed on the host appear in XP the next time Y2KBox launches. While Y2KBox is running, do not modify files in the shared directory from the host. Use ASCII filenames only.");
+            } else if (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_WRITE) {
+                ImGui::TextWrapped("Transfer timing: Files copied or changed in XP are written back to the host folder by QEMU's virtual FAT disk. Some changes may appear immediately; others may not appear until Y2KBox closes. Files added or changed on the host appear in XP the next time Y2KBox launches. File changes are not synchronized live.");
+                ImGui::TextWrapped("Important: writable VVFAT is a beta/testing feature. While Y2KBox is running with this feature enabled, do not create, modify, rename, move, or delete files in the shared directory from the host. Use ASCII filenames only and do not use VM snapshots with this feature enabled.");
+            }
             if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
             ImGui::Spacing();
             ImGui::Separator();
@@ -907,14 +945,17 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::TextUnformatted("GPU Compatibility Identity");
             static const char *const gpu_identity_labels[] = {
                 "NVIDIA GeForce 6800 GT (10DE:0045) - Recommended",
-                "ATI Radeon X1300 (1002:7146)",
                 "Native VMware SVGA II (15AD:0405)"
             };
-            int gpu_identity = y2kbox_ui_gpu_identity;
+            int selected_gpu_identity =
+                (y2kbox_ui_gpu_identity == Y2KBOX_GPU_IDENTITY_NATIVE) ? 1 : 0;
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::Combo("##GPUIdentity", &gpu_identity,
+            if (ImGui::Combo("##GPUIdentity", &selected_gpu_identity,
                              gpu_identity_labels,
                              IM_ARRAYSIZE(gpu_identity_labels))) {
+                int gpu_identity = (selected_gpu_identity == 1) ?
+                                   Y2KBOX_GPU_IDENTITY_NATIVE :
+                                   Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT;
                 if (y2kbox_preferences_set_gpu_identity(gpu_identity)) {
                     y2kbox_ui_gpu_identity = gpu_identity;
                     vmport_set_gpu_identity_profile(
@@ -949,7 +990,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         y2kbox_ui_show_host_transfer_browser = false;
     }
     if (ImGui::BeginPopupModal("Select Host-Guest Transfer Directory", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Choose the host folder to expose to Windows XP as a writable FAT hard disk.");
+        ImGui::TextWrapped("Choose the host folder to expose to Windows XP as a virtual FAT hard disk.");
         ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_browser_directory.c_str());
         if (ImGui::Button("Up##HostTransfer")) {
             auto parent = std::filesystem::path(y2kbox_ui_host_transfer_browser_directory).parent_path();

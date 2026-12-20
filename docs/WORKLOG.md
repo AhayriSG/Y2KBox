@@ -3466,3 +3466,19 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Hosted GitHub Actions Linux/Windows CI verification runs on PR #45; physical Pentium 4 Northwood silicon validation remains separate.
 - **Owner Windows XP acceptance:** Owner tested the PR build and reported no regressions. This is owner runtime acceptance; hosted CI and physical Pentium 4 Northwood silicon validation remain separately recorded and must not be inferred from it.
 
+## Session 211 — Drop ATI Radeon X1300 GPU identity & add 3-mode Host-Guest Transfer controls
+
+- **Date:** 2026-12-20
+- **Branch:** `feat/drop-x1300-and-shared-dir-modes`
+- **Summary of changes:**
+  - **Dropped ATI Radeon X1300 (1002:7146) from GPU Compatibility Identity:**
+    - Removed `Y2KBOX_GPU_IDENTITY_ATI_X1300` from `include/ui/y2kbox-preferences.h`, `ui/y2kbox-preferences.c`, `ui/y2kbox-ui.cpp`, `hw/i386/vmport.c`, `xp/guest-tools/y2kbox_gpu_common.h`, and the Guest Tools README template in `xp/guest-tools/build_guest_tools.sh`.
+    - Kept `NVIDIA GeForce 6800 GT (10DE:0045)` (default, `GPUIdentity=0`) and `Native VMware SVGA II (15AD:0405)` (`GPUIdentity=2`). Preserved `GPUIdentity=2` for `Native` so existing `preferences.ini` files remain intact, while legacy `GPUIdentity=1` and `"ati-x1300"` / `"ati-x800xt"` keys migrate cleanly to `NVIDIA GeForce 6800 GT`.
+  - **Host-Guest Transfer 3-checkbox mode (`OFF`, `Read-only`, `Read-write`):**
+    - Replaced `y2kbox_preferences_{get,set}_host_transfer_enabled` with `y2kbox_preferences_{get,set}_host_transfer_mode` (`Y2KBOX_HOST_TRANSFER_OFF=0`, `Y2KBOX_HOST_TRANSFER_READ_ONLY=1`, `Y2KBOX_HOST_TRANSFER_READ_WRITE=2`) persisted under `[System] HostTransferMode` in `preferences.ini`, with automatic migration from legacy `[System] HostTransferEnabled` (`true` -> `Read-write`, `false` -> `OFF`).
+    - Updated `Settings > System > Host-Guest Transfer` in `ui/y2kbox-ui.cpp` (and Usage Guide text in `ui/y2kbox-ui-help.cpp`) to display three mutually-exclusive checkboxes (`OFF`, `Read-only`, `Read-write`) that lock the directory picker when `OFF` and unlock it when `Read-only` or `Read-write` is selected.
+    - Updated `system/main.c` to attach Read-only mode with `id=host-transfer,if=none,file=fat:<dir>,format=raw,readonly=on` (advertising `VIRTIO_BLK_F_RO` via `virtio-blk-pci`) and Read-write mode with `file=fat:rw:<dir>,format=raw`, auto-resetting `HostTransferMode` to `OFF` if the configured directory is missing at startup.
+- **Verification:**
+  - `python3 -m unittest discover -s xp/guest-tools -p 'test_*.py' -v`: passed.
+  - Standalone `-Wall -Wextra -Werror` compilation and unit tests verified `ui/y2kbox-preferences.c` (including legacy `GPUIdentity=1`/`2` and `HostTransferEnabled` migrations), `xp/guest-tools/y2kbox_gpu_common.h`, `ui/y2kbox-ui.cpp` (against pinned ImGui `f5befd2` + SDL2), `ui/y2kbox-ui-help.cpp`, and `system/main.c` CLI argument generation for `OFF`, `Read-only`, `Read-write`, legacy migration, and missing-directory fallback.
+  - Hosted GitHub Actions Linux/Windows CI and owner Windows XP runtime verification remain separate and pending on the PR.

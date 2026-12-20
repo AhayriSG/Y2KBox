@@ -83,7 +83,6 @@ typedef char y2k_check_d3d8_size[(sizeof(Y2K_D3DADAPTER_IDENTIFIER8) == 1068) ? 
 typedef enum {
     Y2KBOX_PROFILE_NATIVE = 0,
     Y2KBOX_PROFILE_NVIDIA_6800GT = 1,
-    Y2KBOX_PROFILE_ATI_X1300 = 2,
 } Y2KBoxGpuProfileId;
 
 typedef struct {
@@ -133,24 +132,6 @@ static const Y2KBoxGpuProfile g_y2kbox_gpu_profiles[] = {
         ((6u << 16) | 14u),
         ((10u << 16) | 6693u),
         { 0xD7B71E3Eu, 0x4305u, 0x11CFu, { 0x59, 0x62, 0x0D, 0x24, 0x00, 0xC2, 0xCB, 0x35 } }
-    },
-    {
-        /*
-         * ATI Radeon X1300 (RV515, D3D9.0c / SM 3.0) with Catalyst 6.5
-         * (6.14.10.6614), matching VMware SVGA II's Shader Model 3.0 caps.
-         */
-        Y2KBOX_PROFILE_ATI_X1300,
-        "ati-x1300",
-        "Radeon X1300 Series",
-        "ati2dvag.dll",
-        "PCI\\VEN_1002&DEV_7146&SUBSYS_71461002&REV_00",
-        0x1002u,
-        0x7146u,
-        0x71461002u,
-        0x00u,
-        ((6u << 16) | 14u),
-        ((10u << 16) | 6614u),
-        { 0xD7B71EE2u, 0x3206u, 0x11CFu, { 0x59, 0x62, 0x0D, 0x24, 0xA1, 0xC2, 0xCB, 0x35 } }
     }
 };
 
@@ -297,9 +278,6 @@ static inline Y2KBoxGpuProfileId y2kbox_parse_profile_key(const char *key)
     size_t i;
     if (!key) {
         return Y2KBOX_PROFILE_NVIDIA_6800GT;
-    }
-    if (y2kbox_stricmp_ascii(key, "ati-x800xt") == 0) {
-        return Y2KBOX_PROFILE_ATI_X1300;
     }
     for (i = 0; i < sizeof(g_y2kbox_gpu_profiles) / sizeof(g_y2kbox_gpu_profiles[0]); i++) {
         if (y2kbox_stricmp_ascii(key, g_y2kbox_gpu_profiles[i].key) == 0) {
