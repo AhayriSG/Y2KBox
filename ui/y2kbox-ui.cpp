@@ -821,6 +821,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 }
             }
             ImGui::TextDisabled("Select Read-only or Read-write to unlock the directory picker. Changing the mode requires restarting Y2KBox.");
+            ImGui::TextDisabled("QEMU's VVFAT backend provides an approximately 504 MiB virtual disk; larger shared folders may not fit.");
             if (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_ONLY) {
                 ImGui::TextWrapped("Read-only mode exposes the selected host folder to XP as a read-only virtual FAT disk (host -> guest copying). Files added or changed on the host appear in XP the next time Y2KBox launches. While Y2KBox is running, do not modify files in the shared directory from the host. Use ASCII filenames only.");
             } else if (y2kbox_ui_host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_WRITE) {
