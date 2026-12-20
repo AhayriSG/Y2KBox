@@ -77,8 +77,16 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
    - MMX verification
    - SSE/SSE2 verification
    - Unified x87/MMX/SSE/SSE2 extended verification
+   - **CPUBurn strict verification** (`cpuburn-test`), covering CPU-emulation stability under sustained workloads across supported execution modes.
 
-   These tests should strengthen automated verification and help detect regressions in CPU emulation. They should be added to the CI verification system rather than introducing unnecessary runtime checks or changing the normal user's configuration.
+   Y2KBox also has a separate **SVGA FIFO, BQL, and SDL2 concurrency verification** stage, covering:
+
+   - **Layer A:** Unit and model verification
+   - **Layer B:** Stress testing
+   - **Layer C:** AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan)
+   - **Layer D:** ThreadSanitizer (TSan) and multi-seed verification
+
+   These tests strengthen automated verification of CPU emulation, graphics synchronization, and host-side concurrency, helping detect regressions before they reach users. They should be added to the CI verification system rather than introducing unnecessary runtime checks or changing the normal user's configuration.
 
    **If you own or have access to a physical Pentium 4 Northwood system with a 32-bit Windows XP guest installation, you can help the project tremendously.**
 
