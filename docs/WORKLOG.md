@@ -3421,8 +3421,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Owner Windows XP acceptance:** Owner confirmed the T35 *Joint Operations: Typhoon Rising* menu flicker and Base Assault missing-water anomalies are fixed after the merge. Additional testing across many other games found no regressions. Marked T35 DONE.
 - **New T37 (P3):** Record two separate, rare game-level loading-scene stalls for investigation: (1) *Need for Speed Underground 2* replay mode, finally reproduced once after many attempts; (2) *Grand Theft Auto: Vice City* when starting a New Game, reportedly present for a long time and observed on the first New Game start. Both leave Y2KBox responsive and recoverable; the game can be ended through Windows XP Task Manager. The T33b fix in PR #41 / `3be19a8ce7c8866a40446751f9662fdf03220ed1` prevents the former replay issue from deadlocking/freezing the whole emulator. Root cause is unknown; investigate the titles independently and do not assume a shared cause.
 
+## Session 208 — T10 3D host backend validation completed
 
-## Session 208 — Comprehensive CI verification expansion + 3 upstream QEMU i386 fixes (`test/expand-ci-verification`, PR #45)
+- Reviewed [issue #29](https://github.com/AhayriSG/Y2KBox/issues/29): contributor testing documents live Windows XP guest rendering/workloads on a Linux/KVM host using the Y2KBox DXVK/Vulkan backend, including *Hidden & Dangerous 2* and *Crazy Taxi*. The contributor later supplied fresh logs from the latest unmodified Linux build.
+- This provides the missing live Linux-host guest validation beyond CI's lavapipe headless smoke test. Marked T10 DONE; Windows owner gameplay validation was already accepted.
+- The approximately 12–17 FPS reported in issue #29 remains a separate guest-side performance limitation/investigation. It does not invalidate the fact that the Linux backend renders live guest workloads. Render-thread pinning remains under T14.
+
+
+
+## Session 209 — T32 native host-x87 JIT trampoline recovery marked DONE
+
+- Re-reviewed T32 against the merged recovery PR #30 (`dc722b22398c6f573b7857c4024123d791a11334`). The recovered native host-x87 JIT trampoline implementation is on `main`; hosted Linux/Windows builds and the x87/FPU and SSE/SSE2 verification workflows passed.
+- Owner confirmed continued use of post-T32 Windows XP builds with the recovered implementation enabled. F1 Challenge '99-'02 and Joint Operations were subsequently run without reported regressions. No controlled before/after A/B game benchmark values were collected; the documentation explicitly records that limitation and makes no quantitative performance-gain claim.
+- Marked T32 DONE because implementation, automated verification, and owner runtime use are established. A/B benchmark figures are additional performance evidence, not a remaining implementation-completion gate. Separate physical Pentium 4 Northwood silicon validation was not performed and remains an independent hardware-validation item.
+
+## Session 210 — Comprehensive CI verification expansion + 3 upstream QEMU i386 fixes (`test/expand-ci-verification`, PR #45)
 
 - **Goal:** Following PR #44's T35 fix, substantially harden and expand Y2KBox's Ring-0 architectural and two-stage hardware-reference CI verification suites so similar exception-gating, paging/fault-restart, lazy-FPU preemption, TLB, and FP/SIMD corner cases are caught automatically before shipping.
 - **Three real upstream QEMU i386 bugs fixed (two caught directly by our newly expanded CI suites!):**
@@ -3451,3 +3464,5 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `nasm -fbin -Werror` clean on `fpu_cr0_guest.asm` (`61,412` B) and `tcg_arch_test.asm` (`6,656` B); `bash -n xp/fpuverify/run_fpu_verify.sh` clean; `git diff --check` clean.
   - All 4 two-stage C verifiers compiled cleanly with `-Wall -Wextra -Werror`, passed `check_hw_asm.sh` and 32-bit IA-32 Northwood PIC audits (`0` relocations), passed self-tests (`sse_verify` `13/13`, `mmx_verify` `7/7`, `fpu_verify` `29/29`), and executed all `178,473` cases natively on local `AMD EPYC` hardware (`sse_verify --compare-ref` vs Xeon CI ref: `exact_diffs=0 approx_diffs=4`).
   - Hosted GitHub Actions Linux/Windows CI verification runs on PR #45; physical Pentium 4 Northwood silicon validation remains separate.
+- **Owner Windows XP acceptance:** Owner tested the PR build and reported no regressions. This is owner runtime acceptance; hosted CI and physical Pentium 4 Northwood silicon validation remain separately recorded and must not be inferred from it.
+
