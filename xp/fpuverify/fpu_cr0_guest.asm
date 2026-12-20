@@ -1287,10 +1287,10 @@ run_group6_mf_enc_align:
     inc dword [g6_count]
     PROBE_INSN str_g6_nw_fxrstor, 0, 0, {fxrstor [fx_scratch]}
     inc dword [g6_count]
-    PROBE_INSN str_g6_nw_fldcw,   0, 0, {fldcw [cw_unmask_zm]}
+    ; Waiting ops (including FLDCW when ES is already 1) MUST raise #MF (vector 16);
+    ; invalid x87 opcode MUST still raise #UD (6):
+    PROBE_INSN str_g6_w_fldcw,    16, 0, {fldcw [cw_unmask_zm]}
     inc dword [g6_count]
-
-    ; Waiting ops MUST raise #MF (vector 16); invalid x87 opcode MUST still raise #UD (6):
     PROBE_INSN str_g6_w_fwait,    16, 0, {fwait}
     inc dword [g6_count]
     PROBE_INSN str_g6_w_fnop,     16, 0, {fnop}
@@ -1701,7 +1701,11 @@ run_group7_paging_atomicity:
     inc dword [g7_count]
     cmp dword [pf_count], 1
     jne .g7_7_fail
-    cmp dword [pf_cr2], PG_HI_VA
+    ; Cross-page FXSAVE may probe either first byte (0x00401000 on TCG) or
+    ; end of the 512B area (0x004010FF on Intel/AMD microcode) on the guard page.
+    mov eax, [pf_cr2]
+    and eax, 0xFFFFF000
+    cmp eax, PG_HI_VA
     jne .g7_7_fail
     cmp dword [pf_err], 0x02
     jne .g7_7_fail
@@ -2653,7 +2657,7 @@ str_g6_nw_fnstsw:     db "g6_mf_nw_fnstsw_ok", 0
 str_g6_nw_fnstcw:     db "g6_mf_nw_fnstcw_ok", 0
 str_g6_nw_fxsave:     db "g6_mf_nw_fxsave_ok", 0
 str_g6_nw_fxrstor:    db "g6_mf_nw_fxrstor_ok", 0
-str_g6_nw_fldcw:      db "g6_mf_nw_fldcw_ok", 0
+str_g6_w_fldcw:       db "g6_mf_w_fldcw", 0
 str_g6_w_fwait:       db "g6_mf_w_fwait", 0
 str_g6_w_fnop:        db "g6_mf_w_fnop", 0
 str_g6_w_fld1:        db "g6_mf_w_fld1", 0

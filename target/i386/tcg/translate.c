@@ -3483,11 +3483,13 @@ static void gen_sty_env_A0(DisasContext *s, int offset, bool align)
  * x87 instruction that must check for pending unmasked #MF (FPUS_SE) before
  * executing (Intel SDM Vol. 1 Section 8.6.1).
  *
- * Non-waiting control ops (FNSTENV, FNSTCW, FNSAVE, FNSTSW, FLDCW, FLDENV,
- * FRSTOR, FNCLEX, FNINIT, FENI/FDISI/FSETPM) and illegal encodings return
- * false so #UD retains priority over #MF and non-waiting ops never fault #MF.
- * FNOP (mod == 3, op == 0x0a, rm == 0) is also excluded here because its case
- * emits translator_io_start() + gen_fwait() directly.
+ * Non-waiting control ops (FNSTENV, FNSTCW, FNSAVE, FNSTSW, FLDENV, FRSTOR,
+ * FNCLEX, FNINIT, FENI/FDISI/FSETPM) and illegal encodings return false so #UD
+ * retains priority over #MF and non-waiting ops never fault #MF. FLDCW (0x0d)
+ * IS a waiting op (verified on Intel/AMD silicon via KVM): it faults #MF if ES
+ * is already set prior to execution, while unmasking a flag when ES==0 leaves
+ * #MF pending for the next waiting op. FNOP (mod == 3, op == 0x0a, rm == 0) is
+ * excluded here because its case emits translator_io_start() + gen_fwait().
  */
 static bool x87_is_waiting_op(DisasContext *s, int mod, int op, int rm)
 {
@@ -3495,6 +3497,7 @@ static bool x87_is_waiting_op(DisasContext *s, int mod, int op, int rm)
         switch (op) {
         case 0x00 ... 0x08:
         case 0x0a ... 0x0b:
+        case 0x0d:
         case 0x10 ... 0x1b:
         case 0x1d:
         case 0x1f:
