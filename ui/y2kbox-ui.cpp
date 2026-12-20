@@ -926,7 +926,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
 
 
     if (y2kbox_ui_show_display_settings) {
-        ImGui::SetNextWindowSize(ImVec2(520.0f, 290.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(520.0f, 390.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Display Settings", &y2kbox_ui_show_display_settings)) {
             bool start_fullscreen = y2kbox_ui_start_fullscreen;
             if (ImGui::Checkbox("Start in Fullscreen mode", &start_fullscreen)) {
@@ -967,11 +967,20 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 }
             }
             ImGui::TextWrapped(
-                "Reports a period-accurate D3D8/D3D9 GPU identity to Windows XP "
-                "games that reject VMware SVGA II (15AD:0405) in their video-card "
-                "databases (e.g. The Sims 2, SimCity 4, Oblivion). Requires a "
-                "one-time install of Y2KBox Guest Tools inside Windows XP. "
-                "Changes apply live on the next game launch.");
+                "This changes only the guest-visible GPU compatibility identity. "
+                "It does not emulate a physical NVIDIA GeForce card, and it does "
+                "not mean you should install NVIDIA GPU drivers. The NVIDIA "
+                "GeForce 6800 GT identity can improve compatibility with games "
+                "that reject VMware SVGA II (for example, The Sims 2).");
+
+            ImGui::Spacing();
+            ImGui::TextWrapped(
+                "Do not confuse this compatibility identity with the actual "
+                "virtual GPU or its driver. Install and configure the VMware "
+                "SVGA II guest driver by following the Usage Guide in "
+                "Y2KBox > Help. The selected compatibility identity requires "
+                "a one-time install of Y2KBox Guest Tools inside Windows XP "
+                "and applies to games launched afterward.");
             ImGui::Spacing();
             if (ImGui::Button("Insert Y2KBox Guest Tools Disc")) {
                 y2kbox_ui_insert_guest_tools_disc();
