@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 185–207; older context above is retained for continuity.
+> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 201–210; older context above is retained for continuity.
 
 ## How to use this file
 
@@ -344,3 +344,10 @@
 - This closes the missing live Linux-host guest validation; CI headless lavapipe smoke testing and Windows owner gameplay validation were already recorded. T10 is now DONE.
 - The issue's ~12–17 FPS results describe a separate guest-side performance ceiling, not a failure of the Linux backend to render. Keep performance investigation separate; render-thread pinning remains tracked under T14.
 
+### Session 209 — T32 native host-x87 JIT trampoline recovery marked DONE
+- PR #30 (`dc722b22398c6f573b7857c4024123d791a11334`) is merged; hosted Linux/Windows builds and x87/FPU plus SSE/SSE2 verification passed. Owner has used post-T32 Windows XP builds with the recovered path enabled, with F1 Challenge and Joint Operations subsequently run without reported regressions. No controlled before/after benchmark figures were collected; no quantitative gain is claimed. Physical Pentium 4 Northwood silicon validation remains separate and was not performed.
+
+### Session 210 — Comprehensive CI verification expansion + 3 upstream QEMU i386 fixes (PR #45)
+- Expanded Ring-0 architectural/lazy-FPU verification from 72 to 259 checks across 8 groups, including CR0/CR4 gates, x87 waiting-operation `#MF`, paging fault-restart atomicity, exception precedence and real PIT IRQ0 preemptive lazy-FPU switching; runs across four TCG FP configurations plus KVM where available.
+- Expanded `tcg_arch_test.asm` from 25 to 35 checks and the four two-stage hardware-reference suites from 125,539 to 178,473 cases. Fixed three i386 TCG issues: `MOVNTQ`/`MOVNTDQ` register-form `#UD`, memory-SNaN propagation in x87 arithmetic, and pending `#MF` checks on waiting x87 instructions.
+- Owner tested the PR build in Windows XP and reported no regressions. Hosted CI status and physical Pentium 4 Northwood silicon validation remain separate evidence; no Northwood hardware result is claimed.

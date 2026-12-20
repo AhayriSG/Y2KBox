@@ -2385,7 +2385,8 @@ static void generate_t35_sse_extension_cases(CaseVec *cv, uint32_t trials_per_op
 
     /* 7. Deterministic randomized trials for ops 117..122 (preserves PRNG stream) */
     uint64_t rng = seed ^ 0x5433355353454558ULL;
-    uint32_t n = (trials_per_op < 64u) ? trials_per_op : 64u;
+    uint32_t n = (trials_per_op <= 32u) ? (trials_per_op * 2u) : (trials_per_op * 14u);
+    if (n > 2400u) n = 2400u;
     for (SseOpId op = SSE_OP_BASE_COUNT; op < SSE_OP_XMM_CACHE_ALL_OPS; op++) {
         for (uint32_t t = 0; t < n; t++) {
             uint64_t r = splitmix64(&rng);
@@ -2562,6 +2563,89 @@ static void generate_t35_sse_extension_cases(CaseVec *cv, uint32_t trials_per_op
                     fill_rand_bytes16(tc.op_b, &rng2);
                 }
                 cv_push(cv, &tc);
+            }
+        }
+
+        /* 8E. Session 208 directed DAZ/FTZ/all-4-RC x edge matrix on extended ops 117..125 */
+        {
+            static const uint32_t s208_mxcsrs[8] = {
+                SSE_MXCSR_DEFAULT,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_DOWN,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_UP,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_RC_ZERO,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_PE,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_FTZ,
+                SSE_MXCSR_DEFAULT | SSE_MXCSR_DAZ | SSE_MXCSR_FTZ | SSE_MXCSR_RC_DOWN,
+            };
+            static const uint32_t s208_f32[12] = {
+                0x00000000u, 0x80000000u, 0x00000001u, 0x80000001u,
+                0x007FFFFFu, 0x3F800000u, 0xBF800000u, 0x3F000001u,
+                0x7F7FFFFFu, 0x7F800000u, 0x7FC01234u, 0x7F801234u
+            };
+            static const uint64_t s208_f64[12] = {
+                0x0000000000000000ULL, 0x8000000000000000ULL,
+                0x0000000000000001ULL, 0x8000000000000001ULL,
+                0x000FFFFFFFFFFFFFULL, 0x3FF0000000000000ULL,
+                0xBFF0000000000000ULL, 0x3FE0000000000001ULL,
+                0x7FEFFFFFFFFFFFFFULL, 0x7FF0000000000000ULL,
+                0x7FF8000000001234ULL, 0x7FF0000000001234ULL
+            };
+            /* Exhaustive 16 MEM_FP_ARITH ops x 8 MXCSR modes x 6 edge pairs = 768 cases */
+            for (uint16_t extra = 0; extra < 16; extra++) {
+                for (size_t mi = 0; mi < 8; mi++) {
+                    for (size_t ei = 0; ei < 6; ei++) {
+                        SseTestCase tc = make_base_case(SSE_OP_MEM_FP_ARITH, SSE_CASE_DIRECTED,
+                                                        s208_mxcsrs[mi], extra);
+                        if (extra >= 8) {
+                            put_u64x2(tc.op_a, s208_f64[(ei * 2) % 12], s208_f64[(ei * 2 + 1) % 12]);
+                            put_u64x2(tc.op_b, s208_f64[(ei * 2 + 3) % 12], s208_f64[(ei * 2 + 5) % 12]);
+                        } else {
+                            put_u32x4(tc.op_a, s208_f32[(ei * 2) % 12], s208_f32[(ei * 2 + 1) % 12],
+                                      s208_f32[(ei * 2 + 2) % 12], s208_f32[(ei * 2 + 3) % 12]);
+                            put_u32x4(tc.op_b, s208_f32[(ei * 2 + 4) % 12], s208_f32[(ei * 2 + 5) % 12],
+                                      s208_f32[(ei * 2 + 6) % 12], s208_f32[(ei * 2 + 7) % 12]);
+                        }
+                        cv_push(cv, &tc);
+                    }
+                }
+            }
+            /* Exhaustive 16 SCALAR_UPPER_PRESERVE ops x 8 MXCSR modes x 6 edge pairs = 768 cases */
+            for (uint16_t extra = 0; extra < 16; extra++) {
+                for (size_t mi = 0; mi < 8; mi++) {
+                    for (size_t ei = 0; ei < 6; ei++) {
+                        SseTestCase tc = make_base_case(SSE_OP_SCALAR_UPPER_PRESERVE, SSE_CASE_DIRECTED,
+                                                        s208_mxcsrs[mi], extra);
+                        if (extra < 8) {
+                            put_u32x4(tc.op_a, s208_f32[(ei * 2) % 12], 0xDEADBEEFu, 0xCAFEBABEu, 0x55AA33CCu);
+                            put_u32x4(tc.op_b, s208_f32[(ei * 2 + 5) % 12], 0x11223344u, 0x55667788u, 0x99AABBCCu);
+                        } else {
+                            put_u64x2(tc.op_a, s208_f64[(ei * 2) % 12], 0xDEADBEEFCAFEBABEULL);
+                            put_u64x2(tc.op_b, s208_f64[(ei * 2 + 5) % 12], 0x0123456789ABCDEFULL);
+                        }
+                        cv_push(cv, &tc);
+                    }
+                }
+            }
+            /* Exhaustive 8 MEM_FP_CMP ops x 8 MXCSR modes x 6 edge pairs = 384 cases */
+            for (uint16_t extra = 0; extra < 8; extra++) {
+                for (size_t mi = 0; mi < 8; mi++) {
+                    for (size_t ei = 0; ei < 6; ei++) {
+                        SseTestCase tc = make_base_case(SSE_OP_MEM_FP_CMP, SSE_CASE_DIRECTED,
+                                                        s208_mxcsrs[mi], extra);
+                        bool is_f64 = (extra == 2 || extra == 3 || extra == 6 || extra == 7);
+                        if (is_f64) {
+                            put_u64x2(tc.op_a, s208_f64[(ei * 2) % 12], s208_f64[(ei * 2 + 1) % 12]);
+                            put_u64x2(tc.op_b, s208_f64[(ei * 2 + 2) % 12], s208_f64[(ei * 2 + 7) % 12]);
+                        } else {
+                            put_u32x4(tc.op_a, s208_f32[(ei * 2) % 12], s208_f32[(ei * 2 + 1) % 12],
+                                      s208_f32[(ei * 2 + 2) % 12], s208_f32[(ei * 2 + 3) % 12]);
+                            put_u32x4(tc.op_b, s208_f32[(ei * 2 + 2) % 12], s208_f32[(ei * 2 + 7) % 12],
+                                      s208_f32[(ei * 2 + 4) % 12], s208_f32[(ei * 2 + 9) % 12]);
+                        }
+                        cv_push(cv, &tc);
+                    }
+                }
             }
         }
     }

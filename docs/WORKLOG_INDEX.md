@@ -295,3 +295,6 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 209
 - **Session 209 — T32 (P1) native host-x87 JIT trampoline recovery marked DONE:** PR #30 (`dc722b22`) is merged; hosted Linux/Windows builds and x87/FPU plus SSE/SSE2 verification passed. Owner has used post-T32 Windows XP builds with the recovered path enabled, with F1 Challenge and Joint Operations subsequently run without reported regressions. No controlled before/after A/B benchmark figures were collected, and no quantitative gain is claimed; benchmarks are recorded as additional evidence rather than a completion gate. Physical Pentium 4 Northwood silicon validation remains separate and was not performed. See Session 209 in `WORKLOG.md`.
+
+## Session 210
+- **Session 210 — PR #45 comprehensive i386 TCG verification expansion:** fixed three upstream QEMU i386 issues; expanded the Ring-0 architectural/lazy-FPU guest from 72 to 259 checks across 8 groups, the bare-metal architectural suite from 25 to 35 checks, and the four two-stage FP/SIMD reference suites from 125,539 to 178,473 cases. Owner tested the PR build in Windows XP and reported no regressions. Hosted CI status and physical Pentium 4 Northwood silicon validation remain distinct evidence. See Session 210 in `WORKLOG.md`.
