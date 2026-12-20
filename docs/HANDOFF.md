@@ -133,6 +133,8 @@ The normal workflow is sequential handoff between agents (for example, Claude to
 * **Performance is the point, for ALL guest instruction classes** (integer, flags, x87,
   MMX/SSE/SSE2, string ops, memory/MMU, interrupts and ring transitions, I/O), not only
   SSE2. SSE2 was merely the first thing measured. See T13.
+
+* **GPU Compatibility Identity (Display UI):** selecting `NVIDIA GeForce 6800 GT (10DE:0045)` changes the guest-visible compatibility identity; it does **not** emulate a physical NVIDIA GeForce card and does not mean users should install NVIDIA GPU drivers. This identity option exists to improve compatibility with some games (for example, *The Sims 2*). Users should install/configure the VMware SVGA II guest driver by following the **Usage Guide** in Y2KBox UI → Help. Do not confuse the compatibility identity with the actual virtual GPU/driver stack.
 * **3D: VMware SVGA3D via qemu-vmvga** (https://github.com/qemus/qemu-vmvga: VMware SVGA II
   device with SVGA3D rendered through DXVK; XP driver = VMware Tools 10.0.12, SVGA driver 12.01.08).
   Owner proposed this on 2026-11-14 instead of the VBoxVGA 5.2.x plan; evaluated in section 8a.
