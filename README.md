@@ -74,6 +74,7 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
    If the investigation suggests that a graphical or compatibility issue originates from CPU emulation under **Windows TCG**, you can also ask the coding agent to improve Y2KBox's CPU verification system by adding new, targeted test cases strictly for CI verification. Relevant coverage includes:
 
    - x87/FPU verification
+   - MMX two-stage verification (Isolation → Stage 1: Hardware vs. SoftFloat → Stage 2: Fast vs. SoftFloat)
    - SSE/SSE2 verification
    - Unified x87/MMX/SSE/SSE2 extended verification
 
