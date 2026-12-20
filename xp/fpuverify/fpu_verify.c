@@ -986,6 +986,168 @@ static void gen_exception_and_host_state_suite(CaseVec *v, uint64_t seed)
     }
 }
 
+/* Session 208: high-density multi-cycle MMX/EMMS/x87/SSE2, 8-deep x87 stack +
+ * FLDCW mid-chain toggle, exact Page 1->2 guard edges, and extra cross-unit
+ * randomized stress sequences (appended after Session 205 to preserve IDs). */
+static void gen_session208_verification_expansion(CaseVec *v, uint64_t seed, const char *tier)
+{
+    FPUSeqCase c;
+    static const uint16_t s208_cws[4] = { 0x037Fu, 0x0F7Fu, 0x027Fu, 0x077Fu };
+    static const uint32_t s208_mx[4]  = { 0x1F80u, 0x3F80u, 0x5F80u, 0x9FC0u };
+    static const double   s208_ang[8] = {
+        0.0, 0.375, -0.625, 1.0, -1.25, 2.0, -2.75, 4.5
+    };
+
+    /* 1. Multi-cycle MMX -> EMMS -> x87 -> FSTP -> SSE2 -> MMX -> EMMS -> x87 (4x4x8 = 128 cases) */
+    for (uint8_t cwi = 0; cwi < 4; cwi++) {
+        for (uint8_t mxi = 0; mxi < 4; mxi++) {
+            for (uint8_t cvt = 0; cvt < 8; cvt++) {
+                case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87,
+                                  seed + 0x208000u + (uint64_t)cwi * 64u + (uint64_t)mxi * 16u + cvt);
+                c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+                c.init_x87_cw = s208_cws[cwi];
+                c.alt_x87_cw  = s208_cws[(cwi + 1u) & 3u];
+                c.init_mxcsr  = s208_mx[mxi];
+                c.alt_mxcsr   = s208_mx[(mxi + 1u) & 3u];
+                c.mem_mode    = FPU_MEM_PAGE0_ALIGNED;
+                c.mem_offset  = 0x0040u;
+                /* Cycle 1: MMX + 8-reg xmm_cache burst -> EMMS -> x87 hx87 arith + FSTP */
+                case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(12u + (cvt % 10u)), 0);
+                case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (mxi & 3u)), 0);
+                case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+                case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                case_add_step(&c, FSEQ_OP_X87_FMUL, 3, 0);
+                case_add_step(&c, FSEQ_OP_X87_MEM_ST, 1, 0);
+                /* Cycle 2: LDMXCSR + SSE_FAST + MMX_XMM_CVT -> EMMS -> FLDCW + x87 FADD */
+                case_add_step(&c, FSEQ_OP_LDMXCSR_ALT, 0, 0);
+                case_add_step(&c, FSEQ_OP_SSE_ADD, cvt, 0);
+                case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, cvt, 0);
+                case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+                case_add_step(&c, FSEQ_OP_FLDCW_ALT, 0, 0);
+                case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                case_add_step(&c, FSEQ_OP_X87_FADD, 2, 0);
+                case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + ((mxi + 2u) & 3u)), 0);
+                cv_push(v, &c);
+            }
+        }
+    }
+
+    /* 2. Exact Page 1->2 legal vs #PF guard-edge sweep for x87 m32/m64 & SSE unaligned m128 */
+    static const struct {
+        uint8_t  op;
+        uint8_t  arg;
+        uint16_t legal_off;
+        uint16_t fault_off;
+        uint8_t  fault_kind;
+    } guard_probes[] = {
+        { FSEQ_OP_X87_MEM_LD, 0, 0x1FFCu, 0x1FFDu, FPU_FAULT_PF_NP_READ  }, /* fld m32 (4B) */
+        { FSEQ_OP_X87_MEM_LD, 1, 0x1FF8u, 0x1FF9u, FPU_FAULT_PF_NP_READ  }, /* fld m64 (8B) */
+        { FSEQ_OP_X87_MEM_ST, 1, 0x1FFCu, 0x1FFDu, FPU_FAULT_PF_NP_WRITE }, /* fstp m32 (4B) */
+        { FSEQ_OP_X87_MEM_ST, 2, 0x1FF8u, 0x1FF9u, FPU_FAULT_PF_NP_WRITE }, /* fstp m64 (8B) */
+        { FSEQ_OP_SSE_MEM_LD, 1, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_READ  }, /* movups ld (16B) */
+        { FSEQ_OP_SSE_MEM_LD, 3, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_READ  }, /* movdqu ld (16B) */
+        { FSEQ_OP_SSE_MEM_ST, 1, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_WRITE }, /* movups st (16B) */
+        { FSEQ_OP_SSE_MEM_ST, 3, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_WRITE }, /* movdqu st (16B) */
+    };
+    for (size_t gi = 0; gi < sizeof(guard_probes) / sizeof(guard_probes[0]); gi++) {
+        /* Legal exact-edge access */
+        case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed + 0x208400u + gi * 2u);
+        c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+        c.init_x87_depth = 3;
+        c.mem_mode = FPU_MEM_PAGE12_CROSS;
+        c.mem_offset = guard_probes[gi].legal_off;
+        case_add_step(&c, FSEQ_OP_SSE_ADD, (uint8_t)(gi & 7u), 0);
+        case_add_step(&c, guard_probes[gi].op, guard_probes[gi].arg, 0);
+        case_add_step(&c, FSEQ_OP_X87_FADD, 2, 0);
+        cv_push(v, &c);
+
+        /* Faulting 1-byte-over guard-page access */
+        case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed + 0x208400u + gi * 2u + 1u);
+        c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
+        c.init_x87_depth = 3;
+        c.mem_mode = FPU_MEM_PAGE12_CROSS;
+        c.mem_offset = guard_probes[gi].fault_off;
+        c.expected_fault = guard_probes[gi].fault_kind;
+        c.expected_cr2_off = 0x2000u;
+        case_add_step(&c, FSEQ_OP_SSE_ADD, (uint8_t)(gi & 7u), 0);
+        case_add_step(&c, guard_probes[gi].op, guard_probes[gi].arg, 0);
+        cv_push(v, &c);
+    }
+
+    /* 3. High-density cross-unit randomized stress sequences (scaled cleanly by tier) */
+    uint32_t extra_rand = 1500u;
+    if (strcmp(tier, "fast") == 0)          extra_rand = 200u;
+    else if (strcmp(tier, "ci") == 0)       extra_rand = 1500u;
+    else if (strcmp(tier, "nightly") == 0)  extra_rand = 3000u;
+    else if (strcmp(tier, "extended") == 0) extra_rand = 4000u;
+
+    uint64_t rstate = seed ^ 0x5332303846505552ULL;
+    for (uint32_t i = 0; i < extra_rand; i++) {
+        uint64_t cs = sm64_next(&rstate);
+        case_init_default(&c, FPU_CAT_RANDOM_SEQ, cs);
+        c.flags = FPU_CASE_RANDOM | FPU_CASE_CHECK_CANARIES;
+        c.init_x87_depth = (uint8_t)(2u + (sm64_next(&rstate) % 5u));
+        c.init_x87_cw = s208_cws[sm64_next(&rstate) & 3u];
+        c.alt_x87_cw  = s208_cws[sm64_next(&rstate) & 3u];
+        c.init_mxcsr  = s208_mx[sm64_next(&rstate) & 3u];
+        c.alt_mxcsr   = s208_mx[sm64_next(&rstate) & 3u];
+        uint32_t mm = (uint32_t)(sm64_next(&rstate) % 8u);
+        if (mm < 5u) {
+            c.mem_mode = FPU_MEM_PAGE0_ALIGNED;
+            c.mem_offset = (uint16_t)(0x0040u + ((sm64_next(&rstate) & 3u) * 16u));
+        } else {
+            c.mem_mode = FPU_MEM_PAGE01_CROSS;
+            c.mem_offset = (uint16_t)(0x0FF0u + (sm64_next(&rstate) % 12u));
+        }
+        f64_to_ext80(s208_ang[sm64_next(&rstate) & 7u], c.init_st[0]);
+        bool in_mmx = false;
+        uint32_t nsteps = 10u + (uint32_t)(sm64_next(&rstate) % 12u);
+        for (uint32_t s = 0; s < nsteps && c.step_count + 3u < FPU_MAX_STEPS; s++) {
+            uint32_t b = (uint32_t)(sm64_next(&rstate) % 100u);
+            if (in_mmx) {
+                if (b < 35u) {
+                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(sm64_next(&rstate) % 22u), 0);
+                } else if (b < 55u) {
+                    case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, (uint8_t)(sm64_next(&rstate) & 7u), 0);
+                } else if (b < 75u) {
+                    case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
+                } else {
+                    case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
+                    in_mmx = false;
+                }
+            } else {
+                if (b < 20u) {
+                    case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
+                } else if (b < 38u) {
+                    case_add_step(&c, FSEQ_OP_FLDCW_ALT, (uint8_t)(sm64_next(&rstate) & 1u), 0);
+                    case_add_step(&c, (uint8_t)(FSEQ_OP_X87_FADD + (sm64_next(&rstate) % 4u)),
+                                  (uint8_t)(sm64_next(&rstate) % 5u), 0);
+                } else if (b < 50u) {
+                    /* Keep chained random sequences strictly bit-exact across Intel/AMD/SoftFloat
+                     * (transcendental FSIN/FCOS 1-2 ULP tolerance is covered in dedicated trig suites). */
+                    if (sm64_next(&rstate) & 1u) {
+                        case_add_step(&c, FSEQ_OP_X87_CMP_BR, (uint8_t)(sm64_next(&rstate) % 6u), 0);
+                    } else {
+                        case_add_step(&c, FSEQ_OP_SSE_CVT_FP, (uint8_t)(sm64_next(&rstate) % 10u), 0);
+                    }
+                } else if (b < 65u) {
+                    case_add_step(&c, FSEQ_OP_LDMXCSR_ALT, (uint8_t)(sm64_next(&rstate) & 1u), 0);
+                    case_add_step(&c, (uint8_t)(FSEQ_OP_SSE_ADD + (sm64_next(&rstate) % 4u)),
+                                  (uint8_t)(sm64_next(&rstate) & 7u), 0);
+                } else if (b < 82u) {
+                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(sm64_next(&rstate) % 22u), 0);
+                    in_mmx = true;
+                } else {
+                    case_add_step(&c, FSEQ_OP_SSE_X87_BRIDGE, (uint8_t)(sm64_next(&rstate) & 3u), 0);
+                }
+            }
+        }
+        cv_push(v, &c);
+    }
+}
+
 /* ============================================================================
  * 2.E: Full 4-Page Memory-Boundary, Crossing, #PF/#GP & Canary Suite
  * ============================================================================ */
@@ -2184,162 +2346,6 @@ static void gen_session205_jotr_and_mmx_suite(CaseVec *v, uint64_t seed)
                 } else {
                     case_add_step(&c, (uint8_t)(FSEQ_OP_SSE_ADD + (sm64_next(&rstate) % 3u)),
                                   (uint8_t)(sm64_next(&rstate) & 7u), 0);
-                }
-            }
-        }
-        cv_push(v, &c);
-    }
-}
-
-/* Session 208: high-density multi-cycle MMX/EMMS/x87/SSE2, 8-deep x87 stack +
- * FLDCW mid-chain toggle, exact Page 1->2 guard edges, and extra cross-unit
- * randomized stress sequences (appended after Session 205 to preserve IDs). */
-static void gen_session208_verification_expansion(CaseVec *v, uint64_t seed, const char *tier)
-{
-    FPUSeqCase c;
-    static const uint16_t s208_cws[4] = { 0x037Fu, 0x0F7Fu, 0x027Fu, 0x077Fu };
-    static const uint32_t s208_mx[4]  = { 0x1F80u, 0x3F80u, 0x5F80u, 0x9FC0u };
-    static const double   s208_ang[8] = {
-        0.0, 0.375, -0.625, 1.0, -1.25, 2.0, -2.75, 4.5
-    };
-
-    /* 1. Multi-cycle MMX -> EMMS -> x87 -> FSTP -> SSE2 -> MMX -> EMMS -> x87 (4x4x8 = 128 cases) */
-    for (uint8_t cwi = 0; cwi < 4; cwi++) {
-        for (uint8_t mxi = 0; mxi < 4; mxi++) {
-            for (uint8_t cvt = 0; cvt < 8; cvt++) {
-                case_init_default(&c, FPU_CAT_MIX_MMX_EMMS_X87,
-                                  seed + 0x208000u + (uint64_t)cwi * 64u + (uint64_t)mxi * 16u + cvt);
-                c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
-                c.init_x87_cw = s208_cws[cwi];
-                c.alt_x87_cw  = s208_cws[(cwi + 1u) & 3u];
-                c.init_mxcsr  = s208_mx[mxi];
-                c.alt_mxcsr   = s208_mx[(mxi + 1u) & 3u];
-                c.mem_mode    = FPU_MEM_PAGE0_ALIGNED;
-                c.mem_offset  = 0x0040u;
-                /* Cycle 1: MMX + 8-reg xmm_cache burst -> EMMS -> x87 hx87 arith + FSTP */
-                case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(12u + (cvt % 10u)), 0);
-                case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (mxi & 3u)), 0);
-                case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
-                case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
-                case_add_step(&c, FSEQ_OP_X87_FMUL, 3, 0);
-                case_add_step(&c, FSEQ_OP_X87_MEM_ST, 1, 0);
-                /* Cycle 2: LDMXCSR + SSE_FAST + MMX_XMM_CVT -> EMMS -> FLDCW + x87 FADD */
-                case_add_step(&c, FSEQ_OP_LDMXCSR_ALT, 0, 0);
-                case_add_step(&c, FSEQ_OP_SSE_ADD, cvt, 0);
-                case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, cvt, 0);
-                case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
-                case_add_step(&c, FSEQ_OP_FLDCW_ALT, 0, 0);
-                case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
-                case_add_step(&c, FSEQ_OP_X87_FADD, 2, 0);
-                case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + ((mxi + 2u) & 3u)), 0);
-                cv_push(v, &c);
-            }
-        }
-    }
-
-    /* 2. Exact Page 1->2 legal vs #PF guard-edge sweep for x87 m32/m64 & SSE unaligned m128 */
-    static const struct {
-        uint8_t  op;
-        uint8_t  arg;
-        uint16_t legal_off;
-        uint16_t fault_off;
-        uint8_t  fault_kind;
-    } guard_probes[] = {
-        { FSEQ_OP_X87_MEM_LD, 0, 0x1FFCu, 0x1FFDu, FPU_FAULT_PF_NP_READ  }, /* fld m32 (4B) */
-        { FSEQ_OP_X87_MEM_LD, 1, 0x1FF8u, 0x1FF9u, FPU_FAULT_PF_NP_READ  }, /* fld m64 (8B) */
-        { FSEQ_OP_X87_MEM_ST, 1, 0x1FFCu, 0x1FFDu, FPU_FAULT_PF_NP_WRITE }, /* fstp m32 (4B) */
-        { FSEQ_OP_X87_MEM_ST, 2, 0x1FF8u, 0x1FF9u, FPU_FAULT_PF_NP_WRITE }, /* fstp m64 (8B) */
-        { FSEQ_OP_SSE_MEM_LD, 1, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_READ  }, /* movups ld (16B) */
-        { FSEQ_OP_SSE_MEM_LD, 3, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_READ  }, /* movdqu ld (16B) */
-        { FSEQ_OP_SSE_MEM_ST, 1, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_WRITE }, /* movups st (16B) */
-        { FSEQ_OP_SSE_MEM_ST, 3, 0x1FF0u, 0x1FF1u, FPU_FAULT_PF_NP_WRITE }, /* movdqu st (16B) */
-    };
-    for (size_t gi = 0; gi < sizeof(guard_probes) / sizeof(guard_probes[0]); gi++) {
-        /* Legal exact-edge access */
-        case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed + 0x208400u + gi * 2u);
-        c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
-        c.init_x87_depth = 3;
-        c.mem_mode = FPU_MEM_PAGE12_CROSS;
-        c.mem_offset = guard_probes[gi].legal_off;
-        case_add_step(&c, FSEQ_OP_SSE_ADD, (uint8_t)(gi & 7u), 0);
-        case_add_step(&c, guard_probes[gi].op, guard_probes[gi].arg, 0);
-        case_add_step(&c, FSEQ_OP_X87_FADD, 2, 0);
-        cv_push(v, &c);
-
-        /* Faulting 1-byte-over guard-page access */
-        case_init_default(&c, FPU_CAT_MEM_BOUNDARY, seed + 0x208400u + gi * 2u + 1u);
-        c.flags = FPU_CASE_DIRECTED | FPU_CASE_CHECK_CANARIES;
-        c.init_x87_depth = 3;
-        c.mem_mode = FPU_MEM_PAGE12_CROSS;
-        c.mem_offset = guard_probes[gi].fault_off;
-        c.expected_fault = guard_probes[gi].fault_kind;
-        c.expected_cr2_off = 0x2000u;
-        case_add_step(&c, FSEQ_OP_SSE_ADD, (uint8_t)(gi & 7u), 0);
-        case_add_step(&c, guard_probes[gi].op, guard_probes[gi].arg, 0);
-        cv_push(v, &c);
-    }
-
-    /* 3. High-density cross-unit randomized stress sequences (scaled cleanly by tier) */
-    uint32_t extra_rand = 1500u;
-    if (strcmp(tier, "fast") == 0)          extra_rand = 200u;
-    else if (strcmp(tier, "ci") == 0)       extra_rand = 1500u;
-    else if (strcmp(tier, "nightly") == 0)  extra_rand = 3000u;
-    else if (strcmp(tier, "extended") == 0) extra_rand = 4000u;
-
-    uint64_t rstate = seed ^ 0x5332303846505552ULL;
-    for (uint32_t i = 0; i < extra_rand; i++) {
-        uint64_t cs = sm64_next(&rstate);
-        case_init_default(&c, FPU_CAT_RANDOM_SEQ, cs);
-        c.flags = FPU_CASE_RANDOM | FPU_CASE_CHECK_CANARIES;
-        c.init_x87_depth = (uint8_t)(2u + (sm64_next(&rstate) % 5u));
-        c.init_x87_cw = s208_cws[sm64_next(&rstate) & 3u];
-        c.alt_x87_cw  = s208_cws[sm64_next(&rstate) & 3u];
-        c.init_mxcsr  = s208_mx[sm64_next(&rstate) & 3u];
-        c.alt_mxcsr   = s208_mx[sm64_next(&rstate) & 3u];
-        uint32_t mm = (uint32_t)(sm64_next(&rstate) % 8u);
-        if (mm < 5u) {
-            c.mem_mode = FPU_MEM_PAGE0_ALIGNED;
-            c.mem_offset = (uint16_t)(0x0040u + ((sm64_next(&rstate) & 3u) * 16u));
-        } else {
-            c.mem_mode = FPU_MEM_PAGE01_CROSS;
-            c.mem_offset = (uint16_t)(0x0FF0u + (sm64_next(&rstate) % 12u));
-        }
-        f64_to_ext80(s208_ang[sm64_next(&rstate) & 7u], c.init_st[0]);
-        bool in_mmx = false;
-        uint32_t nsteps = 10u + (uint32_t)(sm64_next(&rstate) % 12u);
-        for (uint32_t s = 0; s < nsteps && c.step_count + 3u < FPU_MAX_STEPS; s++) {
-            uint32_t b = (uint32_t)(sm64_next(&rstate) % 100u);
-            if (in_mmx) {
-                if (b < 35u) {
-                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(sm64_next(&rstate) % 22u), 0);
-                } else if (b < 55u) {
-                    case_add_step(&c, FSEQ_OP_MMX_XMM_CVT, (uint8_t)(sm64_next(&rstate) & 7u), 0);
-                } else if (b < 75u) {
-                    case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
-                } else {
-                    case_add_step(&c, FSEQ_OP_EMMS, 0, 0);
-                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
-                    case_add_step(&c, FSEQ_OP_X87_STACK, 9, 0);
-                    in_mmx = false;
-                }
-            } else {
-                if (b < 20u) {
-                    case_add_step(&c, FSEQ_OP_SSE_SHUF_INT, (uint8_t)(8u + (sm64_next(&rstate) & 3u)), 0);
-                } else if (b < 38u) {
-                    case_add_step(&c, FSEQ_OP_FLDCW_ALT, (uint8_t)(sm64_next(&rstate) & 1u), 0);
-                    case_add_step(&c, (uint8_t)(FSEQ_OP_X87_FADD + (sm64_next(&rstate) % 4u)),
-                                  (uint8_t)(sm64_next(&rstate) % 5u), 0);
-                } else if (b < 50u) {
-                    case_add_step(&c, FSEQ_OP_X87_TRIG, (uint8_t)(sm64_next(&rstate) & 1u), 0);
-                } else if (b < 65u) {
-                    case_add_step(&c, FSEQ_OP_LDMXCSR_ALT, (uint8_t)(sm64_next(&rstate) & 1u), 0);
-                    case_add_step(&c, (uint8_t)(FSEQ_OP_SSE_ADD + (sm64_next(&rstate) % 4u)),
-                                  (uint8_t)(sm64_next(&rstate) & 7u), 0);
-                } else if (b < 82u) {
-                    case_add_step(&c, FSEQ_OP_MMX_ALU, (uint8_t)(sm64_next(&rstate) % 22u), 0);
-                    in_mmx = true;
-                } else {
-                    case_add_step(&c, FSEQ_OP_SSE_X87_BRIDGE, (uint8_t)(sm64_next(&rstate) & 3u), 0);
                 }
             }
         }
