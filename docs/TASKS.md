@@ -374,32 +374,32 @@ Repo: https://github.com/qemus/qemu-vmvga (GPL-2.0-or-later, 44-file overlay for
     vs `#GP` on `0x565A`) and Linux/Windows CI checks (`-vga help`, `-device help`, `vmport_ring3_test.asm`).
 * **Completion:** no further T09 integration work is pending. The owner-run validation checklist above is the separate place to record ongoing XP driver, display/2D, D3D API, and game-compatibility observations. Do not repeat completed integration/build checks unless the source changes.
 
-## T10 (P2) 3D host backend: Linux (DXVK-native + Vulkan) and Windows — 🟡 IN PROGRESS
-**Status:** IN PROGRESS (integration committed and CI-verified; Windows owner gameplay validation accepted; Linux owner-run guest validation remains)
-qemu-vmvga renders SVGA3D through DXVK (README: Vulkan-capable GPU + `dxvk-native` on the host).
+## T10 (P2) 3D host backend: Linux (DXVK-native + Vulkan) and Windows — 🟢 DONE
+**Status:** DONE 2026-12-19 (Linux live guest validation documented in [issue #29](https://github.com/AhayriSG/Y2KBox/issues/29))
+qemu-vmvga renders SVGA3D through DXVK (README: Vulkan-capable GPU + dxvk-native on the host).
 * **Integration implemented and CI-verified.**
-  * **Linux:** `vmware_vga_dxvk_wsi.c` synthesizes a sealed-memfd `libSDL2-2.0.so.0` WSI shim (`"SDL2"`),
-    or `libSDL3.so.0` (`"SDL3"`) implementing the 21 `wsi_platform_sdl3_funcs.h` symbols when QEMU has
-    already loaded SDL2 (`--enable-sdl`). `vmware_vga_dxvk.c` searches `<exec_dir>/`, `<exec_dir>/lib/`,
-    then system paths, pre-loading `libdxvk_dxgi.so.0` (`RTLD_GLOBAL`). CI installs `libvulkan1` +
-    `mesa-vulkan-drivers` (lavapipe), packages `dxvk-native` 3.1.1 `.so.0` libs into `dist/`, and runs
-    a headless 3D smoke check (`Y2KBOX_3D_HEADLESS=1` with `lvp_icd.x86_64.json`).
-  * **Windows (`CONFIG_WIN32`) — owner-validated:** Uses a hidden `WS_POPUP | WS_DISABLED` `"STATIC"` `HWND` in
-    `vmware_vga_dxvk_wsi.c` (`"Win32"`) and `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on `"d3d9.dll"` /
-    `"d3d11.dll"` (supporting inbox Windows Direct3D with `D3D_DRIVER_TYPE_WARP` fallback on D3D11, as
-    well as optional DXVK Windows DLLs placed beside `qemu-system-i386.exe`). Repeated owner-run Windows XP
+  * **Linux:** vmware_vga_dxvk_wsi.c synthesizes a sealed-memfd libSDL2-2.0.so.0 WSI shim ("SDL2"),
+    or libSDL3.so.0 ("SDL3") implementing the 21 wsi_platform_sdl3_funcs.h symbols when QEMU has
+    already loaded SDL2 (--enable-sdl). vmware_vga_dxvk.c searches <exec_dir>/, <exec_dir>/lib/,
+    then system paths, pre-loading libdxvk_dxgi.so.0 (RTLD_GLOBAL). CI installs libvulkan1 +
+    mesa-vulkan-drivers (lavapipe), packages dxvk-native 3.1.1 .so.0 libs into dist/, and runs
+    a headless 3D smoke check (Y2KBOX_3D_HEADLESS=1 with lvp_icd.x86_64.json).
+  * **Windows (CONFIG_WIN32) — owner-validated:** Uses a hidden WS_POPUP | WS_DISABLED "STATIC" HWND in
+    vmware_vga_dxvk_wsi.c ("Win32") and LoadLibraryA/GetProcAddress/FreeLibrary on "d3d9.dll" /
+    "d3d11.dll" (supporting inbox Windows Direct3D with D3D_DRIVER_TYPE_WARP fallback on D3D11, as
+    well as optional DXVK Windows DLLs placed beside qemu-system-i386.exe). Repeated owner-run Windows XP
     game testing and feedback provide practical validation that the Windows vGPU path renders and supports
-    real guest workloads. This accepts the Windows host portion of T10; it is not a claim of universal
-    compatibility with every game or driver.
-  * **Linux — remaining owner validation:** CI's lavapipe headless smoke check verifies the headless integration
-    path, but does not establish live Linux-host guest rendering or game compatibility. Run an owner XP guest
-    test on a Linux host before closing T10.
-  * **Headless benchmark safety:** `vmsvga3d_renderer_realize()` skips DXVK/D3D init under `-display none`
-    (via `display_backend_active` in `system/vl.c`) unless Y2KBox debug mode (`-y2kboxdebugmode on`) or `Y2KBOX_3D_HEADLESS` is set,
-    preserving empty `stderr` and zero overhead in non-3D CI benchmarks.
-* **Remaining work:** owner-run Linux-host XP guest validation. Windows owner gameplay validation is accepted;
-  render-thread pinning remains separately tracked under T14.
-
+    real guest workloads. This is not a claim of universal compatibility with every game or driver.
+  * **Linux — live guest validation accepted:** [Issue #29](https://github.com/AhayriSG/Y2KBox/issues/29) documents
+    actual Windows XP guest workloads on a Linux/KVM host using Y2KBox and the DXVK/Vulkan path, including
+    *Hidden & Dangerous 2* and *Crazy Taxi*. The contributor subsequently supplied fresh logs from the latest
+    unmodified Linux build. This closes the live-rendering integration validation gap; the reported
+    approximately 12–17 FPS performance ceiling is a separate guest-side performance investigation, not a
+    failure of the host backend to render.
+  * **Headless benchmark safety:** vmsvga3d_renderer_realize() skips DXVK/D3D init under -display none
+    (via display_backend_active in system/vl.c) unless Y2KBox debug mode (-y2kboxdebugmode on) or Y2KBOX_3D_HEADLESS is set,
+    preserving empty stderr and zero overhead in non-3D CI benchmarks.
+* **Remaining work:** none for T10. Render-thread pinning remains separately tracked under T14.
 ## T16 (P3, frozen alternative) VBoxVGA 5.2.x path — 🔴 TODO
 **Status:** TODO (not planned; kept as fallback)
 If qemu-vmvga proves unworkable on XP: VBoxVGA (VBE dispi + HGSMI/VBVA) + VMMDev (PCI 80ee:cafe) + HGCM +
@@ -407,8 +407,8 @@ the Chromium-based 3D host service from VirtualBox v5.2.x (GPLv2; the service is
 Research notes: HANDOFF 8b. Sub-pieces if ever started: T16a VBoxVGA+HGSMI/VBVA, T16b VMMDev+HGCM,
 T16c GL stream receiver/replay (consider a separate process).
 
-## T12 (P2) Own front end: launcher + display — 🟡 IMPLEMENTED
-**Status:** IMPLEMENTED 2026-11-29 (PR #3; owner-tested on Windows XP guest)
+## T12 (P2) Own front end: launcher + display — 🟢 DONE
+**Status:** DONE 2026-12-19 (PR #3; owner-tested on Windows XP guest; subsequent use confirms no outstanding T12 issues)
 
 T12's agreed product scope is implemented: Y2KBox is a **single integrated application** with an **SDL2 + Dear ImGui** frontend around the existing QEMU/VMVGA runtime. It is not a multi-instance manager. The normal user-facing executable is `y2kbox.exe` on Windows and `y2kbox` on Linux; the product uses the fixed XP machine configuration and does not expose arbitrary QEMU command construction or virtual-hardware selectors.
 
@@ -420,11 +420,56 @@ T12's agreed product scope is implemented: Y2KBox is a **single integrated appli
 * **Diagnostics:** Simple remains the compact performance-capture mode; Full remains the detailed, automatically bounded capture with PNG and asynchronous log compression. Preserve the existing Ctrl+Alt+L semantics and use Simple PERFSTATS—not Full PERFSTATS—for performance comparisons.
 * **CLI:** `-f` forces fullscreen for that launch without changing the saved startup preference; the Display setting controls the persistent next-launch default.
 
-**Owner acceptance (2026-11-29):** The owner reports testing the frontend and its implemented features, with no regressions spotted. The latest PR #3 head passed the GitHub Actions build on Linux and Windows. This is sufficient to mark the T12 frontend milestone **IMPLEMENTED**, not DONE.
+**Owner acceptance:** The owner tested the frontend and its implemented features on Windows XP, with no regressions spotted. The latest PR #3 head passed the GitHub Actions build on Linux and Windows. Subsequent long-term use has not surfaced any outstanding issue within T12's agreed scope. The owner confirms the previously reported FIFA 2003 launch/display-transition freeze has not recurred for a long time; that historical report is not an active T12 blocker. T12 is therefore **DONE**.
 
 **Deferred / outside this milestone:** multi-instance management; alternative virtual GPU backends (including VBoxVGA/SharedOpenGL); alternate CPU identity profiles; further optional hardware selectors; and other future frontend enhancements. These are not required for the current single-machine Y2KBox product scope and must be separately evaluated/tracked before implementation.
 
-**Separate known investigation:** the intermittent FIFA 2003 launch/display-transition freeze previously reproduced on older commits within PR #3 remains a timing-sensitive investigation unless later owner testing establishes it is resolved. Do not claim this frontend milestone fixed that issue; it is not used to describe the current PR as a fully verified fix for the freeze.
+**Historical note:** An intermittent FIFA 2003 launch/display-transition freeze was previously reported on older commits within PR #3. The owner now confirms it has not occurred for a long time. Treat that report as historical context, not as an active issue or a blocker for T12.
+
+## T12a (P1) Grab-mode mouse capture, 1:1 guest tracking, and fullscreen smoothness — 🔴 TODO
+
+**Status:** TODO (owner-reported 2026-12-19; grab-mode input fidelity and fullscreen presentation issues need investigation)
+
+**Goal:** Make Y2KBox mouse behavior deliberately guest-centric, following the focused, captured-mouse model used by 86Box: **the guest mouse is tracked only while Y2KBox is in grab mode** (entered through the existing mouse-grab behavior and released with **Ctrl+Alt+G**). Do not spend effort preserving or improving non-grabbed host-mouse tracking as a product requirement. While grabbed, mouse input must remain captured by the XP guest, map accurately to the guest display, and feel smooth and responsive at the guest's actual refresh rate in both windowed and fullscreen modes.
+
+### Reported symptoms
+
+* **Mouse escapes into the Dear ImGui menu bar while grabbed:** The captured guest pointer/input can reach the Dear ImGui menu bar at the top of the window. In windowed grabbed mode, the guest pointer must remain confined to the guest display/input area and must never enter or move over the separate menu strip. Menu hover/click handling must not steal input that belongs to the guest.
+* **Fullscreen tracking stutters:** Mouse movement feels noticeably less smooth in fullscreen than in windowed mode. The owner reports that even with the XP guest configured for 85 Hz, fullscreen mouse response does not feel like it is tracking at 85 Hz.
+* **UI/display composition:** The Dear ImGui menu bar currently overlaps or occupies the guest-output area. The desired layout is a distinct menu strip stacked above the guest display, with the guest viewport below it, rather than drawing the menu over the guest output.
+* **Coordinate-transform fragility:** Post-processing overlays, bezels, scaling, viewport offsets, and similar presentation transforms can break guest coordinate mapping if input coordinates are not transformed through the exact inverse of the displayed guest viewport. The owner considers 86Box's grabbed-mode tracking a useful behavioral reference, but its internal implementation should be inspected rather than assumed.
+
+### Required behavior and design direction
+
+* **Grab-only tracking contract:** Guest mouse tracking is active only while the mouse is grabbed. When not grabbed, Y2KBox does not need to provide host-pointer tracking or translate ordinary host mouse movement into guest movement. Keep the existing explicit release shortcut, **Ctrl+Alt+G**, reliable and immediate.
+* **Capture ownership and UI exclusivity:** The mouse has exactly one owner at a time. While ungrabbed, mouse input controls Dear ImGui and the guest display cannot capture the mouse through clicks. While grabbed, mouse input is exclusively routed to the XP guest; Dear ImGui must not respond to mouse movement or clicks. In windowed mode, the menu remains visible but mouse-inert, and the captured guest pointer/input must stay within the guest display area rather than entering or traversing the separate top menu strip. Users must press **Ctrl+Alt+G** to ungrab before interacting with menus, Settings, or other Dear ImGui controls. In fullscreen mode, the Dear ImGui menu bar is hidden entirely, regardless of grab state. Keep that keyboard shortcut available and reliable while grabbed.
+* **True guest-viewport mapping:** Define one authoritative guest-display rectangle and map grabbed input against that same rectangle. Account explicitly for guest resolution, letterboxing, scaling, fullscreen/windowed viewport changes, high-DPI drawable dimensions, and any presentation transforms. If overlays, bezels, or post-processing are introduced, their transforms must have a well-defined inverse for input mapping; do not apply ad hoc offsets or assume the whole host window equals the guest display.
+* **1:1 accuracy:** Preserve the guest's intended pointer displacement and position without acceleration, smoothing filters, dropped deltas, duplicated deltas, or frame-dependent scaling that changes the effective movement. For relative input, preserve accumulated deltas and correct sensitivity/scale; for any absolute-coordinate path, map to the exact guest viewport and guest coordinate range. Verify edges, corners, clipping, and transitions between display modes.
+* **Refresh-rate-aligned smoothness:** Investigate the complete input-to-guest-to-display path, including SDL mouse event delivery, relative/raw input where supported, event accumulation, guest input injection, guest display refresh/presentation, and fullscreen swap/pacing behavior. Ensure movement remains continuous and responsive at the guest's configured refresh rate (including an 85 Hz test), rather than being quantized or visibly stuttered by host presentation timing. Do not assume the guest refresh setting alone proves the host presentation path is synchronized correctly.
+* **Consistent windowed/fullscreen behavior:** Find and fix the reason fullscreen is less smooth than windowed mode. Preserve the same guest-relative movement fidelity in both modes, including entering/exiting fullscreen and changing guest resolution or refresh rate.
+* **Menu layout and interaction:** In windowed mode, place the Dear ImGui menu bar in a dedicated strip above the guest display so it does not cover the guest output. Recalculate the guest viewport and input transform from the resulting layout. Hide the Dear ImGui menu bar entirely in fullscreen mode, as it is today. Dear ImGui mouse interaction is enabled only while ungrabbed. While grabbed in windowed mode, the menu remains visible but completely outside the guest pointer's reachable area: guest pointer movement and input must stay within the guest display and must never enter or traverse the top menu strip. Users must press **Ctrl+Alt+G** to ungrab before interacting with menus, Settings, or other Dear ImGui controls. Clicking the guest display while ungrabbed must never initiate a grab.
+* **Use 86Box as a behavioral reference:** Examine its grabbed-mode capture, event handling, guest-coordinate mapping, and refresh/presentation behavior as useful reference material. Reproduce the desired behavior, not an assumed implementation detail. Y2KBox's non-grabbed host-mouse tracking is explicitly out of scope.
+* **Preserve product constraints:** Keep SDL2 + Dear ImGui and the existing single-window frontend architecture unless measurements demonstrate a necessary, narrowly scoped change. Do not add a second SDL event pump or treat an SDL3 migration as the default solution.
+
+### Investigation and verification
+
+* Trace mouse events from SDL host input through grab/capture, coordinate conversion, guest input injection, and guest-visible pointer movement. Identify where menu capture, fullscreen scheduling, or viewport transforms cause loss, distortion, or timing jitter.
+* Compare windowed and fullscreen behavior under the same guest resolution, guest refresh rate, host display mode, and repeatable mouse-motion pattern. Include an 85 Hz guest test and record the host presentation configuration.
+* Test grab/ungrab, pointer movement at all four edges and corners, menu-bar boundary behavior, guest-resolution changes, fullscreen transitions, and any letterboxed/scaled viewport.
+* Verify that a fixed physical mouse displacement produces the expected guest displacement consistently, with no acceleration or transform-dependent drift. Check both slow fine movement and fast movement.
+* Measure or instrument event-to-injection and injection-to-presentation timing sufficiently to distinguish input-event loss/quantization from display-present pacing. Avoid broad always-on tracing or instrumentation that materially changes scheduling.
+* Inspect 86Box's implementation for relevant design lessons and document the comparison; do not claim parity solely because the UI behavior looks similar.
+* Add focused automated tests for coordinate transforms, viewport boundaries, scaling/letterboxing, and grab-state routing where practical. Perform owner Windows XP guest testing for subjective smoothness and actual game/menu interaction.
+
+### Definition of done
+
+* Guest mouse movement is routed to the XP guest only while grabbed; non-grabbed host-pointer tracking is not required.
+* Mouse input ownership is exclusive: Dear ImGui is mouse-interactive only while ungrabbed; while grabbed, all mouse input goes to the guest, the ImGui UI is inert, and the guest pointer cannot enter or traverse the windowed menu strip. Clicking the guest display never grabs; Ctrl+Alt+G is the only grab/ungrab control and reliably releases capture.
+* Guest input maps accurately and consistently to the displayed guest viewport, including scaling, letterboxing, fullscreen/windowed changes, and display-mode transitions.
+* Mouse movement is smooth and responsive in both windowed and fullscreen modes at the guest's configured refresh rate, including owner validation at 85 Hz; fullscreen no longer has the reported extra stutter.
+* In windowed mode, the ImGui menu bar occupies a separate strip above the guest output and does not overlap the guest display; in fullscreen mode, the menu bar is hidden entirely.
+* Coordinate-transform and grab-routing regression tests pass, Linux and Windows builds/CI pass, and owner Windows XP testing confirms accurate, smooth grabbed-mode tracking without input regressions.
+
 ## T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
 **Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
 
@@ -735,6 +780,13 @@ implemented; T20 is specifically the remaining BIN/CUE image parsing work.
 - **Session 158 follow-up 3 (`12ee968`, SafeDisc 2.8 Track 1 pregap & DCR):** Analyzed owner's Windows XP ATAPI trace (`atapi.log`) from FIFA 2003 Disc 2 (SafeDisc `2.80.010`), which isolated the only two failing commands as Track 1 pregap probes at MSF `00:01:02` (signed LBA `-73`) via `READ CD MSF` (`0xB9`) and `READ (10)` (`0x28`), both rejected with `05/21/00` (`ASC_LOGICAL_BLOCK_OOR`). Added signed Track 1 pregap LBA `[-150, -1]` support across BIN/CUE reads (`READ(10)/(12)`, `READ CD`, `READ CD MSF`, `SEEK`, `READ HEADER`, `READ TRACK INFORMATION`, `READ SUB-CHANNEL`) synthesizing valid zeroed pregap sectors (Sync + BCD MSF + Mode + EDC/ECC + `INDEX 00` Q-subchannel), replaced the `s->lba == -1` non-read sentinel with `IDE_ATAPI_NO_LBA` (`INT32_MIN`) to avoid colliding with LBA `-1`, and honored Mode Page `0x01` `DCR` (bit 0) to bypass raw EDC/ECC validation when set.
 - **Session 159 (PR #5 startup-media workflow):** Confirmed `FloppyImage` was already persisted by the existing floppy dialog and attached by `system/main.c`; the missing persistence was the CD-ROM path. Added `CDROMImage` preference storage and startup attachment for ISO/CUE media. Existing HDD preference/image handling is unchanged. The initial automatic CD-first boot behavior was superseded by Session 160's explicit Boot Priority setting.
 
+**Owner-reported follow-up — CD/DVD mount reliability and host path access (P3 investigation):** These issues have been present for a long time and remain open; they are separate from BIN/CUE parser completeness and from T20a's SafeDisc reverse-engineering scope.
+
+* **Intermittent Windows XP CD/DVD volume-error loop:** After mounting a disc image, Windows XP sometimes displays a persistent `CDVD volume error` dialog. Choosing **Retry** or **Abort** does not dismiss it; the dialog reappears repeatedly until the owner force-quits Y2KBox. Investigate the guest-visible media-change/eject/insert lifecycle, ATAPI status and sense responses, image/backend I/O errors, and QMP/UI error propagation. Determine whether the guest is receiving stale or inconsistent media state, or whether the mounted image/backend is failing. Capture host-side ATAPI traces and guest-visible evidence for a reproducible occurrence. The emulator must remain responsive, and an error dialog must never trap the user in a loop that requires force-quitting the whole emulator.
+* **Host image-picker path restriction:** The CD/DVD image picker reportedly cannot select images outside the Y2KBox installation directory. For example, with Y2KBox installed under `D:\\Program Files\\y2kbox`, ISO/CUE images on other host volumes such as `C:\\` or `E:\\` cannot be selected. Investigate dialog path initialization, path normalization/validation, and persisted-path handling. The user must be able to browse to and mount supported images from any accessible host drive and directory, subject only to normal host filesystem permissions.
+* **Scope boundary:** Track these as optical-media workflow defects associated with T20's CD/DVD integration, including its image-selection and live-mount path. They do not establish a defect in BIN/CUE parsing, and they are not evidence about SafeDisc compatibility. T20a remains paused and should not be resumed or modified as part of this work unless independent copy-protection evidence warrants it.
+* **DoD:** reproduce or gather sufficiently detailed diagnostics for each symptom independently; identify whether the cause is in the frontend/path handling, QMP media lifecycle, ATAPI/IDE emulation, or image backend; implement focused fixes and regression coverage; verify ISO and BIN/CUE selection from multiple host volumes; and owner-test repeated mount/eject cycles in Windows XP without a persistent volume-error loop or emulator hang.
+
 ## T20a (P2) Reverse-engineer CD copy-protection behavior (SafeDisc through 2.8) — 🟡 PAUSED
 **Status:** PAUSED (owner decision after Session 167/168 XP differential testing; complex SafeDisc 2.8 `secdrv`/`~df394b.tmp` check remains unresolved at ATAPI layer while normal BIN/CUE games work under T20; Daemon Tools 3.47 remains the working in-guest workaround)
 
@@ -977,14 +1029,14 @@ Make graphics investigations see **both sides at once**: what the guest display 
 
 * **DoD (task):** Phases 1-2 complete with owner-run Windows XP captures demonstrating guest/host correlation that T19/T26 alone could not provide, documented observability limits, and Linux/Windows CI plus the Guest Tools job green. Phases 3-5 are tracked as follow-ups with their own approval.
 
-## T29 (P3) Guest-side API and driver-boundary tracing; targeted guest-state inspection research — 🟡 IN PROGRESS (PR #36)
+## T29 (P3) Guest-side API and driver-boundary tracing; targeted guest-state inspection research — 🟡 IN PROGRESS
 
-**Status:** IN PROGRESS. PR #32 and PR #33 established D3D9 tracing; PR #36 adds sparse D3D8 failure/slow-call tracing, inclusive D3D8/9 stage timing and bounded per-API frame percentiles. CI and owner XP validation remain required. Guest-memory inspection stays parked.
+**Status:** IN PROGRESS. PR #32 and PR #33 established D3D9 tracing. PR #36 was merged on 2026-12-15 (merge commit [`0781f35`](https://github.com/AhayriSG/Y2KBox/commit/0781f353f1b91016d2e99010f9887bfc130e45c9)), delivering the D3D8 failure/slow-call tracing, inclusive D3D8/9 stage timing, bounded per-API frame percentiles and related telemetry described below. That merged work is part of T29's completed progress, not a reason to mark the broader research task DONE. T29 remains open for future scoped tracing increments and the conditional guest-state inspection evaluation; guest-memory inspection stays parked unless its stated evidence gate is met.
 
 Extend the guest-side sniffing in `y2kbox_gpu.dll` so failures that never reach the SVGA3D protocol (for example an application rejecting the adapter during startup probing) become visible, and so the guest runtime/driver boundary can be observed from user mode. Output goes to the guest trace file and, once T28 Phase 1 lands, into the host capture.
 
 **Field notes (carried over)**
-* **PR #36 (open):** the Guest Tools checkbox / D3D9 trace trigger enables bounded D3D8 failure and sampled slow-call tracing to `C:\y2kbox_d3d8_trace.txt` (5,000,000 guest RDTSC-cycle threshold; one successful slow call per method per second; 256 records/process and 256 KiB shared-file caps). Trace records include PID, process creation time, executable, TID and latest Present sequence. `y2kbox-telem-stage` covers draw, render state, texture state, resource creation, Lock, Unlock, BeginScene, EndScene, Present and Reset for D3D8/D3D9. `y2kbox-telem-frameq` adds P50/P90/P95/P99, max interval, 2x/3x-P50 hitch counts and per-API Present sequence. `y2kbox-telem-cpu` reports process/system CPU and top-three game threads; `y2kbox-telem-device` reports cooperative-level transitions and Reset attempts/results; the buffered init record includes CreateDevice presentation parameters. `y2kbox-telem-draw` reports primitive-type call/primitive counts, and `y2kbox-telem-resource` reports successful/failed creation counts for hooked texture, surface, vertex-buffer and index-buffer paths. Resource destruction/lifetime counts are still a follow-up. Per-API Present sequence numbers are now attached to stage, draw, resource, lock, submission and VP summaries; CPU records carry both D3D8 and D3D9 sequence values. Timings do not introspect private `vmx_fb.dll` internals, stage totals may overlap, and RDTSC remains virtual time under TCG. Hosted CI and owner XP validation with Hidden & Dangerous 2 and Crazy Taxi (issue #29) remain required.
+* **PR #36 (merged 2026-12-15):** the Guest Tools checkbox / D3D9 trace trigger enables bounded D3D8 failure and sampled slow-call tracing to `C:\y2kbox_d3d8_trace.txt` (5,000,000 guest RDTSC-cycle threshold; one successful slow call per method per second; 256 records/process and 256 KiB shared-file caps). Trace records include PID, process creation time, executable, TID and latest Present sequence. `y2kbox-telem-stage` covers draw, render state, texture state, resource creation, Lock, Unlock, BeginScene, EndScene, Present and Reset for D3D8/D3D9. `y2kbox-telem-frameq` adds P50/P90/P95/P99, max interval, 2x/3x-P50 hitch counts and per-API Present sequence. `y2kbox-telem-cpu` reports process/system CPU and top-three game threads; `y2kbox-telem-device` reports cooperative-level transitions and Reset attempts/results; the buffered init record includes CreateDevice presentation parameters. `y2kbox-telem-draw` reports primitive-type call/primitive counts, and `y2kbox-telem-resource` reports successful/failed creation counts for hooked texture, surface, vertex-buffer and index-buffer paths. Resource destruction/lifetime counts are still a follow-up. Per-API Present sequence numbers are now attached to stage, draw, resource, lock, submission and VP summaries; CPU records carry both D3D8 and D3D9 sequence values. Timings do not introspect private `vmx_fb.dll` internals, stage totals may overlap, and RDTSC remains virtual time under TCG. PR #36 is merged; the original Hidden & Dangerous 2 and Crazy Taxi (issue #29) diagnostic-validation targets remain useful evidence for future validation, not an indication that PR #36 is still open.
 * **PR #32 / Session 194:** *The Sims 2* rejected DirectX 9.0c startup inside the guest `d3d9.dll` during `CheckDeviceFormat(D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING)` probing, before `CreateDevice` or any SVGA3D command, which host-side captures alone could not show. The opt-in tracer (`C:\y2kbox_d3d9_trace.txt`) pinpointed the failing call and led to the `hw/display/vmware_vga_dxvk.c` `D3DUSAGE_RENDERTARGET` format-qualification fix.
 * **PR #33 (merged 2026-12-15):** extends the same opt-in, rate-limited tracer to `IDirect3DDevice9` failures: resource creation, shader creation (with first-seen shader model versions), state validation, copy/`StretchRect` and draw failures. It also found that VMware's XP driver returns `E_FAIL` from `ValidateDevice` without setting the pass count, which a compatibility shim works around; that shim is a fix, not tracing.
 
@@ -1015,16 +1067,16 @@ Investigate a path to support Environmental Audio Extensions (EAX) in Windows XP
 * **Research only:** no sound-card replacement, new device, guest driver change, code port, or implementation is authorized by this task. Any implementation proposal requires a separate scope and explicit owner approval.
 * **DoD:** after a concrete 86Box implementation is available, provide an evidence-based feasibility assessment covering EAX versions/features, XP driver compatibility, guest API behavior, candidate games, licensing, performance, and a proposed validation plan. Recommend implementation, a narrower target, or no further work.
 
-## T31 (P1) Remaining x87 precision gaps (GAP-001 + GAP-005) — ✅ DONE (PR #28)
+## T31 (P1) Remaining x87 precision gaps (GAP-001 + GAP-005) — 🟢 DONE (PR #28)
 **Status:** DONE — merged via PR #28 on 2026-12-11 (merge commit `8ea771474341577aee438f74528862324c98dbe6`; final PR head `be68011f14b0b88852e36f3ea9a78187b5b33247`). Final-head hosted CI: build run `48780463139` (6/6 jobs), x87/FPU run `48780463153`, and SSE/SSE2 run `48780463120` all succeeded; `x87verify` `37,859/37,859`, `fpuverify` `50,170/50,170`, `sseverify` `21,449/21,449`, and `cpuburn-test` `90/90`, all with zero known gaps/failures. Owner tested the latest PR build in XP and reported no regressions. Physical Pentium 4 Northwood silicon validation remains a separate hardware-validation step.
 Address the two remaining documented x87 precision gap families in one focused PR without expanding into unrelated x87, MMX, SSE/SSE2, or general TCG cleanup:
 * **GAP-001 (`softfloat_c1_roundup_bit`):** Track and surface the x87 status-word `C1` round-up bit across SoftFloat rounding/precision/conversion paths and the native host-x87 fast path (`xp/x87verify/` baseline: `4,319` Intel / `4,328` AMD; `xp/fpuverify/` extended baseline: `167`).
 * **GAP-005 (`fsin_fcos_fsincos_fptan_double_and_pc`):** Replace 53-bit host-`double` `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` helpers with deterministic 80-bit SoftFloat extended-precision evaluation and architectural 66-bit `pi` argument reduction (`xp/x87verify/` baseline: `1,079`; `xp/fpuverify/` extended baseline: `4`).
 * **Verification & hardware-provenance contract:** Retain strict hardware-reference verification (`xp/x87verify/`, `xp/fpuverify/`, `xp/sseverify/`), native host-x87 fast-path verification (`Y2KBOX_FP_PATH_STATS` + Stage 2 equivalence), and strict required `cpuburn-test` verification across Linux and Windows CI. Physical Pentium 4 Northwood execution remains a separate hardware-validation requirement; modern hosted virtualized CI runners must never be described as physical Northwood testing.
 * **DoD:** Directed regressions added in `xp/x87verify/` and `xp/fpuverify/` (preserving historical case IDs); strict hardware-reference comparison passes on Linux and Windows CI with `GAP-001` and `GAP-005` resolved, `0` unexpected failures, `100%` Stage 2 fast-path equivalence, native host-x87 exercised, `xp/sseverify/` clean, and `cpuburn-test` `90/90` PASS across all required configurations.
-## T32 (P1) Recover PR #12 native host-x87 JIT trampolines — 🟡 IMPLEMENTED
+## T32 (P1) Recover PR #12 native host-x87 JIT trampolines — 🟢 DONE
 
-**Status:** IMPLEMENTED on branch `perf/recover-hx87-jit-trampolines` (base `main` @ `2b6309425a5285c435fad9669abab5014ea79700`). Open PR pending hosted Linux/Windows CI verification (`x87verify`, `fpuverify`, `sseverify`, `cpuburn-test`), owner Windows XP game/performance validation (NFSU2 640×480 Quick Race, F1 Challenge '99-'02, Joint Operations), and separate physical Pentium 4 Northwood hardware validation.
+**Status:** DONE 2026-12-19 (PR #30 merged as `dc722b22398c6f573b7857c4024123d791a11334`). Hosted Linux/Windows builds and the x87/FPU and SSE/SSE2 verification workflows passed. Owner has continued using post-T32 Windows XP builds and confirmed the recovered implementation is in use, but reports no noticeable real-world performance difference or improvement from T32 so far; no controlled before/after game benchmark figures were collected. The implementation and automated/runtime verification are complete; benchmark numbers would be useful additional performance data, not a remaining completion gate. Separate physical Pentium 4 Northwood silicon validation remains unavailable and is not represented as completed.
 
 Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final head `09d8c8e8fbadeb9e41f77c32f80d8cc4422c7bc7`) and recover **only** the architecturally sound native host-x87 JIT trampoline optimizations on top of current `main` (post-PR #28):
 
@@ -1033,7 +1085,7 @@ Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final
   * Inline `FNSTCW` load in `target/i386/tcg/translate.c` (`case 0x0f`) and hardened masked `FLDCW` hot-keep fast path in `target/i386/tcg/fpu_helper.c` (preserving `hx87.cw_valid` Win64 invalidation, `hx87.owner`/`epoch`, `update_fp_status`, and `fpu_update_es_b`).
   * Independent diagnostic switch `Y2KBOX_NO_HX87_JIT=1` (strictly orthogonal to `Y2KBOX_NO_HX87=1` and `Y2KBOX_NO_SSE_FAST=1`) and appended `hx87_jit_enabled`/`hx87_jit_fast` fields in `Y2KBOX_FP_PATH_STATS`, plus `hx87_no_jit` isolation verification in `xp/x87verify/run_x87_verify.sh`, `xp/fpuverify/run_fpu_verify.sh`, and `xp/cpuburn/run_cpuburn.py`.
 * **Explicitly excluded (out of scope or superseded):** VMVGA BQL-free FIFO/SYNC/BUSY, QHT/JumpCache/SoftTLB, `RDPMC` stub, host-x87 inline asm/libm trig/`FRNDINT` (superseded by PR #28 deterministic 80-bit SoftFloat trig), and value-returning `FSTS_ST0`/`FSTL_ST0` trampolines (superseded by `#PF`-atomic `gen_fsts_mem`/`gen_fstl_mem`).
-* **DoD:** Linux and Windows builds green; `x87verify` (including `hx87_no_jit`), `fpuverify`, `sseverify`, and strict `cpuburn-test` (`90/90`) all pass with `0` unexpected failures and `hx87_jit_fast > 0` in JIT-enabled modes; owner Windows XP A/B testing confirms NFSU2 performance gain without F1 Challenge or Joint Operations regressions.
+* **Verification / completion evidence:** PR #30 merged; hosted Linux and Windows builds passed; x87/FPU and SSE/SSE2 verification workflows passed, including the JIT-isolation coverage. Owner has used subsequent Windows XP builds with the recovered implementation enabled, but reports that T32 has produced no perceptible performance improvement in normal use so far. No controlled before/after A/B benchmark values were recorded, so no quantitative NFSU2 performance gain is claimed; the subjective lack of a noticeable gain should not be confused with a correctness or verification failure. F1 Challenge and Joint Operations were subsequently run on Windows XP without reported regressions. Physical Pentium 4 Northwood silicon validation remains a separate hardware-validation item and was not performed as part of this task.
 
 ## T35 (P2) Transient guest-side vertex stretching and missing water anomalies — 🟢 DONE
 
@@ -1072,7 +1124,7 @@ Investigate intermittent, brief geometry/vertex corruption and sudden missing-su
   * Determine whether these symptoms (*The Sims 2* CAS 1-frame vertex jump, *GTA: Vice City* intro stretch, *Joint Operations* Base Assault missing water, and *Joint Operations* main-menu `sid=46` 1-frame `x=nan, u=nan` flicker) share a common guest-execution root cause (for example, i386 TCG CPU/FPU/SSE/MMX/interrupt state corruption or lazy FPU switching) or represent distinct per-game bugs.
   * Capture clean A/B repros before proposing targeted fixes.
 * **DoD:** Met — PR #44 merged (`0b1a4a26`); hosted Linux/Windows CI passed (19/21 checks, with only the two unavailable physical Pentium 4 self-hosted jobs skipped); owner Windows XP validation confirmed the T35 *Joint Operations* menu flicker and Base Assault missing-water defects are fixed, and broad cross-game regression testing found no regressions.
-## T36 (P1) Eliminate periodic D3D stutter, mouse-movement refresh sensitivity, and 16-bit flip readback stalls — ✅ DONE (PR #40)
+## T36 (P1) Eliminate periodic D3D stutter, mouse-movement refresh sensitivity, and 16-bit flip readback stalls — 🟢 DONE (PR #40)
 
 **Status:** DONE — merged via PR #40 on 2026-12-17 (merge commit `e3c0f89eb19521003c621e5d5d2ace52210d8dd9`; final PR head `3506f5ad6f7c2f9d3c461634109bb2def5100235`; PR CI run `50071388738` passed 7/7 jobs). Follow-up commit `d3195104` hardened a false-positive race in `xp/bench/test_vmsvga_fifo_sync.c` observed on the branch push run `50071380676`. Owner Windows XP validation confirmed the recurring stutters are completely gone across all tested games with zero regressions (*GTA: Vice City*, *Colin McRae Rally 3*, *The Sims 2*, *DXDiag* D3D8/D3D9; *Hitman 2* Sicily text section also noticeably improved, though not fully resolved yet).
 
@@ -1134,3 +1186,56 @@ Investigate two rare cases where an individual game appears to remain stuck on a
 * Avoid game-specific workarounds or speculative emulator changes. Add targeted regression coverage if a reproducible emulator defect is identified.
 
 * **DoD:** Each symptom is either attributed to a supported root cause or documented with the remaining evidence gap; any emulator defect receives a targeted fix and appropriate automated/guest validation; repeated owner Windows XP testing shows the affected loading flows complete reliably (or clearly establishes a non-emulator/game-side limitation), with the emulator remaining responsive and no regressions in other games.
+
+## T38 (P3) Investigate intermittent game crashes and audio instability involving Miles Sound System / DirectSound — 🔴 TODO
+
+**Status:** TODO (reported 2026-12-19; intermittent owner observations, root cause unknown)
+
+**Goal:** Determine whether the intermittent *Grand Theft Auto: Vice City* access-violation crash and the reported *The Sims 2* high-quality-audio symptoms are caused by Y2KBox's emulated audio/DirectSound path, by title-specific game or Miles Sound System behavior, by the owner's particular Vice City copy/configuration, or by an interaction. Do not assume the games share one defect, and do not treat a game-process crash as an emulator deadlock.
+
+### Reported symptoms
+
+* **Grand Theft Auto: Vice City — intermittent intro crash:** The game occasionally terminates with its own unhandled-exception dialog: `c0000005` (access violation) at `005c2d21`. It happens rarely but has so far occurred in a similar part of the intro. The emulator remains responsive; this is a game crash, not a whole-emulator freeze/deadlock.
+  * PR #41 / T33b made Alt+Tab behave properly with this game, allowing the owner to switch away and observe the actual game exception dialog. Preserve this behavior.
+  * Windows Error Reporting identifies the faulting module as **MSS 6.1a / `mss32.dll`** (owner-reported; capture the full WER event and module details during a future reproduction).
+  * The owner suspects **Options → Audio Setup → Dynamic Acoustic Modeling**. Turning it **Off** appears to prevent the crash so far, but this is only a preliminary observation, not a verified fix; the owner has not yet established a sufficiently large repeatable A/B sample.
+  * If the crash is reproduced with Dynamic Acoustic Modeling Off, the next separate variable to test is **Options → Audio Setup → Audio Hardware**, specifically **Software Emulation** versus **D3D Hardware**. Do not conflate this test with the Dynamic Acoustic Modeling A/B.
+  * The owner is unsure whether the behavior is specific to their copy/version of Vice City.
+* **The Sims 2 — high-quality audio symptoms (historical, needs retest):** The owner previously observed in-game audio cutting out when using high audio-quality settings. Lower audio settings did not show the same cutting-out problem, although occasional hitching sounds were heard from time to time. This has not been retested at high quality recently and may already have been fixed by unrelated changes. Reproduce and characterize it before treating it as a current regression.
+
+### External context and hypotheses (not established root causes)
+
+* The exact `c0000005` / `005c2d21` signature has appeared in an old Vice City community report, so the address is not unique to Y2KBox. That report does **not** establish that the cause is audio-related: [GTAGaming / The GTA Place forum report](https://thegtaplace.com/forums/topic/3942-unhandled-exception/).
+* Public references identify `mss32.dll` as RAD Game Tools' Miles Sound System and document a 6.1a build; this is consistent with the owner-reported WER module, but does not prove the DLL caused the invalid access: [MSS 6.1a file/version reference](https://www.shouldiblockit.com/mss32.dll-49429174cf25c5e5fecc4839f0250f66.aspx).
+* Rockstar's support documentation confirms that some Vice City sound-chipset / hardware-buffer configurations can cause crashes and describes changing DirectSound acceleration to a software buffer. This makes the audio path a credible investigation area, but is not evidence that this particular intro crash has the same cause: [Rockstar Support — No sound in GTA:VC with Integrated Sound Chipsets](https://support.rockstargames.com/articles/2ou6JtmcInlPaqqtAkfKLC/no-sound-in-gta-vc-with-integrated-sound-chipsets).
+* A proposed explanation attributes the crash to a vanilla Vice City / Miles Sound System Dynamic Acoustic Modeling (EAX/reverb) bug, possibly involving invalid memory access during acoustic-zone transitions. Treat this as an **unverified hypothesis** only. Do not record claims of a built-in memory leak, buffer overflow, or a known cause at `005c2d21` as fact without primary evidence or a controlled reproduction.
+
+### Investigation plan
+
+* **Establish reproducibility and preserve evidence**
+  * Record the exact Vice City executable/game version, distribution/copy, installed patches/modifications, `mss32.dll` file version and hash, audio settings, intro scene/state, and whether the failure occurs on a clean/unmodified game installation.
+  * On each crash, capture the complete Windows Error Reporting event (faulting application/module, module version/path, exception code, fault offset/address, and timestamp), plus the game's own dialog. Do not infer the faulting instruction or call stack from the dialog address alone.
+  * Compare successful and failed intro runs. Note whether the crash follows a particular acoustic environment/transition, audio event, or repeatable point in the intro; avoid assuming a location-based EAX transition until evidence supports it.
+* **Run controlled Vice City A/B tests**
+  * First compare Dynamic Acoustic Modeling **On** versus **Off**, keeping every other game and emulator setting unchanged. Repeat enough runs to account for the rarity; record attempts and outcomes rather than calling one successful run a fix.
+  * If the crash still occurs with Dynamic Acoustic Modeling Off, independently compare Audio Hardware **Software Emulation** versus **D3D Hardware**, again changing only that variable.
+  * If practical, compare the owner's game copy with a known-clean, unmodified compatible copy/version, without distributing copyrighted game files. Keep executable, game data, and `mss32.dll` provenance explicit.
+  * Determine whether the crash is inside `mss32.dll`, in the game while calling Miles, or elsewhere. Use available guest-side debugging/WER evidence; do not guess from the module name alone.
+* **Investigate Y2KBox audio/DirectSound behavior**
+  * Audit the actual guest-visible audio device and DirectSound path used by the XP guest, including the AC'97 emulation/backend boundary and any hardware-buffer, 3D audio, EAX, or capability reporting exposed to the guest.
+  * Check whether Y2KBox reports capabilities or buffer behavior that could cause old Miles Sound System code to take an unsupported or incorrect path. Compare the two Vice City audio modes and, where possible, a reference environment using the same game build/settings.
+  * Instrument only relevant audio operations and failures with bounded diagnostics. Avoid broad always-on tracing or timing changes that could mask a rare race/timing-sensitive failure.
+  * Do not add game-specific patches, fake capability flags, or speculative audio workarounds before identifying a Y2KBox-side defect.
+* **Retest The Sims 2 independently**
+  * Revisit high audio-quality settings and determine whether the previous cutouts still occur. Record the exact in-game audio quality/options, workload/scene, duration, and whether the occasional hitching sound remains.
+  * Compare lower and higher quality settings while holding the rest of the configuration constant. Collect guest and host audio diagnostics around a cutout/hitch if it reproduces.
+  * Check whether the Sims 2 symptom correlates with the same guest-visible DirectSound capabilities, buffer behavior, or Y2KBox audio backend path as Vice City. Do not assume correlation merely because both games use legacy Windows audio APIs.
+* **Keep failure containment intact:** A game crash or audio failure must not freeze/deadlock the Y2KBox process. Preserve T33b / PR #41 responsiveness and working Alt+Tab behavior throughout testing.
+
+### Definition of done
+
+* Vice City crash reproducibility is characterized with recorded attempts and exact game/DLL provenance; Dynamic Acoustic Modeling and Audio Hardware mode have controlled A/B results, or the remaining evidence gap is documented if the crash is too rare.
+* The crash is attributed to a supported game/Miles Sound System issue, a Y2KBox audio/DirectSound defect, or another evidenced cause. If it is a Y2KBox defect, implement a narrowly scoped fix and add appropriate automated coverage where feasible plus owner Windows XP validation.
+* The Sims 2 high-quality-audio behavior is retested and its current status documented, including whether cutouts and occasional hitching remain.
+* The emulator remains responsive during all game crashes/audio failures; Alt+Tab continues to work; no unrelated game regressions are introduced.
+
