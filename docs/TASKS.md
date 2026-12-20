@@ -278,7 +278,7 @@ Implement in independently reviewable increments:
 
 **DoD:** ordinary Linux/Windows CI runs the host deterministic suite; a verified software-rendered D3D8/D3D9 subset runs unattended in CI; successful CI runs publish immutable, versioned reference bundles; the matching Guest Tools build can consume its bundle without manual transcription; XP Guest Tools executes shared tests through the actual VMware SVGA II-compatible guest driver and reports analytic and applicable CI comparisons; guest benchmark/stress/heuristic modes collect real guest/host measurements where available; unsupported and backend-specific differences are classified honestly; correctness and performance are kept separate; all outputs are bounded, reproducible and traceable. No XP guest boot in GitHub CI, VMware Workstation, physical GPU, manual reference machine or self-hosted runner is required.
 
-## T40 (P0) Pentium 4 Northwood CPU compatibility verification expansion — 🔴 TODO
+## T37 (P0) Pentium 4 Northwood non-HT CPU compatibility verification expansion — 🔴 TODO
 **Status:** TODO
 
 **Goal:** Expand the existing Y2KBox CPU verification system with targeted, reproducible CI tests for architectural behavior, instruction-family interactions, CPU-state transitions, memory/exception handling and Windows/Linux TCG execution boundaries. The target is the fixed `xp-p4` Pentium 4 Northwood non-HT profile: one guest vCPU and SSE2 as the maximum supported SIMD generation.
@@ -394,6 +394,30 @@ These allocations are starting points, not substitutes for coverage measurement.
 * Existing x87/FPU, MMX, SSE/SSE2, unified extended and CPUBurn strict checks remain enabled and passing.
 * Documentation explains what the corpus measures, its reference provenance, coverage gaps and why a high pass count is not a numerical guarantee of 99.99% correctness.
 * CI results on modern Intel/AMD runners are identified as such; they are not presented as proof of equivalence to Northwood non-HT silicon. Physical Northwood validation, when available, remains separate evidence and is not a requirement to add cycle-accurate emulation to Y2KBox.
+
+
+### Important note — Game compatibility evidence and related observations
+
+These observations provide context for why this CPU-verification work is a high-priority compatibility investment. They are retained as project history and investigation leads, **not as separate task IDs or additional Definition-of-Done requirements**. Keep individual symptoms distinct unless evidence establishes a shared cause.
+
+The expanded x87/FPU, MMX, SSE/SSE2 and unified verification suites have helped expose architectural defects that ordinary game testing alone would be difficult to isolate. Fixes prompted by verification findings have been followed by meaningful improvements in several games. For example, the expanded x87 reference testing identified a real QEMU SoftFloat NaN-propagation defect that required correction. This is strong evidence that deeper CPU verification is a high-leverage way to improve compatibility. However, the December 18–20 build range also contains changes outside CPU verification; do not attribute every game improvement below to a particular suite, test, or commit without a demonstrated connection.
+
+#### Recent symptoms that have not recurred in the latest retests
+
+* **Grand Theft Auto: Vice City — intro crash and loading-scene stall:** These are separate historical symptoms. The reported intro crash was a game exception (c0000005 at 005c2d21); Windows Error Reporting identified MSS 6.1a / mss32.dll as the faulting module in the owner's report. The owner previously suspected Options → Audio Setup → Dynamic Acoustic Modeling: Off appeared to prevent the crash in a preliminary sample, but the crash has since not been reproduced in the latest retest, including with Dynamic Acoustic Modeling On. The owner recalls that the loading stall still occurred on December 19 builds but has not reproduced it on December 20 builds so far. Neither symptom is proven fixed, and no specific CPU-verification finding or commit has been tied to either. The owner's game copy/version has also not been ruled out as a factor.
+* **The Sims 2 — high-quality audio cutouts and intermittent hitching:** The high-quality-audio cutouts and hitching have not been reproduced in the latest owner retests. The hitching was also noticed in other games during the original periods, so it was not established as a Sims 2-only symptom or as sharing a cause with the audio cutouts. The December 18–20 build changes may have contributed directly or indirectly, but no particular fix or mechanism has been established. Treat this as a positive retest observation, not proof of resolution.
+
+#### Symptom that remains intermittent
+
+* **Need for Speed Underground 2 — replay-mode loading stall:** The owner has reproduced this loading-scene stall recently, but it does not happen on every attempt. It remains an outstanding compatibility observation; do not mark it fixed or assume it is caused by CPU emulation. Earlier testing after PR #41 / T33b (3be19a8ce7c8866a40446751f9662fdf03220ed1) showed improved failure containment: the stall no longer appeared to deadlock or freeze the whole emulator, Windows XP remained usable, and the owner could end the game through Task Manager. Preserve that recoverability while investigating any future reproduction.
+
+#### Additional visual and timing observations for future correlation
+
+* **Need for Speed Underground 2:** Traffic vehicles have sometimes been observed suddenly disappearing in front of the player. This may be normal game behavior or a game-side visibility/simulation issue; an emulator defect has not been established.
+* **The Sims 2:** Traffic vehicles on the neighborhood map have sometimes appeared or disappeared abruptly. This may likewise be game behavior or an issue elsewhere in the guest/emulation path; no cause is established.
+* **Hitman 2: Silent Assassin — Sicily intro:** The location text can appear late and fade in slowly; the intro may continue after its soundtrack has finished. The earlier Sicily transition/fade observations and technical investigation remain documented under T13 and T36. Keep this timing/presentation symptom distinct from the traffic observations and do not assume a common cause.
+
+These observations may justify targeted follow-up when reproducible evidence becomes available, including checking CPU architectural behavior and its interaction with guest timing, exceptions, state restoration and graphics presentation. They do not, by themselves, prove a CPU defect, a shared root cause, or a regression in Y2KBox. Do not add game-specific workarounds or expand T37's scope into cycle-accurate Pentium 4 emulation. The purpose of T37 remains stronger architectural verification of the supported Northwood non-HT/SSE2 guest contract so that compatibility defects can be detected, minimized, fixed and permanently guarded by CI.
 
 
 ## T04 (P1) Inline PSHUFD / PSHUFLW / PSHUFHW / PUNPCK* / PACK* / SHUFPS — 🟢 DONE
@@ -1283,73 +1307,3 @@ Root-cause performance investigation across the four committed detailed captures
   * **Layer C:** Strict `-std=c11 -O2 -Wall -Wextra -Werror`, ASan+LSan+UBSan, and **ThreadSanitizer (TSan)** in Linux CI.
   * **Layer D & E:** Multi-seed stress runs on Linux CI (5 seeds) and Windows MSYS2 UCRT64 CI (3 seeds), plus `qemu-system-i386` vs `y2kbox` parity smoke checks on both Linux and Windows.
 * **DoD:** Hosted Linux/Windows CI green (including ASan/UBSan/TSan and Windows UCRT64 concurrency tests) and owner Windows XP validation confirming repeated video-mode transitions and *Need for Speed Underground 2* replay-mode runs complete without emulator freezes or regressions.
-
-
-## T37 (P3) Rare game-level loading-scene stall in NFSU2 replay mode — 🔴 TODO
-
-**Status:** TODO (reported 2026-12-19; intermittent symptoms observed by owner, root cause unknown)
-
-Investigate the rare *Need for Speed Underground 2* replay-mode loading-scene stall. The previously tracked *Grand Theft Auto: Vice City* loading-stall observations are now tracked under T38.
-
-* **Need for Speed Underground 2 — replay mode:** Owner finally reproduced the replay-mode loading-scene stall once after many attempts; it now appears very rare. Since PR #41 / commit [`3be19a8ce7c8866a40446751f9662fdf03220ed1`](https://github.com/AhayriSG/Y2KBox/commit/3be19a8ce7c8866a40446751f9662fdf03220ed1), this no longer deadlocks or freezes the whole emulator. Windows XP remains usable, and the owner can recover by ending the game process through Task Manager.
-* **Important distinction:** This is a game-level loading stall, not a whole-emulator freeze/deadlock. The T33b concurrency fix (`3be19a8ce7c8866a40446751f9662fdf03220ed1`) has materially improved failure containment; do not regress that behavior while investigating.
-
-**Investigation:**
-* Capture the exact loading state, game/session context, and whether the guest continues making progress when each stall occurs.
-* Collect bounded Y2KBox diagnostics and guest-side evidence around the event; compare successful and stalled attempts where practical.
-* Determine whether the guest game process is blocked, looping, waiting on I/O/timing, or encountering a guest-visible device/driver/API failure. Check for corresponding emulator-side stalls, synchronization waits, FIFO activity, or device errors without assuming that a static loading screen proves an emulator defect.
-* Investigate NFSU2 replay mode independently; do not assume it shares a cause with Vice City.
-* Preserve the ability to end the affected game from Windows XP Task Manager; never turn these recoverable game stalls back into whole-emulator deadlocks.
-* Avoid game-specific workarounds or speculative emulator changes. Add targeted regression coverage if a reproducible emulator defect is identified.
-
-* **DoD:** The NFSU2 replay-mode symptom is attributed to a supported cause or documented with the remaining evidence gap; any emulator defect receives a targeted fix and appropriate validation; owner testing confirms reliable replay flow or establishes a non-emulator limitation, with the emulator remaining responsive.
-
-## T38 (P3) Investigate intermittent GTA: Vice City intro crashes and loading-scene stalls — 🔴 TODO
-
-**Status:** TODO (updated 2026-12-20; owner has not reproduced the reported symptoms in recent builds, but the observation period is not sufficient to close this intermittent issue)
-
-**Goal:** Track and investigate intermittent *Grand Theft Auto: Vice City* intro crashes and loading-scene stalls. Determine whether either symptom is caused by Y2KBox, the guest/game environment, Miles Sound System, or another interaction. Treat the crash and loading stall as distinct symptoms unless evidence connects them; neither is a whole-emulator deadlock.
-
-### Reported symptoms and latest owner retest
-
-* **Grand Theft Auto: Vice City — intermittent intro crash:** The game occasionally terminates with its own unhandled-exception dialog: `c0000005` (access violation) at `005c2d21`. It happens rarely but has so far occurred in a similar part of the intro. The emulator remains responsive; this is a game crash, not a whole-emulator freeze/deadlock.
-  * PR #41 / T33b made Alt+Tab behave properly with this game, allowing the owner to switch away and observe the actual game exception dialog. Preserve this behavior.
-  * Windows Error Reporting identifies the faulting module as **MSS 6.1a / `mss32.dll`** (owner-reported; capture the full WER event and module details during a future reproduction).
-  * The owner previously suspected **Options → Audio Setup → Dynamic Acoustic Modeling**. Turning it **Off** appeared to prevent the crash in a preliminary sample. In the latest retest, the owner has been unable to reproduce the crash even with Dynamic Acoustic Modeling turned **On**. This does not establish causation or a fix.
-  * The owner is also currently unable to reproduce the previously reported Vice City loading stalls. They are continuing to make more attempts and do not consider this symptom fixed; keep T38 open until there is a longer and more convincing retest period.
-  * If the crash is reproduced with Dynamic Acoustic Modeling Off, the next separate variable to test is **Options → Audio Setup → Audio Hardware**, specifically **Software Emulation** versus **D3D Hardware**. Do not conflate this test with the Dynamic Acoustic Modeling A/B.
-  * The owner is unsure whether the behavior is specific to their copy/version of Vice City.
-  * **December 19–20 build comparison (owner recollection/current retest):** The owner recalls that the Vice City loading stall was still occurring on December 19 builds, but has been unable to reproduce it on December 20 builds so far. This narrows the current non-reproduction observation to the December 20 build range rather than the full December 18–20 period. The owner is continuing to retest and does not consider the loading-stall symptom fixed. The crash has also not been reproduced in the latest retest, including with Dynamic Acoustic Modeling On, but its last known occurrence/build boundary has not been established here. Changes committed on December 18, 19, and 20 may have affected either symptom directly or indirectly, including through interactions with existing limitations or incomplete code paths; no specific commit or mechanism has been connected to either. Treat the timing as a lead for comparison, not proof of a fix; T38 remains open.
-
-## T39 (P3) Retest The Sims 2 high-quality audio cutouts and intermittent hitching — 🔴 TODO
-
-**Status:** TODO (updated 2026-12-20; the owner still cannot reproduce the historical Sims 2 high-quality-audio cutouts or hitching, and is continuing to retest)
-
-**Goal:** Establish whether the previously reported *The Sims 2* high-quality-audio cutouts and intermittent hitching remain reproducible on current Y2KBox builds. The hitching was also noticed in other games during the periods when these problems occurred, so do not assume it was specific to *The Sims 2* or shared a cause with the audio cutouts. Do not assume the historical symptoms are fixed merely because they have not recurred in recent testing.
-
-### Latest owner observation
-
-* The owner is continuing to test *The Sims 2* with high audio-quality settings but has not been able to reproduce the previously reported audio cutouts so far.
-* The intermittent hitching was also noticed in other games during the periods when the reported problems occurred. Its scope was therefore not limited to *The Sims 2*; the original reports do not establish whether the hitching and Sims 2 audio cutouts had a common cause.
-* The owner has not observed these symptoms on the more recent builds noted in the latest testing history. This remains a limited personal observation, not proof that a particular commit fixed the issue. More testing is ongoing.
-* **December 18–20 build-range observation:** The latest retests cover builds containing the changes committed on December 18, 19, and 20. The absence of the reported Sims 2 audio cutouts and intermittent hitching during this period may be related to those changes, directly or indirectly, including changes that affect interactions with existing limitations or incomplete code paths. However, no specific commit or mechanism has been connected to either symptom, and the changes were not established as targeted fixes. Record this as a temporal association for future comparison, not proof of resolution; continue retesting.
-
-### Historical symptom
-
-* At high audio-quality settings, *The Sims 2* audio previously cut out. Lower audio settings did not show the same cutting-out problem.
-* Intermittent hitching was also heard/noticed in other games during the same general periods. Do not document this as a Sims 2-only symptom.
-* No verified root cause was established. Do not attribute the symptoms to DirectSound, AC'97, a particular backend, or a specific game defect without new evidence.
-
-### Follow-up
-
-* Continue using high audio-quality settings during ordinary owner testing and record the game scene/workload, approximate duration, and whether cutouts or hitching recur.
-* If the symptom returns, compare high and lower quality settings while keeping other settings and workload as consistent as practical.
-* Capture bounded guest/host audio diagnostics around a recurrence. Check whether playback stops, buffers underrun, audio merely hitches, or the guest game itself pauses.
-* Keep this investigation independent from Vice City's crash/loading symptoms in T38 unless evidence demonstrates a shared audio-path cause.
-* Preserve emulator responsiveness; an audio glitch must not turn into a whole-emulator freeze or deadlock.
-
-### Definition of done
-
-* The historical high-quality-audio symptom has a sufficiently documented retest sample and a clear current status, or the remaining reproducibility gap is explicitly recorded.
-* If it recurs, its behavior is characterized and attributed to a supported cause; any Y2KBox defect receives a narrowly scoped fix and appropriate automated/owner XP validation.
-* No unrelated game or audio regressions are introduced.
