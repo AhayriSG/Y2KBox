@@ -1201,6 +1201,7 @@ Investigate the rare *Need for Speed Underground 2* replay-mode loading-scene st
   * The owner is also currently unable to reproduce the previously reported Vice City loading stalls. They are continuing to make more attempts and do not consider this symptom fixed; keep T38 open until there is a longer and more convincing retest period.
   * If the crash is reproduced with Dynamic Acoustic Modeling Off, the next separate variable to test is **Options → Audio Setup → Audio Hardware**, specifically **Software Emulation** versus **D3D Hardware**. Do not conflate this test with the Dynamic Acoustic Modeling A/B.
   * The owner is unsure whether the behavior is specific to their copy/version of Vice City.
+  * **December 18–20 build-range observation:** The crash and loading-stall symptoms have not been reproduced during the owner's latest retests of builds containing the changes committed on December 18, 19, and 20. Those changes were not identified as targeted fixes for either symptom. They may have affected the behavior directly or indirectly, including by changing interactions with existing limitations or incomplete code paths, but no responsible commit or mechanism has been established. Treat this only as a temporal association and a useful range for future comparison; it does not establish a fix, and T38 remains open.
 
 ## T39 (P3) Retest The Sims 2 high-quality audio cutouts and intermittent hitching — 🔴 TODO
 
@@ -1213,6 +1214,7 @@ Investigate the rare *Need for Speed Underground 2* replay-mode loading-scene st
 * The owner is continuing to test *The Sims 2* with high audio-quality settings but has not been able to reproduce the previously reported audio cutouts so far.
 * The intermittent hitching was also noticed in other games during the periods when the reported problems occurred. Its scope was therefore not limited to *The Sims 2*; the original reports do not establish whether the hitching and Sims 2 audio cutouts had a common cause.
 * The owner has not observed these symptoms on the more recent builds noted in the latest testing history. This remains a limited personal observation, not proof that a particular commit fixed the issue. More testing is ongoing.
+* **December 18–20 build-range observation:** The latest retests cover builds containing the changes committed on December 18, 19, and 20. The absence of the reported Sims 2 audio cutouts and intermittent hitching during this period may be related to those changes, directly or indirectly, including changes that affect interactions with existing limitations or incomplete code paths. However, no specific commit or mechanism has been connected to either symptom, and the changes were not established as targeted fixes. Record this as a temporal association for future comparison, not proof of resolution; continue retesting.
 
 ### Historical symptom
 
