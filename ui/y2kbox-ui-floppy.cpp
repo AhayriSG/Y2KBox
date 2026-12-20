@@ -3,6 +3,7 @@
  */
 #include "qemu/osdep.h"
 #include "ui/y2kbox-ui-floppy.h"
+#include "ui/y2kbox-ui-browser.h"
 #include "ui/y2kbox-floppy.h"
 #include "ui/y2kbox-preferences.h"
 #include "imgui.h"
@@ -13,6 +14,7 @@
 enum { Y2KBOX_FLOPPY_TARGET_A = 0, Y2KBOX_FLOPPY_TARGET_B = 1 };
 /* Which drive a click in the file list mounts into; reset on every open. */
 static int y2kbox_ui_floppy_target;
+static Y2KBoxBrowserNavState y2kbox_ui_floppy_nav;
 
 static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
                                    std::string &image, bool &missing,
@@ -24,13 +26,14 @@ static void y2kbox_ui_mount_floppy(const std::filesystem::path &path,
         error = "Select an existing floppy image file. QEMU will probe its format.";
         return;
     }
+    std::string utf8_path = y2kbox_ui_path_to_utf8(absolute);
     char *message = nullptr;
-    if (!y2kbox_floppy_mount_image(absolute.string().c_str(), &message)) {
+    if (!y2kbox_floppy_mount_image(utf8_path.c_str(), &message)) {
         error = message ? message : "Unable to mount floppy image.";
         g_free(message);
         return;
     }
-    image = absolute.string();
+    image = utf8_path;
     missing = false;
     if (!y2kbox_preferences_set_floppy_image(image.c_str())) {
         error = "Floppy mounted, but preferences.ini could not be saved.";
@@ -74,7 +77,7 @@ static void y2kbox_ui_mount_floppy2(const std::filesystem::path &path,
         error = "Select an existing floppy image file. QEMU will probe its format.";
         return;
     }
-    std::string selected = absolute.string();
+    std::string selected = y2kbox_ui_path_to_utf8(absolute);
     /* QEMU cannot open one image file as two drives. */
     if (y2kbox_preferences_check_secondary_image(image_a.c_str(),
             selected.c_str()) == Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY) {
@@ -132,6 +135,7 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
         ImGui::OpenPopup("Mount/Eject Floppy Image");
         show = false;
         y2kbox_ui_floppy_target = Y2KBOX_FLOPPY_TARGET_A;
+        y2kbox_ui_floppy_nav.initialized = false;
     }
     ImGui::SetNextWindowSize(ImVec2(620.0f, 0.0f), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Mount/Eject Floppy Image", nullptr,
@@ -188,14 +192,10 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
             ImGui::EndPopup();
         }
         ImGui::Separator();
-        ImGui::TextWrapped("%s", directory.c_str());
-        if (ImGui::Button("Up##Floppy")) {
-            auto parent = std::filesystem::path(directory).parent_path();
-            if (!parent.empty()) {
-                directory = parent.string();
-            }
-        }
+        y2kbox_ui_render_browser_nav("Floppy", directory, error,
+                                     y2kbox_ui_floppy_nav);
         ImGui::SameLine();
+        ImGui::BeginDisabled(directory.empty());
         if (ImGui::Button("Set as Favorite##Floppy")) {
             if (y2kbox_preferences_set_floppy_favorite_directory(
                     directory.c_str())) {
@@ -204,6 +204,7 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
                 error = "Could not save the favorite folder to preferences.ini.";
             }
         }
+        ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Eject Floppy A")) {
             y2kbox_ui_eject_floppy(image, image_missing, error);
@@ -215,41 +216,42 @@ void y2kbox_ui_render_floppy_dialog(bool &show, std::string &directory,
         }
         ImGui::EndDisabled();
         ImGui::BeginChild("Floppy image file list", ImVec2(580.0f, 280.0f), true);
-        std::error_code directory_error;
-        std::vector<std::filesystem::directory_entry> entries;
-        for (std::filesystem::directory_iterator it(directory, directory_error), end;
-             !directory_error && it != end; it.increment(directory_error)) {
-            entries.push_back(*it);
-        }
-        for (const auto &entry : entries) {
-            std::error_code entry_error;
-            if (entry.is_directory(entry_error)) {
-                std::string label = "[DIR] " + entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) {
-                    directory = entry.path().string();
-                }
-            } else if (!entry_error && entry.is_regular_file(entry_error) && !entry_error) {
-                std::string label = entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) {
-                    if (second.enabled &&
-                        y2kbox_ui_floppy_target == Y2KBOX_FLOPPY_TARGET_B) {
-                        y2kbox_ui_mount_floppy2(entry.path(), image, second,
-                                                error);
-                    } else if (second.enabled && !second.image.empty() &&
-                               y2kbox_preferences_check_secondary_image(
-                                   second.image.c_str(),
-                                   entry.path().string().c_str()) ==
-                                   Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY) {
-                        error = "That image is already in floppy drive B. Select a different image.";
-                    } else {
-                        y2kbox_ui_mount_floppy(entry.path(), image,
-                                               image_missing, error);
+        if (!y2kbox_ui_render_host_drives_list(directory, error)) {
+            bool unreadable = false;
+            std::vector<Y2KBoxBrowserEntry> entries =
+                y2kbox_ui_list_directory_entries(directory, unreadable);
+            for (const auto &entry : entries) {
+                if (entry.is_directory) {
+                    std::string label = "[DIR] " + entry.name_utf8;
+                    if (ImGui::Selectable(label.c_str())) {
+                        directory = y2kbox_ui_normalize_directory_path(
+                            y2kbox_ui_path_to_utf8(entry.path));
+                        error.clear();
+                    }
+                } else if (entry.is_regular_file) {
+                    if (ImGui::Selectable(entry.name_utf8.c_str())) {
+                        std::string entry_utf8 =
+                            y2kbox_ui_path_to_utf8(entry.path);
+                        if (second.enabled &&
+                            y2kbox_ui_floppy_target == Y2KBOX_FLOPPY_TARGET_B) {
+                            y2kbox_ui_mount_floppy2(entry.path, image, second,
+                                                    error);
+                        } else if (second.enabled && !second.image.empty() &&
+                                   y2kbox_preferences_check_secondary_image(
+                                       second.image.c_str(),
+                                       entry_utf8.c_str()) ==
+                                       Y2KBOX_SECONDARY_IMAGE_SAME_AS_PRIMARY) {
+                            error = "That image is already in floppy drive B. Select a different image.";
+                        } else {
+                            y2kbox_ui_mount_floppy(entry.path, image,
+                                                   image_missing, error);
+                        }
                     }
                 }
             }
-        }
-        if (directory_error) {
-            ImGui::TextDisabled("Unable to read this directory.");
+            if (unreadable) {
+                ImGui::TextDisabled("Unable to read this directory.");
+            }
         }
         ImGui::EndChild();
         if (!error.empty()) {

@@ -9,6 +9,7 @@
 #include "ui/y2kbox-ui.h"
 #include "ui/y2kbox-preferences.h"
 #include "ui/y2kbox-diagnostics.h"
+#include "ui/y2kbox-ui-browser.h"
 #include "ui/y2kbox-ui-cdrom.h"
 #include "ui/y2kbox-cdrom.h"
 #include "ui/y2kbox-ui-floppy.h"
@@ -78,6 +79,8 @@ static std::string y2kbox_ui_missing_floppy_path;
 static std::string y2kbox_ui_missing_floppy_error;
 static std::string y2kbox_ui_browser_directory;
 static std::string y2kbox_ui_browser_error;
+static Y2KBoxBrowserNavState y2kbox_ui_hdd_nav;
+static Y2KBoxBrowserNavState y2kbox_ui_host_transfer_nav;
 static std::string y2kbox_ui_cd_directory;
 static std::string y2kbox_ui_cd_error;
 static std::string y2kbox_ui_floppy_directory;
@@ -152,7 +155,7 @@ static void y2kbox_ui_insert_guest_tools_disc(void)
 
 static bool y2kbox_ui_is_qcow2(const std::filesystem::path &path)
 {
-    std::string extension = path.extension().string();
+    std::string extension = y2kbox_ui_path_to_utf8(path.extension());
     return g_ascii_strcasecmp(extension.c_str(), ".qcow2") == 0;
 }
 
@@ -181,7 +184,7 @@ static void y2kbox_ui_select_hdd2_image(const std::filesystem::path &path)
         return;
     }
 
-    std::string selected_path = absolute_path.string();
+    std::string selected_path = y2kbox_ui_path_to_utf8(absolute_path);
     /* QEMU cannot open one image file as two drives. */
     if (y2kbox_preferences_check_secondary_image(
             y2kbox_ui_hdd_image_missing ? nullptr : y2kbox_ui_hdd_image.c_str(),
@@ -223,7 +226,7 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
         return;
     }
 
-    std::string selected_path = absolute_path.string();
+    std::string selected_path = y2kbox_ui_path_to_utf8(absolute_path);
     if (selected_path == y2kbox_ui_hdd_image) {
         if (y2kbox_ui_hdd_image_missing) {
             y2kbox_ui_hdd_image_missing = false;
@@ -232,6 +235,7 @@ static void y2kbox_ui_select_hdd_image(const std::filesystem::path &path)
         }
         y2kbox_ui_show_hdd_browser = false;
         y2kbox_ui_show_cd_browser = false;
+        ImGui::CloseCurrentPopup();
         return;
     }
 
@@ -605,16 +609,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             if (ImGui::MenuItem("Mount/Eject Disc Image")) {
                 char *favorite =
                     y2kbox_preferences_get_cdrom_favorite_directory();
-                std::error_code favorite_error;
-                if (favorite &&
-                    std::filesystem::is_directory(favorite, favorite_error) &&
-                    !favorite_error) {
-                    y2kbox_ui_cd_directory = favorite;
-                } else {
-                    char *base_path = SDL_GetBasePath();
-                    y2kbox_ui_cd_directory = base_path ? base_path : ".";
-                    SDL_free(base_path);
-                }
+                y2kbox_ui_cd_directory =
+                    y2kbox_ui_initial_browser_directory(favorite);
                 g_free(favorite);
                 y2kbox_ui_cd_error.clear();
                 y2kbox_ui_show_cd_browser = true;
@@ -622,16 +618,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             if (ImGui::MenuItem("Mount/Eject Floppy Image")) {
                 char *favorite =
                     y2kbox_preferences_get_floppy_favorite_directory();
-                std::error_code favorite_error;
-                if (favorite &&
-                    std::filesystem::is_directory(favorite, favorite_error) &&
-                    !favorite_error) {
-                    y2kbox_ui_floppy_directory = favorite;
-                } else {
-                    char *base_path = SDL_GetBasePath();
-                    y2kbox_ui_floppy_directory = base_path ? base_path : ".";
-                    SDL_free(base_path);
-                }
+                y2kbox_ui_floppy_directory =
+                    y2kbox_ui_initial_browser_directory(favorite);
                 g_free(favorite);
                 y2kbox_ui_floppy_error.clear();
                 y2kbox_ui_show_floppy_browser = true;
@@ -700,9 +688,10 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 ImGui::TextWrapped("%s", y2kbox_ui_hdd_image.c_str());
             }
             if (ImGui::Button("Browse...")) {
-                char *base_path = SDL_GetBasePath();
-                y2kbox_ui_browser_directory = base_path ? base_path : ".";
-                SDL_free(base_path);
+                std::string preferred =
+                    y2kbox_ui_parent_directory_if_exists(y2kbox_ui_hdd_image);
+                y2kbox_ui_browser_directory =
+                    y2kbox_ui_initial_browser_directory(preferred.c_str());
                 y2kbox_ui_browser_error.clear();
                 y2kbox_ui_hdd_browser_for_second = false;
                 y2kbox_ui_show_hdd_browser = true;
@@ -747,9 +736,10 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 }
             }
             if (ImGui::Button("Browse...##HDD2")) {
-                char *base_path = SDL_GetBasePath();
-                y2kbox_ui_browser_directory = base_path ? base_path : ".";
-                SDL_free(base_path);
+                std::string preferred =
+                    y2kbox_ui_parent_directory_if_exists(y2kbox_ui_hdd2_image);
+                y2kbox_ui_browser_directory =
+                    y2kbox_ui_initial_browser_directory(preferred.c_str());
                 y2kbox_ui_browser_error.clear();
                 y2kbox_ui_hdd_browser_for_second = true;
                 y2kbox_ui_show_hdd_browser = true;
@@ -820,9 +810,8 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                                        : y2kbox_ui_host_transfer_directory.c_str());
                 if (ImGui::Button("Select Directory...")) {
                     y2kbox_ui_host_transfer_browser_directory =
-                        y2kbox_ui_host_transfer_directory.empty()
-                            ? "."
-                            : y2kbox_ui_host_transfer_directory;
+                        y2kbox_ui_initial_browser_directory(
+                            y2kbox_ui_host_transfer_directory.c_str());
                     y2kbox_ui_host_transfer_error.clear();
                     y2kbox_ui_show_host_transfer_browser = true;
                 }
@@ -1001,40 +990,57 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     if (y2kbox_ui_show_host_transfer_browser) {
         ImGui::OpenPopup("Select Host-Guest Transfer Directory");
         y2kbox_ui_show_host_transfer_browser = false;
+        y2kbox_ui_host_transfer_nav.initialized = false;
     }
     if (ImGui::BeginPopupModal("Select Host-Guest Transfer Directory", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("Choose the host folder to expose to Windows XP as a virtual FAT hard disk.");
-        ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_browser_directory.c_str());
-        if (ImGui::Button("Up##HostTransfer")) {
-            auto parent = std::filesystem::path(y2kbox_ui_host_transfer_browser_directory).parent_path();
-            if (!parent.empty()) y2kbox_ui_host_transfer_browser_directory = parent.string();
-        }
+        ImGui::Separator();
+        y2kbox_ui_render_browser_nav("HostTransfer",
+                                     y2kbox_ui_host_transfer_browser_directory,
+                                     y2kbox_ui_host_transfer_error,
+                                     y2kbox_ui_host_transfer_nav);
         ImGui::SameLine();
+        ImGui::BeginDisabled(y2kbox_ui_host_transfer_browser_directory.empty());
         if (ImGui::Button("Use This Folder##HostTransfer")) {
+            std::string normalized = y2kbox_ui_normalize_directory_path(
+                y2kbox_ui_host_transfer_browser_directory);
             std::error_code ec;
-            auto selected = std::filesystem::absolute(y2kbox_ui_host_transfer_browser_directory, ec);
-            if (ec || !std::filesystem::is_directory(selected, ec) || ec) {
+            std::filesystem::path selected = y2kbox_ui_path_from_utf8(normalized);
+            if (normalized.empty() ||
+                !std::filesystem::is_directory(selected, ec) || ec) {
                 y2kbox_ui_host_transfer_error = "Select an existing accessible directory.";
-            } else if (!y2kbox_preferences_set_host_transfer_directory(selected.string().c_str())) {
+            } else if (!y2kbox_preferences_set_host_transfer_directory(normalized.c_str())) {
                 y2kbox_ui_host_transfer_error = "Could not save preferences.ini.";
             } else {
-                y2kbox_ui_host_transfer_directory = selected.string();
+                y2kbox_ui_host_transfer_directory = normalized;
+                y2kbox_ui_host_transfer_error.clear();
                 ImGui::CloseCurrentPopup();
             }
         }
+        ImGui::EndDisabled();
         ImGui::BeginChild("Host transfer directory list", ImVec2(560.0f, 260.0f), true);
-        std::error_code directory_error;
-        std::vector<std::filesystem::directory_entry> entries;
-        for (std::filesystem::directory_iterator it(y2kbox_ui_host_transfer_browser_directory, directory_error), end;
-             !directory_error && it != end; it.increment(directory_error)) entries.push_back(*it);
-        for (const auto &entry : entries) {
-            std::error_code entry_error;
-            if (entry.is_directory(entry_error) && !entry_error) {
-                std::string label = "[DIR] " + entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) y2kbox_ui_host_transfer_browser_directory = entry.path().string();
+        if (!y2kbox_ui_render_host_drives_list(
+                y2kbox_ui_host_transfer_browser_directory,
+                y2kbox_ui_host_transfer_error)) {
+            bool unreadable = false;
+            std::vector<Y2KBoxBrowserEntry> entries =
+                y2kbox_ui_list_directory_entries(
+                    y2kbox_ui_host_transfer_browser_directory, unreadable);
+            for (const auto &entry : entries) {
+                if (entry.is_directory) {
+                    std::string label = "[DIR] " + entry.name_utf8;
+                    if (ImGui::Selectable(label.c_str())) {
+                        y2kbox_ui_host_transfer_browser_directory =
+                            y2kbox_ui_normalize_directory_path(
+                                y2kbox_ui_path_to_utf8(entry.path));
+                        y2kbox_ui_host_transfer_error.clear();
+                    }
+                }
+            }
+            if (unreadable) {
+                ImGui::TextDisabled("Unable to read this directory.");
             }
         }
-        if (directory_error) ImGui::TextDisabled("Unable to read this directory.");
         ImGui::EndChild();
         if (!y2kbox_ui_host_transfer_error.empty()) ImGui::TextWrapped("%s", y2kbox_ui_host_transfer_error.c_str());
         if (ImGui::Button("Cancel##HostTransfer")) {
@@ -1104,9 +1110,10 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::TextWrapped("%s", y2kbox_ui_hdd_image.c_str());
         ImGui::Separator();
         if (ImGui::Button("Browse...")) {
-            char *base_path = SDL_GetBasePath();
-            y2kbox_ui_browser_directory = base_path ? base_path : ".";
-            SDL_free(base_path);
+            std::string preferred =
+                y2kbox_ui_parent_directory_if_exists(y2kbox_ui_hdd_image);
+            y2kbox_ui_browser_directory =
+                y2kbox_ui_initial_browser_directory(preferred.c_str());
             y2kbox_ui_browser_error.clear();
             ImGui::CloseCurrentPopup();
             y2kbox_ui_hdd_browser_for_second = false;
@@ -1138,6 +1145,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     if (y2kbox_ui_show_hdd_browser) {
         ImGui::OpenPopup(hdd_browser_title);
         y2kbox_ui_show_hdd_browser = false;
+        y2kbox_ui_hdd_nav.initialized = false;
     }
     if (ImGui::BeginPopupModal(hdd_browser_title, nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -1145,38 +1153,35 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             "Choose an existing QCOW2 disk image for the second HDD." :
             "Choose an existing QCOW2 disk image.");
         ImGui::Separator();
-        ImGui::TextWrapped("%s", y2kbox_ui_browser_directory.c_str());
-        if (ImGui::Button("Up") ) {
-            std::filesystem::path parent =
-                std::filesystem::path(y2kbox_ui_browser_directory).parent_path();
-            if (!parent.empty()) {
-                y2kbox_ui_browser_directory = parent.string();
-            }
-        }
-        ImGui::BeginChild("HDD file list", ImVec2(520.0f, 260.0f), true);
-        std::error_code directory_error;
-        std::vector<std::filesystem::directory_entry> entries;
-        for (std::filesystem::directory_iterator it(
-                 y2kbox_ui_browser_directory, directory_error), end;
-             !directory_error && it != end; it.increment(directory_error)) {
-            entries.push_back(*it);
-        }
-        for (const auto &entry : entries) {
-            std::error_code entry_error;
-            if (entry.is_directory(entry_error)) {
-                std::string label = "[DIR] " + entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) {
-                    y2kbox_ui_browser_directory = entry.path().string();
-                }
-            } else if (!entry_error && y2kbox_ui_is_qcow2(entry.path())) {
-                std::string label = entry.path().filename().string();
-                if (ImGui::Selectable(label.c_str())) {
-                    y2kbox_ui_select_hdd_image(entry.path());
+        y2kbox_ui_render_browser_nav("HDD", y2kbox_ui_browser_directory,
+                                     y2kbox_ui_browser_error,
+                                     y2kbox_ui_hdd_nav);
+        ImGui::BeginChild("HDD file list", ImVec2(560.0f, 260.0f), true);
+        if (!y2kbox_ui_render_host_drives_list(y2kbox_ui_browser_directory,
+                                               y2kbox_ui_browser_error)) {
+            bool unreadable = false;
+            std::vector<Y2KBoxBrowserEntry> entries =
+                y2kbox_ui_list_directory_entries(y2kbox_ui_browser_directory,
+                                                 unreadable);
+            for (const auto &entry : entries) {
+                if (entry.is_directory) {
+                    std::string label = "[DIR] " + entry.name_utf8;
+                    if (ImGui::Selectable(label.c_str())) {
+                        y2kbox_ui_browser_directory =
+                            y2kbox_ui_normalize_directory_path(
+                                y2kbox_ui_path_to_utf8(entry.path));
+                        y2kbox_ui_browser_error.clear();
+                    }
+                } else if (entry.is_regular_file &&
+                           y2kbox_ui_is_qcow2(entry.path)) {
+                    if (ImGui::Selectable(entry.name_utf8.c_str())) {
+                        y2kbox_ui_select_hdd_image(entry.path);
+                    }
                 }
             }
-        }
-        if (directory_error) {
-            ImGui::TextDisabled("Unable to read this directory.");
+            if (unreadable) {
+                ImGui::TextDisabled("Unable to read this directory.");
+            }
         }
         ImGui::EndChild();
         if (!y2kbox_ui_browser_error.empty()) {
