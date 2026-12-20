@@ -3482,3 +3482,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `python3 -m unittest discover -s xp/guest-tools -p 'test_*.py' -v`: passed.
   - Standalone `-Wall -Wextra -Werror` compilation and unit tests verified `ui/y2kbox-preferences.c` (including legacy `GPUIdentity=1`/`2` and `HostTransferEnabled` migrations), `xp/guest-tools/y2kbox_gpu_common.h`, `ui/y2kbox-ui.cpp` (against pinned ImGui `f5befd2` + SDL2), `ui/y2kbox-ui-help.cpp`, and `system/main.c` CLI argument generation for `OFF`, `Read-only`, `Read-write`, legacy migration, and missing-directory fallback.
   - Hosted GitHub Actions Linux/Windows CI and owner Windows XP runtime verification remain separate and pending on the PR.
+
+## Session 212 — T20 follow-up: Fix cross-drive host image/folder pickers & UTF-8 path handling
+
+- **Date:** 2026-12-20
+- **Branch:** `fix/image-picker-cross-drive-paths`
+- **Root cause:**
+  - All four Dear ImGui host browsers (`ui/y2kbox-ui-cdrom.cpp`, `ui/y2kbox-ui-floppy.cpp`, and the HDD 1/2 and Host-Guest Transfer pickers in `ui/y2kbox-ui.cpp`) only offered an `Up` button using `std::filesystem::path::parent_path()` with no Windows drive switcher, no virtual Drives view, and no editable path input. On Windows, once `Up` reached the installation drive root (e.g. `D:\`), `parent_path()` returned `D:\` indefinitely, making `C:\`, `E:\`, or any other volume unreachable.
+  - Secondary defects in the same pickers: `SDL_GetBasePath()` includes a trailing separator so the first `Up` click only stripped the trailing slash; Host-Guest Transfer initialized to `"."` where `parent_path()` is empty; `directory_iterator` lacked `skip_permission_denied` (vulnerable to protected system entries on `C:\`); and calling `.string()` on `std::filesystem::path` converted through the legacy Windows ANSI codepage instead of UTF-8 required by ImGui, GLib/`preferences.ini`, QMP, and `cdrom-cue`.
+  - Audited `ui/y2kbox-preferences.c`: `y2kbox_preferences_set_path()` and `y2kbox_preferences_resolve_path()` already preserve cross-volume/external paths as absolute paths while keeping paths inside the install directory relative, provided they receive normalized UTF-8 paths.
+- **Summary of changes:**
+  - Added shared browser module `ui/y2kbox-ui-browser.h` and `ui/y2kbox-ui-browser.cpp` (registered in `ui/meson.build`) and wired it into CD/DVD, Floppy (A/B), HDD (1/2), and Host-Guest Transfer dialogs.
+  - Added Windows logical-drive discovery via `GetLogicalDrives()` (non-blocking), one-click `Drives:` buttons (`C:\`, `D:\`, `E:\`, ...), and a virtual Drives list when clicking `Up` from any drive root.
+  - Added an editable `Path:` input bar with `Enter` / `Go` support across all four pickers (trimming spaces/quotes, expanding bare `C:` -> `C:\` on Windows, and opening the parent folder if a regular file path is pasted).
+  - Normalized browser start/navigation paths to strip non-root trailing separators, switched all four pickers to UTF-8 path conversion (`WideCharToMultiByte` / `MultiByteToWideChar` on `_WIN32`), enabled `directory_options::skip_permission_denied`, and sorted listings (directories first, case-insensitively).
+- **Verification:**
+  - Compiled all five UI C++ units (`y2kbox-ui-browser.cpp`, `y2kbox-ui-cdrom.cpp`, `y2kbox-ui-floppy.cpp`, `y2kbox-ui.cpp`, `y2kbox-ui-help.cpp`) with `-std=c++17 -Wall -Wextra -Werror` against pinned ImGui `f5befd2`, SDL2, and GLib, plus a mocked Win32 API check for the `#ifdef _WIN32` blocks.
+  - Ran standalone C++ browser + preferences unit test verifying trailing-slash stripping, single-click `Up`, quoted/file path navigation, UTF-8 filenames, sorted listing, unreadable-dir handling, and `preferences.ini` absolute-external vs relative-internal persistence.
+  - Hosted Linux/Windows CI and owner Windows multi-volume runtime testing remain pending on the PR.
