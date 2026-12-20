@@ -967,20 +967,24 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
                 }
             }
             ImGui::TextWrapped(
-                "This changes only the guest-visible GPU compatibility identity. "
-                "It does not emulate a physical NVIDIA GeForce card, and it does "
-                "not mean you should install NVIDIA GPU drivers. The NVIDIA "
-                "GeForce 6800 GT identity can improve compatibility with games "
-                "that reject VMware SVGA II (for example, The Sims 2).");
+                "Reports a period-accurate D3D8/D3D9 GPU identity to Windows XP "
+                "games that reject VMware SVGA II (15AD:0405) in their "
+                "video-card databases.");
 
             ImGui::Spacing();
             ImGui::TextWrapped(
-                "Do not confuse this compatibility identity with the actual "
-                "virtual GPU or its driver. Install and configure the VMware "
-                "SVGA II guest driver by following the Usage Guide in "
-                "Y2KBox > Help. The selected compatibility identity requires "
-                "a one-time install of Y2KBox Guest Tools inside Windows XP "
-                "and applies to games launched afterward.");
+                "This changes only the guest-visible compatibility identity. "
+                "It does not emulate a physical NVIDIA GeForce card. This "
+                "identity may improve compatibility with games such as "
+                "The Sims 2. Do not install NVIDIA GPU drivers for this option.");
+
+            ImGui::Spacing();
+            ImGui::TextWrapped(
+                "The actual virtual GPU and driver stack remain VMware SVGA II. "
+                "Install and configure its guest driver by following the "
+                "Usage Guide in Y2KBox > Help. The selected compatibility "
+                "identity requires a one-time install of Y2KBox Guest Tools "
+                "inside Windows XP and applies to games launched afterward.");
             ImGui::Spacing();
             if (ImGui::Button("Insert Y2KBox Guest Tools Disc")) {
                 y2kbox_ui_insert_guest_tools_disc();
