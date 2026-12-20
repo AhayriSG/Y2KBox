@@ -89,7 +89,7 @@ You don't need to be an emulator developer to help improve Y2KBox. If you have a
    Status: UNAVAILABLE / NOT EXECUTED.
    ```
 
-   If you have access to the actual hardware, you can work with a coding agent to establish a proper **physical Pentium 4 Northwood reference** for Y2KBox's CPU verification system. This involves running the relevant x87/FPU, SSE/SSE2, and unified x87/MMX/SSE/SSE2 extended verification tests on the real Northwood system and contributing the resulting reference data and verification support through a pull request.
+   If you have access to the actual hardware, you can work with a coding agent to establish a proper **physical Pentium 4 Northwood reference** for Y2KBox's CPU verification system. This involves running the relevant x87/FPU, SSE/SSE2, MMX, and unified x87/MMX/SSE/SSE2 extended verification tests on the real Northwood system and contributing the resulting reference data and verification support through a pull request.
 
    This would allow Y2KBox to benefit from both sides of the verification process: modern x86 host CPU references from GitHub Actions and actual Pentium 4 Northwood reference results from physical hardware. It would give us a much stronger way to verify that our emulated Northwood-class guest CPU behaves as expected on real period hardware.
 
