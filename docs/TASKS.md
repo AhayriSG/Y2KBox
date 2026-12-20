@@ -1171,71 +1171,63 @@ Root-cause performance investigation across the four committed detailed captures
 
 **Status:** TODO (reported 2026-12-19; intermittent symptoms observed by owner, root cause unknown)
 
-Investigate two rare cases where an individual game appears to remain stuck on a loading scene while the Y2KBox emulator itself stays responsive. Determine whether each symptom is caused by the game/guest environment, an emulator issue, or another interaction. Do not assume the two titles share a root cause.
+Investigate the rare *Need for Speed Underground 2* replay-mode loading-scene stall. The previously tracked *Grand Theft Auto: Vice City* loading-stall observations are now tracked under T38.
 
 * **Need for Speed Underground 2 — replay mode:** Owner finally reproduced the replay-mode loading-scene stall once after many attempts; it now appears very rare. Since PR #41 / commit [`3be19a8ce7c8866a40446751f9662fdf03220ed1`](https://github.com/AhayriSG/Y2KBox/commit/3be19a8ce7c8866a40446751f9662fdf03220ed1), this no longer deadlocks or freezes the whole emulator. Windows XP remains usable, and the owner can recover by ending the game process through Task Manager.
-* **Grand Theft Auto: Vice City — starting a New Game:** A similar rare loading-scene stall has been present for a long time, possibly since the beginning of Y2KBox testing. So far, the owner has noticed it during the first New Game start. The emulator remains responsive and the owner can escape the stalled game rather than having to terminate Y2KBox.
-* **Important distinction:** These are game-level loading stalls, not whole-emulator freezes/deadlocks. The T33b concurrency fix (`3be19a8ce7c8866a40446751f9662fdf03220ed1`) has materially improved failure containment; do not regress that behavior while investigating.
+* **Important distinction:** This is a game-level loading stall, not a whole-emulator freeze/deadlock. The T33b concurrency fix (`3be19a8ce7c8866a40446751f9662fdf03220ed1`) has materially improved failure containment; do not regress that behavior while investigating.
 
 **Investigation:**
 * Capture the exact loading state, game/session context, and whether the guest continues making progress when each stall occurs.
 * Collect bounded Y2KBox diagnostics and guest-side evidence around the event; compare successful and stalled attempts where practical.
 * Determine whether the guest game process is blocked, looping, waiting on I/O/timing, or encountering a guest-visible device/driver/API failure. Check for corresponding emulator-side stalls, synchronization waits, FIFO activity, or device errors without assuming that a static loading screen proves an emulator defect.
-* Investigate NFSU2 replay mode and Vice City New Game independently first. Only unify them if evidence demonstrates a shared cause.
+* Investigate NFSU2 replay mode independently; do not assume it shares a cause with Vice City.
 * Preserve the ability to end the affected game from Windows XP Task Manager; never turn these recoverable game stalls back into whole-emulator deadlocks.
 * Avoid game-specific workarounds or speculative emulator changes. Add targeted regression coverage if a reproducible emulator defect is identified.
 
-* **DoD:** Each symptom is either attributed to a supported root cause or documented with the remaining evidence gap; any emulator defect receives a targeted fix and appropriate automated/guest validation; repeated owner Windows XP testing shows the affected loading flows complete reliably (or clearly establishes a non-emulator/game-side limitation), with the emulator remaining responsive and no regressions in other games.
+* **DoD:** The NFSU2 replay-mode symptom is attributed to a supported cause or documented with the remaining evidence gap; any emulator defect receives a targeted fix and appropriate validation; owner testing confirms reliable replay flow or establishes a non-emulator limitation, with the emulator remaining responsive.
 
-## T38 (P3) Investigate intermittent game crashes and audio instability involving Miles Sound System / DirectSound — 🔴 TODO
+## T38 (P3) Investigate intermittent GTA: Vice City intro crashes and loading-scene stalls — 🔴 TODO
 
-**Status:** TODO (reported 2026-12-19; intermittent owner observations, root cause unknown)
+**Status:** TODO (updated 2026-12-20; owner has not reproduced the reported symptoms in recent builds, but the observation period is not sufficient to close this intermittent issue)
 
-**Goal:** Determine whether the intermittent *Grand Theft Auto: Vice City* access-violation crash and the reported *The Sims 2* high-quality-audio symptoms are caused by Y2KBox's emulated audio/DirectSound path, by title-specific game or Miles Sound System behavior, by the owner's particular Vice City copy/configuration, or by an interaction. Do not assume the games share one defect, and do not treat a game-process crash as an emulator deadlock.
+**Goal:** Track and investigate intermittent *Grand Theft Auto: Vice City* intro crashes and loading-scene stalls. Determine whether either symptom is caused by Y2KBox, the guest/game environment, Miles Sound System, or another interaction. Treat the crash and loading stall as distinct symptoms unless evidence connects them; neither is a whole-emulator deadlock.
 
-### Reported symptoms
+### Reported symptoms and latest owner retest
 
 * **Grand Theft Auto: Vice City — intermittent intro crash:** The game occasionally terminates with its own unhandled-exception dialog: `c0000005` (access violation) at `005c2d21`. It happens rarely but has so far occurred in a similar part of the intro. The emulator remains responsive; this is a game crash, not a whole-emulator freeze/deadlock.
   * PR #41 / T33b made Alt+Tab behave properly with this game, allowing the owner to switch away and observe the actual game exception dialog. Preserve this behavior.
   * Windows Error Reporting identifies the faulting module as **MSS 6.1a / `mss32.dll`** (owner-reported; capture the full WER event and module details during a future reproduction).
-  * The owner suspects **Options → Audio Setup → Dynamic Acoustic Modeling**. Turning it **Off** appears to prevent the crash so far, but this is only a preliminary observation, not a verified fix; the owner has not yet established a sufficiently large repeatable A/B sample.
+  * The owner previously suspected **Options → Audio Setup → Dynamic Acoustic Modeling**. Turning it **Off** appeared to prevent the crash in a preliminary sample. In the latest retest, the owner turned it **back On** and has not observed the crash so far. Neither observation establishes causation or a fix.
   * If the crash is reproduced with Dynamic Acoustic Modeling Off, the next separate variable to test is **Options → Audio Setup → Audio Hardware**, specifically **Software Emulation** versus **D3D Hardware**. Do not conflate this test with the Dynamic Acoustic Modeling A/B.
   * The owner is unsure whether the behavior is specific to their copy/version of Vice City.
-* **The Sims 2 — high-quality audio symptoms (historical, needs retest):** The owner previously observed in-game audio cutting out when using high audio-quality settings. Lower audio settings did not show the same cutting-out problem, although occasional hitching sounds were heard from time to time. This has not been retested at high quality recently and may already have been fixed by unrelated changes. Reproduce and characterize it before treating it as a current regression.
 
-### External context and hypotheses (not established root causes)
+## T39 (P3) Retest The Sims 2 high-quality audio cutouts and intermittent hitching — 🔴 TODO
 
-* The exact `c0000005` / `005c2d21` signature has appeared in an old Vice City community report, so the address is not unique to Y2KBox. That report does **not** establish that the cause is audio-related: [GTAGaming / The GTA Place forum report](https://thegtaplace.com/forums/topic/3942-unhandled-exception/).
-* Public references identify `mss32.dll` as RAD Game Tools' Miles Sound System and document a 6.1a build; this is consistent with the owner-reported WER module, but does not prove the DLL caused the invalid access: [MSS 6.1a file/version reference](https://www.shouldiblockit.com/mss32.dll-49429174cf25c5e5fecc4839f0250f66.aspx).
-* Rockstar's support documentation confirms that some Vice City sound-chipset / hardware-buffer configurations can cause crashes and describes changing DirectSound acceleration to a software buffer. This makes the audio path a credible investigation area, but is not evidence that this particular intro crash has the same cause: [Rockstar Support — No sound in GTA:VC with Integrated Sound Chipsets](https://support.rockstargames.com/articles/2ou6JtmcInlPaqqtAkfKLC/no-sound-in-gta-vc-with-integrated-sound-chipsets).
-* A proposed explanation attributes the crash to a vanilla Vice City / Miles Sound System Dynamic Acoustic Modeling (EAX/reverb) bug, possibly involving invalid memory access during acoustic-zone transitions. Treat this as an **unverified hypothesis** only. Do not record claims of a built-in memory leak, buffer overflow, or a known cause at `005c2d21` as fact without primary evidence or a controlled reproduction.
+**Status:** TODO (updated 2026-12-20; latest owner retest has not reproduced the historical symptoms so far)
 
-### Investigation plan
+**Goal:** Establish whether the previously reported *The Sims 2* high-quality-audio cutouts and occasional hitching remain reproducible on current Y2KBox builds. Do not assume the historical symptom is still present or that it shares a cause with the separate Vice City issue tracked in T38.
 
-* **Establish reproducibility and preserve evidence**
-  * Record the exact Vice City executable/game version, distribution/copy, installed patches/modifications, `mss32.dll` file version and hash, audio settings, intro scene/state, and whether the failure occurs on a clean/unmodified game installation.
-  * On each crash, capture the complete Windows Error Reporting event (faulting application/module, module version/path, exception code, fault offset/address, and timestamp), plus the game's own dialog. Do not infer the faulting instruction or call stack from the dialog address alone.
-  * Compare successful and failed intro runs. Note whether the crash follows a particular acoustic environment/transition, audio event, or repeatable point in the intro; avoid assuming a location-based EAX transition until evidence supports it.
-* **Run controlled Vice City A/B tests**
-  * First compare Dynamic Acoustic Modeling **On** versus **Off**, keeping every other game and emulator setting unchanged. Repeat enough runs to account for the rarity; record attempts and outcomes rather than calling one successful run a fix.
-  * If the crash still occurs with Dynamic Acoustic Modeling Off, independently compare Audio Hardware **Software Emulation** versus **D3D Hardware**, again changing only that variable.
-  * If practical, compare the owner's game copy with a known-clean, unmodified compatible copy/version, without distributing copyrighted game files. Keep executable, game data, and `mss32.dll` provenance explicit.
-  * Determine whether the crash is inside `mss32.dll`, in the game while calling Miles, or elsewhere. Use available guest-side debugging/WER evidence; do not guess from the module name alone.
-* **Investigate Y2KBox audio/DirectSound behavior**
-  * Audit the actual guest-visible audio device and DirectSound path used by the XP guest, including the AC'97 emulation/backend boundary and any hardware-buffer, 3D audio, EAX, or capability reporting exposed to the guest.
-  * Check whether Y2KBox reports capabilities or buffer behavior that could cause old Miles Sound System code to take an unsupported or incorrect path. Compare the two Vice City audio modes and, where possible, a reference environment using the same game build/settings.
-  * Instrument only relevant audio operations and failures with bounded diagnostics. Avoid broad always-on tracing or timing changes that could mask a rare race/timing-sensitive failure.
-  * Do not add game-specific patches, fake capability flags, or speculative audio workarounds before identifying a Y2KBox-side defect.
-* **Retest The Sims 2 independently**
-  * Revisit high audio-quality settings and determine whether the previous cutouts still occur. Record the exact in-game audio quality/options, workload/scene, duration, and whether the occasional hitching sound remains.
-  * Compare lower and higher quality settings while holding the rest of the configuration constant. Collect guest and host audio diagnostics around a cutout/hitch if it reproduces.
-  * Check whether the Sims 2 symptom correlates with the same guest-visible DirectSound capabilities, buffer behavior, or Y2KBox audio backend path as Vice City. Do not assume correlation merely because both games use legacy Windows audio APIs.
-* **Keep failure containment intact:** A game crash or audio failure must not freeze/deadlock the Y2KBox process. Preserve T33b / PR #41 responsiveness and working Alt+Tab behavior throughout testing.
+### Latest owner observation
+
+* The owner retested *The Sims 2* using high audio-quality settings on builds containing merge commit [0b1a4a260f6fb2b464c5b5cece92488ff9f87869](https://github.com/AhayriSG/Y2KBox/commit/0b1a4a260f6fb2b464c5b5cece92488ff9f87869) and PR #45 merge commit [e37b3b2a709386fe70342dadd5bf060fbc7c54c1](https://github.com/AhayriSG/Y2KBox/commit/e37b3b2a709386fe70342dadd5bf060fbc7c54c1).
+* The previously reported audio cutouts have not been noticed during this retest so far. The owner describes the issue as apparently gone, but explicitly notes that more testing may reveal it again.
+* This is a personal, limited observation, not proof that either commit fixed the issue. The number of sessions, duration and workload have not been quantified.
+
+### Historical symptom
+
+* At high audio-quality settings, in-game audio previously cut out. Lower audio settings did not show the same cutting-out problem, although occasional hitching sounds were heard from time to time.
+* No verified root cause was established. Do not attribute the symptom to DirectSound, AC'97, a particular backend, or a specific game defect without new evidence.
+
+### Follow-up
+
+* Continue using high audio-quality settings during ordinary owner testing and record the game scene/workload, approximate duration, and whether cutouts or hitching recur.
+* If the symptom returns, compare high and lower quality settings while keeping other settings and workload as consistent as practical.
+* Capture bounded guest/host audio diagnostics around a recurrence. Check whether playback stops, buffers underrun, audio merely hitches, or the guest game itself pauses.
+* Keep this investigation independent from Vice City's crash/loading symptoms in T38 unless evidence demonstrates a shared audio-path cause.
+* Preserve emulator responsiveness; an audio glitch must not turn into a whole-emulator freeze or deadlock.
 
 ### Definition of done
 
-* Vice City crash reproducibility is characterized with recorded attempts and exact game/DLL provenance; Dynamic Acoustic Modeling and Audio Hardware mode have controlled A/B results, or the remaining evidence gap is documented if the crash is too rare.
-* The crash is attributed to a supported game/Miles Sound System issue, a Y2KBox audio/DirectSound defect, or another evidenced cause. If it is a Y2KBox defect, implement a narrowly scoped fix and add appropriate automated coverage where feasible plus owner Windows XP validation.
-* The Sims 2 high-quality-audio behavior is retested and its current status documented, including whether cutouts and occasional hitching remain.
-* The emulator remains responsive during all game crashes/audio failures; Alt+Tab continues to work; no unrelated game regressions are introduced.
-
+* The historical high-quality-audio symptom has a sufficiently documented retest sample and a clear current status, or the remaining reproducibility gap is explicitly recorded.
+* If it recurs, its behavior is characterized and attributed to a supported cause; any Y2KBox defect receives a narrowly scoped fix and appropriate automated/owner XP validation.
+* No unrelated game or audio regressions are introduced.
