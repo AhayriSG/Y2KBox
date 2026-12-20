@@ -644,14 +644,8 @@ void vmport_set_gpu_identity_profile(const char *profile)
 {
     const char *canonical = "nvidia-6800gt";
 
-    if (profile != NULL) {
-        if (!strcmp(profile, "ati-x1300") || !strcmp(profile, "ati-x800xt")) {
-            canonical = "ati-x1300";
-        } else if (!strcmp(profile, "native")) {
-            canonical = "native";
-        } else if (!strcmp(profile, "nvidia-6800gt")) {
-            canonical = "nvidia-6800gt";
-        }
+    if (profile != NULL && !strcmp(profile, "native")) {
+        canonical = "native";
     }
 
     qatomic_set(&vmport_gpu_identity_profile, canonical);

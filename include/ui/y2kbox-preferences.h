@@ -44,10 +44,16 @@ bool y2kbox_preferences_set_cdrom_image(const char *path);
 char *y2kbox_preferences_get_cdrom_favorite_directory(void);
 bool y2kbox_preferences_set_cdrom_favorite_directory(const char *path);
 char *y2kbox_preferences_get_floppy_favorite_directory(void);
+/* Host-Guest Transfer modes persisted under [System] HostTransferMode. */
+enum {
+    Y2KBOX_HOST_TRANSFER_OFF        = 0,
+    Y2KBOX_HOST_TRANSFER_READ_ONLY  = 1,
+    Y2KBOX_HOST_TRANSFER_READ_WRITE = 2,
+};
 char *y2kbox_preferences_get_host_transfer_directory(void);
 bool y2kbox_preferences_set_host_transfer_directory(const char *path);
-bool y2kbox_preferences_get_host_transfer_enabled(void);
-bool y2kbox_preferences_set_host_transfer_enabled(bool enabled);
+int y2kbox_preferences_get_host_transfer_mode(void);
+bool y2kbox_preferences_set_host_transfer_mode(int mode);
 bool y2kbox_preferences_set_floppy_favorite_directory(const char *path);
 /* Boot priority values persisted in preferences.ini. */
 enum {
@@ -67,10 +73,12 @@ bool y2kbox_preferences_set_hide_usage_guide(bool hide);
 bool y2kbox_preferences_get_start_fullscreen(void);
 bool y2kbox_preferences_set_start_fullscreen(bool enabled);
 
-/* GPU compatibility identity presets persisted under [Display] GPUIdentity. */
+/*
+ * GPU compatibility identity presets persisted under [Display] GPUIdentity.
+ * Legacy value 1 (retired ATI Radeon X1300) migrates to NVIDIA GeForce 6800 GT.
+ */
 enum {
     Y2KBOX_GPU_IDENTITY_NVIDIA_6800GT = 0,
-    Y2KBOX_GPU_IDENTITY_ATI_X1300     = 1,
     Y2KBOX_GPU_IDENTITY_NATIVE        = 2,
 };
 int y2kbox_preferences_get_gpu_identity(void);

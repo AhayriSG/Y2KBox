@@ -105,7 +105,7 @@ What this does:
   XP-era games with strict GPU whitelists automatically enable full hardware
   3D acceleration.
 
-To switch GPU profiles (NVIDIA GeForce 6800 GT / ATI Radeon X1300 / Native):
+To switch GPU profiles (NVIDIA GeForce 6800 GT / Native):
 - Open Settings > Display in Y2KBox and pick a profile.
 - Launch your game again (no Windows XP reboot required).
 

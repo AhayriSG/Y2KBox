@@ -123,9 +123,9 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::Spacing();
                     ImGui::TextUnformatted("File Transfer");
                     ImGui::Separator();
-                    ImGui::TextWrapped("Host-Guest Transfer: Enable the feature and choose a host directory under Settings > System. Y2KBox attaches that directory as a writable FAT virtual disk when the VM starts. In Windows XP, use the additional disk for bidirectional file copying.");
-                    ImGui::TextWrapped("This is startup-attached transfer, not live folder synchronization. Host-side changes made after Y2KBox starts become available to the guest on the next Y2KBox launch. While the VM is running, treat the selected host directory as guest-owned and do not modify its contents from the host. Some guest-to-host changes may appear immediately; others may become visible after Y2KBox closes.");
-                    ImGui::TextWrapped("The writable FAT transfer disk has limitations: use ASCII filenames, do not run Y2KBox with -snapshot, and do not rely on VM snapshots or loadvm with this feature.");
+                    ImGui::TextWrapped("Host-Guest Transfer: Under Settings > System, choose Read-only or Read-write to enable the feature and unlock the host directory picker (choose OFF to disable it). Y2KBox attaches the selected host directory as a virtual FAT disk when the VM starts: Read-only exposes the folder for host-to-guest copying, while Read-write enables bidirectional file copying.");
+                    ImGui::TextWrapped("This is startup-attached transfer, not live folder synchronization. Host-side changes made after Y2KBox starts become available to the guest on the next Y2KBox launch. While the VM is running, treat the selected host directory as guest-owned and do not modify its contents from the host. In Read-write mode, some guest-to-host changes may appear immediately; others may become visible after Y2KBox closes.");
+                    ImGui::TextWrapped("Virtual FAT limitations: use ASCII filenames; in Read-write mode, writable VVFAT is beta/testing functionality—do not run Y2KBox with -snapshot and do not rely on VM snapshots or loadvm with it enabled.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("Offline QCOW2 Export");

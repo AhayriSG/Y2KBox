@@ -104,7 +104,7 @@ int main(int argc, char **argv)
         bool hdd2_enabled = y2kbox_preferences_get_hdd2_enabled();
         bool floppy2_enabled = y2kbox_preferences_get_floppy2_enabled();
         char *host_transfer_directory = y2kbox_preferences_get_host_transfer_directory();
-        bool host_transfer_enabled = y2kbox_preferences_get_host_transfer_enabled();
+        int host_transfer_mode = y2kbox_preferences_get_host_transfer_mode();
         char *hdd_drive_arg = NULL;
         char *cdrom_drive_arg;
         char *floppy_drive_arg;
@@ -222,12 +222,13 @@ int main(int argc, char **argv)
              * drives) stay below 40 entries; the rest are pass-through.
              */
             product_argv = g_newa(char *, argc + 40);
-            if (host_transfer_enabled &&
+            if (host_transfer_mode != Y2KBOX_HOST_TRANSFER_OFF &&
                 (!host_transfer_directory || !host_transfer_directory[0] ||
                  !g_file_test(host_transfer_directory, G_FILE_TEST_IS_DIR))) {
                 /* A missing directory must not leave the feature enabled. */
-                y2kbox_preferences_set_host_transfer_enabled(false);
-                host_transfer_enabled = false;
+                y2kbox_preferences_set_host_transfer_mode(
+                    Y2KBOX_HOST_TRANSFER_OFF);
+                host_transfer_mode = Y2KBOX_HOST_TRANSFER_OFF;
             }
             if (hdd_image && !g_file_test(hdd_image, G_FILE_TEST_IS_REGULAR)) {
                 g_free(hdd_image);
@@ -417,16 +418,25 @@ int main(int argc, char **argv)
             }
 
             /*
-             * Host–Guest Transfer is a startup-only writable FAT disk.
-             * Attach the vvfat backend explicitly through VirtIO block; no
-             * runtime hotplug or eject operation is attempted by the frontend.
+             * Host-Guest Transfer is a startup-only virtual FAT disk in either
+             * read-only or read-write mode. Attach the vvfat backend explicitly
+             * through VirtIO block; no runtime hotplug or eject operation is
+             * attempted by the frontend.
              */
-            if (host_transfer_enabled) {
+            if (host_transfer_mode != Y2KBOX_HOST_TRANSFER_OFF) {
                 char *escaped_path =
                     y2kbox_escape_drive_path(host_transfer_directory);
-                char *host_transfer_drive_arg = g_strdup_printf(
-                    "id=host-transfer,if=none,file=fat:rw:%s,format=raw",
-                    escaped_path);
+                char *host_transfer_drive_arg;
+
+                if (host_transfer_mode == Y2KBOX_HOST_TRANSFER_READ_WRITE) {
+                    host_transfer_drive_arg = g_strdup_printf(
+                        "id=host-transfer,if=none,file=fat:rw:%s,format=raw",
+                        escaped_path);
+                } else {
+                    host_transfer_drive_arg = g_strdup_printf(
+                        "id=host-transfer,if=none,file=fat:%s,format=raw,readonly=on",
+                        escaped_path);
+                }
                 g_free(escaped_path);
                 product_argv[product_argc++] = (char *)"-drive";
                 product_argv[product_argc++] = host_transfer_drive_arg;
