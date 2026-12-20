@@ -281,7 +281,7 @@ Implement in independently reviewable increments:
 ## T40 (P0) Pentium 4 Northwood CPU compatibility verification expansion — 🔴 TODO
 **Status:** TODO
 
-**Goal:** Expand the existing Y2KBox CPU verification system with targeted, reproducible CI tests for architectural behavior, instruction-family interactions, CPU-state transitions, memory/exception handling and Windows/Linux TCG execution boundaries. The target is the fixed \`xp-p4\` Pentium 4 Northwood non-HT profile: one guest vCPU and SSE2 as the maximum supported SIMD generation.
+**Goal:** Expand the existing Y2KBox CPU verification system with targeted, reproducible CI tests for architectural behavior, instruction-family interactions, CPU-state transitions, memory/exception handling and Windows/Linux TCG execution boundaries. The target is the fixed `xp-p4` Pentium 4 Northwood non-HT profile: one guest vCPU and SSE2 as the maximum supported SIMD generation.
 
 This is a **CPU compatibility and correctness** task, not an attempt to emulate the physical Pentium 4 at cycle or microarchitectural level. Y2KBox succeeds when the intended Windows XP-era software and games behave correctly and reliably within the supported guest CPU contract. Do not add cycle-accurate timing, undocumented pipeline behavior, bus-level simulation or later x86 extensions as requirements.
 
@@ -292,19 +292,19 @@ This is a **CPU compatibility and correctness** task, not an attempt to emulate 
   * MMX verification.
   * SSE/SSE2 verification.
   * Unified x87/MMX/SSE/SSE2 extended verification.
-  * CPUBurn strict verification (\`cpuburn-test\`) for sustained CPU-emulation stability across supported execution modes.
-* Add targeted tests to the existing \`xp/\` verification infrastructure and wire them into the appropriate GitHub Actions jobs. Prefer reusable, independently reviewable test cases and harness extensions over a parallel verification framework.
+  * CPUBurn strict verification (`cpuburn-test`) for sustained CPU-emulation stability across supported execution modes.
+* Add targeted tests to the existing `xp/` verification infrastructure and wire them into the appropriate GitHub Actions jobs. Prefer reusable, independently reviewable test cases and harness extensions over a parallel verification framework.
 * Keep correctness and stress results distinct. CPUBurn is valuable sustained-workload coverage, but a successful burn run is not an architectural reference test and does not replace directed or differential checks.
 * This task adds **CI verification only**. It must not add guest-facing CPU options, change the fixed machine/CPU configuration, introduce runtime self-tests, or make ordinary users run test tools.
 
 ### Northwood non-HT target contract
 
-Use the actual \`xp-p4\` guest-visible CPUID/profile contract as the source of truth. Add explicit tests for CPUID leaves, feature-bit consistency, and corresponding instruction/system behavior where applicable. The target feature inventory includes:
+Use the actual `xp-p4` guest-visible CPUID/profile contract as the source of truth. Add explicit tests for CPUID leaves, feature-bit consistency, and corresponding instruction/system behavior where applicable. The target feature inventory includes:
 
 * CPUID and the on-chip x87 FPU.
-* VME, DE, PSE, TSC, MSR, PAE, MCE, CX8 (\`CMPXCHG8B\`), APIC and SEP (\`SYSENTER/SYSEXIT\`).
-* MTRR, PGE, MCA, CMOV, PAT, PSE-36, CLFSH (\`CLFLUSH\`), DS (debug store) and ACPI.
-* MMX, FXSR (\`FXSAVE/FXRSTOR\`), SSE and SSE2.
+* VME, DE, PSE, TSC, MSR, PAE, MCE, CX8 (`CMPXCHG8B`), APIC and SEP (`SYSENTER/SYSEXIT`).
+* MTRR, PGE, MCA, CMOV, PAT, PSE-36, CLFSH (`CLFLUSH`), DS (debug store) and ACPI.
+* MMX, FXSR (`FXSAVE/FXRSTOR`), SSE and SSE2.
 * SS (self-snoop), TM (thermal monitor) and PBE (pending break enable).
 
 Verify the applicable advertised feature bits and their architecturally relevant behavior without inventing unsupported capabilities or assuming that every platform/system bit has a standalone instruction test. Preserve the Northwood non-HT product contract: exactly one guest vCPU, no advertised Hyper-Threading capability, and no SSE3 or later ISA extensions. Do not broaden the target to later Pentium 4 revisions or newer processors merely because modern CI hosts support them.
@@ -313,9 +313,9 @@ Verify the applicable advertised feature bits and their architecturally relevant
 
 Test transitions between instruction families, not only each family in isolation. Build a directed interaction matrix and supplement it with generated sequences. At minimum cover:
 
-* x87 ↔ MMX: x87 register-state aliasing, MMX entry, \`EMMS\`, pending x87 exceptions and correct x87 recovery.
+* x87 ↔ MMX: x87 register-state aliasing, MMX entry, `EMMS`, pending x87 exceptions and correct x87 recovery.
 * x87 ↔ SSE/SSE2: register-state independence, data conversions, exception interaction and control-state preservation.
-* MMX ↔ SSE/SSE2: register aliasing, \`EMMS\`, SIMD state and subsequent operations.
+* MMX ↔ SSE/SSE2: register aliasing, `EMMS`, SIMD state and subsequent operations.
 * SSE ↔ SSE2: packed/scalar operations, conversions, mixed-width use and register preservation.
 * Integer ↔ x87 and Integer ↔ SSE/SSE2: conversions, flags, address calculations, memory operands and conditional control flow.
 * SIMD ↔ memory: aligned/unaligned accesses, operand sizes, page boundaries, protection faults and restart behavior.
@@ -323,9 +323,9 @@ Test transitions between instruction families, not only each family in isolation
 
 Include multi-step sequences such as:
 
-* x87 → MMX → \`EMMS\` → SSE → x87.
+* x87 → MMX → `EMMS` → SSE → x87.
 * SSE2 → x87 exception → exception handler → SSE2.
-* MMX → interrupt → task switch/context restore → \`EMMS\` → x87.
+* MMX → interrupt → task switch/context restore → `EMMS` → x87.
 * x87 → page fault → fault handler → x87 retry/recovery.
 * SSE → branch → translation-block exit → SSE continuation.
 
@@ -335,7 +335,7 @@ Vary initial register contents, operand classes and memory layouts. Exercise mea
 
 Add directed transition tests and stateful sequences for the state that controls or affects these instruction families:
 
-* **CR0:** TS, EM, MP and NE changes before/after x87, MMX and SSE/SSE2 operations, including the expected \`#NM\`/exception behavior and recovery.
+* **CR0:** TS, EM, MP and NE changes before/after x87, MMX and SSE/SSE2 operations, including the expected `#NM`/exception behavior and recovery.
 * **CR4:** OSFXSR and OSXMMEXCPT changes, including valid/invalid configurations and the resulting SIMD availability and exception behavior.
 * **MXCSR:** all supported rounding modes, exception masks, sticky flags, DAZ/FTZ behavior where supported by the target contract, and reserved-bit validation.
 * **x87 control/status:** rounding and precision control, exception masks, pending exceptions, stack faults, invalid operations and exception delivery.
@@ -385,8 +385,8 @@ These allocations are starting points, not substitutes for coverage measurement.
 
 ### Definition of done
 
-* The \`xp-p4\` Northwood non-HT CPUID/feature contract is explicitly checked, including the SSE2 ceiling and single-vCPU/non-HT expectations.
-* Directed interaction tests cover the x87/MMX/\`EMMS\`/SSE/SSE2 transitions and representative integer, memory, control-flow and exception interactions.
+* The `xp-p4` Northwood non-HT CPUID/feature contract is explicitly checked, including the SSE2 ceiling and single-vCPU/non-HT expectations.
+* Directed interaction tests cover the x87/MMX/`EMMS`/SSE/SSE2 transitions and representative integer, memory, control-flow and exception interactions.
 * CR0/CR4, MXCSR, x87 control/status, paging/alignment, exception restart and lazy-FPU/task-switch transitions have targeted regression coverage.
 * Equivalent logical cases are exercised across the supported TCG translation/execution boundaries, with architectural state comparisons.
 * The mandatory PR corpus reaches the 250k–300k milestone, is deterministic/reproducible, and runs through the appropriate Linux/Windows CI paths without weakening existing checks. The one-million stateful corpus and its coverage accounting are available in the extended/scheduled CI tier.
@@ -901,7 +901,7 @@ implemented; T20 is specifically the remaining BIN/CUE image parsing work.
 **Owner-reported follow-up — CD/DVD mount reliability and host path access (P3 investigation):** The volume-error loop is provisionally considered resolved based on the owner's latest Windows XP testing (2026-12-20); the separate host image-picker path restriction remains open. These observations are separate from BIN/CUE parser completeness and T20a's SafeDisc reverse-engineering scope.
 
 * **Windows XP CD/DVD volume-error loop — provisionally resolved (owner observation, 2026-12-20):** Builds containing the December 18, 19, and 20 changes appear to have improved the previously persistent `CDVD volume error` behavior. The owner now sees the prompt only when inserting video-CD disc images and attempting playback in Windows Media Player. After choosing **Retry** (or another available response), the prompt disappears, Windows Media Player proceeds to play the disc image, and the dialog no longer repeatedly reappears or traps the emulator. The owner suspects that Daemon Tools installed inside the XP guest may contribute to this remaining video-CD-specific prompt, but this is unconfirmed. Treat the general persistent volume-error loop as fixed for now based on this limited observation; the owner intends to retest more extensively. Do not claim a confirmed root cause or a comprehensive fix, and reopen this investigation if the persistent loop or emulator hang returns.
-* **Host image-picker path restriction — implemented (Session 212, pending hosted CI & owner Windows multi-volume verification):** Root cause was that all four Dear ImGui file/folder browsers (CD/DVD, Floppy, HDD 1/2, and Host-Guest Transfer) relied solely on `std::filesystem::path::parent_path()` with no Windows drive switcher or editable path bar, trapping browsing on the install drive once `Up` reached its root (e.g. `D:\\`), plus trailing-slash `SDL_GetBasePath()` double-`Up`, Host-Guest Transfer defaulting to relative `.`, unguarded `directory_iterator` on protected root folders, and ANSI `.string()` path conversion on Windows. Added shared `ui/y2kbox-ui-browser.{h,cpp}` providing Windows logical-drive quick buttons and virtual Drives view (`Up` from a drive root), an editable `Path:` bar (`Enter`/`Go`, accepting quoted paths, bare `C:`, and file paths), trailing-separator normalization, `skip_permission_denied` sorted listing, and UTF-8 Win32 path conversion across all four pickers. Persisted-path handling in `ui/y2kbox-preferences.c` keeps external/cross-volume paths absolute and internal paths relative.
+* **Host image-picker path restriction — implemented (Session 212, pending hosted CI & owner Windows multi-volume verification):** Root cause was that all four Dear ImGui file/folder browsers (CD/DVD, Floppy, HDD 1/2, and Host-Guest Transfer) relied solely on `std::filesystem::path::parent_path()` with no Windows drive switcher or editable path bar, trapping browsing on the install drive once `Up` reached its root (e.g. `D:\`), plus trailing-slash `SDL_GetBasePath()` double-`Up`, Host-Guest Transfer defaulting to relative `.`, unguarded `directory_iterator` on protected root folders, and ANSI `.string()` path conversion on Windows. Added shared `ui/y2kbox-ui-browser.{h,cpp}` providing Windows logical-drive quick buttons and virtual Drives view (`Up` from a drive root), an editable `Path:` bar (`Enter`/`Go`, accepting quoted paths, bare `C:`, and file paths), trailing-separator normalization, `skip_permission_denied` sorted listing, and UTF-8 Win32 path conversion across all four pickers. Persisted-path handling in `ui/y2kbox-preferences.c` keeps external/cross-volume paths absolute and internal paths relative.
 * **Scope boundary:** Track the remaining host image-selection issue as an optical-media workflow defect associated with T20's CD/DVD integration. The volume-error observation does not establish a defect in BIN/CUE parsing, and neither issue is evidence about SafeDisc compatibility. T20a remains paused and should not be resumed or modified as part of this work unless independent copy-protection evidence warrants it.
 * **DoD:** resolve and verify the host image-picker path restriction across multiple host volumes. Continue ordinary Windows XP mount/eject and video-CD playback smoke tests; if the persistent volume-error loop recurs, capture host-side ATAPI traces and guest-visible evidence and investigate the frontend/path handling, QMP media lifecycle, ATAPI/IDE emulation, and image backend without allowing a dialog to trap the user in a loop or require force-quitting the emulator.
 
