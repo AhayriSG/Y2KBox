@@ -1197,26 +1197,28 @@ Investigate the rare *Need for Speed Underground 2* replay-mode loading-scene st
 * **Grand Theft Auto: Vice City — intermittent intro crash:** The game occasionally terminates with its own unhandled-exception dialog: `c0000005` (access violation) at `005c2d21`. It happens rarely but has so far occurred in a similar part of the intro. The emulator remains responsive; this is a game crash, not a whole-emulator freeze/deadlock.
   * PR #41 / T33b made Alt+Tab behave properly with this game, allowing the owner to switch away and observe the actual game exception dialog. Preserve this behavior.
   * Windows Error Reporting identifies the faulting module as **MSS 6.1a / `mss32.dll`** (owner-reported; capture the full WER event and module details during a future reproduction).
-  * The owner previously suspected **Options → Audio Setup → Dynamic Acoustic Modeling**. Turning it **Off** appeared to prevent the crash in a preliminary sample. In the latest retest, the owner turned it **back On** and has not observed the crash so far. Neither observation establishes causation or a fix.
+  * The owner previously suspected **Options → Audio Setup → Dynamic Acoustic Modeling**. Turning it **Off** appeared to prevent the crash in a preliminary sample. In the latest retest, the owner has been unable to reproduce the crash even with Dynamic Acoustic Modeling turned **On**. This does not establish causation or a fix.
+  * The owner is also currently unable to reproduce the previously reported Vice City loading stalls. They are continuing to make more attempts and do not consider this symptom fixed; keep T38 open until there is a longer and more convincing retest period.
   * If the crash is reproduced with Dynamic Acoustic Modeling Off, the next separate variable to test is **Options → Audio Setup → Audio Hardware**, specifically **Software Emulation** versus **D3D Hardware**. Do not conflate this test with the Dynamic Acoustic Modeling A/B.
   * The owner is unsure whether the behavior is specific to their copy/version of Vice City.
 
 ## T39 (P3) Retest The Sims 2 high-quality audio cutouts and intermittent hitching — 🔴 TODO
 
-**Status:** TODO (updated 2026-12-20; latest owner retest has not reproduced the historical symptoms so far)
+**Status:** TODO (updated 2026-12-20; the owner still cannot reproduce the historical Sims 2 high-quality-audio cutouts or hitching, and is continuing to retest)
 
-**Goal:** Establish whether the previously reported *The Sims 2* high-quality-audio cutouts and occasional hitching remain reproducible on current Y2KBox builds. Do not assume the historical symptom is still present or that it shares a cause with the separate Vice City issue tracked in T38.
+**Goal:** Establish whether the previously reported *The Sims 2* high-quality-audio cutouts and intermittent hitching remain reproducible on current Y2KBox builds. The hitching was also noticed in other games during the periods when these problems occurred, so do not assume it was specific to *The Sims 2* or shared a cause with the audio cutouts. Do not assume the historical symptoms are fixed merely because they have not recurred in recent testing.
 
 ### Latest owner observation
 
-* The owner retested *The Sims 2* using high audio-quality settings on builds containing merge commit [0b1a4a260f6fb2b464c5b5cece92488ff9f87869](https://github.com/AhayriSG/Y2KBox/commit/0b1a4a260f6fb2b464c5b5cece92488ff9f87869) and PR #45 merge commit [e37b3b2a709386fe70342dadd5bf060fbc7c54c1](https://github.com/AhayriSG/Y2KBox/commit/e37b3b2a709386fe70342dadd5bf060fbc7c54c1).
-* The previously reported audio cutouts have not been noticed during this retest so far. The owner describes the issue as apparently gone, but explicitly notes that more testing may reveal it again.
-* This is a personal, limited observation, not proof that either commit fixed the issue. The number of sessions, duration and workload have not been quantified.
+* The owner is continuing to test *The Sims 2* with high audio-quality settings but has not been able to reproduce the previously reported audio cutouts so far.
+* The intermittent hitching was also noticed in other games during the periods when the reported problems occurred. Its scope was therefore not limited to *The Sims 2*; the original reports do not establish whether the hitching and Sims 2 audio cutouts had a common cause.
+* The owner has not observed these symptoms on the more recent builds noted in the latest testing history. This remains a limited personal observation, not proof that a particular commit fixed the issue. More testing is ongoing.
 
 ### Historical symptom
 
-* At high audio-quality settings, in-game audio previously cut out. Lower audio settings did not show the same cutting-out problem, although occasional hitching sounds were heard from time to time.
-* No verified root cause was established. Do not attribute the symptom to DirectSound, AC'97, a particular backend, or a specific game defect without new evidence.
+* At high audio-quality settings, *The Sims 2* audio previously cut out. Lower audio settings did not show the same cutting-out problem.
+* Intermittent hitching was also heard/noticed in other games during the same general periods. Do not document this as a Sims 2-only symptom.
+* No verified root cause was established. Do not attribute the symptoms to DirectSound, AC'97, a particular backend, or a specific game defect without new evidence.
 
 ### Follow-up
 
