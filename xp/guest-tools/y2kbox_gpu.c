@@ -178,7 +178,44 @@ static void *WINAPI hook_Direct3DCreate9(UINT sdk_version)
     return obj;
 }
 
-static void try_hook_d3d9(HMODULE mod)
+static volatile LONG g_d3d9_hotpatch_fail_logged = 0;
+static volatile LONG g_d3d8_hotpatch_fail_logged = 0;
+
+static void log_hotpatch_failure(const char *api_name, HMODULE mod,
+                                 const void *fn, volatile LONG *logged_once)
+{
+    const unsigned char *p = (const unsigned char *)fn;
+    char mod_path[MAX_PATH];
+    char buf[512];
+
+    if (!p || !logged_once || !y2kbox_d3d9_trace_enabled()) {
+        return;
+    }
+    if (InterlockedCompareExchange(logged_once, 1, 0) != 0) {
+        return;
+    }
+    if (GetModuleFileNameA(mod, mod_path, sizeof(mod_path)) == 0) {
+        y2kbox_copy_str(mod_path, sizeof(mod_path), "?");
+    }
+    mod_path[sizeof(mod_path) - 1] = '\0';
+
+    if ((((uintptr_t)p) & 0xFFFu) >= 5u) {
+        snprintf(buf, sizeof(buf),
+                 "%s hotpatch failed (fn=%p bytes=%02X %02X %02X %02X %02X | %02X %02X) mod=",
+                 api_name, fn,
+                 (unsigned)p[-5], (unsigned)p[-4], (unsigned)p[-3],
+                 (unsigned)p[-2], (unsigned)p[-1],
+                 (unsigned)p[0], (unsigned)p[1]);
+    } else {
+        snprintf(buf, sizeof(buf),
+                 "%s hotpatch failed (fn=%p bytes=%02X %02X) mod=",
+                 api_name, fn, (unsigned)p[0], (unsigned)p[1]);
+    }
+    y2kbox_append_str(buf, sizeof(buf), mod_path);
+    y2kbox_d3d9_trace_write(buf);
+}
+
+static void try_hook_d3d9(HMODULE mod, int allow_trace_log)
 {
     void *fn;
     if (!mod || InterlockedCompareExchange(&g_d3d9_hooked, 1, 0) != 0) {
@@ -188,6 +225,10 @@ static void try_hook_d3d9(HMODULE mod)
     if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_Direct3DCreate9,
                                         (void **)&g_orig_Direct3DCreate9)) {
         InterlockedExchange(&g_d3d9_hooked, 0);
+        if (fn && allow_trace_log) {
+            log_hotpatch_failure("Direct3DCreate9", mod, fn,
+                                 &g_d3d9_hotpatch_fail_logged);
+        }
     }
 }
 
@@ -238,7 +279,7 @@ static void *WINAPI hook_Direct3DCreate8(UINT sdk_version)
     return obj;
 }
 
-static void try_hook_d3d8(HMODULE mod)
+static void try_hook_d3d8(HMODULE mod, int allow_trace_log)
 {
     void *fn;
     if (!mod || InterlockedCompareExchange(&g_d3d8_hooked, 1, 0) != 0) {
@@ -248,6 +289,10 @@ static void try_hook_d3d8(HMODULE mod)
     if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_Direct3DCreate8,
                                         (void **)&g_orig_Direct3DCreate8)) {
         InterlockedExchange(&g_d3d8_hooked, 0);
+        if (fn && allow_trace_log) {
+            log_hotpatch_failure("Direct3DCreate8", mod, fn,
+                                 &g_d3d8_hotpatch_fail_logged);
+        }
     }
 }
 
@@ -307,19 +352,19 @@ static void try_hook_ddraw(HMODULE mod)
     }
 }
 
-static void check_and_hook_loaded_gfx_dlls(void)
+static void check_and_hook_loaded_gfx_dlls(int allow_trace_log)
 {
     HMODULE mod;
     if (InterlockedCompareExchange(&g_d3d9_hooked, 0, 0) == 0) {
         mod = GetModuleHandleA("d3d9.dll");
         if (mod) {
-            try_hook_d3d9(mod);
+            try_hook_d3d9(mod, allow_trace_log);
         }
     }
     if (InterlockedCompareExchange(&g_d3d8_hooked, 0, 0) == 0) {
         mod = GetModuleHandleA("d3d8.dll");
         if (mod) {
-            try_hook_d3d8(mod);
+            try_hook_d3d8(mod, allow_trace_log);
         }
     }
     if (InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0) {
@@ -366,6 +411,7 @@ static BOOL WINAPI hook_EnumDisplayDevicesA(
 {
     BOOL ok = g_orig_EnumDisplayDevicesA ?
         g_orig_EnumDisplayDevicesA(lpDevice, iDevNum, lpDisplayDevice, dwFlags) : FALSE;
+    check_and_hook_loaded_gfx_dlls(1);
     if (ok && lpDevice == NULL && lpDisplayDevice &&
         lpDisplayDevice->cb >= sizeof(DISPLAY_DEVICEA) &&
         is_vmware_pnp_id_a(lpDisplayDevice->DeviceID)) {
@@ -385,6 +431,7 @@ static BOOL WINAPI hook_EnumDisplayDevicesW(
 {
     BOOL ok = g_orig_EnumDisplayDevicesW ?
         g_orig_EnumDisplayDevicesW(lpDevice, iDevNum, lpDisplayDevice, dwFlags) : FALSE;
+    check_and_hook_loaded_gfx_dlls(1);
     if (ok && lpDevice == NULL && lpDisplayDevice &&
         lpDisplayDevice->cb >= sizeof(DISPLAY_DEVICEW) &&
         is_vmware_pnp_id_w(lpDisplayDevice->DeviceID)) {
@@ -413,23 +460,37 @@ static PFN_LoadLibraryExW g_orig_LoadLibraryExW = NULL;
 
 static void maybe_hook_loaded_name_a(LPCSTR name, HMODULE mod)
 {
-    if (!name || !mod) {
+    if (!mod) {
         return;
     }
-    if (y2kbox_contains_ci_ascii(name, "d3d9")) {
-        try_hook_d3d9(mod);
-    } else if (y2kbox_contains_ci_ascii(name, "d3d8")) {
-        try_hook_d3d8(mod);
-    } else if (y2kbox_contains_ci_ascii(name, "ddraw")) {
-        try_hook_ddraw(mod);
+    if (name) {
+        if (y2kbox_contains_ci_ascii(name, "d3d9")) {
+            try_hook_d3d9(mod, 1);
+        } else if (y2kbox_contains_ci_ascii(name, "d3d8")) {
+            try_hook_d3d8(mod, 1);
+        } else if (y2kbox_contains_ci_ascii(name, "ddraw")) {
+            try_hook_ddraw(mod);
+        }
     }
+    /*
+     * Catch transitive loads: games with modular renderer plugins (such as
+     * I.G.I.-2's renderer DLL or Unreal/RenderWare D3D plugins) call
+     * LoadLibrary* on their own DLL, which statically imports d3d8.dll,
+     * d3d9.dll, or ddraw.dll via the loader without calling LoadLibrary* for
+     * those system DLLs directly.
+     */
+    check_and_hook_loaded_gfx_dlls(1);
 }
 
 static void maybe_hook_loaded_name_w(LPCWSTR name, HMODULE mod)
 {
     char ascii[MAX_PATH];
     size_t i;
-    if (!name || !mod) {
+    if (!mod) {
+        return;
+    }
+    if (!name) {
+        check_and_hook_loaded_gfx_dlls(1);
         return;
     }
     for (i = 0; i + 1 < sizeof(ascii) && name[i] != L'\0'; i++) {
@@ -512,7 +573,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
                                     (void **)&g_orig_EnumDisplayDevicesW);
         }
 
-        check_and_hook_loaded_gfx_dlls();
+        check_and_hook_loaded_gfx_dlls(0);
     }
     return TRUE;
 }
