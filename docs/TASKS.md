@@ -578,7 +578,7 @@ T12's agreed product scope is implemented: Y2KBox is a **single integrated appli
 
 **Historical note:** An intermittent FIFA 2003 launch/display-transition freeze was previously reported on older commits within PR #3. The owner now confirms it has not occurred for a long time. Treat that report as historical context, not as an active issue or a blocker for T12.
 
-## T12a (P1) Grab-mode mouse capture, 1:1 guest tracking, and fullscreen smoothness — ✅ DONE
+## T12a (P1) Grab-mode mouse capture, 1:1 guest tracking, and fullscreen smoothness — 🟢 DONE
 
 **Status:** DONE (PR #48 merged into `main`; owner-tested on Windows XP with no regressions)
 
