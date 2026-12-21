@@ -80,7 +80,6 @@ void sdl2_schedule_main_thread_bh(struct sdl2_console *scon)
 static bool sdl2_ui_suppressed_keys[SDL_NUM_SCANCODES];
 static Uint32 sdl2_ui_suppressed_mouse_buttons;
 
-static SDL_Surface *guest_sprite_surface;
 static int gui_grab; /* if true, all keyboard/mouse events are grabbed */
 static bool alt_grab;
 static bool ctrl_grab;
@@ -105,11 +104,8 @@ static QEMUTimer *sdl_log_capture_timer;
 
 #define SDL_LOG_CAPTURE_LIMIT_MS 5000
 static SDL_Cursor *sdl_cursor_normal;
-static SDL_Cursor *sdl_cursor_hidden;
-static int absolute_enabled;
-static bool guest_cursor;
-static int guest_x, guest_y;
-static SDL_Cursor *guest_sprite;
+static uint32_t sdl_guest_mouse_buttons;
+static QEMUTimer *sdl2_input_timer;
 static Notifier mouse_mode_notifier;
 
 #define SDL2_MAX_IDLE_COUNT (2 * GUI_REFRESH_INTERVAL_DEFAULT \
@@ -119,8 +115,17 @@ static Notifier mouse_mode_notifier;
 #ifndef SDL_HINT_RENDER_BATCHING
 #define SDL_HINT_RENDER_BATCHING "SDL_RENDER_BATCHING"
 #endif
+/* introduced in SDL 2.0.14 */
+#ifndef SDL_HINT_MOUSE_RELATIVE_SCALING
+#define SDL_HINT_MOUSE_RELATIVE_SCALING "SDL_MOUSE_RELATIVE_SCALING"
+#endif
+/* introduced in SDL 2.26.0 */
+#ifndef SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE
+#define SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE "SDL_MOUSE_RELATIVE_SYSTEM_SCALE"
+#endif
 
 static void sdl_update_caption(struct sdl2_console *scon);
+static void sdl_grab_end(struct sdl2_console *scon);
 
 static struct sdl2_console *get_scon_from_window(uint32_t window_id)
 {
@@ -193,6 +198,16 @@ void sdl2_window_create(struct sdl2_console *scon)
             !y2kbox_ui_init(scon->real_window, scon->real_renderer)) {
             error_report("Failed to initialize the Y2KBox Dear ImGui frontend");
         }
+        if (scon->real_window && scon->surface) {
+            int target_w = surface_width(scon->surface);
+            int target_h = surface_height(scon->surface) +
+                           sdl2_get_ui_top_inset(scon);
+            sdl2_resize_note_surface_size(&scon->deferred, target_w, target_h);
+            if (!gui_fullscreen && target_h != surface_height(scon->surface)) {
+                SDL_SetWindowSize(scon->real_window, target_w, target_h);
+            }
+        }
+        sdl2_sync_cursor_texture(scon);
     }
 
     sdl_update_caption(scon);
@@ -204,6 +219,13 @@ void sdl2_window_destroy(struct sdl2_console *scon)
         return;
     }
 
+    if (gui_grab) {
+        sdl_grab_end(scon);
+    }
+    if (scon->cursor_texture) {
+        SDL_DestroyTexture(scon->cursor_texture);
+        scon->cursor_texture = NULL;
+    }
     if (scon->winctx) {
         SDL_GL_DeleteContext(scon->winctx);
         scon->winctx = NULL;
@@ -219,27 +241,62 @@ void sdl2_window_destroy(struct sdl2_console *scon)
     scon->real_window = NULL;
 }
 
-static void sdl_get_viewport(int scr_w, int scr_h, int surf_w, int surf_h,
-                             SDL_Rect *vp)
+int sdl2_get_ui_top_inset(const struct sdl2_console *scon)
 {
-    if (scr_w <= 0 || scr_h <= 0 || surf_w <= 0 || surf_h <= 0) {
-        vp->x = 0;
-        vp->y = 0;
-        vp->w = MAX(scr_w, 1);
-        vp->h = MAX(scr_h, 1);
+    if (!scon || scon->idx != 0 || scon->opengl || gui_fullscreen) {
+        return 0;
+    }
+    return y2kbox_ui_get_menu_bar_height();
+}
+
+void sdl2_get_guest_viewport(const struct sdl2_console *scon,
+                             int out_w, int out_h, SDL_Rect *vp)
+{
+    int surf_w = scon && scon->surface ? surface_width(scon->surface) : 0;
+    int surf_h = scon && scon->surface ? surface_height(scon->surface) : 0;
+    int top_inset = sdl2_get_ui_top_inset(scon);
+
+    if (top_inset > 0 && scon && scon->real_window) {
+        int win_w = 0;
+        int win_h = 0;
+        SDL_GetWindowSize(scon->real_window, &win_w, &win_h);
+        if (win_h > 0 && out_h != win_h) {
+            top_inset = (int)(((int64_t)top_inset * out_h + win_h / 2) / win_h);
+        }
+    }
+
+    sdl2_compute_guest_viewport(out_w, out_h, top_inset, surf_w, surf_h,
+                                &vp->x, &vp->y, &vp->w, &vp->h);
+}
+
+void sdl2_sync_cursor_texture(struct sdl2_console *scon)
+{
+    QEMUCursor *c;
+
+    if (!scon) {
+        return;
+    }
+    if (scon->cursor_texture) {
+        SDL_DestroyTexture(scon->cursor_texture);
+        scon->cursor_texture = NULL;
+    }
+    c = scon->cursor_image;
+    if (!scon->real_renderer || !c || c->width <= 0 || c->height <= 0) {
         return;
     }
 
-    if ((int64_t)scr_w * surf_h < (int64_t)scr_h * surf_w) {
-        vp->w = scr_w;
-        vp->h = MAX((int)((int64_t)scr_w * surf_h / surf_w), 1);
-        vp->x = 0;
-        vp->y = (scr_h - vp->h) / 2;
-    } else {
-        vp->h = scr_h;
-        vp->w = MAX((int)((int64_t)scr_h * surf_w / surf_h), 1);
-        vp->x = (scr_w - vp->w) / 2;
-        vp->y = 0;
+    scon->cursor_texture = SDL_CreateTexture(scon->real_renderer,
+                                             SDL_PIXELFORMAT_ARGB8888,
+                                             SDL_TEXTUREACCESS_STATIC,
+                                             c->width, c->height);
+    if (!scon->cursor_texture) {
+        return;
+    }
+    SDL_SetTextureBlendMode(scon->cursor_texture, SDL_BLENDMODE_BLEND);
+    if (SDL_UpdateTexture(scon->cursor_texture, NULL, c->data,
+                          c->width * 4) != 0) {
+        SDL_DestroyTexture(scon->cursor_texture);
+        scon->cursor_texture = NULL;
     }
 }
 
@@ -253,7 +310,7 @@ void sdl2_window_resize(struct sdl2_console *scon)
     }
 
     width = surface_width(scon->surface);
-    height = surface_height(scon->surface);
+    height = surface_height(scon->surface) + sdl2_get_ui_top_inset(scon);
     if (y2kbox_sdl_full_capture_enabled()) {
         y2kbox_sdl_log_full_capture_message(g_strdup_printf(
             "Y2KBOX-DIAG SDL_WINDOW_RESIZE begin console=%d size=%dx%d",
@@ -830,27 +887,30 @@ static void sdl_update_caption(struct sdl2_console *scon)
      * Input-grab controls are SDL window controls, so keep their hint visible
      * independently of whether the guest machine is running.
      */
-    if (gui_grab) {
-        if (alt_grab) {
+    if (alt_grab) {
 #ifdef CONFIG_DARWIN
-            pstrcpy(grab_status, sizeof(grab_status),
-                    " - Press ⌃⌥⇧G to exit grab");
+        pstrcpy(grab_status, sizeof(grab_status),
+                gui_grab ? " - Press ⌃⌥⇧G to exit grab"
+                         : " - Press ⌃⌥⇧G to grab mouse");
 #else
-            pstrcpy(grab_status, sizeof(grab_status),
-                    " - Press Ctrl-Alt-Shift-G to exit grab");
+        pstrcpy(grab_status, sizeof(grab_status),
+                gui_grab ? " - Press Ctrl-Alt-Shift-G to exit grab"
+                         : " - Press Ctrl-Alt-Shift-G to grab mouse");
 #endif
-        } else if (ctrl_grab) {
-            pstrcpy(grab_status, sizeof(grab_status),
-                    " - Press Right-Ctrl-G to exit grab");
-        } else {
+    } else if (ctrl_grab) {
+        pstrcpy(grab_status, sizeof(grab_status),
+                gui_grab ? " - Press Right-Ctrl-G to exit grab"
+                         : " - Press Right-Ctrl-G to grab mouse");
+    } else {
 #ifdef CONFIG_DARWIN
-            pstrcpy(grab_status, sizeof(grab_status),
-                    " - Press ⌃⌥G to exit grab");
+        pstrcpy(grab_status, sizeof(grab_status),
+                gui_grab ? " - Press ⌃⌥G to exit grab"
+                         : " - Press ⌃⌥G to grab mouse");
 #else
-            pstrcpy(grab_status, sizeof(grab_status),
-                    " - Press Ctrl-Alt-G to exit grab");
+        pstrcpy(grab_status, sizeof(grab_status),
+                gui_grab ? " - Press Ctrl-Alt-G to exit grab"
+                         : " - Press Ctrl-Alt-G to grab mouse");
 #endif
-        }
     }
 
     if (!gui_fullscreen) {
@@ -890,77 +950,101 @@ static void sdl_update_caption(struct sdl2_console *scon)
     }
 }
 
-static void sdl_hide_cursor(struct sdl2_console *scon)
+static const uint32_t sdl_mouse_bmap[INPUT_BUTTON__MAX] = {
+    [INPUT_BUTTON_LEFT]   = SDL_BUTTON(SDL_BUTTON_LEFT),
+    [INPUT_BUTTON_MIDDLE] = SDL_BUTTON(SDL_BUTTON_MIDDLE),
+    [INPUT_BUTTON_RIGHT]  = SDL_BUTTON(SDL_BUTTON_RIGHT),
+    [INPUT_BUTTON_SIDE]   = SDL_BUTTON(SDL_BUTTON_X1),
+    [INPUT_BUTTON_EXTRA]  = SDL_BUTTON(SDL_BUTTON_X2),
+};
+
+static void sdl_send_mouse_buttons(struct sdl2_console *scon, uint32_t state)
 {
-    if (scon->opts->has_show_cursor && scon->opts->show_cursor) {
+    if (!scon || !scon->dcl.con) {
+        sdl_guest_mouse_buttons = 0;
         return;
     }
-
-    SDL_ShowCursor(SDL_DISABLE);
-    SDL_SetCursor(sdl_cursor_hidden);
-
-    if (!qemu_input_is_absolute(scon->dcl.con)) {
-        SDL_SetRelativeMouseMode(SDL_TRUE);
+    if (sdl_guest_mouse_buttons != state) {
+        qemu_input_update_buttons(scon->dcl.con, sdl_mouse_bmap,
+                                  sdl_guest_mouse_buttons, state);
+        sdl_guest_mouse_buttons = state;
+        qemu_input_event_sync();
     }
 }
 
-static void sdl_warp_guest_cursor(struct sdl2_console *scon, int x, int y)
+static void sdl_send_mouse_rel_event(struct sdl2_console *scon, int dx, int dy)
 {
-    int scr_w, scr_h;
-    int surf_w, surf_h;
-    int wx = x;
-    int wy = y;
-
-    if (!scon->real_window) {
+    if (!scon || !scon->dcl.con || (dx == 0 && dy == 0)) {
         return;
     }
 
-    SDL_GetWindowSize(scon->real_window, &scr_w, &scr_h);
-    if (scon->surface && scr_w > 0 && scr_h > 0) {
-        surf_w = surface_width(scon->surface);
-        surf_h = surface_height(scon->surface);
+    if (qemu_input_is_absolute(scon->dcl.con) && scon->surface) {
+        /*
+         * Fallback for non-default CLI absolute pointer devices while keeping
+         * grab-only raw relative host input (zero host-window mapping).
+         */
+        int surf_w = surface_width(scon->surface);
+        int surf_h = surface_height(scon->surface);
         if (surf_w > 0 && surf_h > 0) {
-            SDL_Rect vp;
-
-            sdl_get_viewport(scr_w, scr_h, surf_w, surf_h, &vp);
-            wx = vp.x + (int)(((int64_t)x * vp.w + vp.w / 2) / surf_w);
-            wy = vp.y + (int)(((int64_t)y * vp.h + vp.h / 2) / surf_h);
+            if (!scon->abs_mouse_initialized) {
+                scon->abs_mouse_x = scon->cursor_on ? scon->cursor_x : surf_w / 2;
+                scon->abs_mouse_y = scon->cursor_on ? scon->cursor_y : surf_h / 2;
+                scon->abs_mouse_initialized = true;
+            }
+            scon->abs_mouse_x = MAX(0, MIN(scon->abs_mouse_x + dx, surf_w - 1));
+            scon->abs_mouse_y = MAX(0, MIN(scon->abs_mouse_y + dy, surf_h - 1));
+            qemu_input_queue_abs(scon->dcl.con, INPUT_AXIS_X,
+                                 scon->abs_mouse_x, 0, surf_w);
+            qemu_input_queue_abs(scon->dcl.con, INPUT_AXIS_Y,
+                                 scon->abs_mouse_y, 0, surf_h);
+            qemu_input_event_sync();
         }
-    }
-    if (scr_w > 0) {
-        wx = MAX(0, MIN(wx, scr_w - 1));
-    }
-    if (scr_h > 0) {
-        wy = MAX(0, MIN(wy, scr_h - 1));
-    }
-    SDL_WarpMouseInWindow(scon->real_window, wx, wy);
-}
-
-static void sdl_show_cursor(struct sdl2_console *scon)
-{
-    if (scon->opts->has_show_cursor && scon->opts->show_cursor) {
         return;
     }
 
-    if (!qemu_input_is_absolute(scon->dcl.con)) {
-        SDL_SetRelativeMouseMode(SDL_FALSE);
-    }
+    qemu_input_queue_rel(scon->dcl.con, INPUT_AXIS_X, dx);
+    qemu_input_queue_rel(scon->dcl.con, INPUT_AXIS_Y, dy);
+    qemu_input_event_sync();
+}
 
-    if (guest_cursor && guest_sprite &&
-        (gui_grab || qemu_input_is_absolute(scon->dcl.con) || absolute_enabled)) {
-        SDL_SetCursor(guest_sprite);
-    } else {
-        SDL_SetCursor(sdl_cursor_normal);
+static void sdl2_input_timer_cb(void *opaque)
+{
+    if (!gui_grab || !sdl2_console || sdl2_num_outputs <= 0) {
+        return;
     }
+    if (sdl2_on_main_thread()) {
+        sdl2_poll_events(&sdl2_console[0]);
+    }
+    if (gui_grab && sdl2_input_timer) {
+        timer_mod(sdl2_input_timer,
+                  qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
+                  SDL2_INPUT_POLL_INTERVAL_GRABBED);
+    }
+}
 
-    SDL_ShowCursor(SDL_ENABLE);
+static void sdl_input_timer_start(void)
+{
+    if (!sdl2_input_timer) {
+        sdl2_input_timer = timer_new_ms(QEMU_CLOCK_REALTIME,
+                                        sdl2_input_timer_cb, NULL);
+    }
+    timer_mod(sdl2_input_timer,
+              qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
+              SDL2_INPUT_POLL_INTERVAL_GRABBED);
+}
+
+static void sdl_input_timer_stop(void)
+{
+    if (sdl2_input_timer) {
+        timer_del(sdl2_input_timer);
+    }
 }
 
 static void sdl_grab_start(struct sdl2_console *scon)
 {
     QemuConsole *con = scon ? scon->dcl.con : NULL;
 
-    if (!con || !qemu_console_is_graphic(con)) {
+    if (!scon || !scon->real_window || !con || !qemu_console_is_graphic(con)) {
         return;
     }
     /*
@@ -971,59 +1055,70 @@ static void sdl_grab_start(struct sdl2_console *scon)
     if (!(SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_INPUT_FOCUS)) {
         return;
     }
-    if (guest_cursor) {
-        SDL_SetCursor(guest_sprite ? guest_sprite : sdl_cursor_normal);
-        if (!qemu_input_is_absolute(scon->dcl.con) && !absolute_enabled) {
-            sdl_warp_guest_cursor(scon, guest_x, guest_y);
-        }
-    } else {
-        sdl_hide_cursor(scon);
-    }
+
+    /*
+     * Engage raw 1:1 relative mouse mode unconditionally (even when the guest
+     * publishes an SVGA hardware cursor, which is composited directly into the
+     * guest viewport) so the host pointer never leaks into the top menu bar
+     * and ReShade transforms affect the guest image and cursor identically.
+     */
     SDL_SetWindowGrab(scon->real_window, SDL_TRUE);
+    SDL_SetRelativeMouseMode(SDL_TRUE);
+    SDL_PumpEvents();
+    SDL_FlushEvent(SDL_MOUSEMOTION);
+    SDL_GetRelativeMouseState(NULL, NULL);
+
+    sdl2_ui_suppressed_mouse_buttons = 0;
+    scon->abs_mouse_initialized = false;
     gui_grab = 1;
+    y2kbox_ui_set_grabbed(true);
+    sdl_input_timer_start();
+
+    scon->present_dirty = true;
+    if (sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+        sdl2_console[0].ui_present_frames = 3;
+    }
     sdl_update_caption(scon);
 }
 
 static void sdl_grab_end(struct sdl2_console *scon)
 {
-    SDL_SetWindowGrab(scon->real_window, SDL_FALSE);
-    gui_grab = 0;
-    sdl_show_cursor(scon);
-    sdl_update_caption(scon);
-}
-
-static void absolute_mouse_grab(struct sdl2_console *scon)
-{
-    int mouse_x, mouse_y;
-    int scr_w, scr_h;
-
-    if (!scon || !scon->real_window) {
-        return;
+    sdl_input_timer_stop();
+    if (scon) {
+        sdl_send_mouse_buttons(scon, 0);
+        scon->abs_mouse_initialized = false;
+    } else {
+        sdl_guest_mouse_buttons = 0;
     }
-    SDL_GetMouseState(&mouse_x, &mouse_y);
-    SDL_GetWindowSize(scon->real_window, &scr_w, &scr_h);
-    if (mouse_x > 0 && mouse_x < scr_w - 1 &&
-        mouse_y > 0 && mouse_y < scr_h - 1) {
-        sdl_grab_start(scon);
+
+    SDL_SetRelativeMouseMode(SDL_FALSE);
+    if (scon && scon->real_window) {
+        SDL_SetWindowGrab(scon->real_window, SDL_FALSE);
+    }
+    if (sdl_cursor_normal) {
+        SDL_SetCursor(sdl_cursor_normal);
+    }
+    SDL_ShowCursor(SDL_ENABLE);
+
+    gui_grab = 0;
+    y2kbox_ui_set_grabbed(false);
+    if (scon) {
+        scon->present_dirty = true;
+        if (sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+            sdl2_console[0].ui_present_frames = 3;
+        }
+        sdl_update_caption(scon);
     }
 }
 
 static void sdl_mouse_mode_change_main(void)
 {
+    int i;
     if (!sdl2_console || sdl2_num_outputs <= 0) {
         return;
     }
-    if (qemu_input_is_absolute(sdl2_console[0].dcl.con)) {
-        if (!absolute_enabled) {
-            absolute_enabled = 1;
-            SDL_SetRelativeMouseMode(SDL_FALSE);
-            absolute_mouse_grab(&sdl2_console[0]);
-        }
-    } else if (absolute_enabled) {
-        if (!gui_fullscreen) {
-            sdl_grab_end(&sdl2_console[0]);
-        }
-        absolute_enabled = 0;
+    for (i = 0; i < sdl2_num_outputs; i++) {
+        sdl2_console[i].abs_mouse_initialized = false;
     }
 }
 
@@ -1041,43 +1136,6 @@ static void sdl_mouse_mode_change(Notifier *notify, void *data)
     sdl_mouse_mode_change_main();
 }
 
-static void sdl_send_mouse_event(struct sdl2_console *scon, int dx, int dy,
-                                 int x, int y, int state)
-{
-    static uint32_t bmap[INPUT_BUTTON__MAX] = {
-        [INPUT_BUTTON_LEFT]       = SDL_BUTTON(SDL_BUTTON_LEFT),
-        [INPUT_BUTTON_MIDDLE]     = SDL_BUTTON(SDL_BUTTON_MIDDLE),
-        [INPUT_BUTTON_RIGHT]      = SDL_BUTTON(SDL_BUTTON_RIGHT),
-        [INPUT_BUTTON_SIDE]       = SDL_BUTTON(SDL_BUTTON_X1),
-        [INPUT_BUTTON_EXTRA]      = SDL_BUTTON(SDL_BUTTON_X2)
-    };
-    static uint32_t prev_state;
-
-    if (prev_state != state) {
-        qemu_input_update_buttons(scon->dcl.con, bmap, prev_state, state);
-        prev_state = state;
-    }
-
-    if (qemu_input_is_absolute(scon->dcl.con)) {
-        qemu_input_queue_abs(scon->dcl.con, INPUT_AXIS_X,
-                             x, 0, surface_width(scon->surface));
-        qemu_input_queue_abs(scon->dcl.con, INPUT_AXIS_Y,
-                             y, 0, surface_height(scon->surface));
-    } else {
-        if (guest_cursor) {
-            x -= guest_x;
-            y -= guest_y;
-            guest_x += x;
-            guest_y += y;
-            dx = x;
-            dy = y;
-        }
-        qemu_input_queue_rel(scon->dcl.con, INPUT_AXIS_X, dx);
-        qemu_input_queue_rel(scon->dcl.con, INPUT_AXIS_Y, dy);
-    }
-    qemu_input_event_sync();
-}
-
 static void toggle_full_screen(struct sdl2_console *scon)
 {
     gui_fullscreen = !gui_fullscreen;
@@ -1085,19 +1143,28 @@ static void toggle_full_screen(struct sdl2_console *scon)
         SDL_SetWindowFullscreen(scon->real_window,
                                 SDL_WINDOW_FULLSCREEN_DESKTOP);
         gui_saved_grab = gui_grab;
-        sdl_grab_start(scon);
+        if (!y2kbox_ui_has_active_overlay()) {
+            sdl_grab_start(scon);
+        }
     } else {
-        if (!gui_saved_grab) {
+        if (!gui_saved_grab && gui_grab) {
             sdl_grab_end(scon);
         }
         SDL_SetWindowFullscreen(scon->real_window, 0);
         if (scon->surface) {
             sdl2_resize_note_surface_size(&scon->deferred,
                                           surface_width(scon->surface),
-                                          surface_height(scon->surface));
+                                          surface_height(scon->surface) +
+                                          sdl2_get_ui_top_inset(scon));
         }
         sdl2_window_resize(scon);
+        if (gui_grab) {
+            SDL_SetWindowGrab(scon->real_window, SDL_TRUE);
+            SDL_SetRelativeMouseMode(SDL_TRUE);
+            SDL_GetRelativeMouseState(NULL, NULL);
+        }
     }
+    scon->present_dirty = true;
     sdl_update_caption(scon);
     sdl2_redraw(scon);
 }
@@ -1189,7 +1256,7 @@ static void handle_keydown(SDL_Event *ev)
             scon->gui_keysym = true;
             if (!gui_grab) {
                 sdl_grab_start(scon);
-            } else if (!gui_fullscreen) {
+            } else {
                 sdl_grab_end(scon);
             }
             break;
@@ -1264,116 +1331,23 @@ static void handle_textinput(SDL_Event *ev)
     }
 }
 
-static void handle_mousemotion(SDL_Event *ev)
-{
-    int max_x, max_y;
-    struct sdl2_console *scon = get_scon_from_window(ev->motion.windowID);
-    int scr_w, scr_h, surf_w, surf_h, x, y, dx, dy;
-    bool logical_coords;
-
-    if (!scon || !qemu_console_is_graphic(scon->dcl.con) || !scon->surface) {
-        return;
-    }
-
-    surf_w = surface_width(scon->surface);
-    surf_h = surface_height(scon->surface);
-    if (surf_w <= 0 || surf_h <= 0) {
-        return;
-    }
-
-    /* sdl2-2d configures SDL_RenderSetLogicalSize(surf_w, surf_h), so SDL2's
-     * event watcher already translates motion/button coordinates into surface
-     * space (including fullscreen letterboxing/pillarboxing). */
-    logical_coords = !scon->opengl && scon->real_renderer;
-    SDL_GetWindowSize(scon->real_window, &scr_w, &scr_h);
-    if (qemu_input_is_absolute(scon->dcl.con) || absolute_enabled) {
-        max_x = (logical_coords ? surf_w : scr_w) - 1;
-        max_y = (logical_coords ? surf_h : scr_h) - 1;
-        if (gui_grab && !gui_fullscreen
-            && (ev->motion.x <= 0 || ev->motion.y <= 0 ||
-                ev->motion.x >= max_x || ev->motion.y >= max_y)) {
-            sdl_grab_end(scon);
-        }
-        if (!gui_grab &&
-            (ev->motion.x > 0 && ev->motion.x < max_x &&
-             ev->motion.y > 0 && ev->motion.y < max_y)) {
-            sdl_grab_start(scon);
-        }
-    }
-
-    if (logical_coords) {
-        x = MAX(0, MIN(ev->motion.x, surf_w - 1));
-        y = MAX(0, MIN(ev->motion.y, surf_h - 1));
-        dx = ev->motion.xrel;
-        dy = ev->motion.yrel;
-    } else {
-        SDL_Rect vp;
-
-        sdl_get_viewport(scr_w, scr_h, surf_w, surf_h, &vp);
-        x = (int)((int64_t)(ev->motion.x - vp.x) * surf_w / vp.w);
-        y = (int)((int64_t)(ev->motion.y - vp.y) * surf_h / vp.h);
-        x = MAX(0, MIN(x, surf_w - 1));
-        y = MAX(0, MIN(y, surf_h - 1));
-        if (SDL_GetRelativeMouseMode()) {
-            dx = ev->motion.xrel;
-            dy = ev->motion.yrel;
-        } else {
-            dx = (int)((int64_t)ev->motion.xrel * surf_w / vp.w);
-            dy = (int)((int64_t)ev->motion.yrel * surf_h / vp.h);
-        }
-    }
-
-    if (gui_grab || qemu_input_is_absolute(scon->dcl.con) || absolute_enabled) {
-        sdl_send_mouse_event(scon, dx, dy, x, y, ev->motion.state);
-    }
-}
-
 static void handle_mousebutton(SDL_Event *ev)
 {
-    int buttonstate = SDL_GetMouseState(NULL, NULL);
-    SDL_MouseButtonEvent *bev;
-    struct sdl2_console *scon = get_scon_from_window(ev->button.windowID);
-    int surf_w, surf_h, x, y;
+    SDL_MouseButtonEvent *bev = &ev->button;
+    struct sdl2_console *scon = get_scon_from_window(bev->windowID);
+    uint32_t next_buttons;
 
-    if (!scon || !qemu_console_is_graphic(scon->dcl.con) || !scon->surface) {
+    if (!gui_grab || !scon || !qemu_console_is_graphic(scon->dcl.con)) {
         return;
     }
 
-    surf_w = surface_width(scon->surface);
-    surf_h = surface_height(scon->surface);
-    if (surf_w <= 0 || surf_h <= 0) {
-        return;
-    }
-
-    bev = &ev->button;
-    if (!scon->opengl && scon->real_renderer) {
-        x = MAX(0, MIN(bev->x, surf_w - 1));
-        y = MAX(0, MIN(bev->y, surf_h - 1));
+    next_buttons = sdl_guest_mouse_buttons;
+    if (ev->type == SDL_MOUSEBUTTONDOWN) {
+        next_buttons |= SDL_BUTTON(bev->button);
     } else {
-        int scr_w, scr_h;
-        SDL_Rect vp;
-
-        SDL_GetWindowSize(scon->real_window, &scr_w, &scr_h);
-        sdl_get_viewport(scr_w, scr_h, surf_w, surf_h, &vp);
-        x = (int)((int64_t)(bev->x - vp.x) * surf_w / vp.w);
-        y = (int)((int64_t)(bev->y - vp.y) * surf_h / vp.h);
-        x = MAX(0, MIN(x, surf_w - 1));
-        y = MAX(0, MIN(y, surf_h - 1));
+        next_buttons &= ~SDL_BUTTON(bev->button);
     }
-
-    if (!gui_grab && !qemu_input_is_absolute(scon->dcl.con)) {
-        if (ev->type == SDL_MOUSEBUTTONUP && bev->button == SDL_BUTTON_LEFT) {
-            /* start grabbing all events */
-            sdl_grab_start(scon);
-        }
-    } else {
-        if (ev->type == SDL_MOUSEBUTTONDOWN) {
-            buttonstate |= SDL_BUTTON(bev->button);
-        } else {
-            buttonstate &= ~SDL_BUTTON(bev->button);
-        }
-        sdl_send_mouse_event(scon, 0, 0, x, y, buttonstate);
-    }
+    sdl_send_mouse_buttons(scon, next_buttons);
 }
 
 static void handle_mousewheel(SDL_Event *ev)
@@ -1382,7 +1356,7 @@ static void handle_mousewheel(SDL_Event *ev)
     SDL_MouseWheelEvent *wev = &ev->wheel;
     InputButton btn;
 
-    if (!scon || !qemu_console_is_graphic(scon->dcl.con)) {
+    if (!gui_grab || !scon || !qemu_console_is_graphic(scon->dcl.con)) {
         return;
     }
 
@@ -1417,15 +1391,17 @@ static void handle_windowevent(SDL_Event *ev)
     case SDL_WINDOWEVENT_RESIZED:
     case SDL_WINDOWEVENT_SIZE_CHANGED:
         /*
-         * The guest surface owns windowed dimensions. Host window-manager
-         * size changes must never feed back into guest display geometry.
-         * Reassert the guest size if a window manager changes it anyway.
+         * The guest surface (+ stacked windowed UI menu bar) owns windowed
+         * dimensions. Host window-manager size changes must never feed back
+         * into guest display geometry. Reassert the expected size if a window
+         * manager changes it anyway.
          */
         if (scon->surface &&
             sdl2_resize_should_reassert(&scon->deferred, gui_fullscreen,
                                         ev->window.data1, ev->window.data2,
                                         surface_width(scon->surface),
-                                        surface_height(scon->surface))) {
+                                        surface_height(scon->surface) +
+                                        sdl2_get_ui_top_inset(scon))) {
             sdl2_window_resize(scon);
         }
         sdl2_redraw(scon);
@@ -1437,9 +1413,6 @@ static void handle_windowevent(SDL_Event *ev)
         /* fall through */
     case SDL_WINDOWEVENT_ENTER:
         scon->present_dirty = true;
-        if (!gui_grab && (qemu_input_is_absolute(scon->dcl.con) || absolute_enabled)) {
-            absolute_mouse_grab(scon);
-        }
         /* If a new console window opened using a hotkey receives the
          * focus, SDL sends another KEYDOWN event to the new window,
          * closing the console window immediately after.
@@ -1460,7 +1433,7 @@ static void handle_windowevent(SDL_Event *ev)
         sdl_log_hotkey_rctrl_down = false;
         sdl_log_hotkey_l_down = false;
         sdl_log_capture_hotkey_maybe_unlatch();
-        if (gui_grab && !gui_fullscreen) {
+        if (gui_grab) {
             sdl_grab_end(scon);
         }
         break;
@@ -1469,6 +1442,9 @@ static void handle_windowevent(SDL_Event *ev)
         qemu_console_listener_set_refresh(&scon->dcl, GUI_REFRESH_INTERVAL_DEFAULT);
         break;
     case SDL_WINDOWEVENT_MINIMIZED:
+        if (gui_grab) {
+            sdl_grab_end(scon);
+        }
         qemu_console_listener_set_refresh(&scon->dcl, 500);
         break;
     case SDL_WINDOWEVENT_CLOSE:
@@ -1495,12 +1471,28 @@ static void handle_windowevent(SDL_Event *ev)
     }
 }
 
+static void sdl_flush_coalesced_rel_motion(Sdl2RelMotionCoalescer *rel,
+                                           struct sdl2_console **rel_scon)
+{
+    int dx = 0;
+    int dy = 0;
+
+    if (sdl2_rel_motion_take(rel, &dx, &dy) && *rel_scon) {
+        sdl_send_mouse_rel_event(*rel_scon, dx, dy);
+    }
+    *rel_scon = NULL;
+}
+
 void sdl2_poll_events(struct sdl2_console *scon)
 {
     SDL_Event ev1, *ev = &ev1;
+    Sdl2RelMotionCoalescer rel_motion;
+    struct sdl2_console *rel_scon = NULL;
     bool allow_close = true;
     int idle = 1;
     int events_polled = 0;
+
+    sdl2_rel_motion_reset(&rel_motion);
 
     if (scon->last_vm_running != runstate_is_running()) {
         scon->last_vm_running = runstate_is_running();
@@ -1509,25 +1501,38 @@ void sdl2_poll_events(struct sdl2_console *scon)
     }
 
     while (events_polled < SDL2_MAX_EVENTS_PER_POLL && SDL_PollEvent(ev)) {
-        events_polled++;
-        bool ui_mouse_before = y2kbox_ui_wants_capture_mouse();
-        bool ui_kbd_before = y2kbox_ui_wants_capture_keyboard();
-        bool ui_overlay_before = y2kbox_ui_has_active_overlay();
+        bool ui_mouse_before = false;
+        bool ui_kbd_before = false;
+        bool ui_overlay_before = false;
 
-        /* Give the in-process frontend first access, as Xemu does. */
-        y2kbox_ui_process_event(ev);
+        events_polled++;
+
+        /*
+         * Strict grab isolation: while grabbed, Dear ImGui receives zero host
+         * events so the top menu bar can never hover, open, or steal clicks.
+         * While ungrabbed, Dear ImGui handles the window and top menu bar and
+         * guest mouse events are never forwarded.
+         */
+        if (!gui_grab) {
+            ui_mouse_before = y2kbox_ui_wants_capture_mouse();
+            ui_kbd_before = y2kbox_ui_wants_capture_keyboard();
+            ui_overlay_before = y2kbox_ui_has_active_overlay();
+            y2kbox_ui_process_event(ev);
+        }
 
         switch (ev->type) {
         case SDL_KEYDOWN:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             idle = 0;
-            if ((ui_kbd_before || ui_overlay_before ||
+            if (!gui_grab &&
+                (ui_kbd_before || ui_overlay_before ||
                  y2kbox_ui_wants_capture_keyboard() ||
                  y2kbox_ui_has_active_overlay()) &&
                 sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
                 sdl2_console[0].ui_present_frames = 3;
             }
             sdl_log_capture_hotkey_update(&ev->key, true);
-            if (y2kbox_ui_wants_capture_keyboard() &&
+            if (!gui_grab && y2kbox_ui_wants_capture_keyboard() &&
                 !sdl2_is_host_hotkey(&ev->key)) {
                 if (ev->key.keysym.scancode >= 0 &&
                     ev->key.keysym.scancode < SDL_NUM_SCANCODES) {
@@ -1538,8 +1543,10 @@ void sdl2_poll_events(struct sdl2_console *scon)
             handle_keydown(ev);
             break;
         case SDL_KEYUP:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             idle = 0;
-            if ((ui_kbd_before || ui_overlay_before ||
+            if (!gui_grab &&
+                (ui_kbd_before || ui_overlay_before ||
                  y2kbox_ui_wants_capture_keyboard() ||
                  y2kbox_ui_has_active_overlay()) &&
                 sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
@@ -1561,18 +1568,21 @@ void sdl2_poll_events(struct sdl2_console *scon)
             handle_keyup(ev);
             break;
         case SDL_TEXTINPUT:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             idle = 0;
-            if ((ui_kbd_before || ui_overlay_before ||
+            if (!gui_grab &&
+                (ui_kbd_before || ui_overlay_before ||
                  y2kbox_ui_wants_capture_keyboard() ||
                  y2kbox_ui_has_active_overlay()) &&
                 sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
                 sdl2_console[0].ui_present_frames = 3;
             }
-            if (!y2kbox_ui_wants_capture_keyboard()) {
+            if (gui_grab || !y2kbox_ui_wants_capture_keyboard()) {
                 handle_textinput(ev);
             }
             break;
         case SDL_QUIT:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             if (scon->opts->has_window_close && !scon->opts->window_close) {
                 allow_close = false;
             }
@@ -1583,57 +1593,66 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_MOUSEMOTION:
             idle = 0;
-            if ((ui_mouse_before || ui_overlay_before ||
-                 y2kbox_ui_wants_capture_mouse() ||
-                 y2kbox_ui_has_active_overlay()) &&
-                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
+            if (gui_grab) {
+                struct sdl2_console *ev_scon =
+                    get_scon_from_window(ev->motion.windowID);
+                if (ev_scon && qemu_console_is_graphic(ev_scon->dcl.con)) {
+                    if (rel_scon && rel_scon != ev_scon) {
+                        sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
+                    }
+                    rel_scon = ev_scon;
+                    sdl2_rel_motion_add(&rel_motion,
+                                        ev->motion.xrel, ev->motion.yrel);
+                }
+            } else if ((ui_mouse_before || ui_overlay_before ||
+                        y2kbox_ui_wants_capture_mouse() ||
+                        y2kbox_ui_has_active_overlay()) &&
+                       sdl2_num_outputs > 0 &&
+                       sdl2_console[0].ui_present_frames < 3) {
                 sdl2_console[0].ui_present_frames = 3;
-            }
-            if (!y2kbox_ui_wants_capture_mouse()) {
-                handle_mousemotion(ev);
             }
             break;
         case SDL_MOUSEBUTTONDOWN:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             idle = 0;
-            if ((ui_mouse_before || ui_overlay_before ||
-                 y2kbox_ui_wants_capture_mouse() ||
-                 y2kbox_ui_has_active_overlay()) &&
-                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
-                sdl2_console[0].ui_present_frames = 3;
-            }
-            if (y2kbox_ui_wants_capture_mouse()) {
-                sdl2_ui_suppressed_mouse_buttons |= SDL_BUTTON(ev->button.button);
-            } else {
+            if (gui_grab) {
                 handle_mousebutton(ev);
+            } else if ((ui_mouse_before || ui_overlay_before ||
+                        y2kbox_ui_wants_capture_mouse() ||
+                        y2kbox_ui_has_active_overlay()) &&
+                       sdl2_num_outputs > 0 &&
+                       sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
             }
             break;
         case SDL_MOUSEBUTTONUP:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             idle = 0;
-            if ((ui_mouse_before || ui_overlay_before ||
-                 y2kbox_ui_wants_capture_mouse() ||
-                 y2kbox_ui_has_active_overlay()) &&
-                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
-                sdl2_console[0].ui_present_frames = 3;
-            }
-            if (sdl2_ui_suppressed_mouse_buttons & SDL_BUTTON(ev->button.button)) {
-                sdl2_ui_suppressed_mouse_buttons &= ~SDL_BUTTON(ev->button.button);
-            } else {
+            if (gui_grab) {
                 handle_mousebutton(ev);
+            } else if ((ui_mouse_before || ui_overlay_before ||
+                        y2kbox_ui_wants_capture_mouse() ||
+                        y2kbox_ui_has_active_overlay()) &&
+                       sdl2_num_outputs > 0 &&
+                       sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
             }
             break;
         case SDL_MOUSEWHEEL:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             idle = 0;
-            if ((ui_mouse_before || ui_overlay_before ||
-                 y2kbox_ui_wants_capture_mouse() ||
-                 y2kbox_ui_has_active_overlay()) &&
-                sdl2_num_outputs > 0 && sdl2_console[0].ui_present_frames < 3) {
-                sdl2_console[0].ui_present_frames = 3;
-            }
-            if (!y2kbox_ui_wants_capture_mouse()) {
+            if (gui_grab) {
                 handle_mousewheel(ev);
+            } else if ((ui_mouse_before || ui_overlay_before ||
+                        y2kbox_ui_wants_capture_mouse() ||
+                        y2kbox_ui_has_active_overlay()) &&
+                       sdl2_num_outputs > 0 &&
+                       sdl2_console[0].ui_present_frames < 3) {
+                sdl2_console[0].ui_present_frames = 3;
             }
             break;
         case SDL_WINDOWEVENT:
+            sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
             if (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 memset(sdl2_ui_suppressed_keys, 0,
                        sizeof(sdl2_ui_suppressed_keys));
@@ -1645,20 +1664,45 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         }
     }
+    sdl_flush_coalesced_rel_motion(&rel_motion, &rel_scon);
+
     if (events_polled >= SDL2_MAX_EVENTS_PER_POLL) {
         idle = 0;
     }
+    if (!idle) {
+        scon->input_activity = true;
+        if ((scon->dcl.update_interval == 0 ||
+             scon->dcl.update_interval > SDL2_REFRESH_INTERVAL_BUSY) &&
+            !(scon->real_window &&
+              (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
+            qemu_console_listener_set_refresh(&scon->dcl,
+                                              SDL2_REFRESH_INTERVAL_BUSY);
+        }
+    }
+}
+
+void sdl2_update_refresh_interval(struct sdl2_console *scon)
+{
+    bool input_idle;
+    bool display_active;
+
+    if (!scon) {
+        return;
+    }
+
+    input_idle = !scon->input_activity;
+    scon->input_activity = false;
 
     if (!(scon->real_window &&
           (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
-        bool display_active = scon->display_activity || scon->present_dirty ||
-                              scon->updates != 0;
+        display_active = scon->display_activity || scon->present_dirty ||
+                         scon->updates != 0;
 
         scon->display_activity = false;
         scon->dcl.update_interval = sdl2_refresh_update_interval(
             &scon->idle_counter, SDL2_MAX_IDLE_COUNT,
             &scon->display_idle_counter,
-            idle != 0, display_active,
+            input_idle, display_active,
             GUI_REFRESH_INTERVAL_DEFAULT);
     } else {
         scon->display_activity = false;
@@ -1669,28 +1713,25 @@ static void sdl_mouse_warp_main(DisplayChangeListener *dcl,
                                 int x, int y, bool on)
 {
     struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
-    bool was_guest_cursor = guest_cursor;
 
     if (!qemu_console_is_graphic(scon->dcl.con)) {
         return;
     }
 
-    guest_cursor = on;
-    guest_x = x;
-    guest_y = y;
-
-    if (on) {
-        if (!was_guest_cursor) {
-            sdl_show_cursor(scon);
+    if (scon->cursor_on != on || scon->cursor_x != x || scon->cursor_y != y) {
+        scon->cursor_on = on;
+        scon->cursor_x = x;
+        scon->cursor_y = y;
+        scon->present_dirty = true;
+        scon->display_activity = true;
+        scon->display_idle_counter = 0;
+        if ((scon->dcl.update_interval == 0 ||
+             scon->dcl.update_interval > SDL2_REFRESH_INTERVAL_DISPLAY) &&
+            !(scon->real_window &&
+              (SDL_GetWindowFlags(scon->real_window) & SDL_WINDOW_MINIMIZED))) {
+            qemu_console_listener_set_refresh(&scon->dcl,
+                                              SDL2_REFRESH_INTERVAL_DISPLAY);
         }
-        if (gui_grab || qemu_input_is_absolute(scon->dcl.con) || absolute_enabled) {
-            SDL_SetCursor(guest_sprite ? guest_sprite : sdl_cursor_normal);
-            if (!qemu_input_is_absolute(scon->dcl.con) && !absolute_enabled) {
-                sdl_warp_guest_cursor(scon, x, y);
-            }
-        }
-    } else if (gui_grab) {
-        sdl_hide_cursor(scon);
     }
 }
 
@@ -1711,49 +1752,32 @@ static void sdl_mouse_warp(DisplayChangeListener *dcl,
 static void sdl_mouse_define_main(DisplayChangeListener *dcl,
                                   QEMUCursor *c)
 {
-    int hot_x;
-    int hot_y;
+    struct sdl2_console *scon = container_of(dcl, struct sdl2_console, dcl);
 
-    if (guest_sprite) {
-        SDL_FreeCursor(guest_sprite);
-        guest_sprite = NULL;
+    g_clear_pointer(&scon->cursor_image, cursor_unref);
+    if (scon->cursor_texture) {
+        SDL_DestroyTexture(scon->cursor_texture);
+        scon->cursor_texture = NULL;
+    }
+    scon->cursor_w = 0;
+    scon->cursor_h = 0;
+    scon->cursor_hot_x = 0;
+    scon->cursor_hot_y = 0;
+
+    if (c && c->width > 0 && c->height > 0) {
+        scon->cursor_image = cursor_ref(c);
+        scon->cursor_w = (int)c->width;
+        scon->cursor_h = (int)c->height;
+        scon->cursor_hot_x = c->hot_x >= c->width ?
+            (int)c->width - 1 : (int)c->hot_x;
+        scon->cursor_hot_y = c->hot_y >= c->height ?
+            (int)c->height - 1 : (int)c->hot_y;
+        sdl2_sync_cursor_texture(scon);
     }
 
-    if (guest_sprite_surface) {
-        SDL_FreeSurface(guest_sprite_surface);
-        guest_sprite_surface = NULL;
-    }
-
-    if (!c || c->width <= 0 || c->height <= 0) {
-        return;
-    }
-
-    guest_sprite_surface =
-        SDL_CreateRGBSurfaceFrom(c->data, c->width, c->height, 32, c->width * 4,
-                                 0xff0000, 0x00ff00, 0xff, 0xff000000);
-
-    if (!guest_sprite_surface) {
-        fprintf(stderr, "Failed to make rgb surface from %p\n", c);
-        return;
-    }
-    hot_x = c->hot_x >= c->width ? c->width - 1 : (int)c->hot_x;
-    hot_y = c->hot_y >= c->height ? c->height - 1 : (int)c->hot_y;
-    guest_sprite = SDL_CreateColorCursor(guest_sprite_surface,
-                                         hot_x, hot_y);
-    /*
-     * SDL_CreateColorCursor copies the pixel buffer immediately; free the
-     * wrapper surface now so it never retains a dangling pointer to c->data.
-     */
-    SDL_FreeSurface(guest_sprite_surface);
-    guest_sprite_surface = NULL;
-    if (!guest_sprite) {
-        fprintf(stderr, "Failed to make color cursor from %p\n", c);
-        return;
-    }
-    if (guest_cursor &&
-        (gui_grab || qemu_input_is_absolute(dcl->con) || absolute_enabled)) {
-        SDL_SetCursor(guest_sprite);
-    }
+    scon->present_dirty = true;
+    scon->display_activity = true;
+    scon->display_idle_counter = 0;
 }
 
 static void sdl_mouse_define(DisplayChangeListener *dcl,
@@ -1861,6 +1885,11 @@ static void sdl_cleanup(void)
         timer_free(sdl_log_capture_timer);
         sdl_log_capture_timer = NULL;
     }
+    if (sdl2_input_timer) {
+        timer_del(sdl2_input_timer);
+        timer_free(sdl2_input_timer);
+        sdl2_input_timer = NULL;
+    }
     /* Wait for the async streaming gzip writer to finish before exit. */
     y2kbox_diag_log_wait_idle();
 
@@ -1877,6 +1906,7 @@ static void sdl_cleanup(void)
             sdl2_console[i].main_thread_bh = NULL;
         }
         g_clear_pointer(&sdl2_console[i].pending_cursor, cursor_unref);
+        g_clear_pointer(&sdl2_console[i].cursor_image, cursor_unref);
         sdl2_deferred_reset(&sdl2_console[i].deferred);
         qemu_console_unregister_listener(&sdl2_console[i].dcl);
         qkbd_state_free(sdl2_console[i].kbd);
@@ -1886,9 +1916,6 @@ static void sdl_cleanup(void)
     sdl2_num_outputs = 0;
     sdl2_main_thread_id_valid = false;
 
-    g_clear_pointer(&guest_sprite, SDL_FreeCursor);
-    g_clear_pointer(&guest_sprite_surface, SDL_FreeSurface);
-    g_clear_pointer(&sdl_cursor_hidden, SDL_FreeCursor);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
@@ -1980,7 +2007,6 @@ static void sdl2_set_hint_x11_force_egl(void)
 
 static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
 {
-    uint8_t data = 0;
     int i;
     SDL_SysWMinfo info;
     SDL_Surface *icon = NULL;
@@ -2007,6 +2033,17 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     SDL_SetHint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, "0");
 #endif
     SDL_SetHint(SDL_HINT_WINDOWS_NO_CLOSE_ON_ALT_F4, "1");
+    /*
+     * Disable SDL relative mouse warp, renderer-scale division, and OS
+     * pointer-speed scaling by default so grabbed guest mouse input delivers
+     * raw 1:1 hardware counts identically in windowed and fullscreen modes.
+     */
+    SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_MODE_WARP, "0",
+                            SDL_HINT_DEFAULT);
+    SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_SCALING, "0",
+                            SDL_HINT_DEFAULT);
+    SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0",
+                            SDL_HINT_DEFAULT);
     sdl2_set_hint_x11_force_egl();
     SDL_EnableScreenSaver();
     memset(&info, 0, sizeof(info));
@@ -2096,10 +2133,9 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     mouse_mode_notifier.notify = sdl_mouse_mode_change;
     qemu_add_mouse_mode_change_notifier(&mouse_mode_notifier);
 
-    sdl_cursor_hidden = SDL_CreateCursor(&data, &data, 8, 1, 0, 0);
     sdl_cursor_normal = SDL_GetCursor();
 
-    if (gui_fullscreen) {
+    if (gui_fullscreen && !y2kbox_ui_has_active_overlay()) {
         sdl_grab_start(&sdl2_console[0]);
     }
 

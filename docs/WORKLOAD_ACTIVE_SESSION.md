@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 201–210; older context above is retained for continuity.
+> Rolling working summary derived from `WORKLOG.md`. This is a navigation and continuity aid, not a replacement for the append-only historical record. `TASKS.md` remains authoritative for task status; `HANDOFF.md` remains authoritative for project decisions and operating instructions. Recent session notes at the bottom include Sessions 204–213; older context above is retained for continuity.
 
 ## How to use this file
 
@@ -360,3 +360,9 @@
 ### Session 212 — T20 follow-up: Fix cross-drive host image/folder pickers & UTF-8 path handling
 - Resolved the T20 host image-picker cross-volume restriction across all four Dear ImGui pickers (CD/DVD, Floppy A/B, HDD 1/2, and Host-Guest Transfer) via shared `ui/y2kbox-ui-browser.{h,cpp}`: Windows logical-drive quick-switch buttons (`GetLogicalDrives()`), `Up` from any drive root into a virtual Drives list, an editable `Path:` bar (`Enter`/`Go`, accepting quoted paths, bare `C:`, UNC paths, and pasted file paths), trailing-slash normalization, `skip_permission_denied` sorted listing, and UTF-8 Win32 path conversion.
 - Audited `ui/y2kbox-preferences.c` (external/cross-volume paths already persist as absolute while install-dir paths remain relative). Local standalone compile/unit tests passed; hosted CI and owner Windows multi-volume testing pending on PR.
+
+### Session 213 — Grab-only 1:1 mouse isolation, stacked top Dear ImGui menu bar, and fullscreen/85 Hz smoothness
+- Replaced the mixed host-cursor/auto-grab SDL2 mouse path with a strict grab-only raw 1:1 relative model (`Ctrl+Alt+G` toggles grab on/off in both windowed and fullscreen; ungrabbed mouse operates only the Y2KBox window/menu bar; PS/2 IntelliMouse device contract preserved) and completely locked out Dear ImGui while grabbed (`y2kbox_ui_set_grabbed`).
+- Stacked the windowed Dear ImGui menu bar above the guest display (`window_h = surf_h + bar_h`, guest viewport at `y >= bar_h`, fullscreen `top_inset = 0`) and removed `SDL_RenderSetLogicalSize()` (which caused SDL2's `SDL_RendererEventWatch` to scale/truncate fullscreen relative mouse deltas) plus `SDL_WarpMouseInWindow()` feedback loops.
+- Composited guest hardware cursors directly into `guest_rect` in `sdl2_2d_present()` so ReShade bezel/scaling presets transform the guest display and cursor together (ungrab with `Ctrl+Alt+G` to use ReShade's overlay UI), and added a decoupled `4 ms` (`250 Hz`) grabbed input timer, per-batch relative motion coalescing (`Sdl2RelMotionCoalescer`) to prevent PS/2 16-byte FIFO overflow, and `8 ms` (`~125 Hz`) active display/cursor refresh for 85 Hz+ smoothness.
+- Local ASan/UBSan + TSan `test_sdl2_lifecycle_concurrency`, `test_vmsvga_fifo_sync`, `-Wall -Wextra -Werror` C/C++ compile checks, and headless ImGui grab-isolation / exact `19 px` bar-height tests passed; hosted CI and owner Windows XP validation pending on PR.

@@ -113,12 +113,12 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     if (ImGui::Button("Download VGA CRT ReShade preset")) {
                         SDL_OpenURL("https://raw.githubusercontent.com/AhayriSG/Y2KBox/main/tools/VGA%20CRT%20shader%20preset%20(fx).tar.gz");
                     }
-                    ImGui::TextWrapped("Overlay/bezel presets are not recommended: presets that resize, reposition, or otherwise geometrically transform the displayed image can cause the guest mouse cursor to become misaligned, because Y2KBox mouse-coordinate mapping does not account for ReShade post-processing transformations.");
+                    ImGui::TextWrapped("Guest hardware cursors are composited directly into the guest display viewport and driven with raw 1:1 relative mouse input while grabbed, so ReShade bezel/curvature/scaling presets transform the guest display and guest cursor together without host-cursor misalignment. Ungrab the mouse (Ctrl+Alt+G) before interacting with ReShade's own overlay UI.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("Mouse");
                     ImGui::Separator();
-                    ImGui::TextWrapped("Y2KBox supports and defaults to the PS/2 IntelliMouse. QEMU-emulated USB mouse/tablet devices are not used because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
+                    ImGui::TextWrapped("Y2KBox uses grab-only 1:1 relative mouse tracking over the PS/2 IntelliMouse. Press Ctrl+Alt+G to grab or release the mouse in both windowed and fullscreen modes; while ungrabbed, the host mouse only controls the Y2KBox window and top menu bar, and while grabbed, all mouse input goes strictly to Windows XP. QEMU-emulated USB mouse/tablet devices are not used by default because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("File Transfer");

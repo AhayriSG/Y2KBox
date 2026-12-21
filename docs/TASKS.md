@@ -994,8 +994,15 @@ investigation takes priority over integrating librashader.
   emulated VMMouse itself remains guest-side hardware; it is not implemented
   by SDL2.
 * No ReShade-specific compatibility code was required for basic injection.
-  Arbitrary shader geometry transforms remain a known limitation; do not claim
-  cursor alignment for such presets. This does not block basic ReShade use.
+* **Session 213 follow-up (pending hosted CI & owner Windows XP verification):**
+  Switched SDL2 to grab-only raw 1:1 relative mouse tracking over PS/2
+  IntelliMouse and composited guest hardware cursors directly into the guest
+  display viewport inside `sdl2_2d_present()` (removing host OS cursor warping
+  and host-to-guest coordinate mapping). Under this model, ReShade presets that
+  add bezels, curvature, or scaling transform the guest image and guest cursor
+  together; remaining limitation is that users must ungrab (`Ctrl+Alt+G`) to
+  interact with ReShade's own overlay UI (and non-default CLI absolute tablet
+  devices are not recommended with geometric transforms).
 
 ## T22 (P3) Consider librashader integration — 🔴 TODO
 **Status:** TODO (after T12)
@@ -1069,6 +1076,15 @@ allowing host-side window geometry to influence the guest.
 * **Completion:** implementation and all stated acceptance checks are verified.
   No further T24 work is pending; change the implementation only if a new,
   reproducible defect is reported.
+* **Session 213 follow-up (pending hosted CI & owner Windows XP verification):**
+  Windowed mode now stacks the Dear ImGui top menu bar strictly above the fixed
+  guest surface (`window_h = surf_h + bar_h`, guest output at `y >= bar_h`) so
+  the menu bar never overlaps guest output, while fullscreen stays menu-bar-free
+  (`top_inset = 0`) and `SDL_RenderSetLogicalSize()` is removed so fullscreen
+  relative mouse deltas are never scaled/truncated. Grab-mode mouse input is
+  strictly isolated from Dear ImGui and uses a decoupled 250 Hz (`4 ms`) poll
+  timer with motion coalescing and `8 ms` (`~125 Hz`) active display/cursor
+  refresh.
 
 ## T25 (P2) Investigate guest OpenGL support through VMware SVGA3D — 🟡 PAUSED
 **Status:** PAUSED (low feasibility; awaiting independent reassessment)

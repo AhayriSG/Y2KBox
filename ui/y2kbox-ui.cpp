@@ -23,6 +23,8 @@ extern "C" {
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 
+#include <algorithm>
+#include <cfloat>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -61,13 +63,15 @@ static Y2KBoxFloppy2State y2kbox_ui_floppy2;
 static bool y2kbox_ui_show_restart_warning;
 static bool y2kbox_ui_show_diagnostic_restart_warning;
 static bool y2kbox_ui_show_boot_priority_restart_warning;
+static bool y2kbox_ui_grabbed;
 static bool y2kbox_ui_mouse_in_menu_bar;
 static bool y2kbox_ui_pending_keyboard_capture;
 static bool y2kbox_ui_pending_mouse_capture;
 static bool y2kbox_ui_active_overlay;
 static SDL_Renderer *y2kbox_ui_renderer;
-static int y2kbox_ui_logical_width;
-static int y2kbox_ui_logical_height;
+static int y2kbox_ui_window_width;
+static int y2kbox_ui_window_height;
+static float y2kbox_ui_frame_height;
 static float y2kbox_ui_menu_bar_height;
 static std::string y2kbox_ui_hdd_image;
 static std::string y2kbox_ui_hdd2_image;
@@ -416,14 +420,29 @@ extern "C" bool y2kbox_ui_init(SDL_Window *window, SDL_Renderer *renderer)
     y2kbox_ui_show_host_transfer_browser = false;
     y2kbox_ui_show_restart_warning = false;
     y2kbox_ui_show_diagnostic_restart_warning = false;
+    y2kbox_ui_grabbed = false;
     y2kbox_ui_mouse_in_menu_bar = false;
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
     y2kbox_ui_active_overlay = false;
     y2kbox_ui_renderer = renderer;
-    y2kbox_ui_logical_width = 0;
-    y2kbox_ui_logical_height = 0;
-    y2kbox_ui_menu_bar_height = ImGui::GetFrameHeight();
+    y2kbox_ui_window_width = 0;
+    y2kbox_ui_window_height = 0;
+    /*
+     * Before the first ImGui::NewFrame(), ImGui::GetFrameHeight() does not yet
+     * include the default font size (returns 2*FramePadding.y instead of
+     * FontSize + 2*FramePadding.y). Compute the exact initial bar height from
+     * the default font so sdl2_window_create() reserves the right vertical
+     * space on frame 0 without a first-frame resize jump.
+     */
+    {
+        ImFont *default_font = io.Fonts->Fonts.empty() ?
+            io.Fonts->AddFontDefault() : io.Fonts->Fonts[0];
+        float font_size = (default_font && default_font->FontSize > 0.0f) ?
+            default_font->FontSize : 13.0f;
+        y2kbox_ui_frame_height = font_size + ImGui::GetStyle().FramePadding.y * 2.0f;
+    }
+    y2kbox_ui_menu_bar_height = y2kbox_ui_frame_height;
     y2kbox_ui_initialized = true;
     return true;
 }
@@ -439,6 +458,7 @@ extern "C" void y2kbox_ui_shutdown(void)
     ImGui::DestroyContext();
 
     y2kbox_ui_initialized = false;
+    y2kbox_ui_grabbed = false;
     y2kbox_ui_show_about = false;
     y2kbox_ui_show_system_settings = false;
     y2kbox_ui_show_hdd_browser = false;
@@ -448,9 +468,41 @@ extern "C" void y2kbox_ui_shutdown(void)
     y2kbox_ui_pending_mouse_capture = false;
     y2kbox_ui_active_overlay = false;
     y2kbox_ui_renderer = nullptr;
-    y2kbox_ui_logical_width = 0;
-    y2kbox_ui_logical_height = 0;
+    y2kbox_ui_window_width = 0;
+    y2kbox_ui_window_height = 0;
+    y2kbox_ui_frame_height = 0.0f;
     y2kbox_ui_menu_bar_height = 0.0f;
+}
+
+extern "C" void y2kbox_ui_set_grabbed(bool grabbed)
+{
+    y2kbox_ui_grabbed = grabbed;
+    if (!y2kbox_ui_initialized) {
+        return;
+    }
+
+    if (grabbed) {
+        ImGuiIO &io = ImGui::GetIO();
+        y2kbox_ui_mouse_in_menu_bar = false;
+        y2kbox_ui_pending_keyboard_capture = false;
+        y2kbox_ui_pending_mouse_capture = false;
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        for (int button = 0; button < 5; button++) {
+            io.AddMouseButtonEvent(button, false);
+        }
+    }
+}
+
+extern "C" int y2kbox_ui_get_menu_bar_height(void)
+{
+    float height;
+
+    if (!y2kbox_ui_initialized) {
+        return 0;
+    }
+    height = y2kbox_ui_frame_height > 0.0f ?
+        y2kbox_ui_frame_height : y2kbox_ui_menu_bar_height;
+    return height > 0.0f ? (int)(height + 0.5f) : 0;
 }
 
 extern "C" bool y2kbox_ui_has_active_overlay(void)
@@ -483,7 +535,7 @@ extern "C" bool y2kbox_ui_needs_render(SDL_Renderer *renderer)
 
 extern "C" void y2kbox_ui_process_event(const SDL_Event *event)
 {
-    if (!y2kbox_ui_initialized || event == nullptr) {
+    if (!y2kbox_ui_initialized || event == nullptr || y2kbox_ui_grabbed) {
         return;
     }
 
@@ -496,8 +548,11 @@ extern "C" void y2kbox_ui_process_event(const SDL_Event *event)
         y2kbox_ui_wants_capture_mouse() ||
         y2kbox_ui_wants_capture_keyboard();
 
-    if (y2kbox_ui_renderer != nullptr &&
-        y2kbox_ui_logical_width > 0 && y2kbox_ui_logical_height > 0) {
+    if (event->type == SDL_WINDOWEVENT &&
+        (event->window.event == SDL_WINDOWEVENT_LEAVE ||
+         event->window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+        y2kbox_ui_mouse_in_menu_bar = false;
+    } else if (y2kbox_ui_window_width > 0 && y2kbox_ui_window_height > 0) {
         int window_x = 0;
         int window_y = 0;
         bool is_mouse_pos_event = false;
@@ -519,13 +574,9 @@ extern "C" void y2kbox_ui_process_event(const SDL_Event *event)
         }
 
         if (is_mouse_pos_event) {
-            float logical_x;
-            float logical_y;
-            SDL_RenderWindowToLogical(y2kbox_ui_renderer, window_x, window_y,
-                                      &logical_x, &logical_y);
-            y2kbox_ui_mouse_in_menu_bar = logical_x >= 0.0f &&
-                logical_x < (float)y2kbox_ui_logical_width && logical_y >= 0.0f &&
-                logical_y < y2kbox_ui_menu_bar_height;
+            y2kbox_ui_mouse_in_menu_bar = window_x >= 0 &&
+                window_x < y2kbox_ui_window_width && window_y >= 0 &&
+                (float)window_y < y2kbox_ui_menu_bar_height;
 
             if (event->type == SDL_MOUSEBUTTONDOWN &&
                 y2kbox_ui_mouse_in_menu_bar) {
@@ -538,8 +589,8 @@ extern "C" void y2kbox_ui_process_event(const SDL_Event *event)
     /*
      * Only feed SDL input events into Dear ImGui when an overlay/dialog is
      * active or the pointer interacts with the menu bar. Skipping idle
-     * gameplay events prevents Dear ImGui's internal InputEventsQueue from
-     * growing while sdl2_2d_present() is idle or bypassed in fullscreen.
+     * events prevents Dear ImGui's internal InputEventsQueue from growing
+     * while sdl2_2d_present() is idle or bypassed in fullscreen.
      */
     if (was_capturing || was_in_menu_bar || y2kbox_ui_mouse_in_menu_bar ||
         y2kbox_ui_has_active_overlay()) {
@@ -549,28 +600,30 @@ extern "C" void y2kbox_ui_process_event(const SDL_Event *event)
 
 extern "C" bool y2kbox_ui_wants_capture_keyboard(void)
 {
-    return y2kbox_ui_initialized &&
-        (ImGui::GetIO().WantCaptureKeyboard ||
-         y2kbox_ui_pending_keyboard_capture);
+    if (!y2kbox_ui_initialized || y2kbox_ui_grabbed) {
+        return false;
+    }
+    return ImGui::GetIO().WantCaptureKeyboard ||
+        y2kbox_ui_pending_keyboard_capture;
 }
 
 extern "C" bool y2kbox_ui_wants_capture_mouse(void)
 {
-    return y2kbox_ui_initialized &&
-        (ImGui::GetIO().WantCaptureMouse || y2kbox_ui_mouse_in_menu_bar ||
-         y2kbox_ui_pending_mouse_capture);
+    if (!y2kbox_ui_initialized || y2kbox_ui_grabbed) {
+        return false;
+    }
+    return ImGui::GetIO().WantCaptureMouse || y2kbox_ui_mouse_in_menu_bar ||
+        y2kbox_ui_pending_mouse_capture;
 }
 
-extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
-                                int logical_height)
+extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
+                                int window_height)
 {
-    int mouse_x;
-    int mouse_y;
-    float logical_mouse_x;
-    float logical_mouse_y;
+    int out_w = window_width;
+    int out_h = window_height;
 
     if (!y2kbox_ui_initialized || renderer == nullptr ||
-        logical_width <= 0 || logical_height <= 0) {
+        window_width <= 0 || window_height <= 0) {
         return;
     }
 
@@ -578,34 +631,60 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
     ImGui_ImplSDL2_NewFrame();
 
     ImGuiIO &io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)logical_width, (float)logical_height);
-    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    if (SDL_GetRendererOutputSize(renderer, &out_w, &out_h) != 0 ||
+        out_w <= 0 || out_h <= 0) {
+        out_w = window_width;
+        out_h = window_height;
+    }
+    io.DisplaySize = ImVec2((float)window_width, (float)window_height);
+    io.DisplayFramebufferScale = ImVec2(
+        (float)out_w / (float)window_width,
+        (float)out_h / (float)window_height);
 
-    SDL_GetMouseState(&mouse_x, &mouse_y);
-    SDL_RenderWindowToLogical(renderer, mouse_x, mouse_y,
-                              &logical_mouse_x, &logical_mouse_y);
-    io.AddMousePosEvent(logical_mouse_x, logical_mouse_y);
+    if (y2kbox_ui_grabbed) {
+        /*
+         * Never feed live host pointer coordinates into Dear ImGui while input
+         * is grabbed for the guest; clear mouse position and button state after
+         * ImGui_ImplSDL2_NewFrame() so the menu bar cannot hover or steal input.
+         */
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        for (int button = 0; button < 5; button++) {
+            io.AddMouseButtonEvent(button, false);
+        }
+    } else {
+        int mouse_x = 0;
+        int mouse_y = 0;
+        SDL_GetMouseState(&mouse_x, &mouse_y);
+        io.AddMousePosEvent((float)mouse_x, (float)mouse_y);
+    }
 
-    y2kbox_ui_logical_width = logical_width;
-    y2kbox_ui_logical_height = logical_height;
+    y2kbox_ui_window_width = window_width;
+    y2kbox_ui_window_height = window_height;
 
     ImGui::NewFrame();
 
     /*
      * The SDL window is the source of truth for fullscreen state. Keep the
-     * frontend menu bar in windowed mode only; fullscreen should show the
-     * guest display without an overlay toolbar.
+     * frontend menu bar stacked above the guest display in windowed mode only;
+     * fullscreen should show the guest display without an overlay toolbar.
      */
     SDL_Window *window = SDL_RenderGetWindow(renderer);
     bool show_menu_bar = !window ||
         !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-    y2kbox_ui_menu_bar_height = show_menu_bar ? ImGui::GetFrameHeight() : 0.0f;
-    if (!show_menu_bar) {
+    if (show_menu_bar) {
+        y2kbox_ui_frame_height = ImGui::GetFrameHeight();
+        y2kbox_ui_menu_bar_height = y2kbox_ui_frame_height;
+    } else {
+        y2kbox_ui_menu_bar_height = 0.0f;
         y2kbox_ui_mouse_in_menu_bar = false;
     }
 
     if (show_menu_bar && ImGui::BeginMainMenuBar()) {
+        ImGui::BeginDisabled(y2kbox_ui_grabbed);
         if (ImGui::BeginMenu("Machine")) {
+            if (y2kbox_ui_grabbed) {
+                ImGui::CloseCurrentPopup();
+            }
             if (ImGui::MenuItem("Mount/Eject Disc Image")) {
                 char *favorite =
                     y2kbox_preferences_get_cdrom_favorite_directory();
@@ -643,6 +722,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         }
 
         if (ImGui::BeginMenu("Settings")) {
+            if (y2kbox_ui_grabbed) {
+                ImGui::CloseCurrentPopup();
+            }
             if (ImGui::MenuItem("System")) {
                 y2kbox_ui_show_system_settings = true;
             }
@@ -654,6 +736,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         }
 
         if (ImGui::BeginMenu("Help")) {
+            if (y2kbox_ui_grabbed) {
+                ImGui::CloseCurrentPopup();
+            }
             if (ImGui::MenuItem("Usage Guide")) {
                 y2kbox_ui_show_usage_guide = true;
             }
@@ -669,8 +754,10 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
             ImGui::EndMenu();
         }
 
-        ImGui::SameLine(logical_width - 96.0f);
+        ImGui::SameLine(std::max((float)window_width - 96.0f,
+                                 ImGui::GetCursorPosX() + 16.0f));
         ImGui::TextUnformatted("Alpha");
+        ImGui::EndDisabled();
         ImGui::EndMainMenuBar();
     }
 
@@ -1243,9 +1330,13 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int logical_width,
         ImGui::IsAnyItemHovered();
 
     ImGui::Render();
-    y2kbox_ui_active_overlay = active_overlay ||
-        io.WantCaptureMouse || io.WantCaptureKeyboard ||
-        y2kbox_ui_any_dialog_open();
+    if (y2kbox_ui_grabbed) {
+        y2kbox_ui_active_overlay = y2kbox_ui_any_dialog_open();
+    } else {
+        y2kbox_ui_active_overlay = active_overlay ||
+            io.WantCaptureMouse || io.WantCaptureKeyboard ||
+            y2kbox_ui_any_dialog_open();
+    }
     y2kbox_ui_pending_keyboard_capture = false;
     y2kbox_ui_pending_mouse_capture = false;
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
