@@ -3288,6 +3288,22 @@ static inline void x87_mul128_q128(uint64_t a0, uint64_t a1,
                                    uint64_t b0, uint64_t b1,
                                    uint64_t *z0, uint64_t *z1)
 {
+#ifdef __SIZEOF_INT128__
+    __uint128_t p00 = (__uint128_t)a0 * b0;
+    __uint128_t p01 = (__uint128_t)a0 * b1;
+    __uint128_t p10 = (__uint128_t)a1 * b0;
+    __uint128_t p11 = (__uint128_t)a1 * b1;
+    uint64_t mid1 = (uint64_t)p01 + (uint64_t)p10;
+    uint64_t carry = (mid1 < (uint64_t)p01);
+    uint64_t p11h = (uint64_t)(p11 >> 64);
+    __uint128_t res;
+
+    mid1 += p11h;
+    carry += (mid1 < p11h);
+    res = p00 + (p01 >> 64) + (p10 >> 64) + carry;
+    *z0 = (uint64_t)(res >> 64);
+    *z1 = (uint64_t)res;
+#else
     uint64_t p00h, p00l, p01h, p01l, p10h, p10l, p11h, p11l;
     uint64_t mid0, mid1, carry, c2;
 
@@ -3310,22 +3326,51 @@ static inline void x87_mul128_q128(uint64_t a0, uint64_t a1,
 
     *z1 = mid0;
     *z0 = p00h + c2;
+#endif
 }
 
-static inline void x87_div128_u32(uint64_t a0, uint64_t a1, uint32_t d,
-                                  uint64_t *q0, uint64_t *q1)
-{
-    uint64_t rem = a0 % d;
-    uint64_t hi, q1h, lo, q1l;
+typedef struct {
+    uint64_t hi;
+    uint64_t lo;
+} X87TrigQ128;
 
-    *q0 = a0 / d;
-    hi = (rem << 32) | (a1 >> 32);
-    q1h = hi / d;
-    rem = hi % d;
-    lo = (rem << 32) | (a1 & 0xffffffffULL);
-    q1l = lo / d;
-    *q1 = (q1h << 32) | q1l;
-}
+/* Exact Q0.128 Taylor coefficients floor(2^128 / (2k+1)!) for k = 1..14. */
+static const X87TrigQ128 x87_sin_taylor_q128[15] = {
+    { 0ULL, 0ULL },
+    { 0x2aaaaaaaaaaaaaaaULL, 0xaaaaaaaaaaaaaaaaULL },
+    { 0x0222222222222222ULL, 0x2222222222222222ULL },
+    { 0x000d00d00d00d00dULL, 0x00d00d00d00d00d0ULL },
+    { 0x00002e3bc74aad8eULL, 0x671f5583911ca002ULL },
+    { 0x0000006b99159fd5ULL, 0x138e3f9d1f92e0dfULL },
+    { 0x00000000b092309dULL, 0x43684be51c198e91ULL },
+    { 0x0000000000d73f9fULL, 0x399dc0f88ec32b58ULL },
+    { 0x000000000000ca96ULL, 0x3b81856a53593028ULL },
+    { 0x0000000000000097ULL, 0xa4da340a0ab92650ULL },
+    { 0x0000000000000000ULL, 0x5c6e3bdb73d5c62fULL },
+    { 0x0000000000000000ULL, 0x002ec368262c7033ULL },
+    { 0x0000000000000000ULL, 0x000013f3ccdd165fULL },
+    { 0x0000000000000000ULL, 0x0000000746ac70b7ULL },
+    { 0x0000000000000000ULL, 0x00000000024b3f31ULL },
+};
+
+/* Exact Q0.128 Taylor coefficients floor(2^128 / (2k)!) for k = 1..14. */
+static const X87TrigQ128 x87_cos_taylor_q128[15] = {
+    { 0ULL, 0ULL },
+    { 0x8000000000000000ULL, 0x0000000000000000ULL },
+    { 0x0aaaaaaaaaaaaaaaULL, 0xaaaaaaaaaaaaaaaaULL },
+    { 0x005b05b05b05b05bULL, 0x05b05b05b05b05b0ULL },
+    { 0x0001a01a01a01a01ULL, 0xa01a01a01a01a01aULL },
+    { 0x0000049f93edde27ULL, 0xd71cbbc05b4fa999ULL },
+    { 0x00000008f76c77fcULL, 0x6c4bdaa26d4c3d67ULL },
+    { 0x000000000c9cba54ULL, 0x603e4e905d6f8a2eULL },
+    { 0x00000000000d73f9ULL, 0xf399dc0f88ec32b5ULL },
+    { 0x0000000000000b41ULL, 0x3c31dcbecbbdd802ULL },
+    { 0x0000000000000007ULL, 0x950ae900808941eaULL },
+    { 0x0000000000000000ULL, 0x04338e5b6dfe14a5ULL },
+    { 0x0000000000000000ULL, 0x0001f2cf01972f57ULL },
+    { 0x0000000000000000ULL, 0x000000c4742fe352ULL },
+    { 0x0000000000000000ULL, 0x0000000042862898ULL },
+};
 
 static void x87_div128_norm(uint64_t n0, uint64_t n1,
                             uint64_t d0, uint64_t d1,
@@ -3365,7 +3410,7 @@ static void x87_div128_norm(uint64_t n0, uint64_t n1,
     *q1_out = q[1] | ((r_carry | r0 | r1) != 0);
 }
 
-static void x87_trig_eval_128(bool sign, int32_t exp, uint64_t sig,
+static void x87_trig_eval_128(int kind, bool sign, int32_t exp, uint64_t sig,
                               bool *sin_sign_out, int32_t *sin_exp_out,
                               uint64_t *sin_sig0_out, uint64_t *sin_sig1_out,
                               bool *cos_sign_out, int32_t *cos_exp_out,
@@ -3386,8 +3431,8 @@ static void x87_trig_eval_128(bool sign, int32_t exp, uint64_t sig,
     bool r_neg = false;
     int32_t r_exp;
     uint64_t r_sig0, r_sig1;
-    int32_t s_exp, c_exp;
-    uint64_t s_sig0, s_sig1, c_sig0, c_sig1;
+    int32_t s_exp = 0, c_exp = 0;
+    uint64_t s_sig0 = 0, s_sig1 = 0, c_sig0 = 0, c_sig1 = 0;
 
     if (e < -1 || (e == -1 && sig <= 0xc90fdaa22168c234ULL)) {
         r_exp = exp;
@@ -3492,39 +3537,58 @@ static void x87_trig_eval_128(bool sign, int32_t exp, uint64_t sig,
         c_sig0 = ~0ULL;
         c_sig1 = ~0ULL;
     } else {
-        /* Q0.128 Horner evaluation of sin(|r|)/|r| and cos(|r|) for |r| <= P/4 */
+        /*
+         * Division-free Q0.128 Taylor Horner for sin(|r|)/|r| and cos(|r|),
+         * |r| <= pi/4 (u = r^2 < 0.617, truncation error < 2^-123).
+         * Only evaluate the series needed for (kind, quadrant).
+         */
+        bool want_s = (kind == X87_TRIG_SINCOS || kind == X87_TRIG_TAN ||
+                       (kind == X87_TRIG_SIN ? ((q & 1) == 0) : ((q & 1) != 0)));
+        bool want_c = (kind == X87_TRIG_SINCOS || kind == X87_TRIG_TAN ||
+                       (kind == X87_TRIG_COS ? ((q & 1) == 0) : ((q & 1) != 0)));
         int sh = 0x3ffe - r_exp;
         uint64_t rq0, rq1, u0, u1;
-        uint64_t ts0 = ~0ULL, ts1 = ~0ULL;
-        uint64_t tc0 = ~0ULL, tc1 = ~0ULL;
         int k;
 
         shift128RightJamming(r_sig0, r_sig1, sh, &rq0, &rq1);
         x87_mul128_q128(rq0, rq1, rq0, rq1, &u0, &u1);
 
-        for (k = 17; k >= 1; k--) {
-            uint64_t p0, p1, d0, d1;
+        if (want_s) {
+            uint64_t a0 = x87_sin_taylor_q128[14].hi;
+            uint64_t a1 = x87_sin_taylor_q128[14].lo;
+            uint64_t p0, p1, ts0, ts1;
 
-            x87_mul128_q128(u0, u1, ts0, ts1, &p0, &p1);
-            x87_div128_u32(p0, p1, (uint32_t)(2 * k * (2 * k + 1)), &d0, &d1);
-            sub128(0, 0, d0, d1, &ts0, &ts1);
+            for (k = 13; k >= 1; k--) {
+                x87_mul128_q128(u0, u1, a0, a1, &p0, &p1);
+                sub128(x87_sin_taylor_q128[k].hi, x87_sin_taylor_q128[k].lo,
+                       p0, p1, &a0, &a1);
+            }
+            x87_mul128_q128(u0, u1, a0, a1, &p0, &p1);
+            sub128(0, 0, p0, p1, &ts0, &ts1);
 
-            x87_mul128_q128(u0, u1, tc0, tc1, &p0, &p1);
-            x87_div128_u32(p0, p1, (uint32_t)((2 * k - 1) * (2 * k)), &d0, &d1);
-            sub128(0, 0, d0, d1, &tc0, &tc1);
+            x87_mul128_q128(r_sig0, r_sig1, ts0, ts1, &s_sig0, &s_sig1);
+            s_exp = r_exp;
+            while ((s_sig0 >> 63) == 0 && (s_sig0 | s_sig1) != 0) {
+                s_sig0 = (s_sig0 << 1) | (s_sig1 >> 63);
+                s_sig1 <<= 1;
+                s_exp--;
+            }
         }
 
-        x87_mul128_q128(r_sig0, r_sig1, ts0, ts1, &s_sig0, &s_sig1);
-        s_exp = r_exp;
-        while ((s_sig0 >> 63) == 0 && (s_sig0 | s_sig1) != 0) {
-            s_sig0 = (s_sig0 << 1) | (s_sig1 >> 63);
-            s_sig1 <<= 1;
-            s_exp--;
-        }
+        if (want_c) {
+            uint64_t a0 = x87_cos_taylor_q128[14].hi;
+            uint64_t a1 = x87_cos_taylor_q128[14].lo;
+            uint64_t p0, p1;
 
-        c_sig0 = tc0;
-        c_sig1 = tc1;
-        c_exp = 0x3ffe;
+            for (k = 13; k >= 1; k--) {
+                x87_mul128_q128(u0, u1, a0, a1, &p0, &p1);
+                sub128(x87_cos_taylor_q128[k].hi, x87_cos_taylor_q128[k].lo,
+                       p0, p1, &a0, &a1);
+            }
+            x87_mul128_q128(u0, u1, a0, a1, &p0, &p1);
+            sub128(0, 0, p0, p1, &c_sig0, &c_sig1);
+            c_exp = 0x3ffe;
+        }
     }
 
     switch (q & 3) {
@@ -3595,71 +3659,11 @@ static void x87_trig_helper(CPUX86State *env, int kind)
         return;
     }
 
+    old_flags = save_exception_flags(env);
     x = ST0;
+    sign = extractFloatx80Sign(x);
     exp = extractFloatx80Exp(x);
     sig = extractFloatx80Frac(x);
-
-#if defined(__x86_64__)
-    /*
-     * Host-x87 fast path for canonical normal in-range angles
-     * (2^-67 <= |x| < 2^63): native hardware fsin/fcos/fsincos/fptan obey RC,
-     * ignore PC (always 80-bit extended), clear C2=0, set C1=round_up, and
-     * lazily latch PE in host x87 SW when hx87_prepare(env) succeeds.
-     */
-    if (likely(!hx87_off &&
-               (uint32_t)(exp - (0x3fff - 67)) < (0x403e - (0x3fff - 67)) &&
-               (sig >> 63) != 0 && hx87_prepare(env))) {
-        uint16_t sw;
-        fp_note_hx87_fast();
-        switch (kind) {
-        case X87_TRIG_SIN: {
-            floatx80 res = { 0 };
-            asm volatile("fldt %[a]\n\tfsin\n\tfnstsw %[sw]\n\tfstpt %[r]"
-                         : [r] "=m"(res), [sw] "=a"(sw)
-                         : [a] "m"(ST0) : "st");
-            ST0 = res;
-            break;
-        }
-        case X87_TRIG_COS: {
-            floatx80 res = { 0 };
-            asm volatile("fldt %[a]\n\tfcos\n\tfnstsw %[sw]\n\tfstpt %[r]"
-                         : [r] "=m"(res), [sw] "=a"(sw)
-                         : [a] "m"(ST0) : "st");
-            ST0 = res;
-            break;
-        }
-        case X87_TRIG_SINCOS: {
-            floatx80 sin_res = { 0 };
-            floatx80 cos_res = { 0 };
-            asm volatile(
-                "fldt %[a]\n\tfsincos\n\tfnstsw %[sw]\n\tfstpt %[c]\n\tfstpt %[s]"
-                : [c] "=m"(cos_res), [s] "=m"(sin_res), [sw] "=a"(sw)
-                : [a] "m"(ST0) : "st", "st(1)");
-            ST0 = sin_res;
-            fpush(env);
-            ST0 = cos_res;
-            break;
-        }
-        default: { /* X87_TRIG_TAN */
-            floatx80 tan_res = { 0 };
-            asm volatile(
-                "fldt %[a]\n\tfptan\n\tfnstsw %[sw]\n\tfstp %%st(0)\n\tfstpt %[t]"
-                : [t] "=m"(tan_res), [sw] "=a"(sw)
-                : [a] "m"(ST0) : "st", "st(1)");
-            ST0 = tan_res;
-            fpush(env);
-            ST0 = floatx80_one;
-            break;
-        }
-        }
-        env->fpus = (env->fpus & ~0x0600) | (sw & 0x0600);
-        return;
-    }
-    fp_note_hx87_soft();
-#endif
-
-    old_flags = save_exception_flags(env);
-    sign = extractFloatx80Sign(x);
 
     /* Invalid encodings (unnormal/pseudo-Inf/pseudo-NaN) and +/-Inf -> #I */
     if (floatx80_invalid_encoding(x, &env->fp_status) ||
@@ -3783,7 +3787,7 @@ static void x87_trig_helper(CPUX86State *env, int kind)
         int32_t sin_exp, cos_exp;
         uint64_t sin_sig0, sin_sig1, cos_sig0, cos_sig1;
 
-        x87_trig_eval_128(sign, exp, sig,
+        x87_trig_eval_128(kind, sign, exp, sig,
                           &sin_sign, &sin_exp, &sin_sig0, &sin_sig1,
                           &cos_sign, &cos_exp, &cos_sig0, &cos_sig1);
 
