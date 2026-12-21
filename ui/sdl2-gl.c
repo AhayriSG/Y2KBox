@@ -176,6 +176,7 @@ void sdl2_gl_refresh(DisplayChangeListener *dcl)
         sdl2_gl_render_surface(scon);
     }
     sdl2_poll_events(scon);
+    sdl2_update_refresh_interval(scon);
 }
 
 void sdl2_gl_redraw(struct sdl2_console *scon)

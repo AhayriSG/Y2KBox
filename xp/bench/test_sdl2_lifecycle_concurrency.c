@@ -125,26 +125,114 @@ static void test_refresh_policy_unit(void)
         &idle, 5, &disp_idle, true, false, 30);
     CHECK(T, iv == 30, "expected static 30 got %" PRIu64, iv);
 
-    /* 2. Active guest display with no input -> 16 ms steady interval. */
+    /* 2. Active guest display with no input -> 8 ms (~125 Hz) steady interval. */
+    CHECK(T, SDL2_INPUT_POLL_INTERVAL_GRABBED == 4 &&
+          SDL2_REFRESH_INTERVAL_BUSY == 8 &&
+          SDL2_REFRESH_INTERVAL_DISPLAY == 8,
+          "unexpected refresh/input intervals (%d/%d/%d)",
+          SDL2_INPUT_POLL_INTERVAL_GRABBED,
+          SDL2_REFRESH_INTERVAL_BUSY,
+          SDL2_REFRESH_INTERVAL_DISPLAY);
     iv = sdl2_refresh_update_interval(&idle, 5, &disp_idle, true, true, 30);
     CHECK(T, iv == SDL2_REFRESH_INTERVAL_DISPLAY && disp_idle == 0,
-          "expected display 16 got %" PRIu64 " disp_idle=%d", iv, disp_idle);
+          "expected display %d got %" PRIu64 " disp_idle=%d",
+          SDL2_REFRESH_INTERVAL_DISPLAY, iv, disp_idle);
 
-    /* 3. Grace window stays at 16 ms for SDL2_DISPLAY_IDLE_COUNT - 1 ticks. */
+    /* 3. Grace window stays at display interval for SDL2_DISPLAY_IDLE_COUNT - 1 ticks. */
     for (int i = 1; i < SDL2_DISPLAY_IDLE_COUNT; i++) {
         iv = sdl2_refresh_update_interval(
             &idle, 5, &disp_idle, true, false, 30);
         CHECK(T, iv == SDL2_REFRESH_INTERVAL_DISPLAY,
-              "grace tick %d: expected 16 got %" PRIu64, i, iv);
+              "grace tick %d: expected %d got %" PRIu64,
+              i, SDL2_REFRESH_INTERVAL_DISPLAY, iv);
     }
     iv = sdl2_refresh_update_interval(&idle, 5, &disp_idle, true, false, 30);
     CHECK(T, iv == 30 && disp_idle == SDL2_DISPLAY_IDLE_COUNT,
           "after grace: expected 30 got %" PRIu64, iv);
 
-    /* 4. Host input immediately drops to 10 ms and resets idle counter. */
+    /* 4. Host input immediately drops to busy interval and resets idle counter. */
     iv = sdl2_refresh_update_interval(&idle, 5, &disp_idle, false, false, 30);
     CHECK(T, iv == SDL2_REFRESH_INTERVAL_BUSY && idle == 0,
-          "input active: expected 10 got %" PRIu64 " idle=%d", iv, idle);
+          "input active: expected %d got %" PRIu64 " idle=%d",
+          SDL2_REFRESH_INTERVAL_BUSY, iv, idle);
+}
+
+static void test_viewport_cursor_and_rel_coalescing_unit(void)
+{
+    const char *T = "viewport_cursor_and_rel_coalescing_unit";
+    int vx, vy, vw, vh;
+    float cx, cy, cw, ch;
+
+    /* Windowed mode with 19 px top bar stacked above 1024x768 guest output. */
+    sdl2_compute_guest_viewport(1024, 787, 19, 1024, 768, &vx, &vy, &vw, &vh);
+    CHECK(T, vx == 0 && vy == 19 && vw == 1024 && vh == 768,
+          "windowed stacked viewport mismatch (%d,%d %dx%d)", vx, vy, vw, vh);
+
+    /* Fullscreen 1920x1080 with 4:3 1024x768 guest output -> exact pillarbox. */
+    sdl2_compute_guest_viewport(1920, 1080, 0, 1024, 768, &vx, &vy, &vw, &vh);
+    CHECK(T, vx == 240 && vy == 0 && vw == 1440 && vh == 1080,
+          "fullscreen 4:3 pillarbox mismatch (%d,%d %dx%d)", vx, vy, vw, vh);
+
+    /* Windowed 1280x1043 (19 px bar + 1280x1024) showing 16:9 1280x720 -> letterbox below bar. */
+    sdl2_compute_guest_viewport(1280, 1043, 19, 1280, 720, &vx, &vy, &vw, &vh);
+    CHECK(T, vx == 0 && vy == 19 + 152 && vw == 1280 && vh == 720,
+          "windowed letterbox mismatch (%d,%d %dx%d)", vx, vy, vw, vh);
+
+    /* Excessive top_inset is safely clamped so viewport stays positive. */
+    sdl2_compute_guest_viewport(640, 20, 50, 640, 480, &vx, &vy, &vw, &vh);
+    CHECK(T, vy >= 0 && vw >= 1 && vh >= 1 && vy + vh <= 20,
+          "clamped inset viewport invalid (%d,%d %dx%d)", vx, vy, vw, vh);
+
+    /* Cursor rect in 1:1 windowed mode sits strictly inside y >= 19. */
+    CHECK(T, sdl2_compute_cursor_rect(0, 19, 1024, 768, 1024, 768,
+                                      100, 50, 4, 2, 32, 32,
+                                      &cx, &cy, &cw, &ch),
+          "windowed cursor rect failed");
+    CHECK(T, cx == 96.0f && cy == 67.0f && cw == 32.0f && ch == 32.0f,
+          "windowed cursor rect mismatch (%.2f,%.2f %.2fx%.2f)",
+          cx, cy, cw, ch);
+
+    /* Cursor rect in fullscreen 1920x1080 pillarboxed 1024x768 (1.40625x). */
+    CHECK(T, sdl2_compute_cursor_rect(240, 0, 1440, 1080, 1024, 768,
+                                      512, 384, 0, 0, 32, 32,
+                                      &cx, &cy, &cw, &ch),
+          "fullscreen cursor rect failed");
+    CHECK(T, cx > 959.9f && cx < 960.1f && cy > 539.9f && cy < 540.1f &&
+          cw > 44.9f && cw < 45.1f && ch > 44.9f && ch < 45.1f,
+          "fullscreen cursor rect mismatch (%.2f,%.2f %.2fx%.2f)",
+          cx, cy, cw, ch);
+
+    /* Zero cursor or surface dimensions rejected cleanly. */
+    CHECK(T, !sdl2_compute_cursor_rect(0, 0, 1024, 768, 1024, 768,
+                                       10, 10, 0, 0, 0, 32,
+                                       &cx, &cy, &cw, &ch),
+          "zero-width cursor must fail");
+
+    /* Relative motion coalescer preserves exact sum and resets cleanly. */
+    Sdl2RelMotionCoalescer rel;
+    int dx = 0, dy = 0;
+    sdl2_rel_motion_reset(&rel);
+    CHECK(T, !sdl2_rel_motion_take(&rel, &dx, &dy),
+          "empty coalescer must return false");
+
+    sdl2_rel_motion_add(&rel, 0, 0);
+    CHECK(T, !sdl2_rel_motion_take(&rel, &dx, &dy),
+          "zero-delta add must remain empty");
+
+    for (int i = 0; i < 16; i++) {
+        sdl2_rel_motion_add(&rel, 1, -2);
+    }
+    sdl2_rel_motion_add(&rel, -3, 5);
+    CHECK(T, sdl2_rel_motion_take(&rel, &dx, &dy) && dx == 13 && dy == -27,
+          "coalesced sum mismatch (%d,%d)", dx, dy);
+    CHECK(T, !sdl2_rel_motion_take(&rel, &dx, &dy),
+          "coalescer must be empty after take");
+
+    /* Opposite motions that cancel to (0,0) suppress spurious empty syncs. */
+    sdl2_rel_motion_add(&rel, 5, -3);
+    sdl2_rel_motion_add(&rel, -5, 3);
+    CHECK(T, !sdl2_rel_motion_take(&rel, &dx, &dy),
+          "cancelled zero-net motion must not emit");
 }
 
 static void test_deferred_coalescing_unit(void)
@@ -1285,6 +1373,9 @@ int main(int argc, char **argv)
 
     test_refresh_policy_unit();
     printf("  [PASS] refresh_policy_unit\n");
+
+    test_viewport_cursor_and_rel_coalescing_unit();
+    printf("  [PASS] viewport_cursor_and_rel_coalescing_unit\n");
 
     test_deferred_coalescing_unit();
     printf("  [PASS] deferred_coalescing_unit\n");
