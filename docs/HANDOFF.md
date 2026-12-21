@@ -695,6 +695,14 @@ The earlier proposal of a conventional XP OpenGL ICD that can simply be register
 - ReactOS's OpenGL loader provides corroborating implementation detail: it first asks GDI whether the driver supports OPENGL_GETINFO via QUERYESCSUPPORT, then queries the driver for the ICD name/version using ExtEscape before it reads the OpenGLDrivers registry entry and loads the DLL: https://github.com/reactos/reactos/blob/master/dll/opengl/opengl32/icdload.c. ReactOS is corroboration, not a substitute for Microsoft's XP source.
 - Therefore adding an ICD registry key or DLL alone is not enough on XP. A standard ICD can coexist with the VMware display driver only if that driver already implements and advertises the required escape. The owner's current GDI Generic result and VMware's documented XP software-emulation behavior show no active VMware ICD. No evidence currently establishes that VMware Tools 10.0.12's XP display driver supports OPENGL_GETINFO. Do not assume a registry-only installation can activate a third-party ICD, and do not modify or replace the VMware display driver to force this route.
 
+**Owner-observed VMware OpenGL driver installation details (Windows XP guest):**
+
+- Installing the VMware SVGA II guest display driver places `vmwogl32.dll` in `%SystemRoot%\\System32`.
+- The registry path `HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers` contains a subkey named `vmx fb`; its `Dll` value is a `REG_SZ` pointing to `vmwogl32` (the installed `vmwogl32.dll`).
+- The observed `vmwogl32.dll` file version is `2.6.3.0`, and its file description is `VMware SVGA II OpenGL Driver`.
+
+This is concrete evidence that the VMware XP guest-driver package includes and registers an OpenGL driver DLL. It does **not**, by itself, establish that the VMware display driver successfully advertises or services the XP `OPENGL_GETINFO` escape, that Windows XP's OpenGL loader selects this DLL for applications, or that the driver provides accelerated OpenGL in Y2KBox. Those runtime/driver-interface questions remain separate and require direct validation. Preserve the distinction between an installed/registered DLL and a proven working OpenGL ICD path.
+
 **The only plausible route that preserves the VMware display driver is an application-loaded OpenGL implementation rather than a conventional system ICD:**
 
 - Mesa's Windows llvmpipe documentation describes placing a replacement opengl32.dll and its WGL/Gallium DLL beside an application. This demonstrates an app-local deployment pattern that bypasses the normal system ICD selection, but the documented llvmpipe renderer is CPU software only: https://docs.mesa3d.org/drivers/llvmpipe.html. This is not proof that the same deployment works unchanged on XP; XP DLL loading and redirection still need verification.
