@@ -182,7 +182,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
         if (ImGui::Begin("About Y2KBox", &show_about)) {
             ImGui::TextUnformatted("Y2KBox");
             ImGui::TextUnformatted("A Windows XP experience in a box.");
-            ImGui::TextUnformatted("Version 0.1.0");
+            ImGui::TextUnformatted("Version 0.1.1");
             ImGui::Separator();
 
             ImGui::BeginChild("AboutY2KBoxContent", ImVec2(0.0f, 430.0f),
