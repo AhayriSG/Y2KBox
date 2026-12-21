@@ -698,7 +698,7 @@ The earlier proposal of a conventional XP OpenGL ICD that can simply be register
 **Owner-observed VMware OpenGL driver installation details (Windows XP guest):**
 
 - Installing the VMware SVGA II guest display driver places `vmwogl32.dll` in `%SystemRoot%\\System32`.
-- The registry path `HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers` contains a subkey named `vmx fb`; its `Dll` value is a `REG_SZ` pointing to `vmwogl32` (the installed `vmwogl32.dll`).
+- The registry path `HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers` contains a subkey named `vmx_fb`; its `Dll` value is a `REG_SZ` pointing to `vmwogl32` (the installed `vmwogl32.dll`).
 - The observed `vmwogl32.dll` file version is `2.6.3.0`, and its file description is `VMware SVGA II OpenGL Driver`.
 
 This is concrete evidence that the VMware XP guest-driver package includes and registers an OpenGL driver DLL. It does **not**, by itself, establish that the VMware display driver successfully advertises or services the XP `OPENGL_GETINFO` escape, that Windows XP's OpenGL loader selects this DLL for applications, or that the driver provides accelerated OpenGL in Y2KBox. Those runtime/driver-interface questions remain separate and require direct validation. Preserve the distinction between an installed/registered DLL and a proven working OpenGL ICD path.
