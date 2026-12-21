@@ -78,10 +78,17 @@ The executable's PE headers and imports were inspected and found
 consistent with the Windows XP target. Compilation completed with
 `-Wall -Wextra` and no warnings.
 
-**Runtime validation is still pending:** this executable has not yet
-been run on Windows XP or another system. Its output has not been
-compared against a Visual C++ build. Minor differences in C runtime
-formatting are possible.
+**Runtime validation:** the owner has since run this executable successfully
+in the Windows XP guest and supplied the complete output as `glprobe.txt`.
+The run was performed with Y2KBox Guest Tools installed and the NVIDIA
+GeForce 6800 GT (10DE:0045) GPU Compatibility Identity selected. The probe
+enumerated 36 pixel formats, all marked `PFD_GENERIC_FORMAT`, and reported
+the Microsoft / GDI Generic / OpenGL 1.1.0 implementation. The detailed
+WGL and pixel-format findings are recorded in
+[`docs/HANDOFF.md` §8d](../../docs/HANDOFF.md#8d-windows-xp-guest-opengl-diagnostic-result-owner-run-2026-11-24).
+
+The output has not been compared against a Visual C++ build. Minor
+differences in C runtime formatting are possible.
 
 To use the prebuilt executable, run:
 
