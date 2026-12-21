@@ -5770,6 +5770,161 @@ static void vmsvga3d_d3d9_mark_streams_inflight(
     }
 }
 
+typedef struct VMSVGA3DD3D9RangeIdxBounds {
+    bool scanned;
+    bool ok;
+    uint32_t min_idx;
+    uint32_t max_idx;
+} VMSVGA3DD3D9RangeIdxBounds;
+
+static bool vmsvga3d_d3d9_compute_stream_byte_bounds(
+    struct vmsvga_state_s *s, const SVGA3dVertexDecl *vb0_decl,
+    const VMSVGA3DSurface *surface, const VMSVGA3DD3D9VertexStream *stream,
+    uint32_t elem_end, uint32_t range_count, const SVGA3dPrimitiveRange *ranges,
+    bool range_plans_cached, bool range_plans_valid,
+    const VMSVGA3DD3D9DrawRangePlan *range_plans,
+    VMSVGA3DD3D9RangeIdxBounds *range_idx_bounds,
+    uint32_t *min_needed_out, uint32_t *max_needed_out)
+{
+    uint32_t vb0_bytes;
+    uint64_t min_needed = UINT64_MAX;
+    uint64_t max_needed = 0;
+    uint32_t r;
+
+    if (range_count == 0 || (range_plans_cached && !range_plans_valid) ||
+        surface->storage_bytes > UINT32_MAX ||
+        vb0_decl->array.surfaceId >= SVGA3D_MAX_SURFACE_IDS ||
+        s->svga3d->surfaces[vb0_decl->array.surfaceId] == NULL ||
+        s->svga3d->surfaces[vb0_decl->array.surfaceId]->storage_bytes >
+            UINT32_MAX) {
+        return false;
+    }
+
+    vb0_bytes = (uint32_t)s->svga3d->surfaces[vb0_decl->array.surfaceId]
+                    ->storage_bytes;
+
+    for (r = 0; r < range_count; r++) {
+        VMSVGA3DD3D9DrawRangePlan rplan_local;
+        const VMSVGA3DD3D9DrawRangePlan *rplan;
+        uint32_t min_v = 0;
+        uint32_t max_v = 0;
+        uint64_t start_bytes;
+        uint64_t end_bytes;
+
+        if (range_plans_cached) {
+            rplan = &range_plans[r];
+        } else {
+            if (!vmsvga3d_d3d9_draw_range_plan(vb0_decl, &ranges[r], vb0_bytes,
+                                               &rplan_local)) {
+                return false;
+            }
+            rplan = &rplan_local;
+        }
+        if (rplan->action == VMSVGA3D_D3D9_DRAW_ACTION_NONINDEXED) {
+            uint32_t vcount = vmsvga3d_d3d9_primitive_vertex_count(
+                rplan->primitive_type, rplan->primitive_count);
+
+            if (vcount == 0 ||
+                rplan->start_vertex > UINT32_MAX - (vcount - 1u)) {
+                return false;
+            }
+            min_v = rplan->start_vertex;
+            max_v = rplan->start_vertex + vcount - 1u;
+        } else {
+            uint32_t icount = vmsvga3d_d3d9_primitive_vertex_count(
+                rplan->primitive_type, rplan->indexed.primitive_count);
+            uint32_t min_idx = 0;
+            uint32_t max_idx = 0;
+            int64_t signed_min;
+            int64_t signed_max;
+
+            if (icount == 0 || icount > 4096u ||
+                rplan->index_surface_id >= SVGA3D_MAX_SURFACE_IDS) {
+                return false;
+            }
+            if (range_plans_cached && range_idx_bounds[r].scanned) {
+                if (!range_idx_bounds[r].ok) {
+                    return false;
+                }
+                min_idx = range_idx_bounds[r].min_idx;
+                max_idx = range_idx_bounds[r].max_idx;
+            } else {
+                VMSVGA3DSurface *idx_surf =
+                    s->svga3d->surfaces[rplan->index_surface_id];
+                bool scan_ok =
+                    idx_surf != NULL && idx_surf->mip_count == 1 &&
+                    idx_surf->mips != NULL &&
+                    idx_surf->mips[0].data != NULL &&
+                    vmsvga3d_d3d9_scan_index_bounds(
+                        idx_surf->mips[0].data, idx_surf->mips[0].data_size,
+                        ranges[r].indexWidth, rplan->indexed.start_index,
+                        icount, &min_idx, &max_idx);
+
+                if (range_plans_cached &&
+                    !(idx_surf != NULL && idx_surf->dxvk_surface != NULL &&
+                      vmsvga3d_dxvk_d3d11_surface_resident(
+                          idx_surf->dxvk_surface))) {
+                    range_idx_bounds[r].scanned = true;
+                    range_idx_bounds[r].ok = scan_ok;
+                    range_idx_bounds[r].min_idx = min_idx;
+                    range_idx_bounds[r].max_idx = max_idx;
+                }
+                if (!scan_ok) {
+                    return false;
+                }
+            }
+            if (vmsvga3d_dxvk_d3d9_software_vp(s->dxvk)) {
+                if (rplan->indexed.num_vertices == 0 ||
+                    rplan->indexed.min_vertex_index >
+                        UINT32_MAX - (rplan->indexed.num_vertices - 1u)) {
+                    return false;
+                }
+                if (rplan->indexed.min_vertex_index < min_idx) {
+                    min_idx = rplan->indexed.min_vertex_index;
+                }
+                if (rplan->indexed.min_vertex_index +
+                        rplan->indexed.num_vertices - 1u > max_idx) {
+                    max_idx = rplan->indexed.min_vertex_index +
+                              rplan->indexed.num_vertices - 1u;
+                }
+            }
+            signed_min = (int64_t)rplan->indexed.base_vertex_index +
+                         (int64_t)min_idx;
+            signed_max = (int64_t)rplan->indexed.base_vertex_index +
+                         (int64_t)max_idx;
+            if (signed_min < 0 || signed_max < 0 || signed_max > UINT32_MAX) {
+                return false;
+            }
+            min_v = (uint32_t)signed_min;
+            max_v = (uint32_t)signed_max;
+        }
+
+        start_bytes = (uint64_t)stream->source_offset +
+                      (uint64_t)min_v * stream->stride;
+        end_bytes = (uint64_t)stream->source_offset +
+                    (uint64_t)max_v * stream->stride + elem_end;
+        if (start_bytes > surface->storage_bytes) {
+            start_bytes = surface->storage_bytes;
+        }
+        if (end_bytes > surface->storage_bytes) {
+            end_bytes = surface->storage_bytes;
+        }
+        if (start_bytes < min_needed) {
+            min_needed = start_bytes;
+        }
+        if (end_bytes > max_needed) {
+            max_needed = end_bytes;
+        }
+    }
+
+    if (min_needed > max_needed || max_needed == 0) {
+        return false;
+    }
+    *min_needed_out = (uint32_t)min_needed;
+    *max_needed_out = (uint32_t)max_needed;
+    return true;
+}
+
 VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
     struct vmsvga_state_s *s, uint32_t cid, uint32_t vertex_decl_count,
     const SVGA3dVertexDecl *vertex_decls, uint32_t range_count,
@@ -5784,12 +5939,7 @@ VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
     bool stream_exact[SVGA3D_MAX_VERTEX_ARRAYS];
     VMSVGA3DD3D9DrawBatchPlan batch;
     VMSVGA3DD3D9DrawRangePlan range_plans[SVGA3D_MAX_DRAW_PRIMITIVE_RANGES];
-    struct {
-        bool scanned;
-        bool ok;
-        uint32_t min_idx;
-        uint32_t max_idx;
-    } range_idx_bounds[SVGA3D_MAX_DRAW_PRIMITIVE_RANGES];
+    VMSVGA3DD3D9RangeIdxBounds range_idx_bounds[SVGA3D_MAX_DRAW_PRIMITIVE_RANGES];
     bool range_plans_cached = false;
     bool range_plans_valid = false;
     uint32_t cached_vb0_bytes = 0;
@@ -5981,152 +6131,79 @@ VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
                 }
             }
         }
-        if (stream_exact[i] &&
-            surface->storage_bytes <= UINT32_MAX &&
-            vmsvga3d_dxvk_surface_wants_bounded_draw_flush(
-                surface->dxvk_surface) &&
-            vertex_decls[0].array.surfaceId < SVGA3D_MAX_SURFACE_IDS &&
-            s->svga3d->surfaces[vertex_decls[0].array.surfaceId] != NULL &&
-            s->svga3d->surfaces[vertex_decls[0].array.surfaceId]
-                    ->storage_bytes <= UINT32_MAX) {
-            uint32_t vb0_bytes = (uint32_t)s->svga3d
-                                     ->surfaces[vertex_decls[0].array.surfaceId]
-                                     ->storage_bytes;
-            uint64_t max_needed = 0;
-            bool bounds_ok = range_count != 0 &&
-                             (!range_plans_cached || range_plans_valid);
-            uint32_t r;
-
-            for (r = 0; r < range_count && bounds_ok; r++) {
-                VMSVGA3DD3D9DrawRangePlan rplan_local;
-                const VMSVGA3DD3D9DrawRangePlan *rplan;
-                uint32_t max_v = 0;
-                uint64_t end_bytes;
-
-                if (range_plans_cached) {
-                    rplan = &range_plans[r];
-                } else {
-                    if (!vmsvga3d_d3d9_draw_range_plan(&vertex_decls[0],
-                                                       &ranges[r], vb0_bytes,
-                                                       &rplan_local)) {
-                        bounds_ok = false;
-                        break;
-                    }
-                    rplan = &rplan_local;
-                }
-                if (rplan->action == VMSVGA3D_D3D9_DRAW_ACTION_NONINDEXED) {
-                    uint32_t vcount = vmsvga3d_d3d9_primitive_vertex_count(
-                        rplan->primitive_type, rplan->primitive_count);
-
-                    if (vcount == 0 ||
-                        rplan->start_vertex > UINT32_MAX - (vcount - 1u)) {
-                        bounds_ok = false;
-                        break;
-                    }
-                    max_v = rplan->start_vertex + vcount - 1u;
-                } else {
-                    uint32_t icount = vmsvga3d_d3d9_primitive_vertex_count(
-                        rplan->primitive_type, rplan->indexed.primitive_count);
-                    uint32_t min_idx = 0;
-                    uint32_t max_idx = 0;
-                    int64_t signed_max;
-
-                    if (icount == 0 || icount > 4096u ||
-                        rplan->index_surface_id >= SVGA3D_MAX_SURFACE_IDS) {
-                        bounds_ok = false;
-                        break;
-                    }
-                    if (range_plans_cached && range_idx_bounds[r].scanned) {
-                        if (!range_idx_bounds[r].ok) {
-                            bounds_ok = false;
-                            break;
-                        }
-                        min_idx = range_idx_bounds[r].min_idx;
-                        max_idx = range_idx_bounds[r].max_idx;
-                    } else {
-                        VMSVGA3DSurface *idx_surf =
-                            s->svga3d->surfaces[rplan->index_surface_id];
-                        bool scan_ok =
-                            idx_surf != NULL && idx_surf->mip_count == 1 &&
-                            idx_surf->mips != NULL &&
-                            idx_surf->mips[0].data != NULL &&
-                            vmsvga3d_d3d9_scan_index_bounds(
-                                idx_surf->mips[0].data,
-                                idx_surf->mips[0].data_size,
-                                ranges[r].indexWidth,
-                                rplan->indexed.start_index, icount, &min_idx,
-                                &max_idx);
-
-                        if (range_plans_cached &&
-                            !(idx_surf != NULL &&
-                              idx_surf->dxvk_surface != NULL &&
-                              vmsvga3d_dxvk_d3d11_surface_resident(
-                                  idx_surf->dxvk_surface))) {
-                            range_idx_bounds[r].scanned = true;
-                            range_idx_bounds[r].ok = scan_ok;
-                            range_idx_bounds[r].min_idx = min_idx;
-                            range_idx_bounds[r].max_idx = max_idx;
-                        }
-                        if (!scan_ok) {
-                            bounds_ok = false;
-                            break;
-                        }
-                    }
-                    if (vmsvga3d_dxvk_d3d9_software_vp(s->dxvk)) {
-                        if (rplan->indexed.num_vertices == 0 ||
-                            rplan->indexed.min_vertex_index >
-                                UINT32_MAX - (rplan->indexed.num_vertices - 1u)) {
-                            bounds_ok = false;
-                            break;
-                        }
-                        if (rplan->indexed.min_vertex_index +
-                                rplan->indexed.num_vertices - 1u > max_idx) {
-                            max_idx = rplan->indexed.min_vertex_index +
-                                      rplan->indexed.num_vertices - 1u;
-                        }
-                    }
-                    signed_max = (int64_t)rplan->indexed.base_vertex_index +
-                                 (int64_t)max_idx;
-                    if (signed_max < 0 || signed_max > UINT32_MAX) {
-                        bounds_ok = false;
-                        break;
-                    }
-                    max_v = (uint32_t)signed_max;
-                }
-
-                end_bytes = (uint64_t)streams[i].source_offset +
-                            (uint64_t)max_v * streams[i].stride +
-                            stream_elem_end[i];
-                if (end_bytes > surface->storage_bytes) {
-                    end_bytes = surface->storage_bytes;
-                }
-                if (end_bytes > max_needed) {
-                    max_needed = end_bytes;
-                }
-            }
-            if (bounds_ok && max_needed > 0 &&
-                max_needed < surface->storage_bytes) {
-                needed_end = (uint32_t)max_needed;
-            }
-        }
         {
-            uint64_t resource_start = qemu_perf_stats_begin(
-                QEMU_PERF_VMVGA_D3D9_DRAW_RESOURCE);
-            bool materialized = vmsvga3d_dxvk_materialize_buffer_bounded(
-                s, surface, VMSVGA3D_D3D9_RESOURCE_USE_VERTEX_BUFFER, 0,
-                needed_end);
+            bool bounds_computed = false;
+            bool bounds_ok = false;
+            uint32_t min_needed = 0;
+            uint32_t max_needed = 0;
 
-            qemu_perf_stats_end(QEMU_PERF_VMVGA_D3D9_DRAW_RESOURCE,
-                                resource_start);
-            if (!materialized) {
-                failure_stage = "materialize-vertex-buffer";
-                goto out;
+            if (stream_exact[i] &&
+                vmsvga3d_dxvk_surface_wants_bounded_draw_flush(
+                    surface->dxvk_surface)) {
+                bounds_computed = true;
+                bounds_ok = vmsvga3d_d3d9_compute_stream_byte_bounds(
+                    s, &vertex_decls[0], surface, &streams[i],
+                    stream_elem_end[i], range_count, ranges,
+                    range_plans_cached, range_plans_valid, range_plans,
+                    range_idx_bounds, &min_needed, &max_needed);
+                if (bounds_ok && max_needed > 0 &&
+                    max_needed < surface->storage_bytes) {
+                    needed_end = max_needed;
+                }
+            }
+            {
+                uint64_t resource_start = qemu_perf_stats_begin(
+                    QEMU_PERF_VMVGA_D3D9_DRAW_RESOURCE);
+                bool materialized = vmsvga3d_dxvk_materialize_buffer_bounded(
+                    s, surface, VMSVGA3D_D3D9_RESOURCE_USE_VERTEX_BUFFER, 0,
+                    needed_end);
+
+                if (materialized &&
+                    vmsvga3d_dxvk_surface_is_sparse_buffer(
+                        surface->dxvk_surface)) {
+                    uint32_t ensure_off = 0;
+                    uint32_t ensure_size =
+                        surface->storage_bytes <= UINT32_MAX
+                            ? (uint32_t)surface->storage_bytes
+                            : 0;
+                    if (!bounds_computed && stream_exact[i]) {
+                        bounds_computed = true;
+                        bounds_ok = vmsvga3d_d3d9_compute_stream_byte_bounds(
+                            s, &vertex_decls[0], surface, &streams[i],
+                            stream_elem_end[i], range_count, ranges,
+                            range_plans_cached, range_plans_valid, range_plans,
+                            range_idx_bounds, &min_needed, &max_needed);
+                    }
+                    if (bounds_ok && max_needed > min_needed) {
+                        ensure_off = min_needed;
+                        ensure_size = max_needed - min_needed;
+                    }
+                    materialized =
+                        vmsvga3d_dxvk_surface_ensure_buffer_populated(
+                            s->dxvk, surface->dxvk_surface,
+                            surface->mip_count == 1 && surface->mips != NULL
+                                ? surface->mips[0].data
+                                : NULL,
+                            surface->mip_count == 1 && surface->mips != NULL
+                                ? surface->mips[0].data_size
+                                : 0,
+                            ensure_off, ensure_size);
+                }
+
+                qemu_perf_stats_end(QEMU_PERF_VMVGA_D3D9_DRAW_RESOURCE,
+                                    resource_start);
+                if (!materialized) {
+                    failure_stage = "materialize-vertex-buffer";
+                    goto out;
+                }
             }
         }
+    }
 
+    for (i = 0; i < stream_count; i++) {
         if (!vmsvga3d_dxvk_set_stream_source(
-                s->dxvk, i, surface->dxvk_surface, streams[i].source_offset,
-                streams[i].stride)) {
+                s->dxvk, i, stream_surfaces[i]->dxvk_surface,
+                streams[i].source_offset, streams[i].stride)) {
             failure_stage = "set-stream-source";
             goto out;
         }
@@ -6329,6 +6406,42 @@ VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
                     s, index_surface,
                     VMSVGA3D_D3D9_RESOURCE_USE_INDEX_BUFFER,
                     ranges[i].indexWidth);
+
+                if (materialized &&
+                    vmsvga3d_dxvk_surface_is_sparse_buffer(
+                        index_surface->dxvk_surface)) {
+                    uint32_t idx_count = vmsvga3d_d3d9_primitive_vertex_count(
+                        plan.primitive_type, plan.indexed.primitive_count);
+                    uint32_t ensure_off = 0;
+                    uint32_t ensure_size =
+                        index_surface->storage_bytes <= UINT32_MAX
+                            ? (uint32_t)index_surface->storage_bytes
+                            : 0;
+                    if (idx_count != 0) {
+                        uint64_t idx_start =
+                            (uint64_t)plan.indexed.start_index *
+                            ranges[i].indexWidth;
+                        uint64_t idx_bytes =
+                            (uint64_t)idx_count * ranges[i].indexWidth;
+                        if (idx_start <= UINT32_MAX &&
+                            idx_bytes <= UINT32_MAX) {
+                            ensure_off = (uint32_t)idx_start;
+                            ensure_size = (uint32_t)idx_bytes;
+                        }
+                    }
+                    materialized =
+                        vmsvga3d_dxvk_surface_ensure_buffer_populated(
+                            s->dxvk, index_surface->dxvk_surface,
+                            index_surface->mip_count == 1 &&
+                                    index_surface->mips != NULL
+                                ? index_surface->mips[0].data
+                                : NULL,
+                            index_surface->mip_count == 1 &&
+                                    index_surface->mips != NULL
+                                ? index_surface->mips[0].data_size
+                                : 0,
+                            ensure_off, ensure_size);
+                }
 
                 qemu_perf_stats_end(QEMU_PERF_VMVGA_D3D9_DRAW_RESOURCE,
                                     resource_start);

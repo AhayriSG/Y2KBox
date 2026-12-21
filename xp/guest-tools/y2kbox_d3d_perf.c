@@ -103,6 +103,9 @@ static unsigned long long g_last_present_t0[2];
 static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
 static volatile LONG g_d3d8_trace_last_bucket[32];
 static volatile LONG g_d3d8_module_map_state;
+static volatile LONG g_d3d8_trace_only;
+static volatile LONG g_exe_name_captured;
+static void capture_exe_name(void);
 
 static volatile LONG g_flusher_started = 0;
 static volatile LONG g_discard_probe_enabled = 0;
@@ -400,6 +403,9 @@ static int d3d8_trace_enabled(void)
         state = (attrs != INVALID_FILE_ATTRIBUTES &&
                  !(attrs & FILE_ATTRIBUTE_DIRECTORY)) ? 2 : 1;
         InterlockedExchange(&g_d3d8_trace_state, state);
+    }
+    if (state == 2) {
+        capture_exe_name();
     }
     return state == 2;
 }
@@ -1401,6 +1407,10 @@ static void on_present(unsigned long long t0, unsigned long long dur, unsigned a
     g_stage[api][Y2K_STAGE_PRESENT].cycles += dur;
     stat_unlock();
 
+    /* Skip RPCI telemetry thread when attached solely for local D3D8 file tracing. */
+    if (InterlockedCompareExchange(&g_d3d8_trace_only, 0, 0) != 0) {
+        return;
+    }
     /* Started here rather than in DllMain to stay clear of the loader lock. */
     if (InterlockedCompareExchange(&g_flusher_started, 1, 0) == 0) {
         HANDLE th = CreateThread(NULL, 0, telemetry_flusher, NULL, 0, NULL);
@@ -1547,7 +1557,9 @@ static HRESULT WINAPI hook_D8TestCooperativeLevel(void *self)
 {
     typedef HRESULT (WINAPI *pfn)(void *);
     HRESULT hr = ((pfn)g_orig_hook_D8TestCooperativeLevel)(self);
-    report_device_event(0, "coop", hr);
+    if (InterlockedCompareExchange(&g_d3d8_trace_only, 0, 0) == 0) {
+        report_device_event(0, "coop", hr);
+    }
     if (FAILED(hr)) trace_d3d8_call("TestCooperativeLevel", 0, hr);
     return hr;
 }
@@ -1560,7 +1572,9 @@ static HRESULT WINAPI hook_D8Reset(void *self, void *params)
     HRESULT hr = ((pfn)g_orig_hook_D8Reset)(self, params);
     unsigned long long elapsed = y2k_rdtsc() - t0;
     add_stage(0, Y2K_STAGE_RESET, elapsed);
-    report_device_event(0, "reset", hr);
+    if (InterlockedCompareExchange(&g_d3d8_trace_only, 0, 0) == 0) {
+        report_device_event(0, "reset", hr);
+    }
     trace_d3d8_call("Reset", elapsed, hr);
     sample_d3d8_vp(self, Y2K_VP_RESET);
     return hr;
@@ -1681,6 +1695,42 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
     SetLastError(saved_error);
 }
 
+static void trace_d3d8_create_device(UINT adapter, UINT type, DWORD behavior,
+                                     const void *parameters,
+                                     unsigned long long elapsed, HRESULT hr,
+                                     int patched)
+{
+    const Y2KPresentParameters *p = (const Y2KPresentParameters *)parameters;
+    char line[512];
+    LONG record;
+    int n;
+
+    if (!d3d8_trace_enabled()) {
+        return;
+    }
+    record = InterlockedIncrement(&g_d3d8_trace_records);
+    if (record > Y2K_D3D8_TRACE_MAX_RECORDS) {
+        return;
+    }
+    trace_d3d8_kernel_module_map();
+    n = snprintf(
+        line, sizeof(line),
+        "[pid=%lu born=%llu exe=%s tid=%lu] CreateDevice(d3d8) adapter=%u "
+        "type=%u behavior=0x%08lx size=%ux%u fmt=%u win=%u sw=%u pi=0x%08lx "
+        "cycles=%llu hr=0x%08lx hooks=%s\r\n",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+        (unsigned long)GetCurrentThreadId(), adapter, type,
+        (unsigned long)behavior, p ? p->width : 0u, p ? p->height : 0u,
+        p ? p->format : 0u, p ? (unsigned)p->windowed : 0u,
+        p ? p->swap_effect : 0u,
+        (unsigned long)(p ? p->presentation_interval : 0u), elapsed,
+        (unsigned long)(DWORD)hr, patched ? "ok" : "partial");
+    if (n <= 0 || (size_t)n >= sizeof(line)) {
+        return;
+    }
+    append_d3d8_trace_data(line, (DWORD)n);
+}
+
 /* ---- CreateDevice hooks ---- */
 
 #define CREATEDEV_HOOK(fn, API, TBL, SAMPLE) \
@@ -1694,13 +1744,22 @@ static void report_device_init(const char *api, DWORD behavior, int patched,
         HRESULT hr = ((fn##_pfn)g_orig_##fn)(self, adapter, type, wnd, behavior, \
                                              pp, out); \
         unsigned long long elapsed = y2k_rdtsc() - t0; \
-        if ((API)[3] == '8') trace_d3d8_call("CreateDevice", elapsed, hr); \
+        int patched = 0; \
         if (SUCCEEDED(hr) && out && *out) { \
             g_api = (API); \
             g_behavior = behavior; \
-            int patched = patch_device(*out, TBL, sizeof(TBL) / sizeof(TBL[0])); \
+            patched = patch_device(*out, TBL, sizeof(TBL) / sizeof(TBL[0])); \
             SAMPLE; \
-            report_device_init(API, behavior, patched, adapter, type, wnd, pp, elapsed); \
+            if ((API)[3] != '8' || \
+                InterlockedCompareExchange(&g_d3d8_trace_only, 0, 0) == 0) { \
+                report_device_init(API, behavior, patched, adapter, type, wnd, \
+                                   pp, elapsed); \
+            } \
+        } \
+        if ((API)[3] == '8') { \
+            trace_d3d8_create_device(adapter, type, behavior, pp, elapsed, hr, \
+                                     patched); \
+            trace_d3d8_call("CreateDevice", elapsed, hr); \
         } \
         return hr; \
     }
@@ -1719,6 +1778,9 @@ static void capture_exe_name(void)
     ULARGE_INTEGER process_start_time;
     size_t i;
 
+    if (InterlockedCompareExchange(&g_exe_name_captured, 1, 0) != 0) {
+        return;
+    }
     if (GetModuleFileNameA(NULL, path, sizeof(path)) == 0) {
         return;
     }
@@ -1779,7 +1841,15 @@ void y2kbox_d3d_perf_attach_d3d9(void *d3d9_obj)
 
 void y2kbox_d3d_perf_attach_d3d8(void *d3d8_obj)
 {
-    if (d3d8_obj && y2kbox_d3d_perf_enabled()) {
+    int perf, trace;
+
+    if (!d3d8_obj) {
+        return;
+    }
+    perf = y2kbox_d3d_perf_enabled();
+    trace = d3d8_trace_enabled();
+    if (perf || trace) {
+        InterlockedExchange(&g_d3d8_trace_only, (!perf && trace) ? 1 : 0);
         y2kbox_patch_vtable_slot(d3d8_obj, 15, (void *)hook_D8CreateDevice,
                                  &g_orig_hook_D8CreateDevice);
     }

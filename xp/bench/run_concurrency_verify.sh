@@ -50,6 +50,7 @@ TESTS=(
     "test_vmsvga_fifo_sync"
     "test_vmsvga_bql_concurrency"
     "test_sdl2_lifecycle_concurrency"
+    "test_vmsvga_buffer_ring"
 )
 
 COMMON_CFLAGS=(-std=c11 -O2 -Wall -Wextra -Werror -pthread "-I${ROOT_DIR}")

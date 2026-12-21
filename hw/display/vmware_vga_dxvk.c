@@ -88,6 +88,7 @@ struct vmsvga3d_dxvk_s {
     bool d3d9_bound_stream_frequency_valid[SVGA3D_MAX_VERTEX_ARRAYS];
     void *d3d9_bound_index_buffer;
     bool d3d9_bound_index_buffer_valid;
+    uint32_t d3d9_bound_index_ring_base_indices;
     void *d3d9_bound_vertex_declaration;
     bool d3d9_bound_vertex_declaration_valid;
     VMSVGA3DDxvkSurface *d3d9_bound_render_targets[SVGA3D_MAX_RENDER_TARGETS];
@@ -432,7 +433,14 @@ struct vmsvga3d_dxvk_surface_s {
     VMSVGA3DDxvkBufferRange
         d3d9_buffer_inflight[VMSVGA3D_DXVK_BUFFER_INFLIGHT_MAX_RANGES];
     uint32_t d3d9_buffer_inflight_count;
+    /* Exact subset of guest byte ranges populated in the current ring
+     * generation (never coalesced across gaps). */
+    VMSVGA3DDxvkBufferRange
+        d3d9_gen_populated[VMSVGA3D_DXVK_BUFFER_INFLIGHT_MAX_RANGES];
+    uint32_t d3d9_gen_populated_count;
     uint32_t d3d9_buffer_discard_count;
+    uint32_t d3d9_buffer_overlap_count;
+    uint32_t d3d9_buffer_nooverwrite_ops;
     uint64_t d3d9_buffer_nooverwrite_bytes;
     bool d3d9_buffer_discard_pending;
     bool d3d9_buffer_last_was_overlap_discard;
@@ -619,6 +627,8 @@ struct vmsvga3d_dxvk_surface_s {
 #define VMSVGA3D_DXVK_D3D9_RTYPE_CUBETEXTURE 5u
 #define VMSVGA3D_DXVK_D3D9_RTYPE_VERTEX_BUFFER 6u
 #define VMSVGA3D_DXVK_D3D9_RTYPE_INDEX_BUFFER 7u
+#define VMSVGA3D_DXVK_D3DFMT_INDEX16 101u
+#define VMSVGA3D_DXVK_D3DFMT_INDEX32 102u
 #define VMSVGA3D_DXVK_D3DUSAGE_RENDERTARGET 0x00000001u
 #define VMSVGA3D_DXVK_D3DUSAGE_DEPTHSTENCIL 0x00000002u
 #define VMSVGA3D_DXVK_D3DUSAGE_DYNAMIC 0x00000200u
@@ -2613,6 +2623,7 @@ static void vmsvga3d_dxvk_d3d9_binding_cache_reset(
            sizeof(dxvk->d3d9_bound_stream_frequency_valid));
     dxvk->d3d9_bound_index_buffer = NULL;
     dxvk->d3d9_bound_index_buffer_valid = false;
+    dxvk->d3d9_bound_index_ring_base_indices = 0;
     dxvk->d3d9_bound_vertex_declaration = NULL;
     dxvk->d3d9_bound_vertex_declaration_valid = false;
 }
@@ -3695,6 +3706,7 @@ static void vmsvga3d_dxvk_d3d9_binding_cache_invalidate_surface(
         dxvk->d3d9_bound_index_buffer == resource) {
         dxvk->d3d9_bound_index_buffer = NULL;
         dxvk->d3d9_bound_index_buffer_valid = false;
+        dxvk->d3d9_bound_index_ring_base_indices = 0;
     }
 }
 
@@ -3873,7 +3885,10 @@ static void vmsvga3d_dxvk_surface_evict_d3d9(
     surface->d3d9_buffer_dirty_end = 0;
     surface->d3d9_buffer_dirty_updates = 0;
     surface->d3d9_buffer_inflight_count = 0;
+    surface->d3d9_gen_populated_count = 0;
     surface->d3d9_buffer_discard_count = 0;
+    surface->d3d9_buffer_overlap_count = 0;
+    surface->d3d9_buffer_nooverwrite_ops = 0;
     surface->d3d9_buffer_nooverwrite_bytes = 0;
     surface->d3d9_buffer_discard_pending = false;
     surface->d3d9_buffer_last_was_overlap_discard = false;
@@ -4640,7 +4655,10 @@ bool vmsvga3d_dxvk_surface_materialize(
     surface->d3d9_levels = primary_desc->levels;
     surface->d3d9_resident = true;
     surface->d3d9_buffer_inflight_count = 0;
+    surface->d3d9_gen_populated_count = 0;
     surface->d3d9_buffer_discard_count = 0;
+    surface->d3d9_buffer_overlap_count = 0;
+    surface->d3d9_buffer_nooverwrite_ops = 0;
     surface->d3d9_buffer_nooverwrite_bytes = 0;
     surface->d3d9_buffer_discard_pending = false;
     surface->d3d9_buffer_last_was_overlap_discard = false;
@@ -16577,13 +16595,20 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_impl(
         surface->d3d9_buffer_dirty_end = 0;
         surface->d3d9_buffer_dirty_updates = 0;
         surface->d3d9_buffer_inflight_count = 0;
+        surface->d3d9_gen_populated[0].start = 0;
+        surface->d3d9_gen_populated[0].end = size;
+        surface->d3d9_gen_populated_count = 1;
         surface->d3d9_buffer_discard_pending = false;
         surface->d3d9_ring_base = 0;
         surface->d3d9_ring_high = size;
+        surface->d3d9_buffer_nooverwrite_ops = 0;
         surface->d3d9_buffer_nooverwrite_bytes = 0;
         surface->d3d9_buffer_last_was_overlap_discard = false;
         if (surface->vb_ring_profile_active &&
-            surface->d3d9_resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER &&
+            (surface->d3d9_resource_type ==
+                 VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER ||
+             surface->d3d9_resource_type ==
+                 VMSVGA3D_D3D9_HOST_RESOURCE_INDEX_BUFFER) &&
             (surface->d3d9_usage & VMSVGA3D_DXVK_D3DUSAGE_DYNAMIC) != 0) {
             surface->vb_ring_profile_eligible = true;
             surface->vb_ring_profile_capacity_bytes = MAX(
@@ -16878,31 +16903,190 @@ bool vmsvga3d_dxvk_surface_buffer_fully_inflight(
 
 #define VMSVGA3D_DXVK_D3D9_VB_RING_TARGET_BYTES (4u * 1024u * 1024u)
 #define VMSVGA3D_DXVK_D3D9_VB_RING_MAX_GUEST_BYTES (2u * 1024u * 1024u)
-#define VMSVGA3D_DXVK_D3D9_VB_RING_EXTRA_BUDGET_BYTES (32u * 1024u * 1024u)
+#define VMSVGA3D_DXVK_D3D9_VB_RING_EXTRA_BUDGET_BYTES (64u * 1024u * 1024u)
 #define VMSVGA3D_DXVK_D3D9_VB_RING_FULL_UPGRADE_MAX_BYTES (256u * 1024u)
 #define VMSVGA3D_DXVK_D3D9_VB_RING_FULL_UPGRADE_THRESHOLD 4u
+#define VMSVGA3D_DXVK_D3D9_RING_OVERLAP_UPGRADE_THRESHOLD 2u
 #define VMSVGA3D_DXVK_D3D9_VB_RING_ALIGN 64u
 #define VMSVGA3D_DXVK_D3D9_OVERLAP_DISCARD_MAX_BYTES (2u * 1024u * 1024u)
 #define VMSVGA3D_DXVK_D3D9_OVERLAP_DISCARD_UNCONDITIONAL_BYTES (256u * 1024u)
 
 #if VMSVGA3D_DXVK_BACKEND_SUPPORTED
+static uint32_t vmsvga3d_dxvk_d3d9_index_format_stride(uint32_t format)
+{
+    if (format == VMSVGA3D_DXVK_D3DFMT_INDEX16) {
+        return 2u;
+    }
+    if (format == VMSVGA3D_DXVK_D3DFMT_INDEX32) {
+        return 4u;
+    }
+    return 0u;
+}
+
+static bool vmsvga3d_dxvk_surface_is_ring_buffer(
+    const VMSVGA3DDxvkSurface *surface, uint32_t host_len)
+{
+    if (surface == NULL ||
+        (surface->d3d9_usage & VMSVGA3D_DXVK_D3DUSAGE_DYNAMIC) == 0 ||
+        surface->d3d9_length == 0 || host_len < surface->d3d9_length) {
+        return false;
+    }
+    if (surface->d3d9_resource_type ==
+        VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER) {
+        return true;
+    }
+    if (surface->d3d9_resource_type ==
+        VMSVGA3D_D3D9_HOST_RESOURCE_INDEX_BUFFER) {
+        return vmsvga3d_dxvk_d3d9_index_format_stride(surface->d3d9_format) != 0;
+    }
+    return false;
+}
+
+static void vmsvga3d_dxvk_buffer_populated_set_full(
+    VMSVGA3DDxvkSurface *surface)
+{
+    if (surface->d3d9_length == 0) {
+        surface->d3d9_gen_populated_count = 0;
+        return;
+    }
+    surface->d3d9_gen_populated[0].start = 0;
+    surface->d3d9_gen_populated[0].end = surface->d3d9_length;
+    surface->d3d9_gen_populated_count = 1;
+}
+
+static void vmsvga3d_dxvk_buffer_populated_set_single(
+    VMSVGA3DDxvkSurface *surface, uint32_t start, uint32_t end)
+{
+    if (start >= end) {
+        surface->d3d9_gen_populated_count = 0;
+        return;
+    }
+    surface->d3d9_gen_populated[0].start = start;
+    surface->d3d9_gen_populated[0].end = end;
+    surface->d3d9_gen_populated_count = 1;
+}
+
+static bool vmsvga3d_dxvk_buffer_populated_is_full(
+    const VMSVGA3DDxvkSurface *surface)
+{
+    return surface->d3d9_length != 0 &&
+           surface->d3d9_gen_populated_count == 1 &&
+           surface->d3d9_gen_populated[0].start == 0 &&
+           surface->d3d9_gen_populated[0].end >= surface->d3d9_length;
+}
+
+static bool vmsvga3d_dxvk_buffer_populated_covers(
+    const VMSVGA3DDxvkSurface *surface, uint32_t start, uint32_t end)
+{
+    uint32_t i;
+
+    if (start >= end) {
+        return true;
+    }
+    for (i = 0; i < surface->d3d9_gen_populated_count; i++) {
+        if (surface->d3d9_gen_populated[i].end < start) {
+            continue;
+        }
+        if (surface->d3d9_gen_populated[i].start > start) {
+            return false;
+        }
+        return surface->d3d9_gen_populated[i].end >= end;
+    }
+    return false;
+}
+
+/*
+ * Record [start, end) as populated in the current ring generation.
+ * Unlike d3d9_buffer_inflight, d3d9_gen_populated MUST stay a strict subset of
+ * genuinely uploaded bytes, so disjoint intervals are NEVER coalesced across
+ * unpopulated gaps; if capacity is reached, the new interval is simply omitted
+ * (safe: at worst causes a later backfill).
+ */
+static bool vmsvga3d_dxvk_buffer_populated_add(
+    VMSVGA3DDxvkSurface *surface, uint32_t start, uint32_t end)
+{
+    uint32_t count = surface->d3d9_gen_populated_count;
+    uint32_t first = 0;
+    uint32_t last;
+
+    if (start >= end) {
+        return true;
+    }
+
+    while (first < count && surface->d3d9_gen_populated[first].end < start) {
+        first++;
+    }
+
+    last = first;
+    while (last < count && surface->d3d9_gen_populated[last].start <= end) {
+        if (surface->d3d9_gen_populated[last].start < start) {
+            start = surface->d3d9_gen_populated[last].start;
+        }
+        if (surface->d3d9_gen_populated[last].end > end) {
+            end = surface->d3d9_gen_populated[last].end;
+        }
+        last++;
+    }
+
+    if (last > first) {
+        uint32_t removed = last - first - 1;
+        surface->d3d9_gen_populated[first].start = start;
+        surface->d3d9_gen_populated[first].end = end;
+        if (removed != 0 && last < count) {
+            memmove(&surface->d3d9_gen_populated[first + 1],
+                    &surface->d3d9_gen_populated[last],
+                    (size_t)(count - last) *
+                        sizeof(surface->d3d9_gen_populated[0]));
+        }
+        surface->d3d9_gen_populated_count = count - removed;
+        return true;
+    }
+
+    if (count < VMSVGA3D_DXVK_BUFFER_INFLIGHT_MAX_RANGES) {
+        if (first < count) {
+            memmove(&surface->d3d9_gen_populated[first + 1],
+                    &surface->d3d9_gen_populated[first],
+                    (size_t)(count - first) *
+                        sizeof(surface->d3d9_gen_populated[0]));
+        }
+        surface->d3d9_gen_populated[first].start = start;
+        surface->d3d9_gen_populated[first].end = end;
+        surface->d3d9_gen_populated_count = count + 1;
+        return true;
+    }
+
+    return false;
+}
+
 static bool vmsvga3d_dxvk_d3d9_vb_try_upgrade_ring(
     VMSVGA3DDxvk *dxvk, VMSVGA3DDxvkSurface *surface, uint32_t target_length)
 {
-    VMSVGA3DDxvkCreateVertexBuffer create_vertex_buffer = NULL;
-    void *new_vb = NULL;
+    void *new_buf = NULL;
     uint32_t current_host_len;
     uint64_t delta;
     int32_t result;
+    bool is_ib;
 
     if (dxvk == NULL || surface == NULL || !surface->d3d9_resident ||
         surface->d3d9_resource == NULL ||
-        surface->d3d9_resource_type !=
-            VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER ||
+        (surface->d3d9_resource_type !=
+             VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER &&
+         surface->d3d9_resource_type !=
+             VMSVGA3D_D3D9_HOST_RESOURCE_INDEX_BUFFER) ||
         (surface->d3d9_usage & VMSVGA3D_DXVK_D3DUSAGE_DYNAMIC) == 0 ||
         surface->d3d9_length == 0 ||
         surface->d3d9_length > VMSVGA3D_DXVK_D3D9_VB_RING_MAX_GUEST_BYTES) {
         return false;
+    }
+
+    is_ib = surface->d3d9_resource_type ==
+            VMSVGA3D_D3D9_HOST_RESOURCE_INDEX_BUFFER;
+    if (is_ib) {
+        uint32_t stride =
+            vmsvga3d_dxvk_d3d9_index_format_stride(surface->d3d9_format);
+        if (stride == 0 || (target_length % stride) != 0) {
+            return false;
+        }
     }
 
     current_host_len = surface->d3d9_host_length ? surface->d3d9_host_length
@@ -16919,29 +17103,44 @@ static bool vmsvga3d_dxvk_d3d9_vb_try_upgrade_ring(
         return false;
     }
 
-    if (!vmsvga3d_dxvk_get_method(
-            dxvk->d3d9_device,
-            VMSVGA3D_DXVK_IDIRECT3DDEVICE9_CREATE_VERTEX_BUFFER,
-            &create_vertex_buffer, sizeof(create_vertex_buffer))) {
-        return false;
+    if (is_ib) {
+        VMSVGA3DDxvkCreateIndexBuffer create_index_buffer = NULL;
+        if (!vmsvga3d_dxvk_get_method(
+                dxvk->d3d9_device,
+                VMSVGA3D_DXVK_IDIRECT3DDEVICE9_CREATE_INDEX_BUFFER,
+                &create_index_buffer, sizeof(create_index_buffer))) {
+            return false;
+        }
+        result = create_index_buffer(
+            dxvk->d3d9_device, target_length, surface->d3d9_usage,
+            surface->d3d9_format, VMSVGA3D_DXVK_D3DPOOL_DEFAULT, &new_buf, NULL);
+    } else {
+        VMSVGA3DDxvkCreateVertexBuffer create_vertex_buffer = NULL;
+        if (!vmsvga3d_dxvk_get_method(
+                dxvk->d3d9_device,
+                VMSVGA3D_DXVK_IDIRECT3DDEVICE9_CREATE_VERTEX_BUFFER,
+                &create_vertex_buffer, sizeof(create_vertex_buffer))) {
+            return false;
+        }
+        result = create_vertex_buffer(
+            dxvk->d3d9_device, target_length, surface->d3d9_usage, 0,
+            VMSVGA3D_DXVK_D3DPOOL_DEFAULT, &new_buf, NULL);
     }
-
-    result = create_vertex_buffer(
-        dxvk->d3d9_device, target_length, surface->d3d9_usage, 0,
-        VMSVGA3D_DXVK_D3DPOOL_DEFAULT, &new_vb, NULL);
-    if (!vmsvga3d_dxvk_succeeded(result) || new_vb == NULL) {
+    if (!vmsvga3d_dxvk_succeeded(result) || new_buf == NULL) {
         return false;
     }
 
     vmsvga3d_dxvk_d3d9_binding_cache_invalidate_surface(dxvk, surface);
     vmsvga3d_dxvk_release(surface->d3d9_resource,
                           VMSVGA3D_DXVK_IDIRECT3DDEVICE9_RELEASE);
-    surface->d3d9_resource = new_vb;
+    surface->d3d9_resource = new_buf;
     dxvk->d3d9_ring_vb_extra_bytes += delta;
     surface->d3d9_host_length = target_length;
     surface->d3d9_ring_base = 0;
     surface->d3d9_ring_high = 0;
     surface->d3d9_buffer_inflight_count = 0;
+    surface->d3d9_gen_populated_count = 0;
+    surface->d3d9_buffer_nooverwrite_ops = 0;
     surface->d3d9_buffer_nooverwrite_bytes = 0;
     surface->d3d9_buffer_last_was_overlap_discard = false;
     return true;
@@ -16977,6 +17176,8 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
     bool is_ring_vb;
     bool full_range;
     bool clear_generation = false;
+    bool sparse_generation = false;
+    bool keep_populated_and_add = false;
     bool count_full_discard = false;
     bool mark_overlap_discard = false;
     bool add_nooverwrite_bytes = false;
@@ -16984,6 +17185,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
     bool did_overlap_fallback = false;
     bool did_ring_wrap = false;
     bool did_overlap_discard = false;
+    bool did_ring_overlap_advance = false;
     const char *lock_reason;
 
     if (!vmsvga3d_dxvk_ready(dxvk) ||
@@ -16996,11 +17198,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
 
     host_len = surface->d3d9_host_length ? surface->d3d9_host_length
                                          : surface->d3d9_length;
-    is_ring_vb =
-        surface->d3d9_resource_type ==
-            VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER &&
-        (surface->d3d9_usage & VMSVGA3D_DXVK_D3DUSAGE_DYNAMIC) != 0 &&
-        host_len >= surface->d3d9_length;
+    is_ring_vb = vmsvga3d_dxvk_surface_is_ring_buffer(surface, host_len);
     full_range = offset == 0 && size == surface->d3d9_length;
     if (uploaded_full_shadow_out != NULL) {
         *uploaded_full_shadow_out = false;
@@ -17026,6 +17224,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_base = surface->d3d9_ring_base;
             next_ring_high = MAX(surface->d3d9_ring_high,
                                  (uint32_t)(abs_off + size));
+            keep_populated_and_add = !full_range;
         } else if (shadow_size == surface->d3d9_length) {
             lock_offset = 0;
             lock_size = surface->d3d9_length;
@@ -17085,6 +17284,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_base = (uint32_t)aligned_high;
             next_ring_high = (uint32_t)(aligned_high + offset + size);
             clear_generation = true;
+            sparse_generation = !full_range;
         } else {
             did_ring_wrap = is_ring_vb && host_len > surface->d3d9_length;
             lock_offset = offset;
@@ -17096,6 +17296,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_base = 0;
             next_ring_high = offset + size;
             clear_generation = true;
+            sparse_generation = !full_range;
             did_invalidate_discard = true;
         }
     } else if (full_range || (force_new_generation && offset == 0)) {
@@ -17140,6 +17341,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_base = (uint32_t)aligned_high;
             next_ring_high = (uint32_t)(aligned_high + size);
             clear_generation = true;
+            sparse_generation = !full_range;
         } else {
             did_ring_wrap = is_ring_vb && host_len > surface->d3d9_length;
             lock_offset = 0;
@@ -17151,6 +17353,7 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_base = 0;
             next_ring_high = size;
             clear_generation = true;
+            sparse_generation = !full_range;
             count_full_discard = true;
         }
     } else if (!vmsvga3d_dxvk_buffer_inflight_overlaps(surface, offset, size)) {
@@ -17191,39 +17394,94 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
         } else {
             return false;
         }
-    } else if (shadow_size == surface->d3d9_length &&
-               (surface->d3d9_length <=
-                    VMSVGA3D_DXVK_D3D9_OVERLAP_DISCARD_UNCONDITIONAL_BYTES ||
-                (surface->d3d9_length <=
-                     VMSVGA3D_DXVK_D3D9_OVERLAP_DISCARD_MAX_BYTES &&
-                 (!surface->d3d9_buffer_last_was_overlap_discard ||
-                  surface->d3d9_buffer_nooverwrite_bytes >=
-                      surface->d3d9_length / 4u)))) {
+    } else {
+        if (surface->d3d9_buffer_overlap_count < UINT32_MAX) {
+            surface->d3d9_buffer_overlap_count++;
+        }
         /*
-         * Dynamic-buffer overlap fallback: replace the full buffer from the
-         * authoritative CPU shadow so untouched bytes are preserved without
-         * stalling on earlier GPU reads, and reset in-flight tracking so
-         * subsequent ring-buffer appends use NOOVERWRITE.  For >256 KiB
-         * buffers (up to 2 MiB), require >=25% NOOVERWRITE progress between
-         * consecutive overlap-discards so genuine ring wraparounds reset
-         * cleanly without thrashing full copies on same-offset overwrites.
+         * Upgrade repeatedly wrapping dynamic vertex/index buffers (<= 2 MiB)
+         * into a host ring buffer so each wrap sub-allocates a fresh sparse
+         * generation via D3DLOCK_NOOVERWRITE without copying untouched tail
+         * bytes or falling into Lock(..., 0) GPU serialization stalls.
          */
-        uint64_t aligned_high = ((uint64_t)surface->d3d9_ring_high +
-                                 (VMSVGA3D_DXVK_D3D9_VB_RING_ALIGN - 1u)) &
-                                ~(uint64_t)(VMSVGA3D_DXVK_D3D9_VB_RING_ALIGN - 1u);
+        if (is_ring_vb && host_len == surface->d3d9_length &&
+            surface->d3d9_length <= VMSVGA3D_DXVK_D3D9_VB_RING_MAX_GUEST_BYTES &&
+            surface->d3d9_buffer_overlap_count >=
+                VMSVGA3D_DXVK_D3D9_RING_OVERLAP_UPGRADE_THRESHOLD) {
+            uint64_t target;
+            if (surface->d3d9_length <=
+                VMSVGA3D_DXVK_D3D9_VB_RING_FULL_UPGRADE_MAX_BYTES) {
+                target = (uint64_t)surface->d3d9_length * 16u;
+                if (target < 512u * 1024u) {
+                    target = 512u * 1024u;
+                }
+                if (target > VMSVGA3D_DXVK_D3D9_VB_RING_TARGET_BYTES) {
+                    target = VMSVGA3D_DXVK_D3D9_VB_RING_TARGET_BYTES;
+                }
+            } else {
+                target = VMSVGA3D_DXVK_D3D9_VB_RING_TARGET_BYTES;
+            }
+            if (vmsvga3d_dxvk_d3d9_vb_try_upgrade_ring(
+                    dxvk, surface, (uint32_t)target)) {
+                host_len = surface->d3d9_host_length;
+                if (surface->vb_ring_profile_active) {
+                    surface->vb_ring_profile_capacity_bytes = MAX(
+                        surface->vb_ring_profile_capacity_bytes, host_len);
+                }
+            }
+        }
 
-        if (is_ring_vb && host_len > surface->d3d9_length &&
-            aligned_high <= host_len &&
-            surface->d3d9_length <= host_len - aligned_high) {
-            lock_offset = (uint32_t)aligned_high;
-            lock_size = surface->d3d9_length;
-            copy_src = (const uint8_t *)shadow_data;
-            copy_size = surface->d3d9_length;
-            lock_flags = VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE;
-            lock_flags_stat = QEMU_PERF_DXVK_UPLOAD_BUFFER_LOCK_NOOVERWRITE;
-            next_ring_base = (uint32_t)aligned_high;
-            next_ring_high = (uint32_t)(aligned_high + surface->d3d9_length);
-        } else {
+        if (is_ring_vb && host_len > surface->d3d9_length) {
+            /*
+             * Sparse ring generation advance: copy only [offset, offset + size)
+             * into the next 64-byte-aligned ring generation via NOOVERWRITE (or
+             * wrap cleanly to base 0 with DISCARD when the ring reaches end).
+             * Untouched guest ranges are tracked absent in d3d9_gen_populated
+             * and backfilled on demand before any draw that reads them.
+             */
+            uint64_t aligned_high =
+                ((uint64_t)surface->d3d9_ring_high +
+                 (VMSVGA3D_DXVK_D3D9_VB_RING_ALIGN - 1u)) &
+                ~(uint64_t)(VMSVGA3D_DXVK_D3D9_VB_RING_ALIGN - 1u);
+
+            if (aligned_high <= host_len &&
+                (uint64_t)offset + size <= host_len - aligned_high) {
+                lock_offset = (uint32_t)(aligned_high + offset);
+                lock_size = size;
+                copy_src = (const uint8_t *)shadow_data + offset;
+                copy_size = size;
+                lock_flags = VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE;
+                lock_flags_stat = QEMU_PERF_DXVK_UPLOAD_BUFFER_LOCK_NOOVERWRITE;
+                next_ring_base = (uint32_t)aligned_high;
+                next_ring_high = (uint32_t)(aligned_high + offset + size);
+                did_ring_overlap_advance = true;
+            } else {
+                did_ring_wrap = true;
+                lock_offset = offset;
+                lock_size = size;
+                copy_src = (const uint8_t *)shadow_data + offset;
+                copy_size = size;
+                lock_flags = VMSVGA3D_DXVK_D3DLOCK_DISCARD;
+                lock_flags_stat = QEMU_PERF_DXVK_UPLOAD_BUFFER_LOCK_DISCARD;
+                next_ring_base = 0;
+                next_ring_high = offset + size;
+            }
+            clear_generation = true;
+            sparse_generation = !full_range;
+        } else if (shadow_size == surface->d3d9_length &&
+                   (surface->d3d9_length <=
+                        VMSVGA3D_DXVK_D3D9_OVERLAP_DISCARD_UNCONDITIONAL_BYTES ||
+                    (surface->d3d9_length <=
+                         VMSVGA3D_DXVK_D3D9_OVERLAP_DISCARD_MAX_BYTES &&
+                     (!surface->d3d9_buffer_last_was_overlap_discard ||
+                      surface->d3d9_buffer_nooverwrite_bytes >=
+                          surface->d3d9_length / 4u ||
+                      surface->d3d9_buffer_nooverwrite_ops >= 4u)))) {
+            /*
+             * Non-ring dynamic-buffer overlap fallback: replace the full buffer
+             * from CPU shadow via DISCARD so untouched bytes remain intact
+             * without stalling on GPU reads.
+             */
             lock_offset = 0;
             lock_size = surface->d3d9_length;
             copy_src = (const uint8_t *)shadow_data;
@@ -17233,37 +17491,38 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_base = 0;
             next_ring_high = surface->d3d9_length;
             did_overlap_discard = true;
-        }
-        full_range = true;
-        clear_generation = true;
-        mark_overlap_discard = true;
-    } else {
-        uint64_t abs_off = (uint64_t)surface->d3d9_ring_base + offset;
-        if (abs_off <= host_len && size <= host_len - abs_off) {
-            lock_offset = (uint32_t)abs_off;
-            lock_size = size;
-            copy_src = (const uint8_t *)shadow_data + offset;
-            copy_size = size;
-            next_ring_base = surface->d3d9_ring_base;
-            next_ring_high = MAX(surface->d3d9_ring_high,
-                                 (uint32_t)(abs_off + size));
-        } else if (shadow_size == surface->d3d9_length) {
-            lock_offset = 0;
-            lock_size = surface->d3d9_length;
-            copy_src = (const uint8_t *)shadow_data;
-            copy_size = surface->d3d9_length;
             full_range = true;
-            next_ring_base = 0;
-            next_ring_high = surface->d3d9_length;
+            clear_generation = true;
+            mark_overlap_discard = true;
         } else {
-            return false;
+            uint64_t abs_off = (uint64_t)surface->d3d9_ring_base + offset;
+            if (abs_off <= host_len && size <= host_len - abs_off) {
+                lock_offset = (uint32_t)abs_off;
+                lock_size = size;
+                copy_src = (const uint8_t *)shadow_data + offset;
+                copy_size = size;
+                next_ring_base = surface->d3d9_ring_base;
+                next_ring_high = MAX(surface->d3d9_ring_high,
+                                     (uint32_t)(abs_off + size));
+            } else if (shadow_size == surface->d3d9_length) {
+                lock_offset = 0;
+                lock_size = surface->d3d9_length;
+                copy_src = (const uint8_t *)shadow_data;
+                copy_size = surface->d3d9_length;
+                full_range = true;
+                next_ring_base = 0;
+                next_ring_high = surface->d3d9_length;
+            } else {
+                return false;
+            }
+            lock_flags = 0;
+            lock_flags_stat = QEMU_PERF_DXVK_UPLOAD_BUFFER_LOCK_FLAGS_ZERO;
+            did_overlap_fallback = true;
         }
-        lock_flags = 0;
-        lock_flags_stat = QEMU_PERF_DXVK_UPLOAD_BUFFER_LOCK_FLAGS_ZERO;
-        did_overlap_fallback = true;
     }
 
     lock_reason = did_invalidate_discard ? "guest-invalidate" :
+                  did_ring_overlap_advance ? "ring-overlap-advance" :
                   did_overlap_discard ? "inflight-overlap-discard" :
                   did_overlap_fallback ? "inflight-overlap-serialize" :
                   did_ring_wrap ? "ring-wrap" :
@@ -17402,10 +17661,33 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
         if (clear_generation) {
             surface->d3d9_buffer_discard_pending = false;
             surface->d3d9_buffer_inflight_count = 0;
+            surface->d3d9_buffer_nooverwrite_ops = 0;
             surface->d3d9_buffer_nooverwrite_bytes = 0;
             surface->d3d9_buffer_last_was_overlap_discard = mark_overlap_discard;
+            if (keep_populated_and_add) {
+                vmsvga3d_dxvk_buffer_populated_add(surface, offset,
+                                                   offset + size);
+            } else if (sparse_generation) {
+                vmsvga3d_dxvk_buffer_populated_set_single(surface, offset,
+                                                          offset + size);
+            } else {
+                vmsvga3d_dxvk_buffer_populated_set_full(surface);
+            }
         } else if (add_nooverwrite_bytes) {
             surface->d3d9_buffer_nooverwrite_bytes += copy_size;
+            if (surface->d3d9_buffer_nooverwrite_ops < UINT32_MAX) {
+                surface->d3d9_buffer_nooverwrite_ops++;
+            }
+            vmsvga3d_dxvk_buffer_populated_add(surface, offset, offset + size);
+        } else if (did_overlap_fallback) {
+            /* Never permanently trap a non-ring buffer in flags=0 serialization. */
+            surface->d3d9_buffer_last_was_overlap_discard = false;
+            if (full_range) {
+                vmsvga3d_dxvk_buffer_populated_set_full(surface);
+            } else {
+                vmsvga3d_dxvk_buffer_populated_add(surface, offset,
+                                                   offset + size);
+            }
         }
         if (count_full_discard && surface->d3d9_buffer_discard_count < UINT32_MAX) {
             surface->d3d9_buffer_discard_count++;
@@ -17660,6 +17942,147 @@ bool vmsvga3d_dxvk_surface_flush_buffer_range(
 {
     return vmsvga3d_dxvk_surface_flush_buffer_range_bounded(
         dxvk, surface, data, data_size, discard_full_range, reason, UINT32_MAX);
+}
+
+bool vmsvga3d_dxvk_surface_is_sparse_buffer(const VMSVGA3DDxvkSurface *surface)
+{
+#if VMSVGA3D_DXVK_BACKEND_SUPPORTED
+    return vmsvga3d_dxvk_surface_is_d3d9_buffer(surface) &&
+           surface->d3d9_length != 0 &&
+           !vmsvga3d_dxvk_buffer_populated_is_full(surface);
+#else
+    (void)surface;
+    return false;
+#endif
+}
+
+bool vmsvga3d_dxvk_surface_ensure_buffer_populated(
+    VMSVGA3DDxvk *dxvk, VMSVGA3DDxvkSurface *surface,
+    const void *shadow_data, uint32_t shadow_size,
+    uint32_t offset, uint32_t size)
+{
+#if VMSVGA3D_DXVK_BACKEND_SUPPORTED
+    uint32_t end;
+    uint32_t host_len;
+    VMSVGA3DDxvkBufferRange gaps[VMSVGA3D_DXVK_BUFFER_INFLIGHT_MAX_RANGES + 1];
+    uint32_t gap_count = 0;
+    uint32_t cursor;
+    uint32_t i;
+    bool can_fill_inplace = true;
+
+    if (!vmsvga3d_dxvk_surface_is_d3d9_buffer(surface) ||
+        surface->d3d9_length == 0 || size == 0 ||
+        offset >= surface->d3d9_length) {
+        return true;
+    }
+
+    end = size > surface->d3d9_length - offset ? surface->d3d9_length
+                                               : offset + size;
+    if (vmsvga3d_dxvk_buffer_populated_is_full(surface) ||
+        vmsvga3d_dxvk_buffer_populated_covers(surface, offset, end)) {
+        return true;
+    }
+
+    if (!vmsvga3d_dxvk_ready(dxvk) || shadow_data == NULL ||
+        end > shadow_size) {
+        return false;
+    }
+
+    host_len = surface->d3d9_host_length ? surface->d3d9_host_length
+                                         : surface->d3d9_length;
+
+    cursor = offset;
+    for (i = 0; i < surface->d3d9_gen_populated_count && cursor < end; i++) {
+        uint32_t ps = surface->d3d9_gen_populated[i].start;
+        uint32_t pe = surface->d3d9_gen_populated[i].end;
+        if (pe <= cursor) {
+            continue;
+        }
+        if (ps > cursor) {
+            uint32_t ge = ps < end ? ps : end;
+            gaps[gap_count].start = cursor;
+            gaps[gap_count].end = ge;
+            gap_count++;
+        }
+        cursor = pe > cursor ? pe : cursor;
+    }
+    if (cursor < end) {
+        gaps[gap_count].start = cursor;
+        gaps[gap_count].end = end;
+        gap_count++;
+    }
+
+    for (i = 0; i < gap_count; i++) {
+        uint32_t gs = gaps[i].start;
+        uint32_t ge = gaps[i].end;
+        if ((uint64_t)surface->d3d9_ring_base + ge > host_len ||
+            vmsvga3d_dxvk_buffer_inflight_overlaps(surface, gs, ge - gs)) {
+            can_fill_inplace = false;
+            break;
+        }
+    }
+
+    if (can_fill_inplace && gap_count > 0) {
+        VMSVGA3DDxvkBufferLock lock = NULL;
+        VMSVGA3DDxvkBufferUnlock unlock = NULL;
+        uint32_t lock_flags =
+            (surface->d3d9_usage & VMSVGA3D_DXVK_D3DUSAGE_DYNAMIC) != 0
+                ? VMSVGA3D_DXVK_D3DLOCK_NOOVERWRITE
+                : 0u;
+
+        if (!vmsvga3d_dxvk_get_method(
+                surface->d3d9_resource, VMSVGA3D_DXVK_IDIRECT3DBUFFER9_LOCK,
+                &lock, sizeof(lock)) ||
+            !vmsvga3d_dxvk_get_method(
+                surface->d3d9_resource, VMSVGA3D_DXVK_IDIRECT3DBUFFER9_UNLOCK,
+                &unlock, sizeof(unlock))) {
+            return false;
+        }
+
+        for (i = 0; i < gap_count; i++) {
+            uint32_t gs = gaps[i].start;
+            uint32_t ge = gaps[i].end;
+            uint32_t gl = ge - gs;
+            uint32_t lock_off = surface->d3d9_ring_base + gs;
+            void *dst = NULL;
+            int32_t hr = lock(surface->d3d9_resource, lock_off, gl, &dst,
+                              lock_flags);
+            if (!vmsvga3d_dxvk_succeeded(hr) || dst == NULL) {
+                return false;
+            }
+            memcpy(dst, (const uint8_t *)shadow_data + gs, gl);
+            hr = unlock(surface->d3d9_resource);
+            if (!vmsvga3d_dxvk_succeeded(hr)) {
+                return false;
+            }
+            if (lock_off + gl > surface->d3d9_ring_high) {
+                surface->d3d9_ring_high = lock_off + gl;
+            }
+            vmsvga3d_dxvk_buffer_populated_add(surface, gs, ge);
+        }
+        return true;
+    }
+
+    /*
+     * Gap cannot be filled in place (either exceeds host_len from current
+     * ring_base or overlaps a conservatively coalesced inflight range).
+     * Materialize a fresh full-shadow generation so all guest bytes are valid.
+     */
+    if (shadow_size < surface->d3d9_length) {
+        return false;
+    }
+    return vmsvga3d_dxvk_surface_upload_buffer_range(
+        dxvk, surface, 0, shadow_data, shadow_size, surface->d3d9_length, true,
+        VMSVGA3D_DXVK_BUFFER_FLUSH_DRAW, true, NULL);
+#else
+    (void)dxvk;
+    (void)surface;
+    (void)shadow_data;
+    (void)shadow_size;
+    (void)offset;
+    (void)size;
+    return true;
+#endif
 }
 
 static bool vmsvga3d_dxvk_d3d9_legacy_present_ensure(
@@ -19321,6 +19744,7 @@ bool vmsvga3d_dxvk_set_indices(VMSVGA3DDxvk *dxvk,
 #if VMSVGA3D_DXVK_BACKEND_SUPPORTED
     VMSVGA3DDxvkSetIndices set_indices = NULL;
     void *buffer = NULL;
+    uint32_t ring_base_indices = 0;
     bool success;
     int32_t result;
 
@@ -19335,10 +19759,19 @@ bool vmsvga3d_dxvk_set_indices(VMSVGA3DDxvk *dxvk,
             return false;
         }
         buffer = surface->d3d9_resource;
+        if (surface->d3d9_ring_base != 0) {
+            uint32_t stride =
+                vmsvga3d_dxvk_d3d9_index_format_stride(surface->d3d9_format);
+            if (stride == 0 || (surface->d3d9_ring_base % stride) != 0) {
+                return false;
+            }
+            ring_base_indices = surface->d3d9_ring_base / stride;
+        }
     }
 
     if (dxvk->d3d9_bound_index_buffer_valid &&
         dxvk->d3d9_bound_index_buffer == buffer) {
+        dxvk->d3d9_bound_index_ring_base_indices = ring_base_indices;
         return true;
     }
 
@@ -19354,8 +19787,10 @@ bool vmsvga3d_dxvk_set_indices(VMSVGA3DDxvk *dxvk,
     if (success) {
         dxvk->d3d9_bound_index_buffer = buffer;
         dxvk->d3d9_bound_index_buffer_valid = true;
+        dxvk->d3d9_bound_index_ring_base_indices = ring_base_indices;
     } else {
         dxvk->d3d9_bound_index_buffer_valid = false;
+        dxvk->d3d9_bound_index_ring_base_indices = 0;
     }
 
     return success;
@@ -19453,6 +19888,14 @@ bool vmsvga3d_dxvk_draw_indexed_primitive(
             VMSVGA3D_DXVK_IDIRECT3DDEVICE9_DRAW_INDEXED_PRIMITIVE,
             &draw, sizeof(draw))) {
         return false;
+    }
+
+    if (dxvk->d3d9_bound_index_ring_base_indices != 0) {
+        if (dxvk->d3d9_bound_index_ring_base_indices >
+            UINT32_MAX - start_index) {
+            return false;
+        }
+        start_index += dxvk->d3d9_bound_index_ring_base_indices;
     }
 
     result = draw(dxvk->d3d9_device, primitive_type, base_vertex_index,
