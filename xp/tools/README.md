@@ -62,6 +62,35 @@ Send back the complete glprobe.txt. The probe creates a fresh hidden
 window/DC for each format because Windows permits SetPixelFormat only once
 per window. It does not draw or change display resolution.
 
+### Prebuilt executable
+
+A prebuilt `glprobe.exe` is also provided for convenience.
+
+- **Target:** 32-bit Windows XP
+- **Compiler:** MinGW-w64 GCC 13 (32-bit), cross-compiled on Linux
+- **Target configuration:** `_WIN32_WINNT=0x0501`, PE subsystem 5.01
+- **Runtime:** Statically linked libgcc; imports only `kernel32.dll`,
+  `user32.dll`, `gdi32.dll`, `opengl32.dll`, and `msvcrt.dll`.
+- **Size:** 49,664 bytes
+- **SHA-256:** `6b5fe7037cb90498481e8e78becde47d377c28818f611a77a3b8a57ba84b56ad`
+
+The executable's PE headers and imports were inspected and found
+consistent with the Windows XP target. Compilation completed with
+`-Wall -Wextra` and no warnings.
+
+**Runtime validation is still pending:** this executable has not yet
+been run on Windows XP or another system. Its output has not been
+compared against a Visual C++ build. Minor differences in C runtime
+formatting are possible.
+
+To use the prebuilt executable, run:
+
+```bat
+glprobe.exe > glprobe.txt 2>&1
+```
+
+Send back the complete `glprobe.txt`.
+
 ## Interpreting the output
 
 - PFD_GENERIC_FORMAT identifies a generic OpenGL format.
