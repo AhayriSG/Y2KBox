@@ -1541,6 +1541,18 @@ void HELPER(fstl_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
 
 int32_t HELPER(fist_ST0)(CPUX86State *env)
 {
+#if defined(__x86_64__)
+    if (likely(!hx87_off && env->fptags[env->fpstt] == 0 && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
+        int16_t r;
+        uint16_t sw;
+        fp_note_hx87_fast();
+        asm volatile("fldt %[a]\n\tfistps %[r]\n\tfnstsw %[sw]"
+                     : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(ST0) : "st");
+        env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
+        return (int32_t)r;
+    }
+    fp_note_hx87_soft();
+#endif
     int old_flags = save_exception_flags(env);
     int32_t val;
 
@@ -1556,6 +1568,18 @@ int32_t HELPER(fist_ST0)(CPUX86State *env)
 
 int32_t HELPER(fistl_ST0)(CPUX86State *env)
 {
+#if defined(__x86_64__)
+    if (likely(!hx87_off && env->fptags[env->fpstt] == 0 && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
+        int32_t r;
+        uint16_t sw;
+        fp_note_hx87_fast();
+        asm volatile("fldt %[a]\n\tfistpl %[r]\n\tfnstsw %[sw]"
+                     : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(ST0) : "st");
+        env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
+        return r;
+    }
+    fp_note_hx87_soft();
+#endif
     int old_flags = save_exception_flags(env);
     int32_t val;
 
@@ -1570,6 +1594,18 @@ int32_t HELPER(fistl_ST0)(CPUX86State *env)
 
 int64_t HELPER(fistll_ST0)(CPUX86State *env)
 {
+#if defined(__x86_64__)
+    if (likely(!hx87_off && env->fptags[env->fpstt] == 0 && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
+        int64_t r;
+        uint16_t sw;
+        fp_note_hx87_fast();
+        asm volatile("fldt %[a]\n\tfistpq %[r]\n\tfnstsw %[sw]"
+                     : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(ST0) : "st");
+        env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
+        return r;
+    }
+    fp_note_hx87_soft();
+#endif
     int old_flags = save_exception_flags(env);
     int64_t val;
 
@@ -2279,6 +2315,54 @@ void HELPER(fdiv_ST0_FT0)(CPUX86State *env)
 void HELPER(fdivr_ST0_FT0)(CPUX86State *env)
 {
     fx_arith_st0_ft0(env, HX_DIV, true);
+}
+
+void HELPER(fiaddl_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    fx_arith_st0_ft0(env, HX_ADD, false);
+}
+
+void HELPER(fimull_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    fx_arith_st0_ft0(env, HX_MUL, false);
+}
+
+void HELPER(fisubl_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    fx_arith_st0_ft0(env, HX_SUB, false);
+}
+
+void HELPER(fisubrl_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    fx_arith_st0_ft0(env, HX_SUB, true);
+}
+
+void HELPER(fidivl_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    fx_arith_st0_ft0(env, HX_DIV, false);
+}
+
+void HELPER(fidivrl_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    fx_arith_st0_ft0(env, HX_DIV, true);
+}
+
+void HELPER(ficoml_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    HELPER(fcom_ST0_FT0)(env);
+}
+
+void HELPER(ficompl_ST0)(CPUX86State *env, int32_t val)
+{
+    HELPER(fildl_FT0)(env, val);
+    HELPER(fcomp_ST0_FT0)(env);
 }
 
 /* fused fp operations between ST0 and STN */
@@ -3511,11 +3595,71 @@ static void x87_trig_helper(CPUX86State *env, int kind)
         return;
     }
 
-    old_flags = save_exception_flags(env);
     x = ST0;
-    sign = extractFloatx80Sign(x);
     exp = extractFloatx80Exp(x);
     sig = extractFloatx80Frac(x);
+
+#if defined(__x86_64__)
+    /*
+     * Host-x87 fast path for canonical normal in-range angles
+     * (2^-67 <= |x| < 2^63): native hardware fsin/fcos/fsincos/fptan obey RC,
+     * ignore PC (always 80-bit extended), clear C2=0, set C1=round_up, and
+     * lazily latch PE in host x87 SW when hx87_prepare(env) succeeds.
+     */
+    if (likely(!hx87_off &&
+               (uint32_t)(exp - (0x3fff - 67)) < (0x403e - (0x3fff - 67)) &&
+               (sig >> 63) != 0 && hx87_prepare(env))) {
+        uint16_t sw;
+        fp_note_hx87_fast();
+        switch (kind) {
+        case X87_TRIG_SIN: {
+            floatx80 res = { 0 };
+            asm volatile("fldt %[a]\n\tfsin\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                         : [r] "=m"(res), [sw] "=a"(sw)
+                         : [a] "m"(ST0) : "st");
+            ST0 = res;
+            break;
+        }
+        case X87_TRIG_COS: {
+            floatx80 res = { 0 };
+            asm volatile("fldt %[a]\n\tfcos\n\tfnstsw %[sw]\n\tfstpt %[r]"
+                         : [r] "=m"(res), [sw] "=a"(sw)
+                         : [a] "m"(ST0) : "st");
+            ST0 = res;
+            break;
+        }
+        case X87_TRIG_SINCOS: {
+            floatx80 sin_res = { 0 };
+            floatx80 cos_res = { 0 };
+            asm volatile(
+                "fldt %[a]\n\tfsincos\n\tfnstsw %[sw]\n\tfstpt %[c]\n\tfstpt %[s]"
+                : [c] "=m"(cos_res), [s] "=m"(sin_res), [sw] "=a"(sw)
+                : [a] "m"(ST0) : "st", "st(1)");
+            ST0 = sin_res;
+            fpush(env);
+            ST0 = cos_res;
+            break;
+        }
+        default: { /* X87_TRIG_TAN */
+            floatx80 tan_res = { 0 };
+            asm volatile(
+                "fldt %[a]\n\tfptan\n\tfnstsw %[sw]\n\tfstp %%st(0)\n\tfstpt %[t]"
+                : [t] "=m"(tan_res), [sw] "=a"(sw)
+                : [a] "m"(ST0) : "st", "st(1)");
+            ST0 = tan_res;
+            fpush(env);
+            ST0 = floatx80_one;
+            break;
+        }
+        }
+        env->fpus = (env->fpus & ~0x0600) | (sw & 0x0600);
+        return;
+    }
+    fp_note_hx87_soft();
+#endif
+
+    old_flags = save_exception_flags(env);
+    sign = extractFloatx80Sign(x);
 
     /* Invalid encodings (unnormal/pseudo-Inf/pseudo-NaN) and +/-Inf -> #I */
     if (floatx80_invalid_encoding(x, &env->fp_status) ||

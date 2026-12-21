@@ -222,6 +222,13 @@ static HRESULT WINAPI hook_D3D8_GetAdapterIdentifier(
 static void *WINAPI hook_Direct3DCreate8(UINT sdk_version)
 {
     void *obj = g_orig_Direct3DCreate8 ? g_orig_Direct3DCreate8(sdk_version) : NULL;
+    if (y2kbox_d3d9_trace_enabled()) {
+        char buf[192];
+        snprintf(buf, sizeof(buf),
+                 "Direct3DCreate8(sdk=%u) -> %p (D3D8 API; see C:\\y2kbox_d3d8_trace.txt)",
+                 sdk_version, obj);
+        y2kbox_d3d9_trace_write(buf);
+    }
     if (obj) {
         /* IDirect3D8::GetAdapterIdentifier is vtable slot 5 */
         y2kbox_patch_vtable_slot(obj, 5, (void *)hook_D3D8_GetAdapterIdentifier,

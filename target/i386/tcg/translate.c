@@ -2536,6 +2536,12 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
         case 1:
             tcg_gen_x86_hx87_m32(TCG_X86_HX87_FMULS, val);
             return;
+        case 2:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FCOMS, val);
+            return;
+        case 3:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FCOMPS, val);
+            return;
         case 4:
             tcg_gen_x86_hx87_m32(TCG_X86_HX87_FSUBS, val);
             return;
@@ -2579,6 +2585,42 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
     }
 }
 
+static void gen_helper_fp_arith_ST0_i32(int op, TCGv_i32 val)
+{
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (tcg_x86_hx87_enabled()) {
+        switch (op) {
+        case 0:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FIADDL, val);
+            return;
+        case 1:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FIMULL, val);
+            return;
+        case 2:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FICOML, val);
+            return;
+        case 3:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FICOMPL, val);
+            return;
+        case 4:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FISUBL, val);
+            return;
+        case 5:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FISUBRL, val);
+            return;
+        case 6:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FIDIVL, val);
+            return;
+        case 7:
+            tcg_gen_x86_hx87_m32(TCG_X86_HX87_FIDIVRL, val);
+            return;
+        }
+    }
+#endif
+    gen_fildl_FT0(val);
+    gen_helper_fp_arith_ST0_FT0(op);
+}
+
 static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
@@ -2589,6 +2631,12 @@ static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
             return;
         case 1:
             tcg_gen_x86_hx87_m64(TCG_X86_HX87_FMULL, val);
+            return;
+        case 2:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FCOML, val);
+            return;
+        case 3:
+            tcg_gen_x86_hx87_m64(TCG_X86_HX87_FCOMPL, val);
             return;
         case 4:
             tcg_gen_x86_hx87_m64(TCG_X86_HX87_FSUBL, val);
@@ -2644,6 +2692,12 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
             return;
         case 1:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FMUL_ST0_STN, opreg);
+            return;
+        case 2:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FCOM_ST0_STN, opreg);
+            return;
+        case 3:
+            tcg_gen_x86_hx87_reg(TCG_X86_HX87_FCOMP_ST0_STN, opreg);
             return;
         case 4:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FSUB_ST0_STN, opreg);
@@ -3601,8 +3655,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LEUL);
-            gen_fildl_FT0(t32);
-            gen_helper_fp_arith_ST0_FT0(op & 7);
+            gen_helper_fp_arith_ST0_i32(op & 7, t32);
             break;
 
         case 0x20 ... 0x27: /* fxxxl */
@@ -3616,8 +3669,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             t32 = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(t32, s->A0,
                                 s->mem_index, MO_LESW);
-            gen_fildl_FT0(t32);
-            gen_helper_fp_arith_ST0_FT0(op & 7);
+            gen_helper_fp_arith_ST0_i32(op & 7, t32);
             break;
 
         case 0x08: /* flds */
@@ -4975,6 +5027,20 @@ void tcg_x86_init(void)
                 [TCG_X86_HX87_FSUBRP_STN_ST0] = (void *)HELPER(fsubrp_STN_ST0),
                 [TCG_X86_HX87_FDIVP_STN_ST0] = (void *)HELPER(fdivp_STN_ST0),
                 [TCG_X86_HX87_FDIVRP_STN_ST0] = (void *)HELPER(fdivrp_STN_ST0),
+                [TCG_X86_HX87_FIADDL] = (void *)HELPER(fiaddl_ST0),
+                [TCG_X86_HX87_FIMULL] = (void *)HELPER(fimull_ST0),
+                [TCG_X86_HX87_FISUBL] = (void *)HELPER(fisubl_ST0),
+                [TCG_X86_HX87_FISUBRL] = (void *)HELPER(fisubrl_ST0),
+                [TCG_X86_HX87_FIDIVL] = (void *)HELPER(fidivl_ST0),
+                [TCG_X86_HX87_FIDIVRL] = (void *)HELPER(fidivrl_ST0),
+                [TCG_X86_HX87_FCOMS] = (void *)HELPER(fcoms_ST0),
+                [TCG_X86_HX87_FCOMPS] = (void *)HELPER(fcomps_ST0),
+                [TCG_X86_HX87_FCOML] = (void *)HELPER(fcoml_ST0),
+                [TCG_X86_HX87_FCOMPL] = (void *)HELPER(fcompl_ST0),
+                [TCG_X86_HX87_FICOML] = (void *)HELPER(ficoml_ST0),
+                [TCG_X86_HX87_FICOMPL] = (void *)HELPER(ficompl_ST0),
+                [TCG_X86_HX87_FCOM_ST0_STN] = (void *)HELPER(fcom_ST0_STN),
+                [TCG_X86_HX87_FCOMP_ST0_STN] = (void *)HELPER(fcomp_ST0_STN),
             },
         };
         QEMU_BUILD_BUG_ON(sizeof(FPReg) != 16);

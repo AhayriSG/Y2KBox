@@ -519,6 +519,31 @@ int main(void)
         !strstr(last_rpc, "event=coop hr=0x00000000")) {
         return 27;
     }
+    /* Verify D3D8 trace-only attach works when perf telemetry is disabled. */
+    {
+        unsigned before_patches = patch_calls;
+        LONG saved_enabled = g_enabled_state;
+        LONG saved_trace = g_d3d8_trace_state;
+        LONG saved_records = g_d3d8_trace_records;
+
+        g_enabled_state = 1;
+        g_d3d8_trace_state = 2;
+        g_d3d8_trace_records = Y2K_D3D8_TRACE_MAX_RECORDS;
+        y2kbox_d3d_perf_attach_d3d8(first);
+        if (patch_calls != before_patches + 1 || g_d3d8_trace_only != 1) {
+            return 36;
+        }
+        rpc_calls = 0;
+        fail_device_call = 1;
+        if (hook_D8TestCooperativeLevel(&device) != E_FAIL || rpc_calls != 0) {
+            return 37;
+        }
+        fail_device_call = 0;
+        g_d3d8_trace_only = 0;
+        g_enabled_state = saved_enabled;
+        g_d3d8_trace_state = saved_trace;
+        g_d3d8_trace_records = saved_records;
+    }
     puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles and bounded trace accounting OK");
     return 0;
 }
