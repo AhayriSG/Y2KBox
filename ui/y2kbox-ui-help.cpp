@@ -176,14 +176,67 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
     }
 
     if (show_about) {
-        ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("About Y2KBox", &show_about,
-                         ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::SetNextWindowSize(ImVec2(540.0f, 560.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+                                ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        if (ImGui::Begin("About Y2KBox", &show_about)) {
             ImGui::TextUnformatted("Y2KBox");
             ImGui::TextUnformatted("A Windows XP experience in a box.");
+            ImGui::TextUnformatted("Version 0.1.0");
             ImGui::Separator();
-            ImGui::TextUnformatted("QEMU + SDL2 + Dear ImGui");
-            ImGui::TextUnformatted("Frontend integration preview");
+
+            ImGui::BeginChild("AboutY2KBoxContent", ImVec2(0.0f, 430.0f),
+                              true);
+            ImGui::TextWrapped(
+                "Y2KBox is a heavily AI-assisted, free and open-source hobby "
+                "project focused on bringing back the Windows XP PC gaming "
+                "experience.");
+            ImGui::Spacing();
+            ImGui::TextWrapped(
+                "The project is currently focused on Windows XP. In the "
+                "future, we hope to explore the Windows Vista era and its "
+                "distinctive Frutiger Aero aesthetic. This is a future "
+                "direction, not a feature commitment.");
+            ImGui::Spacing();
+
+            ImGui::TextUnformatted("Free software, always");
+            ImGui::Separator();
+            ImGui::TextWrapped(
+                "Y2KBox is provided completely free of charge. No one should "
+                "sell this software or ask you to pay for Y2KBox itself. "
+                "Please be cautious of unofficial paid downloads or "
+                "fundraising requests made in the project's name.");
+            ImGui::Spacing();
+            ImGui::TextWrapped(
+                "If you would like to support the wider free and open-source "
+                "software community, consider supporting the independent "
+                "projects and developers whose work makes software like "
+                "Y2KBox possible.");
+            ImGui::Spacing();
+
+            ImGui::TextUnformatted("Acknowledgements");
+            ImGui::Separator();
+            ImGui::TextWrapped(
+                "We appreciate the free and open-source software community "
+                "and the developers who generously share their code, "
+                "knowledge, tools, and contributions. Y2KBox builds on the "
+                "work of many projects and contributors; their efforts are "
+                "gratefully acknowledged.");
+            ImGui::Spacing();
+            ImGui::TextWrapped(
+                "Development references and project acknowledgements:");
+            if (ImGui::Button("Open development references")) {
+                SDL_OpenURL(
+                    "https://github.com/AhayriSG/Y2KBox/blob/main/docs/HANDOFF.md#9-references-and-resources-for-development");
+            }
+            ImGui::EndChild();
+
+            ImGui::Separator();
+            ImGui::TextDisabled("Y2KBox - An independent hobby project");
+            ImGui::SameLine();
+            if (ImGui::Button("Close")) {
+                show_about = false;
+            }
         }
         ImGui::End();
     }
