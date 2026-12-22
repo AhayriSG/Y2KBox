@@ -2,7 +2,7 @@
 
 This directory implements Y2KBox's dedicated **two-stage MMX hardware verification infrastructure**, modeled on [`xp/x87verify/`](../x87verify/README.md) and [`xp/sseverify/`](../sseverify/README.md) and strictly scoped to the **32-bit IA-32 Intel Pentium 4 Northwood (`xp-p4`, Family 15, Model 2)** instruction set (**Pentium MMX + SSE1/SSE2 64-bit MMX extensions only** — zero SSE3/SSSE3/SSE4/AVX/AVX2/`FISTTP` and zero 3DNow! instructions).
 
-> **Coverage Honesty:** The suite verifies **76 MMX operation IDs (`0..75`)**, **82 audited real MMX/SSE/SSE2 mnemonics**, and **23,856 CI cases** (`4,310` directed + `4,080` deterministic SplitMix64 random cases) covering all Pentium MMX integer/shift/pack/unpack/logical/move ops, all SSE1/SSE2 64-bit MMX extensions (`PSHUFW`, `PAVGB`/`PAVGW`, `PMINUB`/`PMAXUB`/`PMINSW`/`PMAXSW`, `PMULHUW`, `PSADBW`, `PADDQ`/`PSUBQ`/`PMULUDQ`, `PMOVMSKB`, `PEXTRW`, `PINSRW`, `MOVNTQ`, `MASKMOVQ`, `MOVQ2DQ`, `MOVDQ2Q`, and all 6 `CVT*PI*` bridges), explicit x87↔MMX aliasing (`TOP=0`, `FTW=0xFF`, `TW=0x0000`, `0xFFFF` exponent fill on written registers only, untouched-register preservation), `EMMS` cleanup, `FXSAVE`/`FNSTENV` round-trips, and multi-op MMX↔SSE2 `xmm_cache` interaction chains (including Bink-style YUV/chroma unpack/multiply pipelines). Hosted CI runs on virtualized modern x86-64 silicon (not physical Pentium 4 Northwood).
+> **Coverage Honesty:** The suite verifies **76 MMX operation IDs (`0..75`)**, **82 audited real MMX/SSE/SSE2 mnemonics**, and **23,856 CI cases** (expanded directed coverage and deterministic randomized trials, including 220 random trials per ordinary operation and 500 per sequence operation) covering all Pentium MMX integer/shift/pack/unpack/logical/move ops, all SSE1/SSE2 64-bit MMX extensions (`PSHUFW`, `PAVGB`/`PAVGW`, `PMINUB`/`PMAXUB`/`PMINSW`/`PMAXSW`, `PMULHUW`, `PSADBW`, `PADDQ`/`PSUBQ`/`PMULUDQ`, `PMOVMSKB`, `PEXTRW`, `PINSRW`, `MOVNTQ`, `MASKMOVQ`, `MOVQ2DQ`, `MOVDQ2Q`, and all 6 `CVT*PI*` bridges), explicit x87↔MMX aliasing (`TOP=0`, `FTW=0xFF`, `TW=0x0000`, `0xFFFF` exponent fill on written registers only, untouched-register preservation), `EMMS` cleanup, `FXSAVE`/`FNSTENV` round-trips, and multi-op MMX↔SSE2 `xmm_cache` interaction chains (including Bink-style YUV/chroma unpack/multiply pipelines). Hosted CI runs on virtualized modern x86-64 silicon (not physical Pentium 4 Northwood).
 
 ---
 
@@ -39,7 +39,7 @@ Execution order is strictly enforced (`Stage 0 -> Stage 1 -> Stage 2`). Stage 2 
 ## Usage
 
 ```bash
-# Run full Stage 0 -> Stage 1 -> Stage 2 verification (CI tier: 8,390 cases)
+# Run full Stage 0 -> Stage 1 -> Stage 2 verification (CI tier: 23,856 cases)
 bash xp/mmxverify/run_mmx_verify.sh build --tier ci
 
 # Fast local tier or nightly stress tier (case counts are generated from the current corpus)
