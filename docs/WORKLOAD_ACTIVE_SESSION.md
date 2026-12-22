@@ -382,3 +382,9 @@
 - Owner's 1 KB `C:\y2kbox_d3d9_trace.txt` on `a99cef7` proved `hooks=0x1F7` (`kernel32!LoadLibraryExW` bit 3 hotpatch failed) and `igi2.exe` called `DirectDrawCreateEx() -> S_OK` with 0 `TELEM` lines. Added `ntdll!LdrLoadDll` hook (bit 9, re-entrancy-guarded), `DirectDrawCreateEx` gfx re-check + `IDirectDraw7::QueryInterface(IID_IDirect3D7/3)` one-shot trace, and one-shot `Direct3DCreate8 hooked` trace in `xp/guest-tools/y2kbox_gpu.c`.
 - Added PR #50 + PR #53 host-x87 CI gates in `xp/x87verify/` (`X87_CASE_WARM_HX87_JIT` zero-side-effect warmup + `--extract-op --warm-jit` Stage 2a gating 36 individual ops across every PR #50/PR #53 trampoline generator + Stage 2b full-corpus `Y2KBOX_NO_HX87_JIT=1` C-helper check + `hx87_emit_try_fst` signed-zero counter accounting), fixed `xp/sseverify/run_sse_verify.sh` Stage 2b (`hx87_jit_fast` not fired by non-default-CW x87 ops in `sse_guest.asm`), and added the mandatory T37 CI Verification Expansion Rule to `docs/HANDOFF.md`.
 - Owner re-tested the PR #53 Guest Tools trace expansion: I.G.I.-2 still yields no useful D3D telemetry. Guest-side D3D tracing is now **PAUSED**; no more hook-expansion work is planned for this investigation. See Session 216 in `WORKLOG.md`.
+
+
+### Session 217 — PR #53 merged; T37 follow-up
+- PR #53 was squash-merged to `main` as `20ddae454c47bdf7c4c2bb33aaab3289eae9636e`.
+- Owner reports Windows XP testing of core-code commit `25e77fc4cbbcd708d374a87ffdf752934f1dd8dc` with no regressions in other games. No new I.G.I.-2 FPS figure is recorded; T37 remains open pending comparable performance assessment.
+- Guest-side I.G.I.-2 D3D tracing remains **PAUSED**. See [Session 217 in `WORKLOG.md`](WORKLOG.md#session-217--pr-53-merged-igi-2-optimization-follow-up-and-owner-xp-regression-disposition).
