@@ -7,15 +7,14 @@ Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it buildin
 
 ## Documentation ownership and cross-linking rule
 
-Keep each project record in its canonical document; do not copy the same detailed history into multiple Markdown files.
+Keep each project record in its canonical document; do not duplicate detailed history across multiple Markdown files.
 
-- `TASKS.md` is the current work queue: record the task's purpose, current status, important active constraints/blockers, and a concise **Resume here** instruction. Do not put per-session implementation narratives, long test inventories, benchmark tables, or PR-session summaries in task entries.
-- `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and evidence there.
-- `WORKLOG_INDEX.md` is navigation: provide concise session summaries and links into `WORKLOG.md`; do not reproduce the full session record.
-- `WORKLOAD_ACTIVE_SESSION.md` is a concise handoff for the next-session immediate focus and resume instructions, not a session archive or second permanent worklog. Link to the relevant worklog sessions for full details.
-- When a task relates to recorded implementation or investigation sessions, include the relevant **Session ID(s) as direct links to their `WORKLOG.md` anchors** in the task entry. Keep the `TASKS.md` entry limited to its purpose, current status, active constraints/blockers, and a concise **Resume here** instruction. **Do not duplicate session narratives, implementation details, test results, benchmark data, or PR-session summaries from `WORKLOG.md` in `TASKS.md`.** Update the canonical `WORKLOG.md` record first, then add only the minimum task status and Session ID links needed in `TASKS.md`.
+- `TASKS.md` is the current work queue. Record each task's purpose, current status, important active constraints or blockers, and a concise **Resume here** instruction. When relevant, include direct links to the corresponding `WORKLOG.md` session anchors. Do not include per-session implementation narratives, detailed test results, benchmark tables, or PR-session summaries.
+- `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and supporting evidence there.
+- `WORKLOG_INDEX.md` is topic-based navigation into `WORKLOG.md`. Provide concise topic descriptions, useful pointers, and direct links to relevant sessions or sections. Do not reproduce session narratives or become a second chronological worklog.
+- `WORKLOAD_ACTIVE_SESSION.md` is a concise, replaceable handoff containing the next session's immediate focus and resume instructions. It is not a session archive, task tracker, or second permanent worklog. Link to relevant worklog sessions when additional context is needed.
 
-Before adding documentation, check whether the information already has a canonical home. Prefer updating that record and linking to it over duplicating content.
+Before adding documentation, check whether the information already has a canonical home. Update that record first, then add only the minimum necessary status, navigation links, or handoff instructions.
 
 ## 0. If you are a new AI/human taking over (2 minutes)
 
