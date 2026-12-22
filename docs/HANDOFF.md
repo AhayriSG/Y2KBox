@@ -18,22 +18,22 @@ Before adding documentation, check whether the information already has a canonic
 
 ## 0. If you are a new AI/human taking over (2 minutes)
 
-### CI Baseline and Known-Gap Review — Mandatory Before New Work
+### CI Baseline Review — Mandatory Before New Work
 
 Before starting any new contribution, implementation task, PR, or commit series, inspect the latest relevant GitHub Actions results on `main` and the current verification summaries.
 
-Do not begin implementation based only on an old handoff, previous conversation, or remembered test results. The CI results are the current evidence of what is passing, what is failing, what is skipped, and which architectural discrepancies remain acknowledged.
+Do not begin implementation based only on an old handoff, previous conversation, or remembered test results. CI results are the current evidence of what is passing, failing, skipped, and which architectural discrepancies remain acknowledged.
 
 At the beginning of each new task:
 
 1. Inspect the latest successful and failed GitHub Actions runs relevant to the proposed work.
-2. Read the actual verification summaries and artifacts, not just the overall green/red workflow badge.
-3. Record the current known upstream QEMU gaps, their classifications and case counts.
-4. Identify which verification stages ran, which were skipped, and the hardware provenance of the reference results.
-5. Review the relevant native fast-path versus software-fallback comparisons and per-operation execution counts where available.
+2. Read the actual verification summaries and artifacts, not just the overall workflow badge.
+3. Record the current known upstream QEMU gaps, their classifications, and case counts.
+4. Identify which verification stages ran, which were skipped, and the hardware provenance of reference results.
+5. Review relevant native fast-path versus software-fallback comparisons and per-operation execution counts where available.
 6. Explicitly acknowledge this baseline in the implementation plan or coding-agent prompt before changing code.
 
-### Additional requirements for TCG and FPU optimization work
+### TCG and CPU/FPU Optimization Requirements
 
 Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat fallbacks, or related execution state:
 
@@ -42,20 +42,12 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Preserve existing known-gap classifications and regression cases unless an independently verified architectural fix justifies changing them.
 - Do not mistake agreement between two QEMU execution paths for proof of correctness against physical hardware.
 - Measure native fast-path execution counts to establish that the optimization is actually exercised.
-- Compare the changed binary against the same binary with the relevant optimization disabled, rather than relying on historical benchmark results.
-- Check for interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
+- Compare the changed binary against the same binary with the relevant optimization disabled.
+- Check interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
 
-### Mandatory CI Verification Expansion Rule for All Future TCG / CPU / FPU Optimizations (T37)
+**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, synchronizing their documentation, proving fast-path activation and architectural equivalence, and testing optimization isolation. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
 
-**This rule is mandatory and non-negotiable for every future coding agent working on TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimizations.** See [`T37` in `docs/TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) for the full rationale behind why strict Pentium 4 Northwood (SSE2 max, 1 vCPU) compatibility verification is foundational to Y2KBox.
-
-- **Local verification is NEVER sufficient to declare a TCG optimization "good enough":** Every new or modified TCG optimization — including JIT trampolines (`hx87`, `hsse_try`), C hardware fast paths, inline TCG instruction translations, lazy-flag/exception shortcuts, or kill-switch/isolation flags — **MUST** expand the automated CI verification suites (`xp/x87verify/`, `xp/sseverify/`, `xp/fpuverify/`, `xp/mmxverify/`, `xp/cpuburn/`, and/or `xp/bench/tcg_arch_test.asm` in `.github/workflows/build.yml`, `.github/workflows/x87-fpu-verification.yml`, and `.github/workflows/sse-sse2-verification.yml`) in the **same PR/commit series** before the optimization is considered complete or mergeable.
-- **Keep verification-suite READMEs synchronized with implementation and CI coverage:** Whenever a change in this PR/commit series adds, removes, expands, or otherwise changes a verification suite’s tests, coverage, execution modes, supported instruction scope, case counts, or verification behavior, update the affected suite’s `README.md` in the same PR/commit series. This applies to all affected suites under `xp/`, including `xp/x87verify/`, `xp/sseverify/`, `xp/fpuverify/`, `xp/mmxverify/`, and `xp/cpuburn/`. Ensure documented case counts, coverage descriptions, commands, and CI behavior match the actual implementation; do not leave stale figures or descriptions after expanding a suite.
-- **Prove both fast-path activation and bit-exactness per operation/family in CI:** Do not rely on an aggregate counter or assume a new fast path was exercised. CI must explicitly assert that every new fast path or JIT trampoline family actually fires (`hx87_jit_fast > 0`, `hx87_fast > 0`, `hsse_jit_fast > 0`, `sse_fast > 0`, etc.) and matches SoftFloat and physical-hardware references bit-for-bit across directed edge cases (NaNs, denormals, signed zeros, rounding modes, unmasked exceptions, stack/alignment/memory-fault restart atomicity).
-- **Prove isolation and fallback independence in CI:** Every optimization kill-switch (e.g., `Y2KBOX_NO_HX87`, `Y2KBOX_NO_HX87_JIT`, `Y2KBOX_NO_SSE_FAST`, `Y2KBOX_NO_HSSE_JIT`) must be tested in CI to verify that disabling the optimization cleanly zeroes its counter while leaving underlying C-helper and SoftFloat paths independently verified bit-for-bit.
-- **CI green across all required suites before completion:** Never mark a TCG optimization ready until the final head commit's hosted GitHub Actions workflows (`build` Linux + Windows + `cpuburn-test`, `x87-fpu-verification`, `sse-sse2-verification`) have all executed and passed 100% green with zero weakened or skipped T37 checks.
-
-### During implementation and before merging
+### During Implementation and Before Merging
 
 - Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
 - Investigate new failures and newly classified gaps rather than silently accepting them.
@@ -63,38 +55,14 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Record newly discovered discrepancies with reproducible evidence and explicit classifications.
 - Before merging, inspect the final head commit's actual workflow conclusions and verification summaries. A skipped, unavailable, or unexecuted stage must never be reported as a pass.
 
-The objective is to ensure every new contribution starts with an accurate understanding of the current architectural and performance baseline, and that subsequent changes improve it without hiding existing problems.
+### New-Agent Onboarding Instructions
 
+1. Read `AGENTS.md` first. For onboarding, read only sections 0–3 of this file, the task-heading/status overview in `TASKS.md`, and the complete entry for the task you will claim or continue. Read `WORKLOAD_ACTIVE_SESSION.md` and `WORKLOG_INDEX.md`. Do not read this entire handoff, the entire task archive, or the full `WORKLOG.md` by default. Use the index to open only relevant historical sessions, and verify important old claims against current source and current owner decisions. This handoff describes the owner/maintainer workflow; external contributors should follow `CONTRIBUTING.md` and submit pull requests to `main`.
+2. Follow the model-specific local build policy in section 7: Gemini 4 Neon has standing authorization for ordinary local configure/build and standard checks; all other agents need explicit owner authorization. Gemini 4 Neon also has standing authorization for relevant, bounded benchmark/A-B work; all other agents need explicit authorization. Claude's configured status hook reports pushed CI/Codacy results on a later prompt; Gemini/Codex sessions must finish without polling and leave result review to the owner or a later session.
+3. **Owner/maintainer workflow:** work directly on `main`, commit small, and push often. Do not create branches or pull requests on your own initiative for this authorized maintainer workflow; create one only when the owner explicitly asks for it (the owner may also open a pull request himself). Before every write, fetch the latest `main` and the exact target file; verify the HEAD and file blob SHA, and abort/reapply if either has moved. Never force-push. This is not the workflow for external contributors.
+4. Checkpoint proactively; do not wait until the execution budget is nearly exhausted. Push a coherent, safe, recoverable state directly to `main` (never knowingly push broken or internally inconsistent changes), then update `TASKS.md` with the current status and an exact "Resume here:" instruction, and append completed work, evidence, and outstanding issues to `WORKLOG.md`. Refresh `WORKLOAD_ACTIVE_SESSION.md` only when the next-session immediate focus or resume instructions materially change; do not add a numbered session entry. If no safe checkpoint exists, do not push broken changes merely to preserve progress; document the unpushed work and recovery steps.
 
-1. Read `AGENTS.md` first. For onboarding, read only sections 0-3 of this file,
-   the task-heading/status overview in `TASKS.md`, and the complete entry for the
-   task you will claim or continue. Read `WORKLOAD_ACTIVE_SESSION.md` and
-   `WORKLOG_INDEX.md`. Do not read this entire handoff, the entire task archive,
-   or the full `WORKLOG.md` by default. Use the index to open only relevant
-   historical sessions, and verify important old claims against current source
-   and current owner decisions. This handoff describes the owner/maintainer
-   workflow; external contributors should follow `CONTRIBUTING.md` and submit
-   pull requests to `main`.
-2. Follow the model-specific local build policy in section 7: Gemini 4 Neon has
-   standing authorization for ordinary local configure/build and standard checks;
-   all other agents need explicit owner authorization. Gemini 4 Neon also has
-   standing authorization for relevant, bounded benchmark/A-B work; all other
-   agents need explicit authorization. Claude's configured status hook reports pushed CI/Codacy results on a later prompt; Gemini/Codex sessions must finish without polling and leave result review to the owner or a later session.
-3. **Owner/maintainer agent workflow:** work directly on `main`, commit small,
-   and push often. Do not create branches or pull requests on your own initiative for
-   this authorized maintainer workflow; create one only when the owner explicitly asks
-   for it (the owner may also open a pull request himself). Before every write, fetch the latest `main` and the exact
-   target file; verify the HEAD and file blob SHA, and abort/reapply if either has
-   moved. Never force-push. This is not the workflow for external contributors.
-4. Checkpoint proactively; do not wait until the execution budget is nearly exhausted.
-   Push a coherent, safe, recoverable state directly to `main` (never knowingly push
-   broken or internally inconsistent changes), then update `TASKS.md` with the current
-   status and an exact "Resume here:" instruction, append completed work/evidence/
-   and outstanding issues to `WORKLOG.md`. Refresh `WORKLOAD_ACTIVE_SESSION.md` only
-   when the next-session immediate focus or resume instructions materially change;
-   do not add a numbered session entry. If no safe checkpoint exists, do not push
-   broken changes merely to preserve progress; document the unpushed work and recovery steps.
-The normal workflow is sequential handoff between agents (for example, Claude to Gemini or Codex); the shared files are the durable continuity record, not a shared live memory. Parallel work is allowed only when deliberately intended, with task claims coordinated and writes to `main` serialized. If two tasks touch `hw/i386/pc*.c` (T01, T05, T06), coordinate through TASKS.md.
+The normal workflow is sequential handoff between agents (for example, Claude to Gemini or Codex); the shared files are the durable continuity record, not a shared live memory. Parallel work is allowed only when deliberately intended, with task claims coordinated and writes to `main` serialized. If two tasks touch `hw/i386/pc*.c` (T01, T05, T06), coordinate through `TASKS.md`.
 
 ## 1. Project aim and non-negotiable constraints (owner decisions)
 
