@@ -29,8 +29,10 @@ real x86 SSE/SSE2 silicon.
 1. **Stage 0 — Execution-Path Isolation (`Y2KBOX_NO_HX87`, `Y2KBOX_NO_SSE_FAST`, and `Y2KBOX_NO_HSSE_JIT`):**
    Verifies five targeted configurations that independently exercise the x87 path, the
    SSE2 C-helper path with JIT disabled, the SSE2 JIT path, and combined fast paths.
-   `Y2KBOX_NO_HSSE_JIT=1` disables only the `hsse_try` JIT trampolines; it does not
-   disable `Y2KBOX_NO_SSE_FAST`'s C-helper fast paths. Runtime
+   `Y2KBOX_NO_HSSE_JIT=1` disables only the `hsse_try` JIT trampolines; the SSE2
+   C-helper fast paths remain available. Conversely, `Y2KBOX_NO_SSE_FAST=1`
+   disables the C-helper fast paths **and also suppresses the JIT path**, because
+   JIT enablement requires `sse_fast` to be enabled. Runtime
    `Y2KBOX_FP_PATH_STATS=1` counters assert the expected `hx87_fast`, `sse_fast`,
    `hsse_jit_enabled`, and `hsse_jit_fast` dispatch, while all configurations retain
    bit-identical guest checksums (`SSE=666D99E3 X87=4B27C885 ISO=FB5F2B3B`).
@@ -71,10 +73,12 @@ The SSE2 fast paths now have two separately controlled layers:
 - **`hsse_try` JIT trampolines (`hsse_jit_fast`):** 16 register-preserving native
   trampolines cover `ADD/SUB/MUL/DIV × PS/SS/PD/SD`. The `DIV` forms are JIT-only in
   this inventory; the `SQRT` forms use the native helper path, not `hsse_try`.
-- **Independent controls:** `Y2KBOX_NO_SSE_FAST=1` disables the native SSE2 C-helper
-  fast paths; `Y2KBOX_NO_HSSE_JIT=1` disables only the `hsse_try` JIT trampolines.
-  With both variables unset/zero, both layers may run. `Y2KBOX_NO_HX87` controls the
-  separate host-x87 path and does not substitute for either SSE2 switch.
+- **Control relationship:** `Y2KBOX_NO_HSSE_JIT=1` disables only the `hsse_try`
+  JIT trampolines, leaving native C-helper fast paths available. `Y2KBOX_NO_SSE_FAST=1`
+  disables the C-helper fast paths **and** prevents JIT activation (the JIT enable
+  predicate requires `!sse_fast_off`). Thus the switches are separate controls but
+  not fully orthogonal: disabling SSE fast paths also disables the JIT layer.
+  `Y2KBOX_NO_HX87` controls the separate host-x87 path.
 - **Counters:** `sse_fast` counts native SSE2 fast-path executions; `hsse_jit_fast`
   counts the JIT-trampoline subset. The verifier checks both independently.
 - **Host MXCSR invariant:** Y2KBox never modifies the host `MXCSR` register (unlike host-x87
