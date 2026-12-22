@@ -316,3 +316,7 @@ See Sessions 82–115 in `WORKLOG.md` for the detailed chronology and evidence.
 
 ## Session 216
 - **Session 216 — PR #53 verification and I.G.I.-2 trace follow-up:** added per-operation host-x87/SSE2 CI gates and further Guest Tools hook attempts; owner re-test still produced no useful I.G.I.-2 D3D telemetry, so guest-side tracing is paused. See [Session 216 in `WORKLOG.md`](WORKLOG.md#session-216--pr-50pr-53-host-x87--sse2avx-ci-gates-t37-handoff-rule-ldrloaddllddraw7-trace-fix-and-a99cef7-scene-1-analysis).
+
+
+## Session 217
+- **Session 217 — PR #53 merged:** recorded merge commit `20ddae454c47bdf7c4c2bb33aaab3289eae9636e` and the owner's Windows XP regression disposition for core-code commit `25e77fc` (no regressions in other games reported). T37 remains open pending assessment of I.G.I.-2 performance; guest D3D tracing remains paused. See [Session 217 in `WORKLOG.md`](WORKLOG.md#session-217--pr-53-merged-igi-2-optimization-follow-up-and-owner-xp-regression-disposition).
