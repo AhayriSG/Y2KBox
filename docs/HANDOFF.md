@@ -141,8 +141,9 @@ The normal workflow is sequential handoff between agents (for example, Claude to
     frame rates in #29 are a separate guest/graphics performance issue, not a KVM
     runtime blocker. T17 is complete; Linux remains KVM-only and Windows remains
     TCG/MTTCG-only. The `/dev/kvm` availability check and actionable no-fallback
-    launcher behavior remain product requirements, tracked separately from accelerator
-    restoration.
+    launcher behavior remain product requirements; the negative-path UX was not
+    established by these community runtime reports and should be validated separately
+    if it is not already implemented.
 * **Host:** x86-64, **x86-64-v3 minimum**, **Windows and Linux only** (no macOS, BSD,
   Solaris, ...). AVX-512 stays runtime-detected (measured: no gain for SSE2 guests).
 * **SDL display policy (owner decision, 2026-11-22):** SDL is a fixed-size
