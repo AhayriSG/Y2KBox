@@ -287,23 +287,6 @@ Implement in independently reviewable increments:
 
 This is a **CPU compatibility and correctness** task, not an attempt to emulate the physical Pentium 4 at cycle or microarchitectural level. Y2KBox succeeds when the intended Windows XP-era software and games behave correctly and reliably within the supported guest CPU contract. Do not add cycle-accurate timing, undocumented pipeline behavior, bus-level simulation or later x86 extensions as requirements.
 
-### Related task context
-
-The following tasks contain implementation, performance and verification work
-that is relevant to this CPU-compatibility effort. They remain independently
-tracked; their scopes and completion criteria are not absorbed into T37.
-
-* **[T13 — Windows TCG performance for ALL guest instruction classes](#t13-p1-windows-tcg-performance-for-all-guest-instruction-classes):**
-  Tracks Windows TCG performance across supported guest instruction classes,
-  including the existing x87 fast paths and verification infrastructure.
-  T37 complements this work with broader architectural correctness and
-  interaction coverage; it does not turn T13 into a CPU-verification task.
-
-* **[T32 — Recover PR #12 native host-x87 JIT trampolines](#t32-p1-recover-pr-12-native-host-x87-jit-trampolines):**
-  Completed recovery of native host-x87 JIT optimizations, including
-  fast-path activation and isolation verification. T37 extends the wider
-  CPU verification coverage around these and other execution paths.
-
 ### Preserve and extend the existing verification system
 
 * Retain and extend the existing CI checks; do not replace, weaken or silently reduce:
@@ -485,6 +468,83 @@ The transient vertex-stretching and related visual anomalies formerly tracked as
 
 These observations may justify targeted follow-up when reproducible evidence becomes available, including checking CPU architectural behavior and its interaction with guest timing, exceptions, state restoration and graphics presentation. They do not, by themselves, prove a CPU defect, a shared root cause, or a regression in Y2KBox. Do not add game-specific workarounds or expand T37's scope into cycle-accurate Pentium 4 emulation. The purpose of T37 remains stronger architectural verification of the supported Northwood non-HT/SSE2 guest contract so that compatibility defects can be detected, minimized, fixed and permanently guarded by CI.
 
+### Related task context
+
+The complete T13 and T32 task records are kept here because their performance,
+implementation and verification work directly informs T37. Their task IDs,
+statuses, scope and completion criteria remain distinct; this placement does
+not make either one a T37 subtask.
+
+#### T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
+**Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
+
+Primary performance target: Windows TCG. Linux product runtime is KVM-only; do not
+use Linux TCG timings as a product performance target. Scope is all XP guest
+instruction classes up to SSE2, not only SSE2. Use `xp/bench/perf.py` and the
+baseline/methodology in `xp/bench/README.md`. Historical profiling, implementation
+details, and measurements are indexed under TCG performance in `WORKLOG_INDEX.md`
+(especially Sessions 73-80); do not duplicate that full history here.
+
+* **T13e — cross-game scene-transition stalls: DONE (CI-verified).** The original
+  multi-second FlatView topology rebuild bottleneck was removed by the ordered-tree
+  renderer; the legacy implementation remains available only through
+  `Y2KBOX_FLATVIEW_VERIFY=1`. Owner reports the original Joint Operations freezes
+  are no longer noticeable and FIFA 2003 is substantially improved. Residual FIFA
+  hitches and F1 crowded-grid slowdown are separate follow-ups, not evidence that
+  the original FlatView fix failed. See [Sessions 74](WORKLOG.md#L1555) and [80](WORKLOG.md#L1670).
+* **T13e-F1 — F1 Challenge '99-'02 crowded-grid slowdown: IN PROGRESS.** Earlier work reduced DXVK buffer-lock overhead and removed several x87, PIO, VAPIC SMC, TB-lookup, VMVGA/BQL, and memory-topology costs. The remaining crowded-grid behavior still needs fresh, comparable profiling. Do not widen deferred-update batching or change guest-visible update ordering: previous captures showed each update consumed before another could merge. Historical implementation and measurements: [Sessions 75–80](WORKLOG.md#L1564), [115](WORKLOG.md#L2057), and [148–153](WORKLOG.md#L2393).
+   - **Separate observed symptoms:** Hitman 2: Silent Assassin's Sicily intro transition still has a slow text fade before the cinematic; Colin McRae Rally 3 has loading-screen rendering and Career loading stalls also observed in VMware. Their causes are unconfirmed; do not assume a shared cause or identify CMR3 as a Y2KBox regression without an earlier-build comparison.
+* **T13 profiling P1 — per-second TCG counters and attribution coverage: DONE.** The Windows x64 sampler emits per-second interval deltas for the existing TCG counters and capture metadata for symbol resolution and sample/timeline caps. Simple-mode PERFSTATS remains authoritative for performance comparisons; Full/Detailed-mode timings are diagnostic only. Validation and capture evidence: [Sessions 145–147](WORKLOG.md#L2355).
+* **Current resume:** start with the latest owner-supplied capture. Establish its
+  exact game, scene, weather, resolution, and duration before comparing against a
+  matching baseline. Inspect the complete `Y2KBOX-PERF`/`Y2KBOX-PROF` records;
+  `cpu.exec` aggregate timing alone does not identify a bottleneck. Keep F1 crowded-grid profiling separate from FIFA residual hitches; agents may analyze supplied captures. Make no source change until a repeatable hotspot
+  is isolated.
+* **T13a x87: PAUSED.** Existing guarded host-x87 fast paths remain: arithmetic,
+  square root, exact integer loads, and normal-finite FST m32/m64 stores, with
+  SoftFloat fallback and the `XPQEMU_NO_HX87=1` differential kill switch.
+  The legacy `xp/bench/x87cmp.sh` / 46-operation harness has been retired:
+  its remaining useful coverage was migrated into the maintained
+  `xp/x87verify/` suite in PRs [#15](https://github.com/AhayriSG/Y2KBox/pull/15),
+  [#16](https://github.com/AhayriSG/Y2KBox/pull/16), and
+  [#18](https://github.com/AhayriSG/Y2KBox/pull/18). The current suite provides
+  Stage 1 hardware-reference vs SoftFloat checks, Stage 2 host-x87 fast-path vs
+  SoftFloat checks, directed edge cases, randomized operands, and the IA-32
+  Northwood-targeted assembly audit; hosted CI still does not constitute physical
+  Pentium 4 Northwood validation. This verification work does not establish a
+  general application performance gain. Do not expand host-x87 fast paths without
+  representative XP workload evidence. The two remaining x87 precision gap
+  families (`GAP-001` C1 round-up bit and `GAP-005` 80-bit `FSIN`/`FCOS`/`FSINCOS`/`FPTAN`
+  precision) are tracked in **T31** below. See WORKLOG Sessions 77, 178, 181–183,
+  and `xp/x87verify/README.md`.
+* **T13b call/ret and TB lookup: IN PROGRESS.** Jump-cache fast paths and sparse non-global invalidation are implemented; CI and owner XP validation for the latest non-global path remain pending. Do not duplicate the optimization chronology here; see [Sessions 78–79](WORKLOG.md#L1626), [147–148](WORKLOG.md#L2375), and [153](WORKLOG.md#L2536).
+* **T13c REP string operations: TODO.** Consider whole-span host `memmove`/`memset`
+  only for plain RAM within a page, DF=0, and no watchpoints. Preserve the generic
+  path for MMIO, page crossings, and self-modifying-code pages.
+* **T13d legacy XMM register caching: DONE.** The cache and Win64 five-register
+  pressure guard are retained. Linux and Windows A/B results were effectively
+  near-neutral; no broad speedup was demonstrated. Do not expand without generated-
+  code profiling and a targeted benchmark. See WORKLOG Sessions 68 and 77-79.
+* Other candidates (lazy flags/helper exits, SoftMMU/TLB, TB chaining/invalidation,
+  interrupts/ring transitions, sysenter/int 2e, timers, storage, SVGA3D, MTTCG)
+  must be prioritized from measured Windows XP workload evidence, not assumptions.
+* For every change: record comparable A/B measurements and methodology in
+  `WORKLOG.md`, retain relevant regression tests, and obtain the normal CI result.
+  Do not add recurring CI performance benchmarks.
+
+#### T32 (P1) Recover PR #12 native host-x87 JIT trampolines — 🟢 DONE
+
+**Status:** DONE 2026-12-19 (PR #30 merged as `dc722b22398c6f573b7857c4024123d791a11334`). Hosted Linux/Windows builds and the x87/FPU and SSE/SSE2 verification workflows passed. Owner has continued using post-T32 Windows XP builds and confirmed the recovered implementation is in use, but reports no noticeable real-world performance difference or improvement from T32 so far; no controlled before/after game benchmark figures were collected. The implementation and automated/runtime verification are complete; benchmark numbers would be useful additional performance data, not a remaining completion gate. Separate physical Pentium 4 Northwood silicon validation remains unavailable and is not represented as completed.
+
+Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final head `09d8c8e8fbadeb9e41f77c32f80d8cc4422c7bc7`) and recover **only** the architecturally sound native host-x87 JIT trampoline optimizations on top of current `main` (post-PR #28):
+
+* **In scope (recovered & hardened):**
+  * 30 register-preserving shared host-x87 JIT trampolines in `tcg/x86_64/tcg-target-hx87.c.inc` (`m32`×6, `m64`×6, `ST0_STN`×6, `STN_ST0`×6, `STN_ST0_pop`×6), hardened with `env->fptags` stack-underflow guards, `fnstsw` `SW.C1` round-up capture (preserving PR #28 `GAP-001`), exact `0x7ffe`/`0x7fe` normal-range ceilings, and zero-overhead opt-in `Y2KBOX_FP_PATH_STATS` counters.
+  * Inline `FNSTCW` load in `target/i386/tcg/translate.c` (`case 0x0f`) and hardened masked `FLDCW` hot-keep fast path in `target/i386/tcg/fpu_helper.c` (preserving `hx87.cw_valid` Win64 invalidation, `hx87.owner`/`epoch`, `update_fp_status`, and `fpu_update_es_b`).
+  * Independent diagnostic switch `Y2KBOX_NO_HX87_JIT=1` (strictly orthogonal to `Y2KBOX_NO_HX87=1` and `Y2KBOX_NO_SSE_FAST=1`) and appended `hx87_jit_enabled`/`hx87_jit_fast` fields in `Y2KBOX_FP_PATH_STATS`, plus `hx87_no_jit` isolation verification in `xp/x87verify/run_x87_verify.sh`, `xp/fpuverify/run_fpu_verify.sh`, and `xp/cpuburn/run_cpuburn.py`.
+* **Explicitly excluded (out of scope or superseded):** VMVGA BQL-free FIFO/SYNC/BUSY, QHT/JumpCache/SoftTLB, `RDPMC` stub, host-x87 inline asm/libm trig/`FRNDINT` (superseded by PR #28 deterministic 80-bit SoftFloat trig), and value-returning `FSTS_ST0`/`FSTL_ST0` trampolines (superseded by `#PF`-atomic `gen_fsts_mem`/`gen_fstl_mem`).
+* **Verification / completion evidence:** PR #30 merged; hosted Linux and Windows builds passed; x87/FPU and SSE/SSE2 verification workflows passed, including the JIT-isolation coverage. Owner has used subsequent Windows XP builds with the recovered implementation enabled, but reports that T32 has produced no perceptible performance improvement in normal use so far. No controlled before/after A/B benchmark values were recorded, so no quantitative NFSU2 performance gain is claimed; the subjective lack of a noticeable gain should not be confused with a correctness or verification failure. F1 Challenge and Joint Operations were subsequently run on Windows XP without reported regressions. Physical Pentium 4 Northwood silicon validation remains a separate hardware-validation item and was not performed as part of this task.
+
 
 ## T04 (P1) Inline PSHUFD / PSHUFLW / PSHUFHW / PUNPCK* / PACK* / SHUFPS — 🟢 DONE
 **Status:** DONE 2026-11-18 (implementation 746dae5; benchmark recorded df28ec6)
@@ -663,62 +723,7 @@ The PR's implementation, CI result, and owner acceptance satisfy this task's gra
 
 **Merge commit:** `9583b2c2ed6978bf61378dad06e35f71d3fdff82`
 
-## T13 (P1) Windows TCG performance for ALL guest instruction classes — 🟡 IN PROGRESS
-**Status:** IN PROGRESS (T13e-F1 active; other subtracks retain their statuses)
 
-Primary performance target: Windows TCG. Linux product runtime is KVM-only; do not
-use Linux TCG timings as a product performance target. Scope is all XP guest
-instruction classes up to SSE2, not only SSE2. Use `xp/bench/perf.py` and the
-baseline/methodology in `xp/bench/README.md`. Historical profiling, implementation
-details, and measurements are indexed under TCG performance in `WORKLOG_INDEX.md`
-(especially Sessions 73-80); do not duplicate that full history here.
-
-* **T13e — cross-game scene-transition stalls: DONE (CI-verified).** The original
-  multi-second FlatView topology rebuild bottleneck was removed by the ordered-tree
-  renderer; the legacy implementation remains available only through
-  `Y2KBOX_FLATVIEW_VERIFY=1`. Owner reports the original Joint Operations freezes
-  are no longer noticeable and FIFA 2003 is substantially improved. Residual FIFA
-  hitches and F1 crowded-grid slowdown are separate follow-ups, not evidence that
-  the original FlatView fix failed. See [Sessions 74](WORKLOG.md#L1555) and [80](WORKLOG.md#L1670).
-* **T13e-F1 — F1 Challenge '99-'02 crowded-grid slowdown: IN PROGRESS.** Earlier work reduced DXVK buffer-lock overhead and removed several x87, PIO, VAPIC SMC, TB-lookup, VMVGA/BQL, and memory-topology costs. The remaining crowded-grid behavior still needs fresh, comparable profiling. Do not widen deferred-update batching or change guest-visible update ordering: previous captures showed each update consumed before another could merge. Historical implementation and measurements: [Sessions 75–80](WORKLOG.md#L1564), [115](WORKLOG.md#L2057), and [148–153](WORKLOG.md#L2393).
-   - **Separate observed symptoms:** Hitman 2: Silent Assassin's Sicily intro transition still has a slow text fade before the cinematic; Colin McRae Rally 3 has loading-screen rendering and Career loading stalls also observed in VMware. Their causes are unconfirmed; do not assume a shared cause or identify CMR3 as a Y2KBox regression without an earlier-build comparison.
-* **T13 profiling P1 — per-second TCG counters and attribution coverage: DONE.** The Windows x64 sampler emits per-second interval deltas for the existing TCG counters and capture metadata for symbol resolution and sample/timeline caps. Simple-mode PERFSTATS remains authoritative for performance comparisons; Full/Detailed-mode timings are diagnostic only. Validation and capture evidence: [Sessions 145–147](WORKLOG.md#L2355).
-* **Current resume:** start with the latest owner-supplied capture. Establish its
-  exact game, scene, weather, resolution, and duration before comparing against a
-  matching baseline. Inspect the complete `Y2KBOX-PERF`/`Y2KBOX-PROF` records;
-  `cpu.exec` aggregate timing alone does not identify a bottleneck. Keep F1 crowded-grid profiling separate from FIFA residual hitches; agents may analyze supplied captures. Make no source change until a repeatable hotspot
-  is isolated.
-* **T13a x87: PAUSED.** Existing guarded host-x87 fast paths remain: arithmetic,
-  square root, exact integer loads, and normal-finite FST m32/m64 stores, with
-  SoftFloat fallback and the `XPQEMU_NO_HX87=1` differential kill switch.
-  The legacy `xp/bench/x87cmp.sh` / 46-operation harness has been retired:
-  its remaining useful coverage was migrated into the maintained
-  `xp/x87verify/` suite in PRs [#15](https://github.com/AhayriSG/Y2KBox/pull/15),
-  [#16](https://github.com/AhayriSG/Y2KBox/pull/16), and
-  [#18](https://github.com/AhayriSG/Y2KBox/pull/18). The current suite provides
-  Stage 1 hardware-reference vs SoftFloat checks, Stage 2 host-x87 fast-path vs
-  SoftFloat checks, directed edge cases, randomized operands, and the IA-32
-  Northwood-targeted assembly audit; hosted CI still does not constitute physical
-  Pentium 4 Northwood validation. This verification work does not establish a
-  general application performance gain. Do not expand host-x87 fast paths without
-  representative XP workload evidence. The two remaining x87 precision gap
-  families (`GAP-001` C1 round-up bit and `GAP-005` 80-bit `FSIN`/`FCOS`/`FSINCOS`/`FPTAN`
-  precision) are tracked in **T31** below. See WORKLOG Sessions 77, 178, 181–183,
-  and `xp/x87verify/README.md`.
-* **T13b call/ret and TB lookup: IN PROGRESS.** Jump-cache fast paths and sparse non-global invalidation are implemented; CI and owner XP validation for the latest non-global path remain pending. Do not duplicate the optimization chronology here; see [Sessions 78–79](WORKLOG.md#L1626), [147–148](WORKLOG.md#L2375), and [153](WORKLOG.md#L2536).
-* **T13c REP string operations: TODO.** Consider whole-span host `memmove`/`memset`
-  only for plain RAM within a page, DF=0, and no watchpoints. Preserve the generic
-  path for MMIO, page crossings, and self-modifying-code pages.
-* **T13d legacy XMM register caching: DONE.** The cache and Win64 five-register
-  pressure guard are retained. Linux and Windows A/B results were effectively
-  near-neutral; no broad speedup was demonstrated. Do not expand without generated-
-  code profiling and a targeted benchmark. See WORKLOG Sessions 68 and 77-79.
-* Other candidates (lazy flags/helper exits, SoftMMU/TLB, TB chaining/invalidation,
-  interrupts/ring transitions, sysenter/int 2e, timers, storage, SVGA3D, MTTCG)
-  must be prioritized from measured Windows XP workload evidence, not assumptions.
-* For every change: record comparable A/B measurements and methodology in
-  `WORKLOG.md`, retain relevant regression tests, and obtain the normal CI result.
-  Do not add recurring CI performance benchmarks.
 
 ## T14 (P1) Threading model and thread pinning — 🔴 TODO
 **Status:** TODO
@@ -1333,18 +1338,7 @@ Address the two remaining documented x87 precision gap families in one focused P
 * **GAP-005 (`fsin_fcos_fsincos_fptan_double_and_pc`):** Replace 53-bit host-`double` `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` helpers with deterministic 80-bit SoftFloat extended-precision evaluation and architectural 66-bit `pi` argument reduction (`xp/x87verify/` baseline: `1,079`; `xp/fpuverify/` extended baseline: `4`).
 * **Verification & hardware-provenance contract:** Retain strict hardware-reference verification (`xp/x87verify/`, `xp/fpuverify/`, `xp/sseverify/`), native host-x87 fast-path verification (`Y2KBOX_FP_PATH_STATS` + Stage 2 equivalence), and strict required `cpuburn-test` verification across Linux and Windows CI. Physical Pentium 4 Northwood execution remains a separate hardware-validation requirement; modern hosted virtualized CI runners must never be described as physical Northwood testing.
 * **DoD:** Directed regressions added in `xp/x87verify/` and `xp/fpuverify/` (preserving historical case IDs); strict hardware-reference comparison passes on Linux and Windows CI with `GAP-001` and `GAP-005` resolved, `0` unexpected failures, `100%` Stage 2 fast-path equivalence, native host-x87 exercised, `xp/sseverify/` clean, and `cpuburn-test` `90/90` PASS across all required configurations.
-## T32 (P1) Recover PR #12 native host-x87 JIT trampolines — 🟢 DONE
 
-**Status:** DONE 2026-12-19 (PR #30 merged as `dc722b22398c6f573b7857c4024123d791a11334`). Hosted Linux/Windows builds and the x87/FPU and SSE/SSE2 verification workflows passed. Owner has continued using post-T32 Windows XP builds and confirmed the recovered implementation is in use, but reports no noticeable real-world performance difference or improvement from T32 so far; no controlled before/after game benchmark figures were collected. The implementation and automated/runtime verification are complete; benchmark numbers would be useful additional performance data, not a remaining completion gate. Separate physical Pentium 4 Northwood silicon validation remains unavailable and is not represented as completed.
-
-Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final head `09d8c8e8fbadeb9e41f77c32f80d8cc4422c7bc7`) and recover **only** the architecturally sound native host-x87 JIT trampoline optimizations on top of current `main` (post-PR #28):
-
-* **In scope (recovered & hardened):**
-  * 30 register-preserving shared host-x87 JIT trampolines in `tcg/x86_64/tcg-target-hx87.c.inc` (`m32`×6, `m64`×6, `ST0_STN`×6, `STN_ST0`×6, `STN_ST0_pop`×6), hardened with `env->fptags` stack-underflow guards, `fnstsw` `SW.C1` round-up capture (preserving PR #28 `GAP-001`), exact `0x7ffe`/`0x7fe` normal-range ceilings, and zero-overhead opt-in `Y2KBOX_FP_PATH_STATS` counters.
-  * Inline `FNSTCW` load in `target/i386/tcg/translate.c` (`case 0x0f`) and hardened masked `FLDCW` hot-keep fast path in `target/i386/tcg/fpu_helper.c` (preserving `hx87.cw_valid` Win64 invalidation, `hx87.owner`/`epoch`, `update_fp_status`, and `fpu_update_es_b`).
-  * Independent diagnostic switch `Y2KBOX_NO_HX87_JIT=1` (strictly orthogonal to `Y2KBOX_NO_HX87=1` and `Y2KBOX_NO_SSE_FAST=1`) and appended `hx87_jit_enabled`/`hx87_jit_fast` fields in `Y2KBOX_FP_PATH_STATS`, plus `hx87_no_jit` isolation verification in `xp/x87verify/run_x87_verify.sh`, `xp/fpuverify/run_fpu_verify.sh`, and `xp/cpuburn/run_cpuburn.py`.
-* **Explicitly excluded (out of scope or superseded):** VMVGA BQL-free FIFO/SYNC/BUSY, QHT/JumpCache/SoftTLB, `RDPMC` stub, host-x87 inline asm/libm trig/`FRNDINT` (superseded by PR #28 deterministic 80-bit SoftFloat trig), and value-returning `FSTS_ST0`/`FSTL_ST0` trampolines (superseded by `#PF`-atomic `gen_fsts_mem`/`gen_fstl_mem`).
-* **Verification / completion evidence:** PR #30 merged; hosted Linux and Windows builds passed; x87/FPU and SSE/SSE2 verification workflows passed, including the JIT-isolation coverage. Owner has used subsequent Windows XP builds with the recovered implementation enabled, but reports that T32 has produced no perceptible performance improvement in normal use so far. No controlled before/after A/B benchmark values were recorded, so no quantitative NFSU2 performance gain is claimed; the subjective lack of a noticeable gain should not be confused with a correctness or verification failure. F1 Challenge and Joint Operations were subsequently run on Windows XP without reported regressions. Physical Pentium 4 Northwood silicon validation remains a separate hardware-validation item and was not performed as part of this task.
 
 ## T36 (P1) Eliminate periodic D3D stutter, mouse-movement refresh sensitivity, and 16-bit flip readback stalls — 🟢 DONE (PR #40)
 
