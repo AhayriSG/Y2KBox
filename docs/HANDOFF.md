@@ -380,7 +380,9 @@ idempotent (`git checkout` touched files first).
 ### Environment and packaging constraints
 
 - `CODACY_API_TOKEN` and optional `GITHUB_TOKEN` must come from the environment, never repository files. `.claude/settings.local.json` and `.env*` are git-ignored. Codacy API access is unavailable from the Claude sandbox network; its hook check runs from the owner's machine.
-- **Windows SDL runtime:** the SDL2-compat runtime dynamically loads `SDL3.dll`. The Windows packaging workflow explicitly installs and packages this DLL, collects its runtime dependencies, and checks its presence. Preserve these steps unless the runtime implementation changes and a replacement artifact is verified to launch without them.
+- **SDL startup compatibility:** Keep SDL startup limited to the host functionality Y2KBox actually uses. Optional camera, sensor, and haptic subsystem initialization must never become a prerequisite for launching the emulator. If any optional SDL subsystem is added, initialize it independently and degrade gracefully when its driver is unavailable. [Vita3K issue #3818](https://github.com/Vita3K/Vita3K/issues/3818) documents an SDL startup failure involving unavailable camera drivers and the upstream fix that allowed startup without optional camera, sensor, or haptic drivers. This is a future compatibility warning, not evidence that Y2KBox currently uses those subsystems.
+- **Windows SDL runtime:** The SDL2-compat runtime dynamically loads `SDL3.dll`. The Windows packaging workflow explicitly installs and packages this DLL, collects its runtime dependencies, and checks its presence. Preserve these steps unless the runtime implementation changes and a replacement artifact is verified to launch without them.
+- **SDL runtime and DXVK WSI are separate mechanisms:** The Windows SDL3 runtime dependency is unrelated to the Linux DXVK WSI shim. The latter's SDL2/SDL3 ABI behavior and Windows hidden Win32 window implementation are documented in [Section 8](#8-3d-research-notes).
 
 
 ## 8. 3D research notes
