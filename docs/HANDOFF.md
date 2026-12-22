@@ -1,7 +1,7 @@
 # Y2KBox handoff  -  READ THIS FIRST
 
 Files: `HANDOFF.md` (context, rules, design notes) - `TASKS.md` (claimable work queue) -
-`WORKLOAD_ACTIVE_SESSION.md` (latest ten sessions) - `WORKLOG_INDEX.md` (historical navigation) -
+`WORKLOAD_ACTIVE_SESSION.md` (concise current handoff) - `WORKLOG_INDEX.md` (historical navigation) -
 `WORKLOG.md` (append-only chronological archive) - `README.md` (user-facing project overview).
 Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it building).
 
