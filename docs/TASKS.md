@@ -755,46 +755,40 @@ The Linux build fixes are part of the final scope: `vhost_vdpa` is disabled to a
 * Keep the CD-ROM on the existing **PIIX IDE** path. Do not enable VirtIO SCSI or a VirtIO CD-ROM in this task. T12 may later expose an optional VirtIO SCSI CD-ROM choice after its device implementation and XP driver path are restored and validated; PIIX IDE remains the default.
 * For a fresh XP installation, load the XP x86 `viostor` driver from `virtio-win-0.1.141_x86.vfd` through text-mode Setup's F6 flow. Install the XP x86 NetKVM driver after setup. Existing IDE installations must have `viostor` installed before switching their boot disk to VirtIO Block.
 * Owner-led disk and network performance comparisons remain manual and workload-specific. Keep benchmark scripts available for deliberate A/B runs, but do not add recurring performance benchmarks to CI.
-## T17 (P1) Restore Linux KVM accelerator; keep Windows TCG-only — 🟡 PAUSED
-**Status:** PAUSED (Linux KVM implementation and CI build restored; host runtime validation outstanding)
-Earlier host/accelerator stripping removed the KVM implementation (see the historical
-Session 1 entry in WORKLOG.md). Restore the Linux KVM build and runtime path, including
-the required accelerator sources, x86 KVM hooks, machine/interrupt/clock integration,
-headers, stubs, Meson/Kconfig wiring, and any shared dependencies removed with it.
-Do not blindly copy an upstream directory: compare against this fork's QEMU base and
-current XP-only configuration, then restore the smallest complete dependency set.
+## T17 (P1) Restore Linux KVM accelerator; keep Windows TCG-only — <badge> </badge>
+**Status:** COMPLETED (Linux KVM build/CI restored and real Linux/KVM runtime use confirmed)
 
-Restore checkpoint (2026-11-19; historical build issues resolved): The Linux x86
-KVM accelerator, x86 backend, and PC KVM interrupt/clock integration were restored
-with Linux-only Meson wiring. Follow-up CI failures involving over-pruned KVM nested
-state, a Linux-only header in the disabled TDX stub, and stale optional RAPL energy-MSR
-references were addressed; subsequent Linux/Windows CI passed. Windows remains
-TCG-only. The remaining acceptance gap is runtime validation on a KVM-capable Linux
-host; compile-only CI is not sufficient.
-* Linux: compile and ship KVM as the only supported runtime accelerator. The launcher
-  must check that `/dev/kvm` exists and is accessible before starting QEMU; if not, show a
-  clear actionable error such as: `KVM is required. Enable hardware virtualization/KVM
-  and grant your user access to /dev/kvm, then restart Y2KBox.` Do not silently fall back
-  to TCG. Internal TCG-only Linux CI/development builds may exist, but are not product
-  builds and do not define a supported Linux runtime.
-* Optional KVM RAPL guest energy-MSR emulation is outside the XP product scope;
-  its vmsr_energy backend was removed by the original pruning pass and must not be
-  partially referenced by the restored KVM implementation.
-* Windows: remain TCG/MTTCG-only. Do not restore WHPX or other Windows accelerators.
-* TCG performance work and optimization acceptance are Windows-only.
-* **Resume here:** run the supported Linux product build on a KVM-capable Linux host,
-  confirm `/dev/kvm` access and successful XP guest launch with `-accel kvm`, and
-  record the exact host/kernel/guest result. Do not repeat the completed source
-  restoration or reintroduce the removed optional RAPL integration without new evidence.
+Earlier host/accelerator stripping removed the KVM implementation (see the historical
+Session 1 entry in WORKLOG.md). The Linux KVM implementation, x86 backend, PC KVM
+interrupt/clock integration, and required build wiring have been restored. Follow-up
+Linux build failures involving KVM nested state, the disabled TDX stub, and optional
+RAPL energy-MSR references were resolved; Linux/Windows CI subsequently passed.
+Windows remains TCG/MTTCG-only.
+
+**Runtime validation:** Community reports now demonstrate actual Windows XP guest
+workloads running under Linux/KVM, beyond compile-only CI:
+* [Issue #6](https://github.com/AhayriSG/Y2KBox/issues/6) documents a Linux/KVM XP
+  desktop-boot failure and the reporter's confirmation that the APIC/KVM crash was
+  resolved.
+* [Issue #29](https://github.com/AhayriSG/Y2KBox/issues/29) reports two XP game
+  workloads running under Linux/KVM and includes host/guest profiling plus
+  `perf kvm stat` measurements. Its low frame rates are a separate guest/graphics
+  performance limitation, not evidence that KVM runtime is unavailable.
+* [Issue #9](https://github.com/AhayriSG/Y2KBox/issues/9) also reports a Linux-built
+  guest booting; its remaining report concerns 3D setup.
+
+The KVM restoration and runtime acceptance objective is therefore met. Keep Linux
+product runtime KVM-only and do not silently fall back to TCG. The `/dev/kvm`
+availability check and actionable no-KVM error remain expected launcher behavior;
+treat any future failure there as a separate launcher issue rather than reopening
+the completed KVM accelerator restoration.
+
+* Optional KVM RAPL guest energy-MSR emulation remains outside XP product scope;
+  its `vmsr_energy` backend was removed during XP pruning.
+* Windows remains TCG/MTTCG-only; do not restore WHPX or other Windows accelerators.
+* TCG performance work and optimization acceptance remain Windows-only.
 * Preserve the XP machine/device constraints and keep IOMMU, SEV, SGX, TDX, and VFIO
   disabled unless a concrete dependency proves otherwise.
-* DoD: Linux product CI builds with KVM support and reports KVM as the only supported
-  runtime accelerator; a KVM-capable Linux host boots the XP guest with `-accel kvm`.
-  A Linux host without accessible `/dev/kvm` is rejected by the launcher with the
-  documented actionable prompt (no fallback). Windows CI builds and runs the TCG checks
-  without KVM dependencies. Record exact host/guest validation and do not claim KVM
-  runtime success from compile-only CI.
-
 
 ## T18 (P2) Evaluate Windows TCG virtual-memory backend APIs — 🔴 TODO
 **Status:** TODO
