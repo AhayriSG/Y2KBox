@@ -19,11 +19,13 @@ Configured in `.claude/settings.json`:
   context compaction. Recover project context from
   `docs/WORKLOAD_ACTIVE_SESSION.md` and the relevant `docs/HANDOFF.md`/`docs/TASKS.md`
   sections; do not restart full onboarding or reread the worklog.
-- `Stop`: runs `scripts/maintain_active_session.py`. The agent must append
-  the complete new session to `docs/WORKLOG.md` and add its concise summary to
-  `docs/WORKLOAD_ACTIVE_SESSION.md`. The hook removes entries older than the
-  latest ten and blocks session exit if the active summary does not match the
-  latest ten worklog sessions. Never rewrite or prune `docs/WORKLOG.md`.
+- `Stop`: runs `scripts/maintain_active_session.py`. The agent must append the
+  complete new session to `docs/WORKLOG.md`. Update `docs/TASKS.md` when task
+  status or resume instructions change, and refresh `docs/WORKLOAD_ACTIVE_SESSION.md`
+  only when the next-session immediate focus or resume instructions materially
+  change. The hook checks required handoff files and structure; it does not require
+  numbered session entries, roll a ten-session window, or modify either document.
+  Never rewrite or prune `docs/WORKLOG.md`.
 
 After pushing, finish the turn. Do not manually wait for or poll CI/Codacy;
 the status hook reports the result on a later prompt.
