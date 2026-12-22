@@ -755,8 +755,8 @@ The Linux build fixes are part of the final scope: `vhost_vdpa` is disabled to a
 * Keep the CD-ROM on the existing **PIIX IDE** path. Do not enable VirtIO SCSI or a VirtIO CD-ROM in this task. T12 may later expose an optional VirtIO SCSI CD-ROM choice after its device implementation and XP driver path are restored and validated; PIIX IDE remains the default.
 * For a fresh XP installation, load the XP x86 `viostor` driver from `virtio-win-0.1.141_x86.vfd` through text-mode Setup's F6 flow. Install the XP x86 NetKVM driver after setup. Existing IDE installations must have `viostor` installed before switching their boot disk to VirtIO Block.
 * Owner-led disk and network performance comparisons remain manual and workload-specific. Keep benchmark scripts available for deliberate A/B runs, but do not add recurring performance benchmarks to CI.
-## T17 (P1) Restore Linux KVM accelerator; keep Windows TCG-only — 🟢 COMPLETED
-**Status:** COMPLETED (Linux KVM build/CI restored and real Linux/KVM runtime use confirmed)
+## T17 (P1) Restore Linux KVM accelerator; keep Windows TCG-only — 🟢 DONE
+**Status:** DONE (Linux KVM build/CI restored and real Linux/KVM runtime use confirmed)
 
 Earlier host/accelerator stripping removed the KVM implementation (see the historical
 Session 1 entry in WORKLOG.md). The Linux KVM implementation, x86 backend, PC KVM
