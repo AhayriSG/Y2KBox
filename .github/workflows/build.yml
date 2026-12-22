@@ -168,7 +168,7 @@ jobs:
               -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d | tee tcg_arch_test_kvm.out || true
             grep -q '^OK' tcg_arch_test_kvm.out
           fi
-      - name: Mandatory SVGA FIFO, BQL & SDL2 concurrency verification (Linux Layers A-D)
+      - name: SVGA FIFO, BQL & SDL2 concurrency verification (Layers A-D - Unit/Model + Stress + ASan/UBSan + TSan + Multi-seed)
         timeout-minutes: 10
         run: |
           bash xp/bench/run_concurrency_verify.sh --mode all
@@ -415,7 +415,7 @@ jobs:
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 -drive file=tcg_arch_test.img,format=raw,if=ide \
             -chardev file,id=d,path=tcg_arch_test.out -device isa-debugcon,iobase=0x402,chardev=d || true
           cat tcg_arch_test.out; grep -q '^OK' tcg_arch_test.out
-      - name: Mandatory SVGA FIFO, BQL & SDL2 concurrency verification (Windows MSYS2 UCRT64, Layers A/B/D)
+      - name: SVGA FIFO, BQL & SDL2 concurrency verification (Windows MSYS2 UCRT64, Layers A/B/D)
         timeout-minutes: 10
         run: |
           bash xp/bench/run_concurrency_verify.sh --mode windows
