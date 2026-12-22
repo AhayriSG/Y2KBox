@@ -16,7 +16,7 @@ Keep each project record in its canonical document; do not duplicate detailed hi
 
 Before adding documentation, check whether the information already has a canonical home. Update that record first, then add only the minimum necessary status, navigation links, or handoff instructions.
 
-## 0. If you are a new AI/human taking over (2 minutes)
+## 0. If you are a new AI/human taking over
 
 ### CI Baseline Review — Mandatory Before New Work
 
