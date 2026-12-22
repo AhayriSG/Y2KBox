@@ -26,55 +26,43 @@ their contributors.
   <tr>
     <td align="center">
       <img src="docs/images/_BF2%233.JPG" alt="Battlefield 2" width="240"><br>
-      <strong>Battlefield 2</strong>
     </td>
     <td align="center">
       <img src="docs/images/_I.G.I%202%20%236.JPG" alt="Project IGI 2" width="240"><br>
-      <strong>Project IGI 2</strong>
     </td>
     <td align="center">
       <img src="docs/images/_CS%20%234%20-%20D3D%20mode.jpg" alt="Counter-Strike in Direct3D mode" width="240"><br>
-      <strong>Counter-Strike (Direct3D)</strong>
     </td>
     <td align="center">
       <img src="docs/images/_PES3%20%231.JPG" alt="Pro Evolution Soccer 3" width="240"><br>
-      <strong>Pro Evolution Soccer 3</strong>
     </td>
   </tr>
   <tr>
     <td align="center">
       <img src="docs/images/_JOTR.JPG" alt="Joint Operations: Typhoon Rising" width="240"><br>
-      <strong>Joint Operations: Typhoon Rising</strong>
     </td>
     <td align="center">
       <img src="docs/images/_Sims2.jpeg" alt="The Sims 2" width="240"><br>
-      <strong>The Sims 2</strong>
     </td>
     <td align="center">
       <img src="docs/images/_NFSU2.JPG" alt="Need for Speed: Underground 2" width="240"><br>
-      <strong>Need for Speed: Underground 2</strong>
     </td>
     <td align="center">
       <img src="docs/images/_VC%20%233.jpg" alt="Grand Theft Auto: Vice City" width="240"><br>
-      <strong>Grand Theft Auto: Vice City</strong>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/images/_VGA%20CRT%20shader%20preset%20%232-crop.JPG" alt="Y2KBox with VGA CRT shader preset" width="240"><br>
-      <strong>Y2KBox - VGA CRT shader preset</strong>
+      <img src="docs/images/_Y2KBoxVGACRTShaderPresetcropped.jpg" alt="Y2KBox with VGA CRT shader preset" width="240"><br>
     </td>
     <td align="center">
       <img src="docs/images/_web%20surfing%20-%20protoweb%20proxy%20and%20internet%20explorer.JPG" alt="Web browsing with Internet Explorer through the ProtoWeb proxy" width="240"><br>
-      <strong>Internet Explorer w/ ProtoWeb</strong>
     </td>
     <td align="center">
       <img src="docs/images/_cmr3.JPG" alt="Colin McRae Rally 3" width="240"><br>
-      <strong>Colin McRae Rally 3</strong>
     </td>
     <td align="center">
       <img src="docs/images/far%20cry%201024x768%20everything%20low%20by%20dimman88.webp" alt="Far Cry at 1024x768 with all settings low by dimman88" width="240"><br>
-      <strong>Far Cry</strong>
     </td>
   </tr>
 </table>
