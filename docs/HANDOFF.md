@@ -741,3 +741,34 @@ Shader and post-processing integration
 * **Documentation ownership:** Keep detailed implementation and investigation history in `WORKLOG.md`; keep current status and resume instructions in `TASKS.md`; use `WORKLOG_INDEX.md` to find historical evidence; and use `WORKLOAD_ACTIVE_SESSION.md` only for immediate continuity. Before adding material, check its canonical home and link rather than copying it. Update this handoff's section 2 only when durable project-state facts change. Update `README.md` only when user-facing setup, requirements, or project information changes; it is not a task tracker.
 * **Active-session Stop-hook caveat:** The checked-in `scripts/maintain_active_session.py` still expects numbered `### Session N` entries in `WORKLOAD_ACTIVE_SESSION.md` and blocks when those entries do not match the latest ten `WORKLOG.md` sessions. That behavior conflicts with the current active-handoff policy above and in `WORKLOAD_ACTIVE_SESSION.md`. Do not reintroduce duplicated session history merely to satisfy the stale hook; the hook must be reconciled with the concise-handoff policy before its enforcement can be relied on. Do not claim that the current hook validates the new policy.
 
+
+### 2. Environment & Shell Constraints
+* **Shell & Execution:** The sandbox shell is `dash` (no `<(…)`, no `{a,b}` expansion, no `${var:0:7}`). Always run scripts via explicit `bash` execution. Single commands time out at 300 seconds (run long jobs like ninja via `setsid nohup ... &` and poll).
+* **Network & Auth:** Network allowlist blocks `app.codacy.com` and artifact downloads. GitHub API works, but unauthenticated limits (60/h) exhaust quickly—use an environment token. **Never write `ghp_` tokens to files.**
+
+### 3. Pruning & Dead Code Rules
+* **Location:** Prune/dead-code scripts live in `xp/strip/`.
+* **Safety Checks:** Only prune files *after* confirming the config truly excludes them (a removed option ROM once broke the default NIC). Re-run standard checks afterward.
+* **Host-Dependent Backends:** Host-dependent backends (ui/audio/net/block/util/crypto) look "dead" in a library-poor sandbox—**do not delete them** based on that signal; the dead-code method applies only to config-driven directories.
+
+### 4. Benchmarking & Development
+* **Benchmarks:** The sandbox is noisy. Use run durations of at least 1 second, with a minimum of 3 runs. Keep loop counters off the code page (Self-Modifying Code / SMC makes execution ~50x slower).
+* **Validation:** Always compare a changed binary against the *same* binary with its kill switch enabled, rather than an old build.
+
+
+* CI performance policy: Linux CI is a KVM build plus functional validation job;
+  it does not run TCG timing benchmarks. Windows CI is the only ongoing host for
+  TCG performance A/B measurements. Historical Linux benchmark results remain
+  documented for context but are not repeated.
+
+
+### General SDL diagnostic logging capture (T19)
+
+Current behaviour is documented in the README FAQ ("How do I capture diagnostic logs and
+performance information?"), the T19 entry in `TASKS.md` and the Session 174 entry in
+`WORKLOG.md`. The per-session history of T19 and T26 (Sessions 125-129 and later) lives in
+`WORKLOG.md`; T26 status is tracked in `TASKS.md`. Two rules that are easy to break:
+
+* Do not use `-device vmvga,debug=on`. Keep device creation and debug configuration separate:
+  use `-y2kboxdebugmode` or the frontend's **Diagnostic Logging** setting.
+* **Ctrl+Alt+L** (start/stop capture) is consumed by QEMU's SDL host-hotkey handler.
