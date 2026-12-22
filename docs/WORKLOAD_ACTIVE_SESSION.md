@@ -22,7 +22,7 @@
 
 The task queue is the source of truth. These are the current resume points, not a duplicate of each task's full scope.
 
-1. **T37 — I.G.I.-2: Covert Strike performance (IN PROGRESS).** PR #53 is merged. The owner tested the core-code commit in Windows XP and reported no regressions in other games, but no new I.G.I.-2 FPS result or completed performance target is established. **Resume:** assess the merged build with a comparable I.G.I.-2 workload/capture. Guest-side D3D tracing is explicitly paused; do not add hooks or make API identification a completion requirement without new independent evidence. See [T37 in `TASKS.md`](TASKS.md#t37-p1-igi-2-covert-strike-fps-optimization) and [WORKLOG Sessions 214–217](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix).
+1. **T40 — I.G.I.-2: Covert Strike performance (IN PROGRESS).** PR #53 is merged. The owner tested the core-code commit in Windows XP and reported no regressions in other games, but no new I.G.I.-2 FPS result or completed performance target is established. **Resume:** assess the merged build with a comparable I.G.I.-2 workload/capture. Guest-side D3D tracing is explicitly paused; do not add hooks or make API identification a completion requirement without new independent evidence. See [T40 in `TASKS.md`](TASKS.md#t40-p1-igi-2-covert-strike-fps-optimization) and [WORKLOG Sessions 214–217](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix).
 
 2. **T13e-F1 — F1 Challenge '99-'02 crowded-grid performance (IN PROGRESS).** The earlier general FlatView scene-transition bottleneck is fixed; this is a distinct residual workload. **Resume:** obtain fresh, comparable Windows TCG profiling for the crowded-grid scene, inspect the complete PERFSTATS/profiler records, and isolate a repeatable hotspot before changing source. Keep FIFA 2003 residual hitches separate. Do not widen deferred-update batching or change guest-visible update ordering without evidence. See [T13 in `TASKS.md`](TASKS.md#t13-p1-windows-tcg-performance-for-all-guest-instruction-classes) and the T13 performance history in `WORKLOG.md` / `WORKLOG_INDEX.md`.
 
@@ -47,7 +47,7 @@ The task queue is the source of truth. These are the current resume points, not 
 
 Use these links only when the corresponding context is needed; the full details and earlier sessions remain in `WORKLOG.md`.
 
-- [Session 214 — T37 I.G.I.-2 optimization and D3D tracing work](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix)
-- [Session 215 — T38 follow-up and guest D3D trace diagnostics](WORKLOG.md#session-215--t38-igi-2-fps-optimization-part-2-x87sse2-jit-trampolines-dxvk-disjoint-ring-wrap-sparse-discard-guest-d3d-trace-diagnostics)
-- [Session 216 — PR #50/#53 verification gates and trace investigation](WORKLOG.md#session-216--pr-50pr-53-host-x87--sse2avx-ci-gates-t37-handoff-rule-ldrloaddllddraw7-trace-fix-and-a99cef7-scene-1-analysis)
-- [Session 217 — PR #53 merged and T37 disposition](WORKLOG.md#session-217--pr-53-merged-igi-2-optimization-follow-up-and-owner-xp-regression-disposition)
+- [Session 214 — I.G.I.-2 optimization (historically labeled T37)](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix)
+- [Session 215 — I.G.I.-2 follow-up (historically labeled T38)](WORKLOG.md#session-215--t38-igi-2-fps-optimization-part-2-x87sse2-jit-trampolines-dxvk-disjoint-ring-wrap-sparse-discard-guest-d3d-trace-diagnostics)
+- [Session 216 — PR #50/#53 verification gates, T37 CPU-verification handoff rule and trace investigation](WORKLOG.md#session-216--pr-50pr-53-host-x87--sse2avx-ci-gates-t37-handoff-rule-ldrloaddllddraw7-trace-fix-and-a99cef7-scene-1-analysis)
+- [Session 217 — PR #53 merged and I.G.I.-2 disposition (now T40)](WORKLOG.md#session-217--pr-53-merged-igi-2-optimization-follow-up-and-owner-xp-regression-disposition)
