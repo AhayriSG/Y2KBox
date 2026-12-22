@@ -232,9 +232,6 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
     `xp/bench/` (start with [`xp/bench/README.md`](../xp/bench/README.md)).
   * Reproducible source-pruning scripts: `xp/strip/`. Inspect the script and
     its associated checks before changing the fixed XP configuration.
-  * Extended x87 differential verification: `xp/x87verify/`.
-  * CI workflow definitions and test invocation: `.github/workflows/build.yml`.
-    CI coverage does not replace owner-run Windows XP guest validation.
 
 * **Project documentation**
   * Current queue, status, blockers, and resume instructions:
