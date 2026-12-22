@@ -152,9 +152,7 @@ The normal workflow is sequential handoff between agents (for example, Claude to
   Interactive fullscreen toggling remains `Ctrl+Alt+F`. Do not modify mouse
   emulation or coordinate mapping to compensate for host-side resizing.
 
-* **Performance is the point, for ALL guest instruction classes** (integer, flags, x87,
-  MMX/SSE/SSE2, string ops, memory/MMU, interrupts and ring transitions, I/O), not only
-  SSE2. SSE2 was merely the first thing measured. See T13.
+* **Performance matters, but compatibility and a convincing Windows XP-era experience matter more than raw benchmark numbers.** As described in the README, Y2KBox is not intended to turn XP into a modern gaming powerhouse running everything at 1080p and 144 Hz. The goal is a reasonably fast, compatible virtual PC that can run most games from the Windows XP era with the kind of performance and experience expected from hardware of that time. Prioritize fixing compatibility problems and regressions; optimize all guest instruction classes (integer, flags, x87, MMX/SSE/SSE2, string operations, memory/MMU, interrupts and ring transitions, and I/O) where doing so supports that goal. SSE2 was simply the first area measured. See T13.
 
 * **GPU Compatibility Identity (Display UI):** selecting `NVIDIA GeForce 6800 GT (10DE:0045)` changes the guest-visible compatibility identity; it does **not** emulate a physical NVIDIA GeForce card and does not mean users should install NVIDIA GPU drivers. This identity option exists to improve compatibility with some games (for example, *The Sims 2*). Users should install/configure the VMware SVGA II guest driver by following the **Usage Guide** in Y2KBox UI → Help. Do not confuse the compatibility identity with the actual virtual GPU/driver stack.
 * **3D: VMware SVGA3D via qemu-vmvga** (https://github.com/qemus/qemu-vmvga: VMware SVGA II
@@ -665,20 +663,19 @@ replacement artifact is verified to launch without them.
   --depth 1 --branch v5.2.2 ...`; never `git grep` on a blobless clone - it
   downloads everything and times out).
 * Needed pieces: VBoxVGA (VBE dispi + HGSMI + VBVA, see `DevVGA_VBVA.cpp`, `HGSMI/`),
-  VMMDev + HGCM, GL stream receiver/replay (crserver). Open questions: Direct3D for
-  XP guests (vs OpenGL only), which GA version to target (plan: 5.2.x, with 3.2.28
-  as the bring-up baseline).
+  VMMDev + HGCM, and the Chromium-based GL stream receiver/replay service
+  (`crserver`). The legacy 3D host-service path is present in VirtualBox 5.2.2 but absent
+  from 6.1.4, so this alternative is tied to the older Guest Additions / host-service
+  architecture; do not assume later VirtualBox releases retain it. The XPDM driver is
+  documented as 2D/VBVA/VHWA, with 3D routed through Chromium. Direct3D 8/9 support through
+  that bridge was not established by the reviewed evidence and must not be claimed without
+  testing. More generally, the guest driver is a protocol client: host rendering,
+  presentation, and batching can evolve independently only while the device implements
+  the exact guest-visible protocol and semantics. The primary qemu-vmvga route already
+  provides VMware SVGA3D and an XP driver (see §8a); VBoxVGA remains an alternative, not
+  a prerequisite or a reason to reverse-engineer the VMware protocol.
 
 
-
-### 8c. Owner's Gemini conversation (summarised; NOT verified, some claims are outdated or wrong)
-The owner shared a conversation arguing VBoxVGA is "the" XP 3D option and that qemu-vmvga would need
-reverse-engineering. Checked against the repo: qemu-vmvga already implements SVGA3D (so that part is
-wrong), and it lists an XP driver. Useful, plausible points kept: with either approach the guest driver is a
-fixed protocol client, so the host side (renderer, display resize, batching) can be modernised without
-touching guest binaries, but the binary protocol must be matched exactly; VirtualBox 6.1 removed the legacy
-VBoxVGA 3D path, tying that route to Guest Additions <= 5.2.x. Claims about XP D3D8/9 via the Chromium
-bridge were not verified. Treat that conversation as opinion, this section as evidence.
 
 ### 8d–8i. OpenGL investigation moved to T25
 
