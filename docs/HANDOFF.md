@@ -166,7 +166,7 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
 
 - **Current work:** Active tasks, blockers, outstanding validation, and resume instructions are maintained in [`TASKS.md`](TASKS.md).
 - **Historical evidence:** Implementation history, investigations, test results, and benchmark captures are maintained in [`WORKLOG.md`](WORKLOG.md).
-- **Verification baseline:** Always follow the mandatory CI Baseline Review in [Section 0](#0-if-you-are-a-new-aihuman-taking-over-2-minutes) before starting new work. Do not rely on status or test results copied into an old handoff.
+- **Verification baseline:** Always follow the mandatory CI Baseline Review in [Section 0](#0-if-you-are-a-new-aihuman-taking-over) before starting new work. Do not rely on status or test results copied into an old handoff.
 ## 3. Code map (where things live)
 
 Use this as an entry-point map, not an exhaustive file inventory. Follow the relevant subsystem's headers, Meson source lists, and tests when tracing deeper.
