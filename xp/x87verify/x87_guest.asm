@@ -169,6 +169,18 @@ exec_one_case:
     fldcw word [esi + 6]
     fnstcw word [edi + 6]        ; cw_before
 
+    ; Optional host-x87 JIT warmup flag (X87_CASE_WARM_HX87_JIT = 1 << 5).
+    ; 1.0 + 1.0 = 2.0 is exact in every PC/RC mode (0 exceptions, C1=0, TOP->0),
+    ; arming QEMU env->hx87_sw_dirty=1 via the C-helper warmup (hx87_jit_fast+=0)
+    ; so the subsequent standalone instruction under test exercises its JIT
+    ; trampoline directly without altering any architectural x87 state.
+    test word [esi + 18], 32
+    jz .no_jit_warm
+    fld1
+    fadd st0, st0
+    fstp st0
+.no_jit_warm:
+
     movzx eax, word [esi + 4]
     cmp eax, 133
     jae .invalid_op

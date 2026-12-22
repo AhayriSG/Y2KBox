@@ -362,4 +362,129 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     CMP2_ARGS=(--compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/fast.bin")
     [ -n "$SUMMARY_MD" ] && CMP2_ARGS+=(--summary-md "$SUMMARY_MD")
     "$HOST_BIN" "${CMP2_ARGS[@]}"
+
+    # Stage 2a: Per-Operation Native Host-x87 JIT Trampoline Gate (PR #50 + PR #53)
+    # Verifies every PR #50 (FI*L, FCOM*, FICOM*) and PR #53 (FTST, FCOMPP,
+    # FUCOM*, FCOMI*, FIST*, TRY_FST*) trampoline family individually against
+    # extracted SoftFloat results, failing CI if ANY trampoline silently drops
+    # to 0 hx87_jit_fast hits, leaks sse_fast, or differs from SoftFloat.
+    if [ -z "$CASE_ID" ]; then
+        HX87_JIT_OPS=(
+            fadd_m32 fsub_m64 fmul_m32 fdiv_m64
+            fadd_st0_st1 fmul_st1_st0 fdivp_st1_st0
+            fiadd_m32 fisub_m32 fisubr_m32 fimul_m32 fidiv_m32 fidivr_m32
+            fcom_m32 fcomp_m32 fcom_m64 fcomp_m64 ficom_m32 ficomp_m32
+            fcom_st1 fcomp_st1 ftst fcompp
+            fucom_st1 fucomp_st1 fucompp
+            fcomi_st1 fcomip_st1 fucomi_st1 fucomip_st1
+            fist_m16 fist_m32 fistp_m64 fst_m32 fst_m64 seq_fldcw_toggle_chain
+        )
+        if [ -n "$OP_FILTER" ]; then
+            FILTERED_X87_OPS=()
+            for xop in "${HX87_JIT_OPS[@]}"; do
+                if [ "$xop" = "$OP_FILTER" ]; then
+                    FILTERED_X87_OPS+=("$xop")
+                fi
+            done
+            HX87_JIT_OPS=("${FILTERED_X87_OPS[@]}")
+        fi
+        if [ "${#HX87_JIT_OPS[@]}" -gt 0 ]; then
+            echo "=== [Stage 2a] Per-Operation Host-x87 JIT Trampoline Gate (PR #50 + PR #53: ${#HX87_JIT_OPS[@]} ops) ==="
+            printf "  %-24s %8s %10s %10s %12s\n" "OP" "CASES" "HX87_FAST" "HX87_JIT" "BIT_EXACT"
+            printf "  %-24s %8s %10s %10s %12s\n" "------------------------" "--------" "----------" "----------" "------------"
+            if [ -n "$SUMMARY_MD" ]; then
+                {
+                    echo "### Stage 2a: Per-Operation Host-x87 JIT Trampoline Gate (PR #50 + PR #53)"
+                    echo ""
+                    echo "| Operation | Extracted Cases | \`hx87_fast\` | \`hx87_jit_fast\` | Bit-Exact |"
+                    echo "|---|---:|---:|---:|---|"
+                } >> "$SUMMARY_MD"
+            fi
+            X87_TOT_CASES=0
+            X87_TOT_FAST=0
+            X87_TOT_JIT=0
+            X87_ANY_FAIL=0
+            for xop in "${HX87_JIT_OPS[@]}"; do
+                OP_CASES_BIN="$WORK_DIR/hx87_${xop}.cases"
+                OP_SOFT_BIN="$WORK_DIR/hx87_${xop}.soft"
+                OP_FAST_BIN="$WORK_DIR/hx87_${xop}.fast"
+                OP_FAST_STATS="$WORK_DIR/hx87_${xop}.stats"
+                EXT_OUT="$("$HOST_BIN" --extract-op "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$xop" "$OP_CASES_BIN" "$OP_SOFT_BIN" --warm-jit)"
+                OP_CNT="$(printf '%s\n' "$EXT_OUT" | tr -d '\r' | sed -n 's/.*count=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+                OP_CNT="${OP_CNT:-0}"
+                run_qemu_guest "$WORK_DIR/x87_guest.bin" "$OP_CASES_BIN" \
+                    "$OP_FAST_BIN" "$OP_FAST_STATS" \
+                    Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1
+                OP_HXF="$(parse_stat "$OP_FAST_STATS" hx87_fast)"
+                OP_JITF="$(parse_stat "$OP_FAST_STATS" hx87_jit_fast)"
+                OP_SSF="$(parse_stat "$OP_FAST_STATS" sse_fast)"
+                OP_STATUS="PASS"
+                if ! "$HOST_BIN" --compare-stage2 "$OP_CASES_BIN" "$OP_SOFT_BIN" "$OP_FAST_BIN" >/dev/null; then
+                    OP_STATUS="FAIL(DIFF)"
+                    X87_ANY_FAIL=1
+                fi
+                if [ "$OP_SSF" -ne 0 ]; then
+                    OP_STATUS="FAIL(SSE=${OP_SSF})"
+                    X87_ANY_FAIL=1
+                elif [ "$OP_HXF" -le 0 ]; then
+                    OP_STATUS="FAIL(ZERO_FAST)"
+                    X87_ANY_FAIL=1
+                elif [ "$OP_JITF" -le 0 ]; then
+                    OP_STATUS="FAIL(ZERO_JIT)"
+                    X87_ANY_FAIL=1
+                elif [ "$OP_JITF" -gt "$OP_HXF" ]; then
+                    OP_STATUS="FAIL(JIT>FAST)"
+                    X87_ANY_FAIL=1
+                fi
+                printf "  %-24s %8d %10d %10d %12s\n" "$xop" "$OP_CNT" "$OP_HXF" "$OP_JITF" "$OP_STATUS"
+                if [ -n "$SUMMARY_MD" ]; then
+                    echo "| \`$xop\` | $OP_CNT | $OP_HXF | $OP_JITF | $OP_STATUS |" >> "$SUMMARY_MD"
+                fi
+                X87_TOT_CASES=$((X87_TOT_CASES + OP_CNT))
+                X87_TOT_FAST=$((X87_TOT_FAST + OP_HXF))
+                X87_TOT_JIT=$((X87_TOT_JIT + OP_JITF))
+            done
+            printf "  %-24s %8s %10s %10s %12s\n" "------------------------" "--------" "----------" "----------" "------------"
+            printf "  %-24s %8d %10d %10d %12s\n" "TOTAL" "$X87_TOT_CASES" "$X87_TOT_FAST" "$X87_TOT_JIT" "$([ "$X87_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)"
+            if [ -n "$SUMMARY_MD" ]; then
+                {
+                    echo "| **TOTAL (${#HX87_JIT_OPS[@]} JIT ops)** | **$X87_TOT_CASES** | **$X87_TOT_FAST** | **$X87_TOT_JIT** | **$([ "$X87_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)** |"
+                    echo ""
+                } >> "$SUMMARY_MD"
+            fi
+            if [ "$X87_ANY_FAIL" -ne 0 ]; then
+                echo "run_x87_verify: FAIL — Stage 2a per-operation host-x87 JIT trampoline gate failed!" >&2
+                exit 1
+            fi
+            echo "hx87-jit-per-op: PASS — all ${#HX87_JIT_OPS[@]} PR #50 + PR #53 host-x87 JIT trampoline ops fired (hx87_jit_fast=$X87_TOT_JIT) and matched SoftFloat bit-for-bit"
+        fi
+    fi
+
+    # Stage 2b: Full-Corpus Host-x87 C-Helper Hardware Fast Path Verification
+    # Disables JIT trampolines (Y2KBOX_NO_HX87_JIT=1) so every C hardware fast
+    # path (PR #50 fist*/fcom*/fi*l helpers, x87_trig_eval_128, and fallbacks)
+    # is verified independently against SoftFloat across the full corpus.
+    echo "=== [Stage 2b] Full-corpus Host-x87 C-helper fast paths (Y2KBOX_NO_HX87=0 Y2KBOX_NO_HX87_JIT=1 Y2KBOX_NO_SSE_FAST=1) ==="
+    run_qemu_guest "$WORK_DIR/x87_guest.bin" "$WORK_DIR/cases.bin" \
+        "$WORK_DIR/fast_nojit.bin" "$WORK_DIR/fast_nojit.stats" \
+        Y2KBOX_NO_HX87=0 Y2KBOX_NO_HX87_JIT=1 Y2KBOX_NO_SSE_FAST=1
+    echo "  Host-x87 C-helper stats: $(cat "$WORK_DIR/fast_nojit.stats")"
+    NJ_HXF="$(parse_stat "$WORK_DIR/fast_nojit.stats" hx87_fast)"
+    NJ_JITF="$(parse_stat "$WORK_DIR/fast_nojit.stats" hx87_jit_fast)"
+    NJ_SSF="$(parse_stat "$WORK_DIR/fast_nojit.stats" sse_fast)"
+    if [ "$NJ_SSF" -ne 0 ] || [ "$NJ_JITF" -ne 0 ]; then
+        echo "run_x87_verify: FAIL — Stage 2b no-JIT run expected hx87_jit_fast=0 and sse_fast=0 (hx87_jit_fast=$NJ_JITF sse_fast=$NJ_SSF)" >&2
+        exit 1
+    fi
+    if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && [ "$NJ_HXF" -le 0 ]; then
+        echo "run_x87_verify: FAIL — Stage 2b C-helper fast-path run recorded 0 hx87_fast ops!" >&2
+        exit 1
+    fi
+    "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/fast_nojit.bin"
+    if [ -n "$SUMMARY_MD" ]; then
+        {
+            echo "- **Stage 2b Full-Corpus Host-x87 C-Helper Fast Paths (\`Y2KBOX_NO_HX87_JIT=1\`):** PASS (\`hx87_fast=$NJ_HXF\`, \`hx87_jit_fast=$NJ_JITF\`, \`sse_fast=$NJ_SSF\`, 100% bit-exact vs SoftFloat)."
+            echo ""
+        } >> "$SUMMARY_MD"
+    fi
 fi

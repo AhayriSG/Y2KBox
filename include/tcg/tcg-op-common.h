@@ -421,6 +421,20 @@ typedef enum TCGX86Hx87Op {
     TCG_X86_HX87_FICOMPL,
     TCG_X86_HX87_FCOM_ST0_STN,
     TCG_X86_HX87_FCOMP_ST0_STN,
+    TCG_X86_HX87_FTST,
+    TCG_X86_HX87_FCOMPP,
+    TCG_X86_HX87_FUCOM_ST0_STN,
+    TCG_X86_HX87_FUCOMP_ST0_STN,
+    TCG_X86_HX87_FUCOMPP,
+    TCG_X86_HX87_FCOMI_ST0_STN,
+    TCG_X86_HX87_FCOMIP_ST0_STN,
+    TCG_X86_HX87_FUCOMI_ST0_STN,
+    TCG_X86_HX87_FUCOMIP_ST0_STN,
+    TCG_X86_HX87_FIST,
+    TCG_X86_HX87_FISTL,
+    TCG_X86_HX87_FISTLL,
+    TCG_X86_HX87_TRY_FSTS,
+    TCG_X86_HX87_TRY_FSTL,
     TCG_X86_HX87_OP_COUNT,
 } TCGX86Hx87Op;
 
@@ -430,6 +444,7 @@ typedef struct TCGX86Hx87Config {
     size_t ofs_fpus;
     size_t ofs_fpregs;
     size_t ofs_fptags;
+    size_t ofs_cc_src;
     uint64_t *fast_hits_ptr;
     uint64_t *jit_fast_hits_ptr;
     void *helpers[TCG_X86_HX87_OP_COUNT];
@@ -442,6 +457,51 @@ void tcg_gen_x86_hx87_m32(TCGX86Hx87Op op, TCGv_i32 val);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_m64(TCGX86Hx87Op op, TCGv_i64 val);
 void tcg_gen_x86_hx87_reg(TCGX86Hx87Op op, int st_index);
+void tcg_gen_x86_hx87_op0(TCGX86Hx87Op op);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_to_i32(TCGv_i32 ret, TCGX86Hx87Op op);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_to_i64(TCGv_i64 ret, TCGX86Hx87Op op);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_fcomi(TCGv_i32 ret, TCGX86Hx87Op op, int st_index);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_try_fsts(TCGv_i32 bits, TCGv_i32 status);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status);
+
+typedef enum TCGX86HsseOp {
+    TCG_X86_HSSE_ADDPS = 0,
+    TCG_X86_HSSE_SUBPS,
+    TCG_X86_HSSE_MULPS,
+    TCG_X86_HSSE_DIVPS,
+    TCG_X86_HSSE_ADDSS,
+    TCG_X86_HSSE_SUBSS,
+    TCG_X86_HSSE_MULSS,
+    TCG_X86_HSSE_DIVSS,
+    TCG_X86_HSSE_ADDPD,
+    TCG_X86_HSSE_SUBPD,
+    TCG_X86_HSSE_MULPD,
+    TCG_X86_HSSE_DIVPD,
+    TCG_X86_HSSE_ADDSD,
+    TCG_X86_HSSE_SUBSD,
+    TCG_X86_HSSE_MULSD,
+    TCG_X86_HSSE_DIVSD,
+    TCG_X86_HSSE_OP_COUNT,
+} TCGX86HsseOp;
+
+typedef struct TCGX86HsseConfig {
+    size_t ofs_mxcsr;
+    size_t ofs_sse_status;
+    uint16_t inexact_mask;
+    uint64_t *fast_hits_ptr;
+    uint64_t *jit_fast_hits_ptr;
+} TCGX86HsseConfig;
+
+void tcg_x86_hsse_init(const TCGX86HsseConfig *cfg);
+bool tcg_x86_hsse_enabled(void);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hsse_try(TCGv_i32 ok, TCGX86HsseOp op,
+                          uint16_t d_ofs, uint16_t s_ofs);
 
 /* Host pointer ops */
 

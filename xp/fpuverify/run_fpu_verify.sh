@@ -191,8 +191,9 @@ echo "  SoftFloat stats: $(tr -d '\r' < "$WORK_DIR/soft.stats")"
 SF_HXF="$(parse_stat "$WORK_DIR/soft.stats" hx87_fast)"
 SF_JITF="$(parse_stat "$WORK_DIR/soft.stats" hx87_jit_fast)"
 SF_SSF="$(parse_stat "$WORK_DIR/soft.stats" sse_fast)"
-if [ "$SF_HXF" -ne 0 ] || [ "$SF_JITF" -ne 0 ] || [ "$SF_SSF" -ne 0 ]; then
-    echo "run_fpu_verify: FAIL — SoftFloat config hit fast path (hx87_fast=$SF_HXF hx87_jit_fast=$SF_JITF sse_fast=$SF_SSF)" >&2
+SF_HSSE_JIT="$(parse_stat "$WORK_DIR/soft.stats" hsse_jit_fast)"
+if [ "$SF_HXF" -ne 0 ] || [ "$SF_JITF" -ne 0 ] || [ "$SF_SSF" -ne 0 ] || [ "$SF_HSSE_JIT" -ne 0 ]; then
+    echo "run_fpu_verify: FAIL — SoftFloat config hit fast path (hx87_fast=$SF_HXF hx87_jit_fast=$SF_JITF sse_fast=$SF_SSF hsse_jit_fast=$SF_HSSE_JIT)" >&2
     exit 1
 fi
 
@@ -234,8 +235,9 @@ echo "  x87-fast stats: $(tr -d '\r' < "$WORK_DIR/x87fast.stats")"
 X87_HXF="$(parse_stat "$WORK_DIR/x87fast.stats" hx87_fast)"
 X87_JITF="$(parse_stat "$WORK_DIR/x87fast.stats" hx87_jit_fast)"
 X87_SSF="$(parse_stat "$WORK_DIR/x87fast.stats" sse_fast)"
-if [ "$X87_HXF" -le 0 ] || [ "$X87_JITF" -le 0 ] || [ "$X87_SSF" -ne 0 ]; then
-    echo "run_fpu_verify: FAIL — x87-fast-only isolation check failed (hx87_fast=$X87_HXF hx87_jit_fast=$X87_JITF sse_fast=$X87_SSF)" >&2
+X87_HSSE_JIT="$(parse_stat "$WORK_DIR/x87fast.stats" hsse_jit_fast)"
+if [ "$X87_HXF" -le 0 ] || [ "$X87_JITF" -le 0 ] || [ "$X87_SSF" -ne 0 ] || [ "$X87_HSSE_JIT" -ne 0 ]; then
+    echo "run_fpu_verify: FAIL — x87-fast-only isolation check failed (hx87_fast=$X87_HXF hx87_jit_fast=$X87_JITF sse_fast=$X87_SSF hsse_jit_fast=$X87_HSSE_JIT)" >&2
     exit 1
 fi
 run_capture_rc S2_X87 RC_S2_X87 "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/x87fast.bin" --label x87-fast-vs-soft
@@ -246,8 +248,9 @@ echo "  SSE2-fast stats: $(tr -d '\r' < "$WORK_DIR/ssefast.stats")"
 SSE_HXF="$(parse_stat "$WORK_DIR/ssefast.stats" hx87_fast)"
 SSE_JITF="$(parse_stat "$WORK_DIR/ssefast.stats" hx87_jit_fast)"
 SSE_SSF="$(parse_stat "$WORK_DIR/ssefast.stats" sse_fast)"
-if [ "$SSE_HXF" -ne 0 ] || [ "$SSE_JITF" -ne 0 ] || [ "$SSE_SSF" -le 0 ]; then
-    echo "run_fpu_verify: FAIL — SSE2-fast-only isolation check failed (hx87_fast=$SSE_HXF hx87_jit_fast=$SSE_JITF sse_fast=$SSE_SSF)" >&2
+SSE_HSSE_JIT="$(parse_stat "$WORK_DIR/ssefast.stats" hsse_jit_fast)"
+if [ "$SSE_HXF" -ne 0 ] || [ "$SSE_JITF" -ne 0 ] || [ "$SSE_SSF" -le 0 ] || [ "$SSE_HSSE_JIT" -le 0 ]; then
+    echo "run_fpu_verify: FAIL — SSE2-fast-only isolation check failed (hx87_fast=$SSE_HXF hx87_jit_fast=$SSE_JITF sse_fast=$SSE_SSF hsse_jit_fast=$SSE_HSSE_JIT)" >&2
     exit 1
 fi
 run_capture_rc S2_SSE RC_S2_SSE "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/ssefast.bin" --label sse2-fast-vs-soft
@@ -258,8 +261,9 @@ echo "  Combined stats: $(tr -d '\r' < "$WORK_DIR/combfast.stats")"
 CB_HXF="$(parse_stat "$WORK_DIR/combfast.stats" hx87_fast)"
 CB_JITF="$(parse_stat "$WORK_DIR/combfast.stats" hx87_jit_fast)"
 CB_SSF="$(parse_stat "$WORK_DIR/combfast.stats" sse_fast)"
-if [ "$CB_HXF" -le 0 ] || [ "$CB_JITF" -le 0 ] || [ "$CB_SSF" -le 0 ]; then
-    echo "run_fpu_verify: FAIL — Combined fast-path check failed (hx87_fast=$CB_HXF hx87_jit_fast=$CB_JITF sse_fast=$CB_SSF)" >&2
+CB_HSSE_JIT="$(parse_stat "$WORK_DIR/combfast.stats" hsse_jit_fast)"
+if [ "$CB_HXF" -le 0 ] || [ "$CB_JITF" -le 0 ] || [ "$CB_SSF" -le 0 ] || [ "$CB_HSSE_JIT" -le 0 ]; then
+    echo "run_fpu_verify: FAIL — Combined fast-path check failed (hx87_fast=$CB_HXF hx87_jit_fast=$CB_JITF sse_fast=$CB_SSF hsse_jit_fast=$CB_HSSE_JIT)" >&2
     exit 1
 fi
 run_capture_rc S2_COMB RC_S2_COMB "$HOST_BIN" --compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$WORK_DIR/combfast.bin" --label combined-vs-soft --check-meta
@@ -352,13 +356,13 @@ if [ -n "$SUMMARY_MD" ]; then
             echo "- **Stage 1 Known Upstream QEMU Gaps:** \`$(echo "$S1_OUT" | grep '^STAGE1_KNOWN_GAPS')\`"
         fi
         echo ""
-        echo "| QEMU Configuration | \`hx87_fast\` | \`hx87_jit_fast\` | \`sse_fast\` | Bit-Exact Result |"
-        echo "|---|---:|---:|---:|---|"
-        echo "| SoftFloat \`(1, 1)\` | $SF_HXF | $SF_JITF | $SF_SSF | Baseline |"
-        echo "| x87-Fast-Only \`(0, 1)\` | $X87_HXF | $X87_JITF | $X87_SSF | \`$S2_X87\` |"
-        echo "| SSE2-Fast-Only \`(1, 0)\` | $SSE_HXF | $SSE_JITF | $SSE_SSF | \`$S2_SSE\` |"
-        echo "| Combined-Fast \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | \`$S2_COMB\` |"
-        echo "| Double-Run Replay \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | \`$S2_REPLAY\` |"
+        echo "| QEMU Configuration | \`hx87_fast\` | \`hx87_jit_fast\` | \`sse_fast\` | \`hsse_jit_fast\` | Bit-Exact Result |"
+        echo "|---|---:|---:|---:|---:|---|"
+        echo "| SoftFloat \`(1, 1)\` | $SF_HXF | $SF_JITF | $SF_SSF | $SF_HSSE_JIT | Baseline |"
+        echo "| x87-Fast-Only \`(0, 1)\` | $X87_HXF | $X87_JITF | $X87_SSF | $X87_HSSE_JIT | \`$S2_X87\` |"
+        echo "| SSE2-Fast-Only \`(1, 0)\` | $SSE_HXF | $SSE_JITF | $SSE_SSF | $SSE_HSSE_JIT | \`$S2_SSE\` |"
+        echo "| Combined-Fast \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | $CB_HSSE_JIT | \`$S2_COMB\` |"
+        echo "| Double-Run Replay \`(0, 0)\` | $CB_HXF | $CB_JITF | $CB_SSF | $CB_HSSE_JIT | \`$S2_REPLAY\` |"
         echo ""
         echo "- **Ring-0 CR0/CR4, Fault Atomicity & PIT Preemptive Lazy-FPU Switch:** SoftFloat=\`$CR0_SOFT_LINE\`, x87-Fast=\`$CR0_X87_LINE\`, SSE2-Fast=\`$CR0_SSE_LINE\`, Combined=\`$CR0_COMB_LINE\`, KVM=\`$CR0_KVM_STATUS\`"
         echo "- **Measured Wall-Clock Runtime:** total \`${T_TOTAL}s\` (native HW: \`${T_HW_SEC}s\`, 4-config QEMU + replay: \`${T_QEMU_SEC}s\`)"

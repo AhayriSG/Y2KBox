@@ -692,7 +692,8 @@ UNARY_FP_SSE(VSQRT, sqrt)
 static inline void gen_fp_sse(DisasContext *s, X86DecodedInsn *decode,
                               SSEFunc_0_eppp pd_xmm, SSEFunc_0_eppp ps_xmm,
                               SSEFunc_0_eppp pd_ymm, SSEFunc_0_eppp ps_ymm,
-                              SSEFunc_0_eppp sd, SSEFunc_0_eppp ss)
+                              SSEFunc_0_eppp sd, SSEFunc_0_eppp ss,
+                              int hsse_base)
 {
     SSEFunc_0_eppp ps, pd, fn;
     if ((s->prefix & (PREFIX_REPZ | PREFIX_REPNZ)) != 0) {
@@ -702,14 +703,48 @@ static inline void gen_fp_sse(DisasContext *s, X86DecodedInsn *decode,
         pd = s->vex_l ? pd_ymm : pd_xmm;
         fn = s->prefix & PREFIX_DATA ? pd : ps;
     }
-    if (fn) {
-        fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
-    } else {
+    if (!fn) {
         gen_illegal_opcode(s);
+        return;
     }
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (hsse_base >= 0 && tcg_x86_hsse_enabled() &&
+        !(s->prefix & PREFIX_VEX) && !s->vex_l &&
+        decode->op[0].unit == X86_OP_SSE &&
+        decode->op[1].unit == X86_OP_SSE &&
+        decode->op[2].unit == X86_OP_SSE) {
+        int d_ofs = vector_reg_offset(&decode->op[0]);
+        int v_ofs = vector_reg_offset(&decode->op[1]);
+        int s_ofs = vector_reg_offset(&decode->op[2]);
+        if (d_ofs == v_ofs && d_ofs >= 0 && s_ofs >= 0 &&
+            d_ofs <= 0xffff && s_ofs <= 0xffff) {
+            TCGX86HsseOp hop;
+            TCGLabel *l_done = gen_new_label();
+            TCGv_i32 ok = tcg_temp_new_i32();
+
+            if (s->prefix & PREFIX_REPZ) {
+                hop = (TCGX86HsseOp)(TCG_X86_HSSE_ADDSS + hsse_base);
+            } else if (s->prefix & PREFIX_REPNZ) {
+                hop = (TCGX86HsseOp)(TCG_X86_HSSE_ADDSD + hsse_base);
+            } else if (s->prefix & PREFIX_DATA) {
+                hop = (TCGX86HsseOp)(TCG_X86_HSSE_ADDPD + hsse_base);
+            } else {
+                hop = (TCGX86HsseOp)(TCG_X86_HSSE_ADDPS + hsse_base);
+            }
+            tcg_gen_x86_hsse_try(ok, hop, (uint16_t)d_ofs, (uint16_t)s_ofs);
+            tcg_gen_brcondi_i32(TCG_COND_NE, ok, 0, l_done);
+            fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
+            gen_set_label(l_done);
+            return;
+        }
+    }
+#else
+    (void)hsse_base;
+#endif
+    fn(tcg_env, OP_PTR0, OP_PTR1, OP_PTR2);
 }
 
-#define FP_SSE(uname, lname)                                                       \
+#define FP_SSE(uname, lname, hsse_base)                                            \
 static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                   \
 {                                                                                  \
     gen_fp_sse(s, decode,                                                          \
@@ -718,14 +753,15 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
                gen_helper_##lname##pd_ymm,                                         \
                gen_helper_##lname##ps_ymm,                                         \
                gen_helper_##lname##sd,                                             \
-               gen_helper_##lname##ss);                                            \
+               gen_helper_##lname##ss,                                             \
+               hsse_base);                                                         \
 }
-FP_SSE(VADD, add)
-FP_SSE(VMUL, mul)
-FP_SSE(VSUB, sub)
-FP_SSE(VMIN, min)
-FP_SSE(VDIV, div)
-FP_SSE(VMAX, max)
+FP_SSE(VADD, add, 0)
+FP_SSE(VSUB, sub, 1)
+FP_SSE(VMUL, mul, 2)
+FP_SSE(VDIV, div, 3)
+FP_SSE(VMIN, min, -1)
+FP_SSE(VMAX, max, -1)
 
 #define FMA_SSE_PACKED(uname, ptr0, ptr1, ptr2, even, odd)                         \
 static void gen_##uname##Px(DisasContext *s, X86DecodedInsn *decode)               \
@@ -782,7 +818,7 @@ static void gen_##uname(DisasContext *s, X86DecodedInsn *decode)                
                gen_helper_##lname##dq_xmm,                                         \
                gen_helper_##lname##qdq_ymm,                                        \
                gen_helper_##lname##dq_ymm,                                         \
-               NULL, NULL);                                                        \
+               NULL, NULL, -1);                                                    \
 }
 FP_UNPACK_SSE(VUNPCKLPx, punpckl)
 FP_UNPACK_SSE(VUNPCKHPx, punpckh)

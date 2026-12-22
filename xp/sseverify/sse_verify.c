@@ -236,15 +236,15 @@ static const SseOpMeta OP_META[SSE_OP_COUNT] = {
     { SSE_OP_ADDSD,             "ADDSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
     { SSE_OP_SUBSD,             "SUBSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
     { SSE_OP_MULSD,             "MULSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
-    /* B. SoftFloat Div, Sqrt, Min/Max & 12-bit Approx (12..31) */
-    { SSE_OP_DIVPS,             "DIVPS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
-    { SSE_OP_DIVSS,             "DIVSS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
-    { SSE_OP_DIVPD,             "DIVPD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
-    { SSE_OP_DIVSD,             "DIVSD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 2 },
-    { SSE_OP_SQRTPS,            "SQRTPS",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
-    { SSE_OP_SQRTSS,            "SQRTSS",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
-    { SSE_OP_SQRTPD,            "SQRTPD",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
-    { SSE_OP_SQRTSD,            "SQRTSD",            "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 2 },
+    /* B. Native Host-SSE2 Div/Sqrt Fast Paths + SoftFloat Min/Max & 12-bit Approx (12..31) */
+    { SSE_OP_DIVPS,             "DIVPS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_DIVSS,             "DIVSS",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 1 },
+    { SSE_OP_DIVPD,             "DIVPD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_DIVSD,             "DIVSD",             "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
+    { SSE_OP_SQRTPS,            "SQRTPS",            "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_SQRTSS,            "SQRTSS",            "fast", SSE_CMP_EXACT,       CHK_FP,  1, 1 },
+    { SSE_OP_SQRTPD,            "SQRTPD",            "fast", SSE_CMP_EXACT,       CHK_FP,  1, 0 },
+    { SSE_OP_SQRTSD,            "SQRTSD",            "fast", SSE_CMP_EXACT,       CHK_FP,  1, 2 },
     { SSE_OP_MINPS,             "MINPS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
     { SSE_OP_MINSS,             "MINSS",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 1 },
     { SSE_OP_MINPD,             "MINPD",             "fp",   SSE_CMP_EXACT,       CHK_FP,  0, 0 },
@@ -2115,7 +2115,7 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
         for (uint32_t t = 0; t < n; t++) {
             uint64_t r = splitmix64(&rng);
             uint32_t mx = RC_MODES[r & 3u];
-            if (OP_META[op].is_fast_path && ((r >> 2) & 3u) < 2u) {
+            if (op <= SSE_OP_MULSD && OP_META[op].is_fast_path && ((r >> 2) & 3u) < 2u) {
                 /* Strongly bias fast-path ops toward PE=1 RN so sse_fast triggers heavily */
                 mx = SSE_MXCSR_DEFAULT | SSE_MXCSR_PE;
             } else if (((r >> 4) & 7u) == 0u && op < SSE_OP_ANDPS) {
@@ -2174,7 +2174,7 @@ static void generate_random(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
             if (op == SSE_OP_PREFETCH) {
                 tc.extra2 = (uint32_t)((r >> 22) % 3u);
             }
-            bool bias_fast = OP_META[op].is_fast_path != 0;
+            bool bias_fast = (op <= SSE_OP_MULSD) && (OP_META[op].is_fast_path != 0);
             bool force_safe_fast = bias_fast && (mx == (SSE_MXCSR_DEFAULT | SSE_MXCSR_PE));
             bool is_mul_op = (op == SSE_OP_MULPS || op == SSE_OP_MULSS ||
                               op == SSE_OP_MULPD || op == SSE_OP_MULSD);
@@ -2647,6 +2647,237 @@ static void generate_t35_sse_extension_cases(CaseVec *cv, uint32_t trials_per_op
                     }
                 }
             }
+        }
+    }
+}
+
+/* ============================================================================
+ * T37/T38 Native Host-SSE2 DIV* (hsse_try JIT) & SQRT* (helper fast path)
+ * directed boundary + randomized safe-band corpus (ops 12..19).
+ *
+ * Uses an independent SplitMix64 stream so all other op hashes in
+ * references/intel_f6_m85_s7_xeon8273cl_ci.json remain 100% bit-identical.
+ * ============================================================================ */
+static void generate_div_sqrt_fast_path_cases(CaseVec *cv, uint32_t trials_per_op, uint64_t seed)
+{
+    /* f32 safe-div pairs: lhs in [65..189] or +/-0.0, rhs in [65..189] non-zero,
+     * plus explicit PE=1 boundary-rejection pairs (rhs=+/-0.0, exp=64/190). */
+    static const uint32_t f32_div_pairs[][2] = {
+        { 0x00000000u, 0x3F800000u }, /* +0.0 / +1.0 */
+        { 0x80000000u, 0xBF800000u }, /* -0.0 / -1.0 */
+        { 0x3F800000u, 0x40400000u }, /* +1.0 / +3.0 (inexact repeating) */
+        { 0xBF800000u, 0x40E00000u }, /* -1.0 / +7.0 */
+        { 0x3F800001u, 0x3F800001u }, /* exact 1.0 */
+        { 0x42F6E979u, 0xC1480000u }, /* +123.456 / -12.5 */
+        { (65u << 23) | 0x000000u, (189u << 23) | 0x7FFFFFu }, /* min/max safe band */
+        { (189u << 23) | 0x7FFFFFu, (65u << 23) | 0x000001u }, /* max/min safe band */
+        { (65u << 23) | 0x654321u, (65u << 23) | 0x123456u },
+        { (189u << 23) | 0x555555u, (189u << 23) | 0x2AAAAAu },
+        { 0x80000000u | (127u << 23) | 0x355555u, (127u << 23) | 0x1AAAAAu },
+        { (100u << 23) | 0x7FFFFFu, 0x80000000u | (150u << 23) | 0x000001u },
+        /* PE=1 fallback-boundary probes (must fall back cleanly and match SoftFloat) */
+        { 0x3F800000u, 0x00000000u }, /* +1.0 / +0.0 -> +Inf + ZE */
+        { 0xBF800000u, 0x80000000u }, /* -1.0 / -0.0 -> +Inf + ZE */
+        { (64u << 23) | 0x7FFFFFu, (127u << 23) | 0x000000u }, /* lhs exp=64 (below band) */
+        { (127u << 23) | 0x000000u, (190u << 23) | 0x000000u }, /* rhs exp=190 (above band) */
+    };
+    const size_t n_f32d = sizeof(f32_div_pairs) / sizeof(f32_div_pairs[0]);
+
+    for (SseOpId op = SSE_OP_DIVPS; op <= SSE_OP_DIVSS; op++) {
+        for (size_t i = 0; i < n_f32d; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (OP_META[op].is_scalar == 1) {
+                put_u32x4(tc.op_a, f32_div_pairs[i][0], 0xDEADBEEFu, 0xCAFEBABEu, 0x13579BDFu);
+                put_u32x4(tc.op_b, f32_div_pairs[i][1], 0xA5A5A5A5u, 0x5A5A5A5Au, 0x0F0F0F0Fu);
+            } else {
+                /* Keep first 12 cases all-safe across all 4 lanes so packed hsse_try fires! */
+                size_t span = (i < 12) ? 12 : n_f32d;
+                size_t base_i = (i < 12) ? 0 : 0;
+                (void)base_i;
+                put_u32x4(tc.op_a,
+                          f32_div_pairs[i][0],
+                          f32_div_pairs[(i + 3) % span][0],
+                          f32_div_pairs[(i + 5) % span][0],
+                          f32_div_pairs[(i + 7) % span][0]);
+                put_u32x4(tc.op_b,
+                          f32_div_pairs[i][1],
+                          f32_div_pairs[(i + 3) % span][1],
+                          f32_div_pairs[(i + 5) % span][1],
+                          f32_div_pairs[(i + 7) % span][1]);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    static const uint64_t f64_div_pairs[][2] = {
+        { 0x0000000000000000ULL, 0x3FF0000000000000ULL },
+        { 0x8000000000000000ULL, 0xBFF0000000000000ULL },
+        { 0x3FF0000000000000ULL, 0x4008000000000000ULL }, /* 1.0 / 3.0 */
+        { 0xBFF0000000000000ULL, 0x401C000000000000ULL }, /* -1.0 / 7.0 */
+        { 0x3FF0000000000001ULL, 0x3FF0000000000001ULL },
+        { 0x405EDD2F1A9FBE77ULL, 0xC029000000000000ULL },
+        { (514ULL << 52) | 0x0000000000000ULL, (1533ULL << 52) | 0xFFFFFFFFFFFFFULL },
+        { (1533ULL << 52) | 0xFFFFFFFFFFFFFULL, (514ULL << 52) | 0x0000000000001ULL },
+        { (514ULL << 52) | 0xFEDCBA9876543ULL, (514ULL << 52) | 0x123456789ABCDULL },
+        { (1533ULL << 52) | 0xAAAAAAAAAAAAAULL, (1533ULL << 52) | 0x5555555555555ULL },
+        { 0x8000000000000000ULL | (1023ULL << 52) | 0x3555555555555ULL, (1023ULL << 52) | 0x1AAAAAAAAAAAAULL },
+        { (800ULL << 52) | 0xFFFFFFFFFFFFFULL, 0x8000000000000000ULL | (1200ULL << 52) | 0x0000000000001ULL },
+        /* PE=1 fallback-boundary probes */
+        { 0x3FF0000000000000ULL, 0x0000000000000000ULL },
+        { 0xBFF0000000000000ULL, 0x8000000000000000ULL },
+        { (513ULL << 52) | 0xFFFFFFFFFFFFFULL, (1023ULL << 52) | 0x0000000000000ULL },
+        { (1023ULL << 52) | 0x0000000000000ULL, (1534ULL << 52) | 0x0000000000000ULL },
+    };
+    const size_t n_f64d = sizeof(f64_div_pairs) / sizeof(f64_div_pairs[0]);
+
+    for (SseOpId op = SSE_OP_DIVPD; op <= SSE_OP_DIVSD; op++) {
+        for (size_t i = 0; i < n_f64d; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (OP_META[op].is_scalar == 2) {
+                put_u64x2(tc.op_a, f64_div_pairs[i][0], 0xDEADBEEFCAFEBABEULL);
+                put_u64x2(tc.op_b, f64_div_pairs[i][1], 0xA5A5A5A55A5A5A5AULL);
+            } else {
+                size_t span = (i < 12) ? 12 : n_f64d;
+                put_u64x2(tc.op_a, f64_div_pairs[i][0], f64_div_pairs[(i + 5) % span][0]);
+                put_u64x2(tc.op_b, f64_div_pairs[i][1], f64_div_pairs[(i + 5) % span][1]);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* SQRT* safe-fast directed batch (+0.0, -0.0, positive normals [1..254]/[1..2046],
+     * plus PE=1 fallback probes: -1.0, +min subnorm, +Inf, QNaN). */
+    static const uint32_t f32_sqrt_vals[] = {
+        0x00000000u, /* +0.0 */
+        0x80000000u, /* -0.0 -> -0.0 */
+        0x00800000u, /* +min normal (exp=1) */
+        0x00800001u,
+        0x3F800000u, /* +1.0 */
+        0x40000000u, /* +2.0 */
+        0x40400000u, /* +3.0 */
+        0x40800000u, /* +4.0 */
+        0x40490FDBu, /* +pi */
+        0x42F6E979u, /* +123.456 */
+        0x7F7FFFFEu, /* near +max finite */
+        0x7F7FFFFFu, /* +max finite (exp=254) */
+        /* PE=1 fallback probes */
+        0xBF800000u, /* -1.0 -> QNaN + IE */
+        0x00000001u, /* +min subnorm -> DE */
+        0x7F800000u, /* +Inf */
+        0x7FC00123u, /* QNaN */
+    };
+    const size_t n_f32q = sizeof(f32_sqrt_vals) / sizeof(f32_sqrt_vals[0]);
+
+    for (SseOpId op = SSE_OP_SQRTPS; op <= SSE_OP_SQRTSS; op++) {
+        for (size_t i = 0; i < n_f32q; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (OP_META[op].is_scalar == 1) {
+                put_u32x4(tc.op_a, 0x11111111u, 0x22222222u, 0x33333333u, 0x44444444u);
+                put_u32x4(tc.op_b, f32_sqrt_vals[i], 0xAAAAAAAAu, 0xBBBBBBBBu, 0xCCCCCCCCu);
+            } else {
+                size_t span = (i < 12) ? 12 : n_f32q;
+                put_u32x4(tc.op_a,
+                          f32_sqrt_vals[i],
+                          f32_sqrt_vals[(i + 3) % span],
+                          f32_sqrt_vals[(i + 5) % span],
+                          f32_sqrt_vals[(i + 7) % span]);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    static const uint64_t f64_sqrt_vals[] = {
+        0x0000000000000000ULL, /* +0.0 */
+        0x8000000000000000ULL, /* -0.0 -> -0.0 */
+        0x0010000000000000ULL, /* +min normal (exp=1) */
+        0x0010000000000001ULL,
+        0x3FF0000000000000ULL, /* +1.0 */
+        0x4000000000000000ULL, /* +2.0 */
+        0x4008000000000000ULL, /* +3.0 */
+        0x4010000000000000ULL, /* +4.0 */
+        0x400921FB54442D18ULL, /* +pi */
+        0x405EDD2F1A9FBE77ULL, /* +123.456 */
+        0x7FEFFFFFFFFFFFFEULL,
+        0x7FEFFFFFFFFFFFFFULL, /* +max finite (exp=2046) */
+        /* PE=1 fallback probes */
+        0xBFF0000000000000ULL, /* -1.0 -> QNaN + IE */
+        0x0000000000000001ULL, /* +min subnorm -> DE */
+        0x7FF0000000000000ULL, /* +Inf */
+        0x7FF8000000000123ULL, /* QNaN */
+    };
+    const size_t n_f64q = sizeof(f64_sqrt_vals) / sizeof(f64_sqrt_vals[0]);
+
+    for (SseOpId op = SSE_OP_SQRTPD; op <= SSE_OP_SQRTSD; op++) {
+        for (size_t i = 0; i < n_f64q; i++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_DIRECTED,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (OP_META[op].is_scalar == 2) {
+                put_u64x2(tc.op_a, 0x1111111122222222ULL, 0x3333333344444444ULL);
+                put_u64x2(tc.op_b, f64_sqrt_vals[i], 0xAAAAAAAABBBBBBBBULL);
+            } else {
+                size_t span = (i < 12) ? 12 : n_f64q;
+                put_u64x2(tc.op_a, f64_sqrt_vals[i], f64_sqrt_vals[(i + 5) % span]);
+            }
+            cv_push(cv, &tc);
+        }
+    }
+
+    /* Randomized PE=1 safe-band batch for DIV* (hsse_try) and SQRT* (helper fast path) */
+    uint64_t rng = seed ^ 0x4449565351525401ULL;
+    uint32_t n_rand = (trials_per_op + 1u) / 2u;
+    if (n_rand < 16u) {
+        n_rand = 16u;
+    }
+    for (SseOpId op = SSE_OP_DIVPS; op <= SSE_OP_SQRTSD; op++) {
+        bool is_f64 = (op == SSE_OP_DIVPD || op == SSE_OP_DIVSD ||
+                       op == SSE_OP_SQRTPD || op == SSE_OP_SQRTSD);
+        bool is_sqrt = (op >= SSE_OP_SQRTPS && op <= SSE_OP_SQRTSD);
+        for (uint32_t t = 0; t < n_rand; t++) {
+            SseTestCase tc = make_base_case(op, SSE_CASE_RANDOM,
+                                            SSE_MXCSR_DEFAULT | SSE_MXCSR_PE, 0);
+            if (!is_f64) {
+                if (!is_sqrt) {
+                    fill_rand_f32x4_safe_fast(tc.op_a, &rng, true);
+                    fill_rand_f32x4_safe_fast(tc.op_b, &rng, true);
+                } else {
+                    uint32_t v[4];
+                    for (int k = 0; k < 4; k++) {
+                        uint64_t r = splitmix64(&rng);
+                        uint32_t exp = 1u + (uint32_t)((r >> 32) % 254u);
+                        uint32_t frac = (uint32_t)((r >> 8) & 0x7FFFFFu);
+                        v[k] = ((r & 31u) == 0u) ? (uint32_t)((r >> 63) << 31) : ((exp << 23) | frac);
+                    }
+                    if (OP_META[op].is_scalar == 1) {
+                        fill_rand_bytes16(tc.op_a, &rng);
+                        put_u32x4(tc.op_b, v[0], v[1], v[2], v[3]);
+                    } else {
+                        put_u32x4(tc.op_a, v[0], v[1], v[2], v[3]);
+                    }
+                }
+            } else {
+                if (!is_sqrt) {
+                    fill_rand_f64x2_safe_fast(tc.op_a, &rng, true);
+                    fill_rand_f64x2_safe_fast(tc.op_b, &rng, true);
+                } else {
+                    uint64_t v[2];
+                    for (int k = 0; k < 2; k++) {
+                        uint64_t r = splitmix64(&rng);
+                        uint64_t exp = 1ULL + ((r >> 32) % 2046ULL);
+                        uint64_t frac = splitmix64(&rng) & 0x000FFFFFFFFFFFFFULL;
+                        v[k] = ((r & 31u) == 0u) ? (r & (1ULL << 63)) : ((exp << 52) | frac);
+                    }
+                    if (OP_META[op].is_scalar == 2) {
+                        fill_rand_bytes16(tc.op_a, &rng);
+                        put_u64x2(tc.op_b, v[0], v[1]);
+                    } else {
+                        put_u64x2(tc.op_a, v[0], v[1]);
+                    }
+                }
+            }
+            cv_push(cv, &tc);
         }
     }
 }
@@ -3730,6 +3961,7 @@ int main(int argc, char **argv)
         generate_pr21_edge_cases(&cv);
         generate_pr25_sse_regression_cases(&cv);
         generate_t35_sse_extension_cases(&cv, trials, seed);
+        generate_div_sqrt_fast_path_cases(&cv, trials, seed);
         n_dir += cv.count - (n_dir + n_rnd);
 
         if (!write_cases_file(out_path, &cv, seed)) {

@@ -32,6 +32,7 @@ FP_STATS_RE = re.compile(
     r"hx87_fast=(\d+)\s+hx87_soft=(\d+)\s+"
     r"sse_fast=(\d+)\s+sse_soft=(\d+)"
     r"(?:\s+hx87_jit_enabled=(\d+)\s+hx87_jit_fast=(\d+))?"
+    r"(?:\s+hsse_jit_enabled=(\d+)\s+hsse_jit_fast=(\d+))?"
 )
 
 MODE_PROFILES: dict[str, dict[str, Any]] = {
@@ -231,6 +232,9 @@ def parse_fp_path_stats(text: str) -> dict[str, int] | None:
     if m.group(7) is not None and m.group(8) is not None:
         res["hx87_jit_enabled"] = int(m.group(7))
         res["hx87_jit_fast"] = int(m.group(8))
+    if m.group(9) is not None and m.group(10) is not None:
+        res["hsse_jit_enabled"] = int(m.group(9))
+        res["hsse_jit_fast"] = int(m.group(10))
     return res
 
 

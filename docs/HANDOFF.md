@@ -5,6 +5,18 @@ Files: `HANDOFF.md` (context, rules, design notes) - `TASKS.md` (claimable work 
 `WORKLOG.md` (append-only chronological archive) - `README.md` (user-facing project overview).
 Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it building).
 
+## Documentation ownership and cross-linking rule
+
+Keep each project record in its canonical document; do not copy the same detailed history into multiple Markdown files.
+
+- `TASKS.md` is the current work queue: record the task's purpose, current status, important active constraints/blockers, and a concise **Resume here** instruction. Do not put per-session implementation narratives, long test inventories, benchmark tables, or PR-session summaries in task entries.
+- `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and evidence there.
+- `WORKLOG_INDEX.md` is navigation: provide concise session summaries and links into `WORKLOG.md`; do not reproduce the full session record.
+- `WORKLOAD_ACTIVE_SESSION.md` is a short handoff for the latest active sessions, not a second permanent worklog. Link to the relevant worklog sessions for full details.
+- When a task relates to recorded implementation or investigation sessions, include the relevant **Session ID(s) as direct links to their `WORKLOG.md` anchors** in the task entry. Keep the `TASKS.md` entry limited to its purpose, current status, active constraints/blockers, and a concise **Resume here** instruction. **Do not duplicate session narratives, implementation details, test results, benchmark data, or PR-session summaries from `WORKLOG.md` in `TASKS.md`.** Update the canonical `WORKLOG.md` record first, then add only the minimum task status and Session ID links needed in `TASKS.md`.
+
+Before adding documentation, check whether the information already has a canonical home. Prefer updating that record and linking to it over duplicating content.
+
 ## 0. If you are a new AI/human taking over (2 minutes)
 
 ### CI Baseline and Known-Gap Review — Mandatory Before New Work
@@ -33,6 +45,15 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Measure native fast-path execution counts to establish that the optimization is actually exercised.
 - Compare the changed binary against the same binary with the relevant optimization disabled, rather than relying on historical benchmark results.
 - Check for interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
+
+### Mandatory CI Verification Expansion Rule for All Future TCG / CPU / FPU Optimizations (T37)
+
+**This rule is mandatory and non-negotiable for every future coding agent working on TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimizations.** See [`T37` in `docs/TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) for the full rationale behind why strict Pentium 4 Northwood (SSE2 max, 1 vCPU) compatibility verification is foundational to Y2KBox.
+
+- **Local verification is NEVER sufficient to declare a TCG optimization "good enough":** Every new or modified TCG optimization — including JIT trampolines (`hx87`, `hsse_try`), C hardware fast paths, inline TCG instruction translations, lazy-flag/exception shortcuts, or kill-switch/isolation flags — **MUST** expand the automated CI verification suites (`xp/x87verify/`, `xp/sseverify/`, `xp/fpuverify/`, `xp/mmxverify/`, `xp/cpuburn/`, and/or `xp/bench/tcg_arch_test.asm` in `.github/workflows/build.yml`, `.github/workflows/x87-fpu-verification.yml`, and `.github/workflows/sse-sse2-verification.yml`) in the **same PR/commit series** before the optimization is considered complete or mergeable.
+- **Prove both fast-path activation and bit-exactness per operation/family in CI:** Do not rely on an aggregate counter or assume a new fast path was exercised. CI must explicitly assert that every new fast path or JIT trampoline family actually fires (`hx87_jit_fast > 0`, `hx87_fast > 0`, `hsse_jit_fast > 0`, `sse_fast > 0`, etc.) and matches SoftFloat and physical-hardware references bit-for-bit across directed edge cases (NaNs, denormals, signed zeros, rounding modes, unmasked exceptions, stack/alignment/memory-fault restart atomicity).
+- **Prove isolation and fallback independence in CI:** Every optimization kill-switch (e.g., `Y2KBOX_NO_HX87`, `Y2KBOX_NO_HX87_JIT`, `Y2KBOX_NO_SSE_FAST`, `Y2KBOX_NO_HSSE_JIT`) must be tested in CI to verify that disabling the optimization cleanly zeroes its counter while leaving underlying C-helper and SoftFloat paths independently verified bit-for-bit.
+- **CI green across all required suites before completion:** Never mark a TCG optimization ready until the final head commit's hosted GitHub Actions workflows (`build` Linux + Windows + `cpuburn-test`, `x87-fpu-verification`, `sse-sse2-verification`) have all executed and passed 100% green with zero weakened or skipped T37 checks.
 
 ### During implementation and before merging
 

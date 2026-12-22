@@ -177,29 +177,36 @@ parse_stat() {
 }
 
 verify_isolation() {
-    echo "=== [Stage 0: Isolation] Verifying independent x87 vs SSE2 fast-path control ==="
+    echo "=== [Stage 0: Isolation] Verifying independent x87 vs SSE2 vs hsse_jit fast-path control ==="
     local chk_ref=""
     local modes=(
-        "soft_both:1:1:0:gt0:0:gt0"
-        "hx87_only:0:1:gt0:any:0:gt0"
-        "sse2_only:1:0:0:gt0:gt0:any"
-        "both_fast:0:0:gt0:any:gt0:any"
+        "soft_both:1:1:0:0:gt0:0:gt0:0"
+        "hx87_only:0:1:0:gt0:any:0:gt0:0"
+        "sse2_no_jit:1:0:1:0:gt0:gt0:any:0"
+        "sse2_only:1:0:0:0:gt0:gt0:any:gt0"
+        "both_fast:0:0:0:gt0:any:gt0:any:gt0"
     )
     for spec in "${modes[@]}"; do
-        IFS=: read -r label no_hx no_sse exp_hxf exp_hxs exp_ssf exp_sss <<< "$spec"
+        IFS=: read -r label no_hx no_sse no_hsse_jit exp_hxf exp_hxs exp_ssf exp_sss exp_hsse_jit <<< "$spec"
         local out="$WORK_DIR/iso_${label}.out"
         local st="$WORK_DIR/iso_${label}.stats"
         run_qemu_guest "$WORK_DIR/sse2_isolation_probe.bin" "" "$out" "$st" \
-            Y2KBOX_NO_HX87="$no_hx" Y2KBOX_NO_SSE_FAST="$no_sse"
+            Y2KBOX_NO_HX87="$no_hx" Y2KBOX_NO_SSE_FAST="$no_sse" Y2KBOX_NO_HSSE_JIT="$no_hsse_jit"
         local line
         line="$(tr -d '\r' < "$st")"
-        local hxf hxs ssf sss hxe sse
+        local hxf hxs ssf sss hxe sse hsse_jite hsse_jitf
         hxe="$(parse_stat "$st" hx87_enabled)"
         sse="$(parse_stat "$st" sse_fast_enabled)"
         hxf="$(parse_stat "$st" hx87_fast)"
         hxs="$(parse_stat "$st" hx87_soft)"
         ssf="$(parse_stat "$st" sse_fast)"
         sss="$(parse_stat "$st" sse_soft)"
+        hsse_jite="$(parse_stat "$st" hsse_jit_enabled)"
+        hsse_jitf="$(parse_stat "$st" hsse_jit_fast)"
+        local exp_hsse_jite=0
+        if [ "$no_sse" = "0" ] && [ "$no_hsse_jit" = "0" ]; then
+            exp_hsse_jite=1
+        fi
         local chk chk_sse chk_x87 chk_iso
         chk_sse="$(grep -aoE 'SSE=[0-9A-F]{8}' "$out" | head -n 1 || true)"
         chk_x87="$(grep -aoE 'X87=[0-9A-F]{8}' "$out" | head -n 1 || true)"
@@ -212,12 +219,15 @@ verify_isolation() {
         printf "  %-15s %s  %s\n" "$label" "$chk" "$line"
         [ "$hxe" = "$((1 - no_hx))" ] || { echo "sse-isolation: FAIL ($label) hx87_enabled=$hxe" >&2; exit 1; }
         [ "$sse" = "$((1 - no_sse))" ] || { echo "sse-isolation: FAIL ($label) sse_fast_enabled=$sse" >&2; exit 1; }
+        [ "$hsse_jite" = "$exp_hsse_jite" ] || { echo "sse-isolation: FAIL ($label) hsse_jit_enabled=$hsse_jite expected $exp_hsse_jite" >&2; exit 1; }
         [ "$exp_hxf" = "0" ] && [ "$hxf" -ne 0 ] && { echo "sse-isolation: FAIL ($label) hx87_fast=$hxf expected 0" >&2; exit 1; }
         [ "$exp_hxf" = "gt0" ] && [ "$hxf" -le 0 ] && { echo "sse-isolation: FAIL ($label) hx87_fast=$hxf expected >0" >&2; exit 1; }
         [ "$exp_hxs" = "gt0" ] && [ "$hxs" -le 0 ] && { echo "sse-isolation: FAIL ($label) hx87_soft=$hxs expected >0" >&2; exit 1; }
         [ "$exp_ssf" = "0" ] && [ "$ssf" -ne 0 ] && { echo "sse-isolation: FAIL ($label) sse_fast=$ssf expected 0" >&2; exit 1; }
         [ "$exp_ssf" = "gt0" ] && [ "$ssf" -le 0 ] && { echo "sse-isolation: FAIL ($label) sse_fast=$ssf expected >0" >&2; exit 1; }
         [ "$exp_sss" = "gt0" ] && [ "$sss" -le 0 ] && { echo "sse-isolation: FAIL ($label) sse_soft=$sss expected >0" >&2; exit 1; }
+        [ "$exp_hsse_jit" = "0" ] && [ "$hsse_jitf" -ne 0 ] && { echo "sse-isolation: FAIL ($label) hsse_jit_fast=$hsse_jitf expected 0" >&2; exit 1; }
+        [ "$exp_hsse_jit" = "gt0" ] && [ "$hsse_jitf" -le 0 ] && { echo "sse-isolation: FAIL ($label) hsse_jit_fast=$hsse_jitf expected >0" >&2; exit 1; }
         if [ -z "$chk_ref" ]; then
             chk_ref="$chk"
         elif [ "$chk" != "$chk_ref" ]; then
@@ -226,37 +236,38 @@ verify_isolation() {
         fi
     done
 
-    # Verify legacy XPQEMU_NO_HX87=1 disables x87 ONLY and leaves SSE2 fast path active
+    # Verify legacy XPQEMU_NO_HX87=1 disables x87 ONLY and leaves SSE2 fast path + hsse_jit active
     local out_leg="$WORK_DIR/iso_legacy.out"
     local st_leg="$WORK_DIR/iso_legacy.stats"
     run_qemu_guest "$WORK_DIR/sse2_isolation_probe.bin" "" "$out_leg" "$st_leg" \
         -u Y2KBOX_NO_HX87 XPQEMU_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
-    local lhxf lssf
+    local lhxf lssf lhsse_jitf
     lhxf="$(parse_stat "$st_leg" hx87_fast)"
     lssf="$(parse_stat "$st_leg" sse_fast)"
+    lhsse_jitf="$(parse_stat "$st_leg" hsse_jit_fast)"
     printf "  %-15s %s\n" "legacy_no_hx87" "$(tr -d '\r' < "$st_leg")"
     local leg_sse leg_x87 leg_iso leg_chk
     leg_sse="$(grep -aoE 'SSE=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
     leg_x87="$(grep -aoE 'X87=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
     leg_iso="$(grep -aoE 'ISO=[0-9A-F]{8}' "$out_leg" | head -n 1 || true)"
     leg_chk="$leg_sse $leg_x87 $leg_iso"
-    if [ "$lhxf" -ne 0 ] || [ "$lssf" -le 0 ]; then
-        echo "sse-isolation: FAIL — legacy XPQEMU_NO_HX87=1 must disable x87 ONLY (hx87_fast=$lhxf sse_fast=$lssf)" >&2
+    if [ "$lhxf" -ne 0 ] || [ "$lssf" -le 0 ] || [ "$lhsse_jitf" -le 0 ]; then
+        echo "sse-isolation: FAIL — legacy XPQEMU_NO_HX87=1 must disable x87 ONLY (hx87_fast=$lhxf sse_fast=$lssf hsse_jit_fast=$lhsse_jitf)" >&2
         exit 1
     fi
     if [ "$leg_chk" != "$chk_ref" ]; then
         echo "sse-isolation: FAIL (legacy_no_hx87) checksum mismatch: got '$leg_chk' expected '$chk_ref'" >&2
         exit 1
     fi
-    echo "sse-isolation: PASS — x87 and SSE2 fast paths are independently controllable and bit-identical ($chk_ref)"
+    echo "sse-isolation: PASS — x87, SSE2 helper fast path, and hsse_jit trampolines are independently controllable and bit-identical ($chk_ref)"
     if [ -n "$SUMMARY_MD" ]; then
         {
             echo "## SSE/SSE2 Verification Summary"
             echo ""
-            echo "### Stage 0: Execution-Path Isolation (x87 vs SSE2)"
+            echo "### Stage 0: Execution-Path Isolation (x87 vs SSE2 vs hsse_jit)"
             echo ""
-            echo "- Verified all 4 independent combinations of \`Y2KBOX_NO_HX87\` and \`Y2KBOX_NO_SSE_FAST\` plus legacy \`XPQEMU_NO_HX87=1\`."
-            echo "- Runtime \`Y2KBOX_FP_PATH_STATS\` counters confirmed exact path dispatch and bit-identical output (\`$chk_ref\`)."
+            echo "- Verified all independent combinations of \`Y2KBOX_NO_HX87\`, \`Y2KBOX_NO_SSE_FAST\`, and \`Y2KBOX_NO_HSSE_JIT\` plus legacy \`XPQEMU_NO_HX87=1\`."
+            echo "- Runtime \`Y2KBOX_FP_PATH_STATS\` counters confirmed exact path dispatch (including \`hsse_jit_enabled\` / \`hsse_jit_fast\`) and bit-identical output (\`$chk_ref\`)."
             echo ""
         } >> "$SUMMARY_MD"
     fi
@@ -308,8 +319,9 @@ echo "  SoftFloat path stats: $(tr -d '\r' < "$WORK_DIR/soft.stats")"
 SF_HXF="$(parse_stat "$WORK_DIR/soft.stats" hx87_fast)"
 SF_SSF="$(parse_stat "$WORK_DIR/soft.stats" sse_fast)"
 SF_SSS="$(parse_stat "$WORK_DIR/soft.stats" sse_soft)"
-if [ "$SF_HXF" -ne 0 ] || [ "$SF_SSF" -ne 0 ]; then
-    echo "run_sse_verify: FAIL — SoftFloat run unexpectedly hit a fast path (hx87_fast=$SF_HXF sse_fast=$SF_SSF)" >&2
+SF_HSSE_JIT="$(parse_stat "$WORK_DIR/soft.stats" hsse_jit_fast)"
+if [ "$SF_HXF" -ne 0 ] || [ "$SF_SSF" -ne 0 ] || [ "$SF_HSSE_JIT" -ne 0 ]; then
+    echo "run_sse_verify: FAIL — SoftFloat run unexpectedly hit a fast path (hx87_fast=$SF_HXF sse_fast=$SF_SSF hsse_jit_fast=$SF_HSSE_JIT)" >&2
     exit 1
 fi
 if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && [ "$SF_SSS" -le 0 ]; then
@@ -352,12 +364,13 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     echo "  Host-SSE2 isolated path stats: $(tr -d '\r' < "$WORK_DIR/fast_sse.stats")"
     FA_HXF="$(parse_stat "$WORK_DIR/fast_sse.stats" hx87_fast)"
     FA_SSF="$(parse_stat "$WORK_DIR/fast_sse.stats" sse_fast)"
+    FA_HSSE_JIT="$(parse_stat "$WORK_DIR/fast_sse.stats" hsse_jit_fast)"
     if [ "$FA_HXF" -ne 0 ]; then
         echo "run_sse_verify: FAIL — Stage 2 SSE2-isolated run unexpectedly hit host-x87 fast path (hx87_fast=$FA_HXF)" >&2
         exit 1
     fi
-    if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && [ "$FA_SSF" -le 0 ]; then
-        echo "run_sse_verify: FAIL — Stage 2 host-SSE2 run recorded 0 sse_fast ops!" >&2
+    if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ] && { [ "$FA_SSF" -le 0 ] || [ "$FA_HSSE_JIT" -le 0 ]; }; then
+        echo "run_sse_verify: FAIL — Stage 2 host-SSE2 run expected sse_fast>0 and hsse_jit_fast>0 (sse_fast=$FA_SSF hsse_jit_fast=$FA_HSSE_JIT)!" >&2
         exit 1
     fi
     CMP2_ARGS=(--compare-stage2 "$WORK_DIR/cases.bin" "$WORK_DIR/fast_sse.bin" "$WORK_DIR/soft.bin"
@@ -366,12 +379,14 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     "$HOST_BIN" "${CMP2_ARGS[@]}"
 
     # Stage 2a: Per-Operation Native Host-SSE2 Fast-Path Accounting & CI Gate
-    # Runs each of the 12 native fast-path operations individually against the
-    # exact extracted SoftFloat baseline using unmodified QEMU runtime
-    # Y2KBOX_FP_PATH_STATS counters so CI fails if ANY of the 12 ops has 0
-    # actual native fast-path executions or fails bit-exact comparison.
+    # Runs each of the 20 native fast-path operations individually (16 hsse_try
+    # JIT-accelerated ops: ADD/SUB/MUL/DIV x PS/SS/PD/SD, plus 4 helper-accelerated
+    # SQRT x PS/SS/PD/SD) against the exact extracted SoftFloat baseline using
+    # unmodified QEMU runtime Y2KBOX_FP_PATH_STATS counters so CI fails if ANY
+    # op has 0 native fast-path hits, 0 hsse_jit_fast hits (for the 16 JIT ops),
+    # count mismatch, x87 leak, or bit-exact diff.
     if [ -z "$CASE_ID" ]; then
-        NATIVE_FAST_OPS=(ADDPS SUBPS MULPS ADDSS SUBSS MULSS ADDPD SUBPD MULPD ADDSD SUBSD MULSD)
+        NATIVE_FAST_OPS=(ADDPS SUBPS MULPS DIVPS ADDSS SUBSS MULSS DIVSS ADDPD SUBPD MULPD DIVPD ADDSD SUBSD MULSD DIVSD SQRTPS SQRTSS SQRTPD SQRTSD)
         if [ -n "$OP_FILTER" ]; then
             FILTERED_FAST_OPS=()
             for fop in "${NATIVE_FAST_OPS[@]}"; do
@@ -382,21 +397,22 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
             NATIVE_FAST_OPS=("${FILTERED_FAST_OPS[@]}")
         fi
         if [ "${#NATIVE_FAST_OPS[@]}" -gt 0 ]; then
-            echo "=== [Stage 2a] Per-Operation Native Host-SSE2 Fast-Path Accounting (12 native ops) ==="
-            printf "  %-8s %8s %10s %10s %8s %10s\n" "OP" "CASES" "SSE_FAST" "SSE_SOFT" "FAST_%" "BIT_EXACT"
-            printf "  %-8s %8s %10s %10s %8s %10s\n" "--------" "--------" "----------" "----------" "--------" "----------"
+            echo "=== [Stage 2a] Per-Operation Native Host-SSE2 Fast-Path Accounting (20 native ops: 16 JIT + 4 helper) ==="
+            printf "  %-8s %8s %10s %10s %10s %8s %12s\n" "OP" "CASES" "SSE_FAST" "HSSE_JIT" "SSE_SOFT" "FAST_%" "BIT_EXACT"
+            printf "  %-8s %8s %10s %10s %10s %8s %12s\n" "--------" "--------" "----------" "----------" "----------" "--------" "------------"
             if [ -n "$SUMMARY_MD" ]; then
                 {
-                    echo "### Stage 2a: Per-Operation Native Host-SSE2 Fast-Path Accounting"
+                    echo "### Stage 2a: Per-Operation Native Host-SSE2 Fast-Path Accounting (20 native ops)"
                     echo ""
-                    echo "Measured directly from unmodified QEMU runtime \`Y2KBOX_FP_PATH_STATS=1\` counters in isolated SSE2 fast-path mode (\`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0\`). Software fallbacks are accounted separately and never counted as native fast-path executions."
+                    echo "Measured directly from unmodified QEMU runtime \`Y2KBOX_FP_PATH_STATS=1\` counters in isolated SSE2 fast-path mode (\`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0\`). The 16 \`ADD/SUB/MUL/DIV\` ops require \`hsse_jit_fast > 0\`; the 4 \`SQRT\` ops use native SSE2 helper fast paths (\`hsse_jit_fast == 0\`). Software fallbacks are accounted separately."
                     echo ""
-                    echo "| Operation | Generated Cases | Native \`sse_fast\` | Software \`sse_soft\` | Fast-Path Share | Bit-Exact |"
-                    echo "|---|---:|---:|---:|---:|---|"
+                    echo "| Operation | Generated Cases | Native \`sse_fast\` | JIT \`hsse_jit\` | Software \`sse_soft\` | Fast-Path Share | Bit-Exact |"
+                    echo "|---|---:|---:|---:|---:|---:|---|"
                 } >> "$SUMMARY_MD"
             fi
             FP_TOT_CASES=0
             FP_TOT_FAST=0
+            FP_TOT_JIT=0
             FP_TOT_SOFT=0
             FP_ANY_FAIL=0
             for fop in "${NATIVE_FAST_OPS[@]}"; do
@@ -407,12 +423,20 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
                 EXT_OUT="$("$HOST_BIN" --extract-op "$WORK_DIR/cases.bin" "$WORK_DIR/soft.bin" "$fop" "$OP_CASES_BIN" "$OP_SOFT_BIN")"
                 OP_CNT="$(printf '%s\n' "$EXT_OUT" | tr -d '\r' | sed -n 's/.*count=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
                 OP_CNT="${OP_CNT:-0}"
-                run_qemu_guest "$WORK_DIR/sse_guest.bin" "$OP_CASES_BIN"                     "$OP_FAST_BIN" "$OP_FAST_STATS"                     Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
+                run_qemu_guest "$WORK_DIR/sse_guest.bin" "$OP_CASES_BIN" \
+                    "$OP_FAST_BIN" "$OP_FAST_STATS" \
+                    Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0
                 OP_HXF="$(parse_stat "$OP_FAST_STATS" hx87_fast)"
                 OP_SSF="$(parse_stat "$OP_FAST_STATS" sse_fast)"
+                OP_HSSE_JIT="$(parse_stat "$OP_FAST_STATS" hsse_jit_fast)"
                 OP_SSS="$(parse_stat "$OP_FAST_STATS" sse_soft)"
+                OP_EXPECT_JIT=1
+                case "$fop" in
+                    SQRT*) OP_EXPECT_JIT=0 ;;
+                esac
                 OP_STATUS="PASS"
-                if ! "$HOST_BIN" --compare-stage2 "$OP_CASES_BIN" "$OP_FAST_BIN" "$OP_SOFT_BIN"                         --label "Per-Op Native Fast Path ($fop)" >/dev/null; then
+                if ! "$HOST_BIN" --compare-stage2 "$OP_CASES_BIN" "$OP_FAST_BIN" "$OP_SOFT_BIN" \
+                        --label "Per-Op Native Fast Path ($fop)" >/dev/null; then
                     OP_STATUS="FAIL(DIFF)"
                     FP_ANY_FAIL=1
                 fi
@@ -425,18 +449,28 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
                 elif [ $((OP_SSF + OP_SSS)) -ne "$OP_CNT" ]; then
                     OP_STATUS="FAIL(SUM!=${OP_CNT})"
                     FP_ANY_FAIL=1
+                elif [ "$OP_EXPECT_JIT" -eq 1 ] && [ "$OP_HSSE_JIT" -le 0 ]; then
+                    OP_STATUS="FAIL(ZERO_JIT)"
+                    FP_ANY_FAIL=1
+                elif [ "$OP_EXPECT_JIT" -eq 0 ] && [ "$OP_HSSE_JIT" -ne 0 ]; then
+                    OP_STATUS="FAIL(JIT=${OP_HSSE_JIT})"
+                    FP_ANY_FAIL=1
+                elif [ "$OP_HSSE_JIT" -gt "$OP_SSF" ]; then
+                    OP_STATUS="FAIL(JIT>FAST)"
+                    FP_ANY_FAIL=1
                 fi
                 if [ "$OP_CNT" -gt 0 ]; then
                     OP_PCT="$(awk -v f="$OP_SSF" -v c="$OP_CNT" 'BEGIN { printf "%.1f%%", (100.0 * f) / c }')"
                 else
                     OP_PCT="0.0%"
                 fi
-                printf "  %-8s %8d %10d %10d %8s %10s\n" "$fop" "$OP_CNT" "$OP_SSF" "$OP_SSS" "$OP_PCT" "$OP_STATUS"
+                printf "  %-8s %8d %10d %10d %10d %8s %12s\n" "$fop" "$OP_CNT" "$OP_SSF" "$OP_HSSE_JIT" "$OP_SSS" "$OP_PCT" "$OP_STATUS"
                 if [ -n "$SUMMARY_MD" ]; then
-                    echo "| \`$fop\` | $OP_CNT | $OP_SSF | $OP_SSS | $OP_PCT | $OP_STATUS |" >> "$SUMMARY_MD"
+                    echo "| \`$fop\` | $OP_CNT | $OP_SSF | $OP_HSSE_JIT | $OP_SSS | $OP_PCT | $OP_STATUS |" >> "$SUMMARY_MD"
                 fi
                 FP_TOT_CASES=$((FP_TOT_CASES + OP_CNT))
                 FP_TOT_FAST=$((FP_TOT_FAST + OP_SSF))
+                FP_TOT_JIT=$((FP_TOT_JIT + OP_HSSE_JIT))
                 FP_TOT_SOFT=$((FP_TOT_SOFT + OP_SSS))
             done
             if [ "$FP_TOT_CASES" -gt 0 ]; then
@@ -444,21 +478,21 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
             else
                 TOT_PCT="0.0%"
             fi
-            printf "  %-8s %8s %10s %10s %8s %10s\n" "--------" "--------" "----------" "----------" "--------" "----------"
-            printf "  %-8s %8d %10d %10d %8s %10s\n" "TOTAL" "$FP_TOT_CASES" "$FP_TOT_FAST" "$FP_TOT_SOFT" "$TOT_PCT" "$([ "$FP_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)"
+            printf "  %-8s %8s %10s %10s %10s %8s %12s\n" "--------" "--------" "----------" "----------" "----------" "--------" "------------"
+            printf "  %-8s %8d %10d %10d %10d %8s %12s\n" "TOTAL" "$FP_TOT_CASES" "$FP_TOT_FAST" "$FP_TOT_JIT" "$FP_TOT_SOFT" "$TOT_PCT" "$([ "$FP_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)"
             if [ -n "$SUMMARY_MD" ]; then
                 {
-                    echo "| **TOTAL (12 native ops)** | **$FP_TOT_CASES** | **$FP_TOT_FAST** | **$FP_TOT_SOFT** | **$TOT_PCT** | **$([ "$FP_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)** |"
+                    echo "| **TOTAL (20 native ops)** | **$FP_TOT_CASES** | **$FP_TOT_FAST** | **$FP_TOT_JIT** | **$FP_TOT_SOFT** | **$TOT_PCT** | **$([ "$FP_ANY_FAIL" -eq 0 ] && echo PASS || echo FAIL)** |"
                     echo ""
-                    echo "- Full-corpus isolated Stage 2 native fast-path hits (including cross-unit \`SEQ_FAST_TRANS\` & \`SEQ_X87_MF_SSE2\`): \`sse_fast=$FA_SSF\` (\`hx87_fast=$FA_HXF\`)."
+                    echo "- Full-corpus isolated Stage 2 native fast-path hits (including cross-unit \`SEQ_FAST_TRANS\` & \`SEQ_X87_MF_SSE2\`): \`sse_fast=$FA_SSF\`, \`hsse_jit_fast=$FA_HSSE_JIT\` (\`hx87_fast=$FA_HXF\`)."
                     echo ""
                 } >> "$SUMMARY_MD"
             fi
             if [ "$FP_ANY_FAIL" -ne 0 ]; then
-                echo "run_sse_verify: FAIL — per-operation native SSE2 fast-path accounting failed (zero native hits, isolation breach, count mismatch, or bit-exact diff)!" >&2
+                echo "run_sse_verify: FAIL — per-operation native SSE2 fast-path accounting failed (zero native/JIT hits, isolation breach, count mismatch, or bit-exact diff)!" >&2
                 exit 1
             fi
-            echo "per-op-fast-path: PASS — all ${#NATIVE_FAST_OPS[@]} native host-SSE2 operations verified with nonzero native sse_fast hits (total sse_fast=$FP_TOT_FAST, sse_soft=$FP_TOT_SOFT) and 100% bit-exact equality"
+            echo "per-op-fast-path: PASS — all ${#NATIVE_FAST_OPS[@]} native host-SSE2 operations verified with nonzero native sse_fast hits (total sse_fast=$FP_TOT_FAST, hsse_jit_fast=$FP_TOT_JIT, sse_soft=$FP_TOT_SOFT) and 100% bit-exact equality"
         fi
     fi
 
@@ -469,9 +503,10 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     echo "  Combined fast-path stats: $(tr -d '\r' < "$WORK_DIR/fast_both.stats")"
     FB_HXF="$(parse_stat "$WORK_DIR/fast_both.stats" hx87_fast)"
     FB_SSF="$(parse_stat "$WORK_DIR/fast_both.stats" sse_fast)"
+    FB_HSSE_JIT="$(parse_stat "$WORK_DIR/fast_both.stats" hsse_jit_fast)"
     if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ]; then
-        if [ "$FB_SSF" -le 0 ] || [ "$FB_HXF" -le 0 ]; then
-            echo "run_sse_verify: FAIL — Stage 2b combined run expected both sse_fast>0 and hx87_fast>0 (sse_fast=$FB_SSF hx87_fast=$FB_HXF)" >&2
+        if [ "$FB_SSF" -le 0 ] || [ "$FB_HSSE_JIT" -le 0 ] || [ "$FB_HXF" -le 0 ]; then
+            echo "run_sse_verify: FAIL — Stage 2b combined run expected sse_fast>0, hsse_jit_fast>0, hx87_fast>0 (sse_fast=$FB_SSF hsse_jit_fast=$FB_HSSE_JIT hx87_fast=$FB_HXF)" >&2
             exit 1
         fi
     fi

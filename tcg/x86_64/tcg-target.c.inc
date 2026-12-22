@@ -4126,7 +4126,7 @@ static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
     win64_abi = false;
 #endif
 
-    max_bytes = MIN(s->code_gen_buffer_size / 4, (size_t)32768);
+    max_bytes = MIN(s->code_gen_buffer_size / 4, (size_t)49152);
     qemu_thread_jit_write();
     buf_start = (uint8_t *)s->code_gen_ptr;
     b.ptr = buf_start;
@@ -4182,10 +4182,146 @@ void tcg_gen_x86_hx87_m64(TCGX86Hx87Op op, TCGv_i64 val)
                 tcgv_i64_arg(val), (TCGArg)op);
 }
 
+static void tcg_out_x86_hx87_op0(TCGContext *s, TCGArg op)
+{
+    tcg_debug_assert(op < TCG_X86_HX87_OP_COUNT && hx87_trampolines[op]);
+    tcg_out_branch(s, 1, hx87_trampolines[op]);
+}
+
+static void tcg_out_x86_hx87_to_int(TCGContext *s, TCGReg ret, TCGArg op)
+{
+    tcg_debug_assert(ret == TCG_REG_EAX);
+    tcg_debug_assert(op < TCG_X86_HX87_OP_COUNT && hx87_trampolines[op]);
+    tcg_out_branch(s, 1, hx87_trampolines[op]);
+}
+
+static void tcg_out_x86_hx87_fcomi(TCGContext *s, TCGReg ret,
+                                   TCGArg op, TCGArg st_index)
+{
+    tcg_debug_assert(ret == TCG_REG_EAX);
+    tcg_debug_assert(op < TCG_X86_HX87_OP_COUNT && hx87_trampolines[op]);
+    tcg_out8(s, 0x6a);
+    tcg_out8(s, (uint8_t)(st_index & 7));
+    tcg_out_branch(s, 1, hx87_trampolines[op]);
+}
+
+static void tcg_out_x86_hx87_try_fst(TCGContext *s, TCGReg bits,
+                                     TCGReg status, TCGX86Hx87Op op)
+{
+    tcg_debug_assert(bits == TCG_REG_EAX);
+    tcg_debug_assert(status == TCG_REG_EDX);
+    tcg_debug_assert(hx87_trampolines[op]);
+    tcg_out_branch(s, 1, hx87_trampolines[op]);
+}
+
 void tcg_gen_x86_hx87_reg(TCGX86Hx87Op op, int st_index)
 {
     tcg_gen_op2(INDEX_op_x86_hx87_reg, TCG_TYPE_I32,
                 (TCGArg)op, (TCGArg)(st_index & 7));
+}
+
+void tcg_gen_x86_hx87_op0(TCGX86Hx87Op op)
+{
+    tcg_gen_op1(INDEX_op_x86_hx87_op0, TCG_TYPE_I32, (TCGArg)op);
+}
+
+void tcg_gen_x86_hx87_to_i32(TCGv_i32 ret, TCGX86Hx87Op op)
+{
+    tcg_gen_op2(INDEX_op_x86_hx87_to_i32, TCG_TYPE_I32,
+                tcgv_i32_arg(ret), (TCGArg)op);
+}
+
+void tcg_gen_x86_hx87_to_i64(TCGv_i64 ret, TCGX86Hx87Op op)
+{
+    tcg_gen_op2(INDEX_op_x86_hx87_to_i64, TCG_TYPE_I64,
+                tcgv_i64_arg(ret), (TCGArg)op);
+}
+
+void tcg_gen_x86_hx87_fcomi(TCGv_i32 ret, TCGX86Hx87Op op, int st_index)
+{
+    tcg_gen_op3(INDEX_op_x86_hx87_fcomi, TCG_TYPE_I32,
+                tcgv_i32_arg(ret), (TCGArg)op, (TCGArg)(st_index & 7));
+}
+
+void tcg_gen_x86_hx87_try_fsts(TCGv_i32 bits, TCGv_i32 status)
+{
+    tcg_gen_op2(INDEX_op_x86_hx87_try_fsts, TCG_TYPE_I32,
+                tcgv_i32_arg(bits), tcgv_i32_arg(status));
+}
+
+void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status)
+{
+    tcg_gen_op2(INDEX_op_x86_hx87_try_fstl, TCG_TYPE_I64,
+                tcgv_i64_arg(bits), tcgv_i64_arg(status));
+}
+
+#include "tcg-target-hsse.c.inc"
+
+static const tcg_insn_unit *hsse_trampolines[TCG_X86_HSSE_OP_COUNT];
+static bool hsse_trampolines_ready;
+
+static void tcg_target_x86_hsse_init(const TCGX86HsseConfig *cfg)
+{
+    TCGContext *s = &tcg_init_ctx;
+    uint8_t *rw_entries[TCG_X86_HSSE_OP_COUNT];
+    HX87EmitBuf b;
+    uint8_t *buf_start;
+    size_t max_bytes, total;
+    int i;
+
+    QEMU_BUILD_BUG_ON(TCG_AREG0 != TCG_REG_RBP);
+
+    if (hsse_trampolines_ready || !s || !s->code_gen_ptr) {
+        return;
+    }
+    if (s->code_gen_buffer_size < 16384) {
+        return;
+    }
+
+    max_bytes = MIN(s->code_gen_buffer_size / 8, (size_t)16384);
+    qemu_thread_jit_write();
+    buf_start = (uint8_t *)s->code_gen_ptr;
+    b.ptr = buf_start;
+    b.end = buf_start + max_bytes;
+    b.overflow = false;
+
+    if (!hsse_emit_all_trampolines(&b, cfg, have_avx1, rw_entries)) {
+        return;
+    }
+
+    total = (size_t)(b.ptr - buf_start);
+    for (i = 0; i < TCG_X86_HSSE_OP_COUNT; i++) {
+        hsse_trampolines[i] = tcg_splitwx_to_rx(rw_entries[i]);
+    }
+    flush_idcache_range((uintptr_t)tcg_splitwx_to_rx(buf_start),
+                        (uintptr_t)buf_start, total);
+    s->code_ptr = (tcg_insn_unit *)b.ptr;
+    tcg_region_prologue_extend(s);
+    hsse_trampolines_ready = true;
+}
+
+bool tcg_x86_hsse_enabled(void)
+{
+    return hsse_trampolines_ready;
+}
+
+static void tcg_out_x86_hsse_try(TCGContext *s, TCGReg ok,
+                                 TCGArg op, TCGArg packed_ofs)
+{
+    tcg_debug_assert(ok == TCG_REG_EAX);
+    tcg_debug_assert(op < TCG_X86_HSSE_OP_COUNT && hsse_trampolines[op]);
+    /* push imm32 ((s_ofs << 16) | d_ofs); popped via ret 8 in trampoline */
+    tcg_out8(s, 0x68);
+    tcg_out32(s, (uint32_t)packed_ofs);
+    tcg_out_branch(s, 1, hsse_trampolines[op]);
+}
+
+void tcg_gen_x86_hsse_try(TCGv_i32 ok, TCGX86HsseOp op,
+                          uint16_t d_ofs, uint16_t s_ofs)
+{
+    uint32_t packed = ((uint32_t)s_ofs << 16) | (uint32_t)d_ofs;
+    tcg_gen_op3(INDEX_op_x86_hsse_try, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), (TCGArg)op, (TCGArg)packed);
 }
 
 static TCGConstraintSetIndex
@@ -4271,7 +4407,16 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_hx87_m64:
         return C_O0_I1(a);
     case INDEX_op_x86_hx87_reg:
+    case INDEX_op_x86_hx87_op0:
         return C_O0_I0;
+    case INDEX_op_x86_hx87_to_i32:
+    case INDEX_op_x86_hx87_to_i64:
+    case INDEX_op_x86_hx87_fcomi:
+    case INDEX_op_x86_hsse_try:
+        return C_O1_I0(a);
+    case INDEX_op_x86_hx87_try_fsts:
+    case INDEX_op_x86_hx87_try_fstl:
+        return C_O2_I0(a, d);
 
     default:
         return C_NotImplemented;
