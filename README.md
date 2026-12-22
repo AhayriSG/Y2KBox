@@ -43,8 +43,8 @@ their contributors.
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/images/_SDMU2.JPG" alt="Scooby-Doo 2: Monsters Unleashed" width="240"><br>
-      <strong>Scooby-Doo 2: Monsters Unleashed</strong>
+      <img src="docs/images/_JOTR.JPG" alt="Joint Operations Typhoon Rising" width="240"><br>
+      <strong>Joint Operations: Typhoon Rising</strong>
     </td>
     <td align="center">
       <img src="docs/images/_Sims2.jpeg" alt="The Sims 2" width="240"><br>
