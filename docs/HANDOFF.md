@@ -45,11 +45,12 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Compare the changed binary against the same binary with the relevant optimization disabled.
 - Check interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
 
-**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, synchronizing their documentation, proving fast-path activation and architectural equivalence, and testing optimization isolation. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
+**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, synchronizing their documentation, proving fast-path activation and architectural equivalence, and testing optimization isolation. **For every CI verification change, inspect the affected `xp/**/README.md` files and update them in the same PR/commit series wherever tests, coverage, operation inventories, counters, switches, commands, case counts, artifacts, or CI behavior changed. If no README edit is needed, explicitly record that review and why.** Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
 
 ### During Implementation and Before Merging
 
 - Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
+- For every CI verification change, review the corresponding `xp/**/README.md` files against the final scripts, source, and workflow. Update stale or incomplete documentation in the same PR/commit series; if no update is warranted, state that the README review found no required change.
 - Investigate new failures and newly classified gaps rather than silently accepting them.
 - Never weaken tests, remove known-gap cases, or alter hardware-reference expectations merely to obtain green CI.
 - Record newly discovered discrepancies with reproducible evidence and explicit classifications.
