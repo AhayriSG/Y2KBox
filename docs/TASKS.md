@@ -1448,3 +1448,28 @@ Root-cause performance investigation across the four committed detailed captures
 * **Guest D3D tracing:** **PAUSED and unresolved.** The attempted D3D8/D3D9 tracing changes did not produce useful I.G.I.-2 telemetry. Do not describe tracing as fixed, add more guest-side hooks, or make API identification a requirement for completing this performance task unless new independent evidence justifies reopening the investigation.
 * **Session history and evidence:** [Session 214](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix), [Session 215](WORKLOG.md#session-215--t38-igi-2-fps-optimization-part-2-x87sse2-jit-trampolines-dxvk-disjoint-ring-wrap-sparse-discard-guest-d3d-trace-diagnostics), [Session 216](WORKLOG.md#session-216--pr-50pr-53-host-x87--sse2avx-ci-gates-t37-handoff-rule-ldrloaddllddraw7-trace-fix-and-a99cef7-scene-1-analysis), and [Session 217](WORKLOG.md#session-217--pr-53-merged-igi-2-optimization-follow-up-and-owner-xp-regression-disposition).
 * **Resume here:** Assess I.G.I.-2 performance on the merged build using comparable workload/capture conditions; keep guest-side D3D tracing parked unless new independent evidence warrants reopening it.
+
+
+## T39 (P1) Integrate SingleStepTests/80386 as a separate CPU architectural CI stage — 🔴 TODO
+**Status:** TODO (deferred until upstream publishes its protected-mode test suite)
+
+**Goal:** Expand Y2KBox's CPU verification system with an additional, independently reported CI stage based on [SingleStepTests/80386](https://github.com/SingleStepTests/80386). This is additive verification-system expansion, following the same separate-stage approach used for `cpuburn-test`. It must **not** replace, weaken, absorb, or reduce the existing CPUBurn, x87/FPU, MMX, SSE/SSE2, unified extended, or other CPU verification stages.
+
+**Upstream availability gate:** The currently published corpus is primarily real-mode. Unreal-mode, protected-mode, and virtual-8086-mode suites are planned upstream and are not currently available. Begin the integration work when the upstream project publishes its protected-mode suite; protected-mode coverage is the required gate because Windows XP runs in protected mode. Do not treat planned coverage as existing or build a CI stage that claims protected-mode coverage before those vectors are published.
+
+**Integration requirements**
+* First perform a focused feasibility review of the published protected-mode corpus, its MOO format, the upstream `dbalsom/moo` parser/converter options, licensing, test metadata, and the existing Y2KBox CPU verification/harness infrastructure.
+* Pin a specific upstream revision and make corpus acquisition and parsing reproducible. Validate inputs and account for upstream revocations or exclusions explicitly; malformed, unsupported, revoked, and unexecuted cases must be classified rather than silently counted as passes.
+* Integrate it as its **own CI verification stage**, with separate reporting and clear pass/fail/skip/unsupported counts, analogous in organization to the existing `cpuburn-test` stage. Preserve all existing verification jobs and their required status.
+* Compare applicable architectural state after executing each supported instruction vector through the relevant Y2KBox/QEMU TCG path: general registers, defined EFLAGS bits using the corpus's undefined-flag masks, memory effects, and applicable exceptions. Reuse existing CPU test infrastructure where practical; do not create a parallel CPU implementation merely to consume the vectors.
+* Treat the corpus as hardware-derived 80386 architectural reference coverage for the subset it actually tests. It is useful inherited x86 coverage for the Pentium 4 target, not a complete Pentium 4 Northwood verification suite and not proof of full CPU correctness.
+* Do not use 386EX bus traces, T-state counts, cycle activity, or timing as Y2KBox execution pass/fail criteria. The upstream captures use specific 80386EX hardware and bus configuration; those measurements are not directly comparable to QEMU's virtual execution or the Northwood target.
+* Start with a bounded proof of concept against the protected-mode corpus, then expand coverage and make the stage strict only after the harness, expected-state comparisons, failure reporting, and supported CI execution modes are validated.
+
+**Definition of done**
+* The upstream protected-mode corpus is published and pinned; acquisition, parsing, revocation handling, and test classification are deterministic.
+* A dedicated SingleStepTests/80386 CI stage executes the supported protected-mode vectors through Y2KBox's CPU path and reports architectural comparisons reproducibly.
+* Failures retain enough input, expected state, actual state, and test identity to reproduce locally.
+* Unsupported or unexecuted vectors are visible and never misreported as passing; no coverage claim exceeds the published corpus and executed subset.
+* The new stage runs alongside CPUBurn and all existing CPU verification stages without replacing or weakening them.
+* Required Linux/Windows CI configurations pass, with any platform-specific applicability or limitation reported explicitly.
