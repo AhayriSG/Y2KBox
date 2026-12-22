@@ -293,7 +293,9 @@ boot/functional test after pruning - removing `efi-e1000.rom` broke the default 
 
 ## 6. Build and environment
 
-(Reference only: CI builds for you - see section 7 for Gemini 4 Neon's model-specific local build and benchmark authorizations.)
+(Reference only: CI is the normal build and verification path. Follow
+[AGENTS.md](../AGENTS.md) for agent-specific local-build and benchmark
+permissions; these commands do not grant authorization.)
 
     sudo apt install libfdt-dev libslirp-dev nasm pkg-config   # + glib2/pixman dev, python3
     pip install meson ninja tomli
