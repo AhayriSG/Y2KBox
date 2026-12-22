@@ -1439,12 +1439,12 @@ Root-cause performance investigation across the four committed detailed captures
 * **DoD:** Hosted Linux/Windows CI green (including ASan/UBSan/TSan and Windows UCRT64 concurrency tests) and owner Windows XP validation confirming repeated video-mode transitions and *Need for Speed Underground 2* replay-mode runs complete without emulator freezes or regressions.
 
 
-## T37 (P1) I.G.I.-2: Covert Strike FPS optimization — 🟡 IN PROGRESS (PR #53; owner XP validation pending)
+## T37 (P1) I.G.I.-2: Covert Strike FPS optimization — 🟡 IN PROGRESS (PR #53 merged; performance-target validation pending)
 
-**Status:** IN PROGRESS — PR #50 is merged; the follow-up performance-optimization work is under PR #53.
+**Status:** PR #53 was merged to `main` on 2026-12-22 as `20ddae454c47bdf7c4c2bb33aaab3289eae9636e`. The owner had already tested core-code commit [`25e77fc`](https://github.com/AhayriSG/Y2KBox/commit/25e77fc4cbbcd708d374a87ffdf752934f1dd8dc) in Windows XP and reported no regressions in other games. Keep T37 open until the I.G.I.-2 performance outcome is assessed; no new FPS result or completed performance target is claimed.
 
 **Goal:** Improve I.G.I.-2 performance through evidence-backed DXVK buffer-management and host-x87/SSE2 execution optimizations while preserving the fixed Pentium 4 Northwood guest contract and the required T37 CPU-correctness verification.
 
 * **Guest D3D tracing:** **PAUSED and unresolved.** The attempted D3D8/D3D9 tracing changes did not produce useful I.G.I.-2 telemetry. Do not describe tracing as fixed, add more guest-side hooks, or make API identification a requirement for completing this performance task unless new independent evidence justifies reopening the investigation.
-* **Session history and evidence:** [Session 214](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix), [Session 215](WORKLOG.md#session-215--t38-igi-2-fps-optimization-part-2-x87sse2-jit-trampolines-dxvk-disjoint-ring-wrap-sparse-discard-guest-d3d-trace-diagnostics), and [Session 216](WORKLOG.md#session-216--pr-50pr-53-host-x87--sse2avx-ci-gates-t37-handoff-rule-ldrloaddllddraw7-trace-fix-and-a99cef7-scene-1-analysis).
-* **Resume here:** Complete PR #53 CI review and owner Windows XP validation of the performance and correctness changes. Keep guest-side D3D tracing parked unless new independent evidence warrants reopening it.
+* **Session history and evidence:** [Session 214](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix), [Session 215](WORKLOG.md#session-215--t38-igi-2-fps-optimization-part-2-x87sse2-jit-trampolines-dxvk-disjoint-ring-wrap-sparse-discard-guest-d3d-trace-diagnostics), [Session 216](WORKLOG.md#session-216--pr-50pr-53-host-x87--sse2avx-ci-gates-t37-handoff-rule-ldrloaddllddraw7-trace-fix-and-a99cef7-scene-1-analysis), and [Session 217](WORKLOG.md#session-217--pr-53-merged-igi-2-optimization-follow-up-and-owner-xp-regression-disposition).
+* **Resume here:** Assess I.G.I.-2 performance on the merged build using comparable workload/capture conditions; keep guest-side D3D tracing parked unless new independent evidence warrants reopening it.
