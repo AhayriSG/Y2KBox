@@ -30,10 +30,10 @@ available. On takeover, resume from the recorded task status and exact
 `Resume here:` instruction; do not repeat completed work or full onboarding
 unless the repository state is genuinely unclear. Before handing off, record
 all meaningful progress and the next action using the checkpoint procedure.
-The default maintainer workflow is one active agent at a time; concurrent
-maintainer agents must explicitly coordinate task claims and serialize writes
-to `main`. External contributors use the branch-and-pull-request workflow in
-`CONTRIBUTING.md`; they must not push directly to `main`.
+The default agent workflow is one active agent at a time; concurrent agents
+must explicitly coordinate task claims and avoid overlapping edits. Agent-authored
+changes use a focused task branch and pull request by default. Direct pushes to
+`main` require explicit owner authorization for that specific task.
 
 ## Fresh-session onboarding (token-efficient)
 
@@ -59,36 +59,36 @@ sections; do not restart the full-history read.
 
 ## Repository workflow
 
+- **Agent-authored changes:** use one focused task branch and submit a pull
+  request targeting `main`. Do not create extra or stacked branches/PRs.
+  The owner reviews the diff and relevant CI results/artifacts and handles the
+  merge. Do not bypass required checks or merge your own PR.
+- **Direct-push exception:** an agent may push directly to `main` only when the
+  owner explicitly authorizes direct pushes for that specific task. General
+  authorization to research or modify the repository is not direct-push
+  authorization. Never force-push or rewrite shared history.
 - **External contributors:** use a fork or an authorized feature branch and
-  submit a pull request targeting `main`. Direct pushes to `main` are reserved
-  for repository maintainers. Follow `CONTRIBUTING.md`; do not bypass required
-  CI checks or merge your own contribution.
-- **Maintainers and owner-authorized coding agents:** may use the direct-to-`main`
-  workflow described below. This is a maintainer privilege, not a project-wide
-  restriction on branches or pull requests.
-- Claim or coordinate task ownership before starting. Maintainers and their
-  authorized agents follow the claim/update protocol in `docs/TASKS.md`; external
-  contributors should coordinate a task claim with a maintainer rather than
-  editing the shared task queue directly.
-- For the maintainer direct-to-`main` workflow, before every write fetch the
-  latest `main` and the exact target file. Verify both the branch HEAD and target
-  blob SHA still match what you inspected. If either moved, abort that write,
-  refetch, and reapply to the new content.
-- Serialize maintainer writes to `main`; coordinate task overlap through
-  `docs/TASKS.md`.
+  follow `CONTRIBUTING.md`; do not push directly to `main`, bypass required CI,
+  or merge your own contribution.
+- Claim or coordinate task ownership before starting and follow the claim/update
+  protocol in `docs/TASKS.md`. Coordinate overlapping work before editing shared
+  task or handoff files.
+- Before creating or updating a task branch, fetch the latest `main` and the
+  exact target file(s). Reconcile concurrent changes rather than overwriting
+  them; keep the PR based on the current project state.
 - Keep implementation and documentation history separate: commit code changes
   in an implementation commit, then put **all modified `.md` files for that
   task into one combined documentation commit**. Never split the Markdown
   documentation updates for a task across multiple commits. For documentation-
   only tasks, use a single documentation commit.
-- Commit small, coherent, safe checkpoints proactively. Never knowingly push
-  broken or internally inconsistent changes. Never force-push.
-- Before pausing: push the latest safe recoverable state; set the task to
-  `PAUSED` with a precise `Resume here:` note; append completed work, evidence,
-  and unresolved issues to `docs/WORKLOG.md`. Refresh `docs/WORKLOAD_ACTIVE_SESSION.md`
-  only if the next-session immediate focus or resume instructions materially change;
-  do not append a numbered session entry. If no safe checkpoint exists, do not push it;
-  document how to recover it.
+- Commit small, coherent, safe checkpoints proactively. Never knowingly submit
+  broken or internally inconsistent changes.
+- Before pausing: push the latest safe recoverable state to the task branch; set
+  the task to `PAUSED` only when genuinely paused or blocked, with a precise
+  `Resume here:` note; append completed work, evidence, and unresolved issues
+  to `docs/WORKLOG.md`. Refresh `docs/WORKLOAD_ACTIVE_SESSION.md` only if the
+  next-session immediate focus or resume instructions materially change. If no
+  safe checkpoint exists, leave it unpushed and document recovery steps.
 - Update `docs/HANDOFF.md` only for durable decisions, constraints, or important
   current-state facts. Update `docs/WORKLOG_INDEX.md` when a new historical topic
   deserves navigation. `README.md` is user-facing project documentation; do
@@ -143,11 +143,11 @@ sections; do not restart the full-history read.
 
 The Y2KBox repository owner (`AhayriSG`) may explicitly authorize AI agents to
 research, design, implement, modify, test, and document changes in this
-repository, including core features and performance optimizations. Owner-
-authorized coding agents may use the maintainer workflow and commit directly
-to Y2KBox `main`, subject to correctness and verification requirements.
-This owner authorization does not grant ordinary external contributors direct
-write access or exempt their contributions from the pull-request workflow.
+repository, including core features and performance optimizations. This general
+authorization permits work on the repository; it does **not** authorize direct
+pushes to `main`. Agent-authored changes use the task-branch and pull-request
+workflow above unless the owner explicitly authorizes a direct push for the
+specific task. The owner reviews and merges the pull request.
 
 This authorization applies **only** to `AhayriSG/Y2KBox`. It does not override
 upstream QEMU policy, authorize AI-generated contributions to upstream QEMU, or
