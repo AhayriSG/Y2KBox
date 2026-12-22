@@ -29,7 +29,7 @@ Execution order is strictly enforced (`Pre-flight Isolation -> Stage 1 -> Stage 
    - `Y2KBOX_NO_HX87=1` — disables native host-x87 C-helper and JIT fast paths. The legacy `XPQEMU_NO_HX87=1` alias is honored only when `Y2KBOX_NO_HX87` is unset and also disables x87 only.
    - `Y2KBOX_NO_HX87_JIT=1` — disables only the host-x87 JIT trampolines; native host-x87 C-helper fast paths remain enabled.
    - `Y2KBOX_NO_SSE_FAST=1` — disables native SSE2 C-helper fast paths and, because the SSE JIT enable predicate depends on this flag, also suppresses the `hsse_try` JIT trampolines.
-   - `Y2KBOX_FP_PATH_STATS=1` — opt-in diagnostic mode that reports runtime hit counts, including `hx87_fast`, `hx87_jit_enabled`, `hx87_jit_fast`, `sse_fast`, `sse_soft`, `hsse_jit_enabled`, and `hsse_jit_fast`.
+   - `Y2KBOX_FP_PATH_STATS=1` — opt-in diagnostic mode that reports runtime hit counts, including `hx87_fast`, `hx87_soft`, `hx87_jit_enabled`, `hx87_jit_fast`, `sse_fast`, `sse_soft`, `hsse_jit_enabled`, and `hsse_jit_fast`.
 3. **5-Configuration Isolation Probe (`sse2_isolation_probe.asm`):** Exercises pure SoftFloat, x87 fast paths with JIT enabled, x87 fast paths with JIT disabled, SSE2-only fast paths, and combined x87/SSE2 fast paths. It checks exact counter routing and bit-identical guest checksums in every configuration, plus the legacy `XPQEMU_NO_HX87=1` alias.
 
 ### Stage 1: Physical x87 Hardware vs QEMU SoftFloat
