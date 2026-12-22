@@ -17,7 +17,7 @@ ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR", Path(__file__).resolve().parent
 WORKLOG = ROOT / "docs" / "WORKLOG.md"
 ACTIVE = ROOT / "docs" / "WORKLOAD_ACTIVE_SESSION.md"
 
-WORKLOG_HEADING = re.compile(r"^#{2,3}\\s+Session\\s+\\d+\\b", re.IGNORECASE)
+WORKLOG_HEADING = re.compile(r"^#{2,3}\s+Session\s+\d+\b", re.IGNORECASE)
 REQUIRED_ACTIVE_HEADINGS = (
     "# Y2KBox active session context",
     "## Current project baseline",
