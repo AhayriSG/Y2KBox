@@ -113,8 +113,8 @@ The normal workflow is sequential handoff between agents (for example, Claude to
     launcher behavior remain product requirements; the negative-path UX was not
     established by these community runtime reports and should be validated separately
     if it is not already implemented.
-* **Host:** x86-64, **x86-64-v3 minimum**, **Windows and Linux only** (no macOS, BSD,
-  Solaris, ...). AVX-512 stays runtime-detected (measured: no gain for SSE2 guests).
+* **Host:** x86-64-v3 minimum; **Windows and Linux only** (no macOS, BSD,
+  Solaris, ...). AVX-512 stays runtime-detected.
 * **SDL display policy (owner decision, 2026-11-22):** SDL is a fixed-size
   virtual monitor, not a host-resizable desktop window. In windowed mode, create
   a decorated but non-resizable SDL window; the guest display surface is the sole
