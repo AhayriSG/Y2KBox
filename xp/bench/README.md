@@ -176,10 +176,11 @@ runners while retaining enough samples for a median. It reports raw median
 wall times and relative change. This is a focused hot-cache microbenchmark,
 not a guest-application result; interpret small deltas cautiously.
 
-The correctness gate remains `xp/bench/x87cmp.sh`, which compares fast-path
-and softfloat output/exception checksums over randomized operands and all
-12 guest precision/rounding-control combinations. The store benchmark is
-measurement only and does not replace differential testing.
+At the time of the original T13a benchmark, the legacy `xp/bench/x87cmp.sh`
+checksum harness was used for differential correctness. That harness was retired
+in PR #18 after its remaining coverage was migrated into `xp/x87verify/`.
+The store benchmark is measurement only and does not replace differential testing;
+the current authoritative x87 correctness gate is `xp/x87verify/`.
 
 
 ## T13a Windows FST m32/m64 results
@@ -195,8 +196,8 @@ per run:
 
 Both widths improved in this isolated constant-ST0, hot-destination benchmark.
 These measurements support retaining the fast path, but do not establish a
-corresponding gain in general x87 workloads or guest applications. The
-randomized output/exception differential test remains the correctness gate.
+corresponding gain in general x87 workloads or guest applications. The historical
+benchmark result is separate from today's correctness gate in `xp/x87verify/`.
 
 ## Two-Stage x87/FPU Verification & Independent x87/SSE2 Isolation
 
@@ -206,9 +207,11 @@ after migrating its remaining unique/thin coverage (non-empty-stack loads, direc
 edge cases for previously random-only operations, and special `m64`/`m32`/`int32`
 random operands) into `xp/x87verify/`.
 
-The sole authoritative x87/FPU verification suite—covering Stage 0 (5-mode
-x87/SSE2 isolation), Stage 1 (physical x87 silicon vs QEMU SoftFloat across 110
-operations/sequences and 70 audited x87 mnemonics), and Stage 2 (bit-exact native
-host-x87 fast path vs SoftFloat)—lives in `xp/x87verify/`. See
+The sole authoritative x87/FPU verification suite—covering Stage 0 (five
+x87/SSE2/JIT isolation configurations plus the legacy alias check), Stage 1
+(physical x87 silicon vs QEMU SoftFloat across 133 operations/sequences and
+85 audited x87 mnemonics), and Stage 2 (bit-exact native host-x87 fast-path
+verification, including the 36-operation JIT gate and full-corpus no-JIT
+C-helper gate)—lives in `xp/x87verify/`. See
 `xp/x87verify/README.md` for full architecture, hardware provenance, comparison
 rules, CI policy, and local reproduction commands.
