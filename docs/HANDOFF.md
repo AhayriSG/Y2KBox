@@ -355,137 +355,32 @@ Always do a FRESH configure after changing `meson_options.txt` / `default.mak` d
 or meson files (old build dirs keep old option values). Strip script `05` is not
 idempotent (`git checkout` touched files first).
 
-## 7. Standard Checks & CI Verification (Token-Optimized)
+## 7. Agent Execution & CI Policy
 
-- **Local build policy (model-specific):** Gemini 4 Neon has standing owner
-  authorization to run ordinary local QEMU configure/build and relevant standard
-  functional checks in its sandbox while validating its own changes. This does
-  not extend to Gemini CLI generally, other Gemini models, Claude, Codex, or
-  other agents; they must obtain explicit owner authorization before running
-  `./configure`, `make`, or `ninja`. Use the established build configuration
-  and avoid unnecessary clean/full rebuilds. Gemini 4 Neon also has standing
-  owner authorization for relevant, bounded performance benchmarks and
-  controlled A/B experiments using established scripts/methodology, including
-  `xp/bench/run.sh` and `xp/bench/perf.py`. Preserve comparable before/after
-  evidence, avoid needless repetitions or unnecessarily long campaigns, and
-  report exact commands, workload, configuration, and results. This separate
-  exception applies only to Gemini 4 Neon; all other agents still need explicit
-  owner authorization before benchmarking or A/B work.
-- **Verification and reporting:** GitHub Actions remains the authoritative
-  shared Linux/Windows CI result. Local build/test results are supplementary:
-  report the exact configuration, commands, and checks performed, and clearly
-  distinguish local results from CI. Never claim CI passed based on a local
-  build. Review the complete diff and never knowingly push broken or internally
-  inconsistent changes. Before pausing an incomplete task, follow the checkpoint and handoff sequence in section 0 above. Update `HANDOFF.md` only for lasting decisions, constraints, or important current-state facts; keep task status in `TASKS.md`, chronological evidence in `WORKLOG.md`, and the concise recent-session context in `WORKLOAD_ACTIVE_SESSION.md`. If there is no safe checkpoint, leave broken/unverified changes unpushed and state exactly what remains to be recovered or verified.
-- **CI pipeline — standard required CI (`.github/workflows/build.yml`):** Linux CI builds the Linux KVM product and
-  Windows CI builds the TCG product. Both run boot/CPUID/memory-op checks and bare-metal architectural regression
-  tests (`vmport_ring3_test.asm`, `vectest.asm`, `shuffletest.asm`, `packunpacktest.asm`, `tcg_arch_test.asm`).
-  Linux runs `tcg_arch_test.asm` under TCG and also under KVM when `/dev/kvm` is available; Windows runs it under
-  TCG. Both platforms run dedicated x87 (`xp/x87verify/`), SSE/SSE2 (`xp/sseverify/`), and MMX
-  (`xp/mmxverify/`) two-stage hardware-versus-SoftFloat and fast-path verification, followed by the unified
-  x87/MMX/SSE/SSE2 interaction suite (`xp/fpuverify/`, extended tier). These suites supersede the legacy
-  `xp/bench/x87cmp.sh` harness retired in PR #18. Both platforms also run SVGA FIFO, BQL, and SDL2 concurrency
-  verification via `xp/bench/run_concurrency_verify.sh` (Linux Layers A–D; Windows Layers A/B/D), packaging,
-  packaged-layout smoke tests, and the strict independent `cpuburn-test` stage (`cpuburn-image`,
-  `cpuburn-linux`, `cpuburn-windows`), which verifies Linux KVM, Linux TCG, and Windows TCG. Standard build CI
-  does not run TCG performance benchmarks. The completed T13d SSE2 and T13a FST A/B measurements are historical
-  results, not repeated on every artifact build; retain their benchmark sources/scripts for deliberate manual A/B
-  comparisons when evaluating future performance changes.
+### Local execution authorization
 
-  The workflow detects changed paths first: when every changed file ends in `.md`, only the lightweight
-  `changes` job runs; Linux, Windows, guest-tools, and dependent CPU-verification jobs are skipped, so no
-  binaries or normal build artifacts are produced. Any non-Markdown change and manual `workflow_dispatch` run
-  execute the normal pipeline. `xp/bench/run.sh` reports raw median wall time without subtracting an empty-loop
-  control. It rejects unexpected QEMU exit statuses, timeouts, and stderr output. Normal runs upload
-  `y2kbox-linux-x86_64` and `y2kbox-windows-x86_64` (`-L pc-bios`).
-- **CI & Codacy feedback loop (never poll after pushing):**
-  - The `UserPromptSubmit` hook (`scripts/session_status.sh`, registered in `.claude/settings.json`; also runs on
-    `SessionStart` after compaction) injects GitHub Actions and Codacy status whenever `HEAD` has an unverified push, and
-    exits silently once the HEAD run is `completed` and reported (cache `/tmp/y2kbox_ci_checked_<sha>`).
-  - If `conclusion=failure`, inspect only the failed step (the hook prints job/step names and annotations; more detail via
-    the run URL or `gh run view <run_id> --log-failed`) and fix the regression before starting new feature work.
-  - **After pushing:** commit, push, and **finish your turn immediately**. Do not wait or poll for Actions or Codacy.
-- **Secrets:** `CODACY_API_TOKEN` (and optional `GITHUB_TOKEN`) come from the environment only, never from files.
-  `.claude/settings.local.json` and `.env*` are git-ignored. Codacy's API is not reachable from the Claude sandbox
-  network (allowlist), only from the owner's machine, so the Codacy half of the hook runs there.
-- **Manual reference (humans / benchmarking only)** - what the CI checks do:
+- **Gemini 4 Neon** has standing owner authorization for ordinary local QEMU configure/build and relevant standard functional checks in its sandbox. This authorization does not extend to Gemini CLI generally, other Gemini models, Claude, Codex, or other agents; they must obtain explicit owner authorization before running `./configure`, `make`, or `ninja`.
+- Gemini 4 Neon also has standing authorization for relevant, bounded benchmarks and controlled A/B experiments using the established scripts and methodology (`xp/bench/run.sh`, `xp/bench/perf.py`). Preserve comparable before/after evidence and report the exact commands, workload, configuration, and results. All other agents need explicit authorization.
+- Avoid unnecessary clean builds, repeated benchmarks, and unnecessarily long test campaigns.
 
-      ./qemu-system-i386 -accel help                        # only: tcg
-      ./qemu-system-i386 -L pc-bios -accel tcg -display none -monitor none -serial none \
-        -chardev stdio,id=d -device isa-debugcon,iobase=0x402,chardev=d     # "Found 2 cpu(s)", "Booting from ..."
-      nasm -fbin xp/bench/vectest.asm -o vectest.img   # run with isa-debug-exit + debugcon, expect "OK"
-      nasm -fbin xp/bench/tcg_arch_test.asm -o tcg_arch_test.img  # PSE-36 #PF, segment-vs-#PF, ring-3 #AC (expect "OK")
-      bash xp/x87verify/run_x87_verify.sh build        # x87 Stage 1 HW vs SoftFloat + Stage 2 host-x87 vs SoftFloat
-      bash xp/sseverify/run_sse_verify.sh build        # SSE/SSE2 Stage 1 HW vs SoftFloat + Stage 2 host-SSE2 vs SoftFloat
-      bash xp/fpuverify/run_fpu_verify.sh build --tier extended  # unified x87/MMX/SSE/SSE2 verification
-      xp/bench/perf.py QEMU PCBIOS                     # performance (local build/benchmark execution: Gemini 4 Neon only under standing authorization; every other agent needs explicit owner authorization)
+### CI authority and reporting
 
-### Independent CPU Verification — `cpuburn-test` (strict required CI)
+- GitHub Actions is the authoritative shared Linux/Windows CI result. Local build and test results are supplementary; report the exact configuration, commands, and checks performed. Never report a local result as a CI pass.
+- Follow the mandatory CI Baseline Review and pre-merge verification procedure in [Section 0](#0-if-you-are-a-new-aihuman-taking-over-2-minutes). Section 3 maps the relevant verification suites and CI entry points.
+- The standard pipeline is defined in [`.github/workflows/build.yml`](../.github/workflows/build.yml). Markdown-only changes run the lightweight `changes` job; normal build and verification jobs are skipped, and no normal build artifacts are produced. Non-Markdown changes and manual `workflow_dispatch` runs execute the normal pipeline.
+- The strict independent CPU verification stage is documented in [`xp/cpuburn/README.md`](../xp/cpuburn/README.md). Do not weaken required checks or treat skipped, unavailable, or unexecuted stages as passes.
 
-Y2KBox's verification architecture has three distinct layers:
+### Push, CI feedback, and handoff
 
-1. **Standard required CI (`.github/workflows/build.yml`):** Linux and Windows product builds, bare-metal functional and architectural checks (`tcg_arch_test.asm` on Linux TCG, Linux KVM, and Windows TCG), the established `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/` suites, packaging & smoke tests, and the **strict required `cpuburn-test` verification stage** (`cpuburn-image`, `cpuburn-linux`, `cpuburn-windows` promoted from the former non-blocking prototype in PR #27; `.github/workflows/cpuburn-prototype.yml` has been retired). Any `cpuburn-test` failure, fault, unexpected skip, timeout, infrastructure error, KVM unavailability on Linux, missing native `hx87_fast` exercise, or cross-mode divergence fails the required `build` workflow.
-2. **Dedicated FPU workflows (`.github/workflows/x87-fpu-verification.yml`, `.github/workflows/sse-sse2-verification.yml`):** remain active and independent alongside `build.yml`.
-3. **Physical Northwood verification:** valid only when a real, correctly identified physical Pentium 4 Northwood machine is available and the relevant job actually executes. A skipped or unavailable physical Northwood job is never reported as a pass.
+- **After pushing:** commit, push, and finish the turn immediately. Do not wait for or poll GitHub Actions or Codacy.
+- Claude's configured `UserPromptSubmit` hook (`scripts/session_status.sh`, also run at `SessionStart` after compaction) reports pending GitHub Actions and Codacy results on a later prompt. Gemini and Codex sessions must finish without polling; leave result review to the owner or a later session.
+- If the hook reports a failure, inspect the failed step and its annotations, investigate the regression, and fix it before starting unrelated feature work.
+- Before pausing, follow the checkpoint and handoff procedure in Section 0. Never knowingly push broken or internally inconsistent changes.
 
-- **Strict CI stage overview (see [`xp/cpuburn/README.md`](../xp/cpuburn/README.md) for full details):**
-  - Integrates upstream `solskogen/cpuburn-test` pinned at `e11c7ecb583094b32e9ae7c5c0fbdb01cc44c20b` (`v0.1.0`, MIT) via `xp/cpuburn/` (`UPSTREAM_PIN`, `workloads.json`, `build_cpuburn_image.sh`, `run_cpuburn.py`, `test_run_cpuburn.py`) executed by `build.yml` jobs `cpuburn-image`, `cpuburn-linux`, and `cpuburn-windows`.
-  - Builds a reproducible 1.44 MiB accuracy-mode floppy image (`SUITE=accuracy ROUNDS=1 HEAVY_SCALE=1`, no guest OS, no hard disk; verified SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`), runs `xp/cpuburn/test_run_cpuburn.py` (`12/12` unit tests), and executes **90 curated accuracy workloads** under Y2KBox's fixed Pentium 4 Northwood-class `-cpu xp-p4` contract (1 vCPU) covering integer (`14`), x87 (`34`), MMX (`10`, including SSE1 `mmx_extended`), protected-mode exceptions/priority/restart (`20`), paging/memory (`10`), and CPUID/CR (`2`).
-  - Runs `run_cpuburn.py --strict` without `continue-on-error`: captures raw COM1 serial logs, performs a clean QMP shutdown after `DONE`, verifies `Y2KBOX_FP_PATH_STATS`, enforces `PASS` on every requested mode (including Linux `/dev/kvm`), `hx87_fast > 0` in `tcg-combined`, and `0` cross-mode status/checksum divergences. No aggregate pass-percentage threshold is used, and a `SKIP` on any selected workload is never treated as a `PASS` (upstream's unconditionally executed `cpu_model_contract` `SKIP (model_contract_unavailable)` for Family 15 Model 2 is tracked separately as `harness_injected`).
-- **QEMU i386 TCG architectural fixes (PR #27):** The four TCG architectural discrepancies exposed by `cpuburn-test` were fixed and covered by the 25-case bare-metal regression suite `xp/bench/tcg_arch_test.asm`. The detailed discrepancy-by-discrepancy implementation record, affected QEMU files, strict CI results, native x87 fast-path counters, and host-provenance caveats are documented in [`WORKLOG.md`](WORKLOG.md) (search for `PR #27`). See [PR #27](https://github.com/AhayriSG/Y2KBox/pull/27).
-- **Coverage boundary:** `cpuburn-test` is a complementary required CPU/system verification stage. It does **not** verify SSE/SSE2 floating-point (`xp/sseverify/` remains authoritative) and is **not** a complete x87 transcendental precision certification suite (`xp/x87verify/` and `xp/fpuverify/` remain required). Hosted CI results are from modern virtualized x86-64 environments, not physical Pentium 4 Northwood hardware.
+### Environment and packaging constraints
 
-### SDL runtime packaging (Windows)
-
-The Windows QEMU frontend uses the SDL2 API, but the MSYS2 UCRT64 SDL2
-runtime package is SDL2-compat and dynamically loads `SDL3.dll` internally.
-This is an indirect SDL3 runtime dependency; it does not mean QEMU uses the
-SDL3 frontend or enables optional SDL camera, sensor, or haptic features.
-
-Dependency collection with `ldd` on the QEMU executables alone does not
-reliably discover this dynamically loaded DLL. A Windows artifact failed to
-launch when `SDL3.dll` was absent. The workflow therefore explicitly installs
-the MSYS2 UCRT64 SDL3 runtime package, copies `SDL3.dll` beside the
-executables, collects the DLL's own runtime dependencies, and checks that
-the DLL is present. **Keep the explicit install/copy/dependency-collection/
-presence-check steps** unless the SDL2 runtime implementation changes and a
-replacement artifact is verified to launch without them.
-
-**Incident history:** The missing-SDL3 startup failure was first observed
-  after commit
-  [76b1d734](https://github.com/AhayriSG/Y2KBox/commit/76b1d734b19d2ec185cdb234da9b759436961287),
-  which changed VMVGA/TCG synchronization and Windows profiling code.
-  Investigation found that this commit did not introduce the SDL3 dependency
-  or modify SDL packaging; it exposed an existing packaging gap.
-  History: `8ddefeaf` added explicit SDL3 packaging;
-`5e21e4e0` corrected the MSYS2 package name to
-`mingw-w64-ucrt-x86_64-sdl3`.
-
-### SDL startup and WSI compatibility
-
-- Keep SDL startup limited to the host functionality Y2KBox actually uses.
-  Do not make optional camera, sensor, or haptic subsystem initialization a
-  prerequisite for launching the emulator. If any optional SDL subsystem is
-  ever added, initialize it independently and degrade gracefully when its
-  driver is unavailable. **Future compatibility note:** Vita3K issue
-  [Vita3K/Vita3K#3818](https://github.com/Vita3K/Vita3K/issues/3818) documents
-  an SDL startup failure on some hosts when the camera driver was active; the
-  upstream fix allowed startup without camera, sensor, or haptic drivers.
-  This is a useful warning when adding optional SDL features, not evidence
-  that Y2KBox currently uses those subsystems.
-- Current Linux DXVK Native WSI: `hw/display/vmware_vga_dxvk_wsi.c`
-  synthesizes a sealed-memfd ELF ABI shim for DXVK's SDL WSI integration.
-  Its SDL3 variant is selected when QEMU's SDL2 is already loaded (or by
-  `DXVK_WSI_DRIVER=SDL3`) and exposes a small fixed display/window/Vulkan
-  surface ABI. The shim's `SDL_InitSubSystem` succeeds as a no-op and
-  `SDL_QuitSubSystem` is a no-op; it does not initialize camera, audio,
-  sensor, or haptic devices. On Windows the DXVK WSI uses a hidden Win32
-  `HWND`, not this Linux SDL shim.
-- The Windows SDL2-compat runtime dependency and Linux DXVK WSI shim are
-  separate mechanisms. Commit `76b1d734` changed VMVGA/TCG synchronization
-  and Windows profiling; it did not introduce the SDL3 runtime path. The
-  missing-SDL3 packaging incident and its commit history are documented above
-  under **SDL runtime packaging (Windows)**.
+- `CODACY_API_TOKEN` and optional `GITHUB_TOKEN` must come from the environment, never repository files. `.claude/settings.local.json` and `.env*` are git-ignored. Codacy API access is unavailable from the Claude sandbox network; its hook check runs from the owner's machine.
+- **Windows SDL runtime:** the SDL2-compat runtime dynamically loads `SDL3.dll`. The Windows packaging workflow explicitly installs and packages this DLL, collects its runtime dependencies, and checks its presence. Preserve these steps unless the runtime implementation changes and a replacement artifact is verified to launch without them.
 
 
 ## 8. 3D research notes
