@@ -58,12 +58,12 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 
 ### New-Agent Onboarding Instructions
 
-1. Read `AGENTS.md` first. For initial onboarding, read sections 0–3 of this file, the task-heading/status overview in `TASKS.md`, and the complete entry for the task you will claim or continue. Read `WORKLOAD_ACTIVE_SESSION.md` and `WORKLOG_INDEX.md`. Consult other HANDOFF sections, relevant task entries, and historical sessions as needed for the work; do not read the entire handoff, task archive, or `WORKLOG.md` by default. Use the index to open only relevant historical sessions, and verify important old claims against current source and current owner decisions. This handoff describes the owner/maintainer workflow; external contributors should follow `CONTRIBUTING.md` and submit pull requests to `main`.
-2. Follow the model-specific local build policy in section 7: Gemini 4 Neon has standing authorization for ordinary local configure/build and standard checks; all other agents need explicit owner authorization. Gemini 4 Neon also has standing authorization for relevant, bounded benchmark/A-B work; all other agents need explicit authorization. Claude's configured status hook reports pushed CI/Codacy results on a later prompt; Gemini/Codex sessions must finish without polling and leave result review to the owner or a later session.
-3. **Owner/maintainer workflow:** work directly on `main`, commit small, and push often. Do not create branches or pull requests on your own initiative for this authorized maintainer workflow; create one only when the owner explicitly asks for it (the owner may also open a pull request himself). Before every write, fetch the latest `main` and the exact target file; verify the HEAD and file blob SHA, and abort/reapply if either has moved. Never force-push. This is not the workflow for external contributors.
-4. Checkpoint proactively; do not wait until the execution budget is nearly exhausted. Push a coherent, safe, recoverable state directly to `main` (never knowingly push broken or internally inconsistent changes), then update `TASKS.md` with the current status and an exact "Resume here:" instruction, and append completed work, evidence, and outstanding issues to `WORKLOG.md`. Refresh `WORKLOAD_ACTIVE_SESSION.md` only when the next-session immediate focus or resume instructions materially change; do not add a numbered session entry. If no safe checkpoint exists, do not push broken changes merely to preserve progress; document the unpushed work and recovery steps.
+1. Read `AGENTS.md` first. For initial onboarding, read sections 0–3 of this file, the task-heading/status overview in `TASKS.md`, and the complete entry for the task you will claim or continue. Read `WORKLOAD_ACTIVE_SESSION.md` and `WORKLOG_INDEX.md`. Consult deeper handoff sections and historical sessions only as needed; do not read the entire task archive or `WORKLOG.md` by default. Verify important historical claims against current source and current owner decisions.
+2. Follow the model-specific local build and benchmarking authorization in Section 7. Claude's configured status hook reports pushed CI/Codacy results on a later prompt; Gemini/Codex sessions must finish without polling and leave result review to the owner or a later session.
+3. **Agent contribution workflow:** use one focused task branch and open a pull request targeting `main`. Do not push agent-authored changes directly to `main` unless the owner explicitly authorizes a direct push for that specific task. General permission to work on the repository is not direct-push authorization. Do not create extra or stacked branches/PRs. The owner reviews the diff and relevant CI results/artifacts and handles the merge.
+4. Fetch the latest `main` and target files before creating or updating a branch; keep the branch based on current `main`, and never force-push or rewrite shared history. Commit coherent, safe checkpoints and keep implementation and documentation commits organized according to `AGENTS.md`. Before pausing, update `TASKS.md` when status or resume instructions materially change, append the session record to `WORKLOG.md`, and refresh `WORKLOAD_ACTIVE_SESSION.md` only when immediate continuity changes. If no safe checkpoint exists, leave it unpushed and document recovery steps.
 
-The normal workflow is sequential handoff between agents (for example, Claude to Gemini or Codex); the shared files are the durable continuity record, not a shared live memory. Parallel work is allowed only when deliberately intended, with task claims coordinated and writes to `main` serialized. If two tasks touch `hw/i386/pc*.c` (T01, T05, T06), coordinate through `TASKS.md`.
+The normal workflow is sequential handoff between agents (for example, Claude to Gemini or Codex); the shared files are the durable continuity record, not a shared live memory. Parallel work is allowed only when deliberately intended, with task claims coordinated and shared-file writes serialized. If two tasks touch `hw/i386/pc*.c` (T01, T05, T06), coordinate through `TASKS.md`.
 
 ## 1. Project aim and non-negotiable constraints (owner decisions)
 
@@ -597,50 +597,39 @@ Shader and post-processing integration
 
 ## Handoff Rules & Sandbox Gotchas
 
-### 1. Session Handoff Protocol (Before Budget Ends)
-* **Never leave `main` broken.**
-* **Code & State (owner/maintainer agents):** Commit and push the current safe state directly to `main`; this is the owner's authorized maintainer workflow, not the contributor policy. External contributors use feature branches and pull requests as described in `CONTRIBUTING.md`. Never force-push. For direct maintainer writes, fetch the latest `main` and the exact target file before every write; verify both the branch HEAD and target blob SHA still match what was inspected. If either moved, abort, refetch, and reapply to the new content. Do not use a blind fetch/rebase as a substitute for this check. Use `git revert` for reverting commits rather than whole-file restores; verify file identity before shell-based edits.
-* **TASKS.md:** Update a task only when its status, scope, blockers, next action, or resume point has materially changed. Set `PAUSED` only when work is actually being paused or blocked; ending a session does not by itself make a task paused. For unfinished work, keep the status accurate and provide a precise `Resume here:` instruction. Follow the task-queue conventions at the top of `TASKS.md`.
-* **WORKLOG.md:** For each genuinely new coding-agent work session, append the detailed chronological record: what changed, decisions, evidence (commands, results, measurements), failures, and unresolved issues. This is the canonical, append-only history; never prune or rewrite old session records to make a handoff shorter.
-* **WORKLOG_INDEX.md:** Add or adjust topic-to-session pointers when a session introduces a substantial new area or materially improves an existing topic map. Keep this file as navigation only: topic names, useful session pointers, and brief guidance—not another session-by-session summary.
-* **WORKLOAD_ACTIVE_SESSION.md:** Keep this as the concise handoff for the next session. Refresh its current focus, priorities, or resume instructions only when they materially change. Do not append numbered session histories, maintain a rolling copy of the worklog, or duplicate task details; link to the relevant `TASKS.md` entries and `WORKLOG.md` sessions instead.
-* **Documentation ownership:** Keep detailed implementation and investigation history in `WORKLOG.md`; keep current status and resume instructions in `TASKS.md`; use `WORKLOG_INDEX.md` to find historical evidence; and use `WORKLOAD_ACTIVE_SESSION.md` only for immediate continuity. Before adding material, check its canonical home and link rather than copying it. Update this handoff's section 2 only when durable project-state facts change. Update `README.md` only when user-facing setup, requirements, or project information changes; it is not a task tracker.
-* **Active-session Stop hook:** `scripts/maintain_active_session.py` verifies that
-  `WORKLOG.md` contains session headings and that `WORKLOAD_ACTIVE_SESSION.md`
-  retains its required handoff structure. It does not require numbered session
-  entries, maintain a rolling ten-session window, or modify either document.
-  Refresh the active handoff only when the next session's immediate priorities
-  or resume instructions materially change. Actual Claude Code Stop-hook execution
-  still requires runtime testing; source inspection alone does not verify the hook.
+### 1. Session Handoff Protocol
 
+* **Keep `main` safe.** Agent-authored changes use a focused task branch and pull request by default. Direct pushes require explicit owner authorization for that specific task; general repository access is not enough. Never force-push or rewrite shared history.
+* **Branch and review discipline:** use one task branch and one focused PR; do not create extra or stacked branches/PRs. Rebase or update only your own task branch when needed. The owner reviews the final diff and relevant CI results/artifacts and handles the merge.
+* **Before writing:** fetch the latest `main` and the exact target file(s), then create/update the task branch from current `main`. If the base or target changed during the work, reconcile the changes before proceeding. Do not overwrite concurrent edits.
+* **TASKS.md:** update a task only when its status, scope, blockers, next action, or resume point materially changes. Set `PAUSED` only when work is actually paused or blocked; ending a session does not by itself make a task paused. For unfinished work, keep the status accurate and provide a precise `Resume here:` instruction. Follow the task-queue conventions at the top of `TASKS.md`.
+* **WORKLOG.md:** append a detailed chronological record for each genuinely new coding-agent work session: changes, decisions, evidence, failures, and unresolved issues. It is the canonical, append-only history; never prune or rewrite old session records.
+* **WORKLOG_INDEX.md:** add or adjust topic-to-session pointers when a session introduces a substantial new area or materially improves an existing topic map. Keep this file as navigation, not another session summary.
+* **WORKLOAD_ACTIVE_SESSION.md:** keep this as the concise handoff for the next session. Refresh its focus or resume instructions only when they materially change. Do not append numbered session histories or duplicate task details; link to the relevant task and worklog entries.
+* **Documentation ownership:** keep implementation and investigation history in `WORKLOG.md`, current status and resume instructions in `TASKS.md`, historical navigation in `WORKLOG_INDEX.md`, and immediate continuity in `WORKLOAD_ACTIVE_SESSION.md`. Check the canonical home before adding material. Update Section 2 only when durable project-state facts change. Update `README.md` only for user-facing setup, requirements, or project information.
+* **Active-session Stop hook:** `scripts/maintain_active_session.py` checks that `WORKLOG.md` contains session headings and that `WORKLOAD_ACTIVE_SESSION.md` retains its required structure. It does not require numbered session entries, maintain a rolling ten-session window, or modify either document. Actual Claude Code Stop-hook execution still requires runtime testing; source inspection alone does not verify the hook.
 
 ### 2. Environment & Shell Constraints
-* **Shell & Execution:** The sandbox shell is `dash` (no `<(…)`, no `{a,b}` expansion, no `${var:0:7}`). Always run scripts via explicit `bash` execution. Single commands time out at 300 seconds (run long jobs like ninja via `setsid nohup ... &` and poll).
-* **Network & Auth:** Network allowlist blocks `app.codacy.com` and artifact downloads. GitHub API works, but unauthenticated limits (60/h) exhaust quickly—use an environment token. **Never write `ghp_` tokens to files.**
+
+* **Shell & execution:** the sandbox shell is `dash` (no process substitution, brace expansion, or Bash substring expansion). Run scripts explicitly with Bash when they require Bash syntax. Individual commands may time out after 300 seconds; run long jobs in the background and poll their process/log output as appropriate.
+* **GitHub access:** use the existing GitHub integration or configured authentication. Do not ask the owner to paste tokens, expose credentials in prompts/logs, or write tokens to files. If the available authentication cannot perform an operation, report the limitation instead of inventing a credential workaround.
 
 ### 3. Pruning & Dead Code Rules
-* **Location:** Prune/dead-code scripts live in `xp/strip/`.
-* **Safety Checks:** Only prune files *after* confirming the config truly excludes them (a removed option ROM once broke the default NIC). Re-run standard checks afterward.
-* **Host-Dependent Backends:** Host-dependent backends (ui/audio/net/block/util/crypto) look "dead" in a library-poor sandbox—**do not delete them** based on that signal; the dead-code method applies only to config-driven directories.
+
+* **Location:** prune/dead-code scripts live in `xp/strip/`.
+* **Safety checks:** prune files only after confirming the active configuration truly excludes them; a removed option ROM once broke the default NIC. Re-run the relevant standard checks afterward.
+* **Host-dependent backends:** host-dependent backends (UI/audio/net/block/util/crypto) can look dead in a library-poor sandbox. Do not delete them based on that signal; the dead-code method applies only to config-driven directories.
 
 ### 4. Benchmarking & Development
-* **Benchmarks:** The sandbox is noisy. Use run durations of at least 1 second, with a minimum of 3 runs. Keep loop counters off the code page (Self-Modifying Code / SMC makes execution ~50x slower).
-* **Validation:** Always compare a changed binary against the *same* binary with its kill switch enabled, rather than an old build.
 
+* **Benchmark duration and repetition:** the sandbox is noisy. For microbenchmarks, use runs of at least one second and at least three repetitions; report the workload, configuration, and spread rather than relying on a single result. Keep loop counters off the code page because self-modifying code can make execution dramatically slower.
+* **A/B validation:** compare a changed binary against the same binary with the relevant optimization or kill switch disabled, not against an unrelated older build. Preserve comparable workload and configuration.
 
-* CI performance policy: Linux CI is a KVM build plus functional validation job;
-  it does not run TCG timing benchmarks. Windows CI is the only ongoing host for
-  TCG performance A/B measurements. Historical Linux benchmark results remain
-  documented for context but are not repeated.
+### 5. Diagnostic Logging
 
+Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in T19 in `TASKS.md`; detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
 
-### General SDL diagnostic logging capture (T19)
+Two easy-to-break rules:
 
-Current behaviour is documented in the README FAQ ("How do I capture diagnostic logs and
-performance information?"), the T19 entry in `TASKS.md` and the Session 174 entry in
-`WORKLOG.md`. The per-session history of T19 and T26 (Sessions 125-129 and later) lives in
-`WORKLOG.md`; T26 status is tracked in `TASKS.md`. Two rules that are easy to break:
-
-* Do not use `-device vmvga,debug=on`. Keep device creation and debug configuration separate:
-  use `-y2kboxdebugmode` or the frontend's **Diagnostic Logging** setting.
-* **Ctrl+Alt+L** (start/stop capture) is consumed by QEMU's SDL host-hotkey handler.
+* Do not use `-device vmvga,debug=on`. Keep device creation and diagnostic configuration separate; use `-y2kboxdebugmode` or the frontend's **Diagnostic Logging** setting.
+* **Ctrl+Alt+L** is consumed by QEMU's SDL host-hotkey handler and controls diagnostic capture; do not expect it to reach the guest.
