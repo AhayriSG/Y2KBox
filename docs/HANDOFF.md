@@ -253,14 +253,12 @@ requirements for a process to use up to 3 GiB.
 
 ## 5. Findings and design notes (evidence)
 
-### 5a. CPU and TCG performance work
+### 5a. CPU and TCG performance evidence
 
-- Detailed implementation history, profiling captures, experiments, benchmark results, and optimization decisions are maintained in [`WORKLOG.md`](WORKLOG.md).
-- Benchmark methodology and reproducible benchmark commands are maintained in [`xp/bench/README.md`](../xp/bench/README.md).
-- Current task status, outstanding validation, and resume instructions are maintained in [`TASKS.md`](TASKS.md).
-- Do not treat historical benchmark results as directly comparable when the underlying implementation or test environment has changed.
-- Before proposing further optimization, review the relevant WORKLOG sessions and current TASKS entry to avoid repeating completed investigations.
-- **T13e status:** the FlatView topology optimization is marked DONE (CI-verified) in TASKS; the separate T13e-F1 F1 Challenge crowded-grid investigation remains in progress. Treat TASKS as authoritative for current validation and completion status.
+- Detailed implementation history, profiling captures, experiments, benchmark results, and optimization decisions belong in [`WORKLOG.md`](WORKLOG.md).
+- Benchmark methodology and reproducible commands belong in [`xp/bench/README.md`](../xp/bench/README.md).
+- Current task status, outstanding validation, and resume instructions belong in [`TASKS.md`](TASKS.md).
+- Historical benchmark results are not directly comparable when the implementation, workload, configuration, or test environment has changed. Use controlled, comparable captures before claiming a performance improvement or regression.
 
 ### 5b. Config-driven pruning (done) and how to repeat it
 
