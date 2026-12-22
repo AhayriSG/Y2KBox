@@ -396,6 +396,39 @@ These allocations are starting points, not substitutes for coverage measurement.
 * CI results on modern Intel/AMD runners are identified as such; they are not presented as proof of equivalence to Northwood non-HT silicon. Physical Northwood validation, when available, remains separate evidence and is not a requirement to add cycle-accurate emulation to Y2KBox.
 
 
+### T37a — x86Tester hardware-derived reference-vector feasibility investigation
+
+**Status:** TODO
+
+**Goal:** Evaluate whether [BinPrey/x86Tester](https://github.com/BinPrey/x86Tester) and its [x86-instruction-test-vectors dataset](https://huggingface.co/datasets/BinPrey/x86-instruction-test-vectors) can provide an additional, reproducible hardware-derived reference source for T37's fixed `xp-p4` Pentium 4 Northwood non-HT CPU verification. This is initially a **bounded feasibility investigation**, not approval to add a mandatory CI stage or to generate a massive corpus on every PR.
+
+**Reference provenance and applicability constraints**
+
+* x86Tester executes instruction encodings on physical host CPUs and records architectural outputs, including registers, flags, memory effects and exceptions, together with CPU identification metadata. Preserve the exact generator revision, dataset/revision identity, host CPU vendor/family/model/stepping, operating system, generation options and corpus checksums for every captured reference set.
+* The project and published dataset are x86-64-oriented. Do **not** assume that a vector captured while running in 64-bit mode is automatically a valid expected result for 32-bit protected-mode execution. Determine applicability instruction-by-instruction and encoding-by-encoding, including operand/address size, legacy prefixes, memory addressing, segmentation, stack behavior, privilege/mode constraints and exception semantics. Exclude cases whose execution-mode assumptions cannot be established.
+* Restrict the candidate instruction set to the fixed Northwood `xp-p4` contract: legacy IA-32 instructions, x87, MMX, SSE and SSE2. Exclude AVX and all later ISA extensions, regardless of what the CI host supports.
+* Keep Intel and AMD observations separately identified. A modern Intel or AMD CPU is a physical reference implementation, not a Northwood CPU. Compare architecturally defined results across vendors where appropriate; classify undefined flags, implementation-dependent behavior and vendor-specific results explicitly rather than forcing false equality.
+* The generated vectors supplement, and do not replace, the existing directed suites, CPUBurn, x87/FPU, MMX, SSE/SSE2, unified extended verification or T39's separately evaluated SingleStepTests corpus. They must not be presented as proof of complete Northwood compatibility or physical Northwood equivalence.
+
+**Feasibility investigation**
+
+1. Pin and review the x86Tester source revision, license, build requirements, supported Windows/Linux execution paths, command-line filtering and dataset schema/conversion tooling.
+2. Determine what x86 hardware GitHub-hosted CI actually provides at runtime. Record CPUID vendor, family, model, stepping and brand string from the executing runner; do not assume a particular Xeon or AMD EPYC model from the runner label. If runner hardware varies, assess whether the generated corpus can still be reproducible and correctly provenance-tagged without requiring self-hosted infrastructure.
+3. Build and run a small, deterministic pilot on available CI x86-64 hardware. Select a bounded set of P4-supported legacy instructions spanning integer/flags, memory operands, x87, MMX, SSE and SSE2 where the tool supports them.
+4. Establish whether each pilot vector is valid for the intended IA-32 guest execution context. Identify mode-sensitive and unsupported cases and document the exact filtering rules; do not silently reinterpret long-mode vectors as protected-mode vectors.
+5. Prototype execution of the applicable curated vectors through Y2KBox's existing QEMU TCG IA-32 test path. Compare only observable, architecturally defined state: relevant registers, defined EFLAGS bits, memory effects and applicable exceptions. Explicitly handle undefined flags, unobservable state, host-specific results, and harness/generator failures.
+6. Measure generation time, corpus size, execution time and artifact size. Evaluate a versioned, checked-in or otherwise immutable curated corpus for ordinary CI, with generation/refresh performed separately on selected hardware. Do not regenerate the full multi-million-row dataset during every PR workflow.
+7. Recommend whether to proceed, what vendor/hardware reference matrix is justified, and whether the resulting corpus should become a separately reported CI stage. Any mandatory CI integration requires a later, evidence-backed scope decision and must remain additive to all existing CPU checks.
+
+**Definition of done**
+
+* A reproducible pilot has been built and run on at least one available physical x86-64 CI host, with actual CPU provenance captured rather than assumed.
+* The pilot's applicable IA-32/P4-compatible subset is identified, and long-mode-only or otherwise mode-ambiguous vectors are explicitly excluded.
+* A prototype comparison against Y2KBox's IA-32 TCG path demonstrates correct handling of defined architectural state, undefined flags, exceptions, memory effects and unsupported cases—or documents precisely why the comparison is not yet trustworthy.
+* Build/generation instructions, pinned revisions, filtering rules, provenance schema, checksums, runtime and corpus-size measurements are documented.
+* The investigation ends with a clear recommendation and evidence for or against a follow-up CI integration task. No mandatory CI stage, large-scale regeneration workflow, self-hosted runner requirement or change to the fixed `xp-p4` guest contract is introduced by this feasibility task.
+
+
 ### Important note — Game compatibility evidence and related observations
 
 These observations provide context for why this CPU-verification work is a high-priority compatibility investment. They are retained as project history and investigation leads, **not as separate task IDs or additional Definition-of-Done requirements**. Keep individual symptoms distinct unless evidence establishes a shared cause.
