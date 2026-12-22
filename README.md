@@ -43,7 +43,7 @@ their contributors.
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/images/_SDMU2.JPG" alt="Serious Sam: The Second Encounter" width="240"><br>
+      <img src="docs/images/_SDMU2.JPG" alt="Scooby-Doo 2: Monsters Unleashed" width="240"><br>
       <strong>Scooby-Doo 2: Monsters Unleashed</strong>
     </td>
     <td align="center">
