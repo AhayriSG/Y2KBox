@@ -22,6 +22,63 @@ Projects such as 86Box already serve that cycle-accurate emulation purpose
 exceptionally well for earlier PC eras, thanks to the dedication and talent of
 their contributors.
 
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/images/_BF2%233.JPG" alt="Battlefield 2" width="240"><br>
+      <strong>Battlefield 2</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_I.G.I%202%20%236.JPG" alt="Project IGI 2" width="240"><br>
+      <strong>Project IGI 2</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_CS%20%234%20-%20D3D%20mode.jpg" alt="Counter-Strike in Direct3D mode" width="240"><br>
+      <strong>Counter-Strike (Direct3D)</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_PES3%20%231.JPG" alt="Pro Evolution Soccer 3" width="240"><br>
+      <strong>Pro Evolution Soccer 3</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/images/_SDMU2.JPG" alt="Serious Sam: The Second Encounter" width="240"><br>
+      <strong>Scooby-Doo 2: Monsters Unleashed</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_Spider%232.JPG" alt="Spider-Man" width="240"><br>
+      <strong>Spider-Man</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_NFS%20HP2%20%232.jpg" alt="Need for Speed: Hot Pursuit 2" width="240"><br>
+      <strong>Need for Speed: Hot Pursuit 2</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_VC%20%233.jpg" alt="Grand Theft Auto: Vice City" width="240"><br>
+      <strong>Grand Theft Auto: Vice City</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/images/_Y2KBox%20and%20VGA%20CRT%20shader%20preset.JPG" alt="Y2KBox with VGA CRT shader preset" width="240"><br>
+      <strong>Y2KBox - VGA CRT shader preset</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/_web%20surfing%20-%20protoweb%20proxy%20and%20internet%20explorer.JPG" alt="Web browsing with Internet Explorer through the ProtoWeb proxy" width="240"><br>
+      <strong>Internet Explorer w/ ProtoWeb</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/CMR2%20-%20768%20high%20by%20dimman88.webp" alt="Colin McRae Rally 2 at 768-pixel resolution by dimman88" width="240"><br>
+      <strong>Colin McRae Rally 2</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/far%20cry%201024x768%20everything%20low%20by%20dimman88.webp" alt="Far Cry at 1024x768 with all settings low by dimman88" width="240"><br>
+      <strong>Far Cry</strong>
+    </td>
+  </tr>
+</table>
+
 ## Contribution
 
 ### Want to help your favorite game run better?
@@ -127,65 +184,6 @@ External contributions should follow [`CONTRIBUTING.md`](CONTRIBUTING.md): submi
   Direct3D 10/11, Shader Model 4.0 or newer, and OpenGL versions newer than 2.1
   are outside the guest-facing graphics target. Host-side rendering may use
   newer APIs internally.
-
-## Screenshots
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="docs/images/_BF2%233.JPG" alt="Battlefield 2" width="240"><br>
-      <strong>Battlefield 2</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_I.G.I%202%20%236.JPG" alt="Project IGI 2" width="240"><br>
-      <strong>Project IGI 2</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_CS%20%234%20-%20D3D%20mode.jpg" alt="Counter-Strike in Direct3D mode" width="240"><br>
-      <strong>Counter-Strike (Direct3D)</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_PES3%20%231.JPG" alt="Pro Evolution Soccer 3" width="240"><br>
-      <strong>Pro Evolution Soccer 3</strong>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="docs/images/_SDMU2.JPG" alt="Serious Sam: The Second Encounter" width="240"><br>
-      <strong>Scooby-Doo 2: Monsters Unleashed</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_Spider%232.JPG" alt="Spider-Man" width="240"><br>
-      <strong>Spider-Man</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_NFS%20HP2%20%232.jpg" alt="Need for Speed: Hot Pursuit 2" width="240"><br>
-      <strong>Need for Speed: Hot Pursuit 2</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_VC%20%233.jpg" alt="Grand Theft Auto: Vice City" width="240"><br>
-      <strong>Grand Theft Auto: Vice City</strong>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="docs/images/_Y2KBox%20and%20VGA%20CRT%20shader%20preset.JPG" alt="Y2KBox with VGA CRT shader preset" width="240"><br>
-      <strong>Y2KBox - VGA CRT shader preset</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/_web%20surfing%20-%20protoweb%20proxy%20and%20internet%20explorer.JPG" alt="Web browsing with Internet Explorer through the ProtoWeb proxy" width="240"><br>
-      <strong>Internet Explorer w/ ProtoWeb</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/CMR2%20-%20768%20high%20by%20dimman88.webp" alt="Colin McRae Rally 2 at 768-pixel resolution by dimman88" width="240"><br>
-      <strong>Colin McRae Rally 2</strong>
-    </td>
-    <td align="center">
-      <img src="docs/images/far%20cry%201024x768%20everything%20low%20by%20dimman88.webp" alt="Far Cry at 1024x768 with all settings low by dimman88" width="240"><br>
-      <strong>Far Cry</strong>
-    </td>
-  </tr>
-</table>
 
 ## Download & Usage
 
