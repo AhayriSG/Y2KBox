@@ -740,7 +740,13 @@ Shader and post-processing integration
 * **WORKLOG_INDEX.md:** Add or adjust topic-to-session pointers when a session introduces a substantial new area or materially improves an existing topic map. Keep this file as navigation only: topic names, useful session pointers, and brief guidance—not another session-by-session summary.
 * **WORKLOAD_ACTIVE_SESSION.md:** Keep this as the concise handoff for the next session. Refresh its current focus, priorities, or resume instructions only when they materially change. Do not append numbered session histories, maintain a rolling copy of the worklog, or duplicate task details; link to the relevant `TASKS.md` entries and `WORKLOG.md` sessions instead.
 * **Documentation ownership:** Keep detailed implementation and investigation history in `WORKLOG.md`; keep current status and resume instructions in `TASKS.md`; use `WORKLOG_INDEX.md` to find historical evidence; and use `WORKLOAD_ACTIVE_SESSION.md` only for immediate continuity. Before adding material, check its canonical home and link rather than copying it. Update this handoff's section 2 only when durable project-state facts change. Update `README.md` only when user-facing setup, requirements, or project information changes; it is not a task tracker.
-* **Active-session Stop hook:** `scripts/maintain_active_session.py` checks that the append-only worklog has session headings and that the concise active handoff retains its required structure. It does not require numbered session entries, compare session counts, prune the handoff, or modify either document. The active handoff is refreshed only when its immediate priorities or resume instructions materially change.
+* **Active-session Stop hook:** `scripts/maintain_active_session.py` verifies that
+  `WORKLOG.md` contains session headings and that `WORKLOAD_ACTIVE_SESSION.md`
+  retains its required handoff structure. It does not require numbered session
+  entries, maintain a rolling ten-session window, or modify either document.
+  Refresh the active handoff only when the next session's immediate priorities
+  or resume instructions materially change. Actual Claude Code Stop-hook execution
+  still requires runtime testing; source inspection alone does not verify the hook.
 
 
 ### 2. Environment & Shell Constraints
