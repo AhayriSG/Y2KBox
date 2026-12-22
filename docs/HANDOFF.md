@@ -143,30 +143,11 @@ The normal workflow is sequential handoff between agents (for example, Claude to
   mandatory for the Linux product; Linux TCG is not a supported fallback.
 * Own SDL2 + Dear ImGui frontend (T12): implemented, with Dear ImGui as the chosen primary UI (see T12 in `TASKS.md`).
 
-## 2. Current state snapshot (update when it changes)
+## 2. Current implementation status
 
-* Builds and passes the checks on Linux AND Windows (GitHub Actions, MSYS2 UCRT64) - keep CI green. macOS/BSD code removed (T03 pass 1).
-* Accelerator policy: Linux product builds expose/use KVM only; Windows builds expose/use TCG only. Only
-  `pc-i440fx-11.2` (alias `pc`) remains. Default CPU `xp-p4` (verified in-guest: family 15,
-  SSE2 yes, SSE3/SSSE3/SSE4/AVX no); default RAM 2 GiB below 4 GiB (e820 verified);
-  exactly 1 vCPU; `max_cpus` is 1 and the `-smp` CLI option is removed. SeaBIOS booted with 2 vCPUs in historical testing before this restriction; that configuration is no longer supported. The owner has booted an XP SP3
-  desktop and run XP games. Remaining VMware driver, 3D API, and per-game compatibility
-  checks require owner-run guest validation (see the manual checklist in TASKS.md)
-  alongside the active agent investigations.
-* Source tree 41 MB (upstream 171 MB). 91 enabled device symbols (~247 listed devices).
-* Done: see `WORKLOG.md`. In progress: see `TASKS.md` (CLAIMED/PAUSED).
-* **T09 / T10 integration on `main`:** `qemu-vmvga` (`vmvga` SVGA II + SVGA3D,
-  `vmmouse`, `vmport` with TCG Ring-3 `0x5658`/`0x5659` backdoor exemption) is the
-  default and only display device, with Linux `dxvk-native` and Windows
-  `d3d9.dll`/`d3d11.dll` host backends. T09 integration and its CI checks are
-  complete; T10 host-backend integration is also committed and CI-verified.
-  XP driver, display/2D, D3D API, and game compatibility observations are tracked
-  separately in the owner-run guest validation checklist in TASKS.md.
-* T13a host-x87 arithmetic/load and normal-finite FST m32/m64 fast paths are implemented. Windows five-run A/B medians: FST m32 2.474809 s -> 2.383368 s (+3.69%, 1.038x); FST m64 2.508467 s -> 2.359847 s (+5.92%, 1.063x). These are focused hot-cache results, not general workload gains; see TASKS.md and xp/bench/README.md. Further x87 expansion remains PAUSED; retain the existing guarded fast paths and differential test, and revisit only if representative profiling justifies more work.
-* T13d legacy XMM register caching (`c272958`) and the Win64 five-register pressure guard are implemented. Linux A/B: 0.877822 s before vs 0.872720 s after, +0.58% (1.006x). Windows A/B: 3.166927 s before vs 3.132343 s after, +1.09% (1.011x). Both are effectively near-neutral shared-runner measurements, not demonstrated speedups. Windows benchmark setup now uses awk and the UCRT64 runtime directory on `PATH`; both executable preflights and all six benchmark runs succeeded.
-* Known "still ON because machine code calls them": memory hotplug, DIMM/NVDIMM, CXL,
-  HMAT, VIOT, VMGENID, VMCLOCK, ERST, ACPI CPU/memory hotplug (T01 removes them).
-
+- **Current work:** Active tasks, blockers, outstanding validation, and resume instructions are maintained in [`TASKS.md`](TASKS.md).
+- **Historical evidence:** Implementation history, investigations, test results, and benchmark captures are maintained in [`WORKLOG.md`](WORKLOG.md).
+- **Verification baseline:** Always follow the mandatory CI Baseline Review in [Section 0](#0-if-you-are-a-new-aihuman-taking-over-2-minutes) before starting new work. Do not rely on status or test results copied into an old handoff.
 ## 3. Code map (where things live)
 
 * TCG core: `tcg/` ; x86 host backend: `tcg/x86_64/` ; x86 guest frontend:
