@@ -382,6 +382,23 @@ class RunCpuburnTests(unittest.TestCase):
         self.assertEqual(parsed["hx87_jit_enabled"], 1)
         self.assertEqual(parsed["hx87_jit_fast"], 1200)
 
+    def test_parse_fp_path_stats_with_hsse_jit_fields(self) -> None:
+        """Verify parser accepts optional hx87 + hsse JIT trampoline stats fields."""
+        line = (
+            "Y2KBOX_FP_PATH_STATS hx87_enabled=1 sse_fast_enabled=1 "
+            "hx87_fast=1234 hx87_soft=56 sse_fast=789 sse_soft=9 "
+            "hx87_jit_enabled=1 hx87_jit_fast=1200 "
+            "hsse_jit_enabled=1 hsse_jit_fast=750\n"
+        )
+        parsed = rc.parse_fp_path_stats(line)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["sse_fast"], 789)
+        self.assertEqual(parsed["hx87_jit_enabled"], 1)
+        self.assertEqual(parsed["hx87_jit_fast"], 1200)
+        self.assertEqual(parsed["hsse_jit_enabled"], 1)
+        self.assertEqual(parsed["hsse_jit_fast"], 750)
+
 
 if __name__ == "__main__":
     unittest.main()
