@@ -77,7 +77,7 @@ You don't need to be an emulator developer to contribute to Y2KBox. If you have 
 
 1. **Connect this repository to an AI coding agent** with your GitHub account linked.
 
-2. **Prepare Guest Tools.** Copy the entire Guest Tools directory to your Windows XP desktop, keeping the executable and its DLLs together. Make sure you're using the Guest Tools version that comes with your current Y2KBox build.
+2. **Insert Guest Tools.** Use the Y2KBox UI to insert the Guest Tools disc into Windows XP. It's recommended to copy the entire Guest Tools folder to your Windows XP desktop, keeping the executable and its DLLs together. This way, you can use the D3D trace feature whenever needed without having to reinsert the disc.
 
 3. **Enable guest graphics diagnostics.** Open Guest Tools and enable its D3D telemetry checkbox. This enables guest-to-host D3D8/9 telemetry, the D3D9 startup/API trace, and sparse D3D8 API tracing. The D3D9 trace is saved inside Windows XP at `C:\y2kbox_d3d9_trace.txt`; D3D8 failure/slow-call records are written to `C:\y2kbox_d3d8_trace.txt` when generated.
 
