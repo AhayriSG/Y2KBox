@@ -25,7 +25,9 @@ Configured in `.claude/settings.json`:
   only when the next-session immediate focus or resume instructions materially
   change. The hook checks required handoff files and structure; it does not require
   numbered session entries, roll a ten-session window, or modify either document.
-  Never rewrite or prune `docs/WORKLOG.md`.
+  Actual Claude Code Stop-hook execution requires runtime testing; source
+  inspection alone does not verify that the hook works. Never rewrite or prune
+  `docs/WORKLOG.md`.
 
 After pushing, finish the turn. Do not manually wait for or poll CI/Codacy;
 the status hook reports the result on a later prompt.
@@ -36,6 +38,8 @@ the status hook reports the result on a later prompt.
   read from the environment only.
 - `.claude/settings.local.json` and `.env*` are git-ignored. Never commit
   them or paste tokens into repository files or conversation output.
+- Codacy API access is unavailable from the Claude sandbox network; its status
+  check runs from the owner's machine.
 
 ## Safe repository operations
 
