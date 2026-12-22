@@ -45,7 +45,7 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Compare the changed binary against the same binary with the relevant optimization disabled.
 - Check interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
 
-**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, synchronizing their documentation, proving fast-path activation and architectural equivalence, and testing optimization isolation. **For every CI verification change, inspect the affected `xp/**/README.md` files and update them in the same PR/commit series wherever tests, coverage, operation inventories, counters, switches, commands, case counts, artifacts, or CI behavior changed. If no README edit is needed, explicitly record that review and why.** Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
+**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, proving fast-path activation and architectural equivalence, and testing optimization isolation. Follow the shared README review/update rule under **During Implementation and Before Merging** below. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
 
 ### SVGA FIFO, BQL, and SDL2 Concurrency Verification Requirements
 
@@ -78,14 +78,7 @@ At minimum:
 - Record newly discovered discrepancies with reproducible evidence and explicit classifications.
 - Before merging, inspect the final head commit's actual workflow conclusions and verification summaries. A skipped, unavailable, or unexecuted stage must never be reported as a pass.
 
-### New-Agent Onboarding Instructions
-
-1. Read `AGENTS.md` first. For initial onboarding, read sections 0–3 of this file, the task-heading/status overview in `TASKS.md`, and the complete entry for the task you will claim or continue. Read `WORKLOAD_ACTIVE_SESSION.md` and `WORKLOG_INDEX.md`. Consult deeper handoff sections and historical sessions only as needed; do not read the entire task archive or `WORKLOG.md` by default. Verify important historical claims against current source and current owner decisions.
-2. Follow the model-specific local build and benchmarking authorization in Section 7. Claude's configured status hook reports pushed CI/Codacy results on a later prompt; Gemini/Codex sessions must finish without polling and leave result review to the owner or a later session.
-3. **Agent contribution workflow:** use one focused task branch and open a pull request targeting `main`. Do not push agent-authored changes directly to `main` unless the owner explicitly authorizes a direct push for that specific task. General permission to work on the repository is not direct-push authorization. Do not create extra or stacked branches/PRs. The owner reviews the diff and relevant CI results/artifacts and handles the merge.
-4. Fetch the latest `main` and target files before creating or updating a branch; keep the branch based on current `main`, and never force-push or rewrite shared history. Commit coherent, safe checkpoints and keep implementation and documentation commits organized according to `AGENTS.md`. Before pausing, update `TASKS.md` when status or resume instructions materially change, append the session record to `WORKLOG.md`, and refresh `WORKLOAD_ACTIVE_SESSION.md` only when immediate continuity changes. If no safe checkpoint exists, leave it unpushed and document recovery steps.
-
-The normal workflow is sequential handoff between agents (for example, Claude to Gemini or Codex); the shared files are the durable continuity record, not a shared live memory. Parallel work is allowed only when deliberately intended, with task claims coordinated and shared-file writes serialized. If two tasks touch `hw/i386/pc*.c` (T01, T05, T06), coordinate through `TASKS.md`.
+For agent onboarding, task claims, repository workflow, and cross-agent continuity, follow [`AGENTS.md`](../AGENTS.md).
 
 ## 1. Project aim and non-negotiable constraints (owner decisions)
 
@@ -315,35 +308,11 @@ Always do a FRESH configure after changing `meson_options.txt` / `default.mak` d
 or meson files (old build dirs keep old option values). Strip script `05` is not
 idempotent (`git checkout` touched files first).
 
-## 7. Agent Execution & CI Policy
+## 7. Runtime and Packaging Constraints
 
-### Local execution authorization
-
-- **Gemini 4 Neon** has standing owner authorization for ordinary local QEMU configure/build and relevant standard functional checks in its sandbox. This authorization does not extend to Gemini CLI generally, other Gemini models, Claude, Codex, or other agents; they must obtain explicit owner authorization before running `./configure`, `make`, or `ninja`.
-- Gemini 4 Neon also has standing authorization for relevant, bounded benchmarks and controlled A/B experiments using the established scripts and methodology (`xp/bench/run.sh`, `xp/bench/perf.py`). Preserve comparable before/after evidence and report the exact commands, workload, configuration, and results. All other agents need explicit authorization.
-- Avoid unnecessary clean builds, repeated benchmarks, and unnecessarily long test campaigns.
-
-### CI authority and reporting
-
-- GitHub Actions is the authoritative shared Linux/Windows CI result. Local build and test results are supplementary; report the exact configuration, commands, and checks performed. Never report a local result as a CI pass.
-- Follow the mandatory CI Baseline Review and pre-merge verification procedure in [Section 0](#0-if-you-are-a-new-aihuman-taking-over-2-minutes). Section 3 maps the relevant verification suites and CI entry points.
-- The standard pipeline is defined in [`.github/workflows/build.yml`](../.github/workflows/build.yml). Markdown-only changes run the lightweight `changes` job; normal build and verification jobs are skipped, and no normal build artifacts are produced. Non-Markdown changes and manual `workflow_dispatch` runs execute the normal pipeline.
-- The strict independent CPU verification stage is documented in [`xp/cpuburn/README.md`](../xp/cpuburn/README.md). Do not weaken required checks or treat skipped, unavailable, or unexecuted stages as passes.
-
-### Push, CI feedback, and handoff
-
-- **After pushing:** commit, push, and finish the turn immediately. Do not wait for or poll GitHub Actions or Codacy.
-- Claude's configured `UserPromptSubmit` hook (`scripts/session_status.sh`, also run at `SessionStart` after compaction) reports pending GitHub Actions and Codacy results on a later prompt. Gemini and Codex sessions must finish without polling; leave result review to the owner or a later session.
-- If the hook reports a failure, inspect the failed step and its annotations, investigate the regression, and fix it before starting unrelated feature work.
-- Before pausing, follow the checkpoint and handoff procedure in Section 0. Never knowingly push broken or internally inconsistent changes.
-
-### Environment and packaging constraints
-
-- `CODACY_API_TOKEN` and optional `GITHUB_TOKEN` must come from the environment, never repository files. `.claude/settings.local.json` and `.env*` are git-ignored. Codacy API access is unavailable from the Claude sandbox network; its hook check runs from the owner's machine.
 - **SDL startup compatibility:** Keep SDL startup limited to the host functionality Y2KBox actually uses. Optional camera, sensor, and haptic subsystem initialization must never become a prerequisite for launching the emulator. If any optional SDL subsystem is added, initialize it independently and degrade gracefully when its driver is unavailable. [Vita3K issue #3818](https://github.com/Vita3K/Vita3K/issues/3818) documents an SDL startup failure involving unavailable camera drivers and the upstream fix that allowed startup without optional camera, sensor, or haptic drivers. This is a future compatibility warning, not evidence that Y2KBox currently uses those subsystems.
 - **Windows SDL runtime:** The SDL2-compat runtime dynamically loads `SDL3.dll`. The Windows packaging workflow explicitly installs and packages this DLL, collects its runtime dependencies, and checks its presence. Preserve these steps unless the runtime implementation changes and a replacement artifact is verified to launch without them.
 - **SDL runtime and DXVK WSI are separate mechanisms:** The Windows SDL3 runtime dependency is unrelated to the Linux DXVK WSI shim. The latter's SDL2/SDL3 ABI behavior and Windows hidden Win32 window implementation are documented in [Section 8](#8-3d-research-notes).
-
 
 ## 8. 3D architecture and research references
 
@@ -569,37 +538,25 @@ Shader and post-processing integration
 
 
 
-## Handoff Rules & Sandbox Gotchas
+## Engineering and Sandbox Gotchas
 
-### 1. Session Handoff Protocol
-
-* **Keep `main` safe.** Agent-authored changes use a focused task branch and pull request by default. Direct pushes require explicit owner authorization for that specific task; general repository access is not enough. Never force-push or rewrite shared history.
-* **Branch and review discipline:** use one task branch and one focused PR; do not create extra or stacked branches/PRs. Rebase or update only your own task branch when needed. The owner reviews the final diff and relevant CI results/artifacts and handles the merge.
-* **Before writing:** fetch the latest `main` and the exact target file(s), then create/update the task branch from current `main`. If the base or target changed during the work, reconcile the changes before proceeding. Do not overwrite concurrent edits.
-* **TASKS.md:** update a task only when its status, scope, blockers, next action, or resume point materially changes. Set `PAUSED` only when work is actually paused or blocked; ending a session does not by itself make a task paused. For unfinished work, keep the status accurate and provide a precise `Resume here:` instruction. Follow the task-queue conventions at the top of `TASKS.md`.
-* **WORKLOG.md:** append a detailed chronological record for each genuinely new coding-agent work session: changes, decisions, evidence, failures, and unresolved issues. It is the canonical, append-only history; never prune or rewrite old session records.
-* **WORKLOG_INDEX.md:** add or adjust topic-to-session pointers when a session introduces a substantial new area or materially improves an existing topic map. Keep this file as navigation, not another session summary.
-* **WORKLOAD_ACTIVE_SESSION.md:** keep this as the concise handoff for the next session. Refresh its focus or resume instructions only when they materially change. Do not append numbered session histories or duplicate task details; link to the relevant task and worklog entries.
-* **Documentation ownership:** keep implementation and investigation history in `WORKLOG.md`, current status and resume instructions in `TASKS.md`, historical navigation in `WORKLOG_INDEX.md`, and immediate continuity in `WORKLOAD_ACTIVE_SESSION.md`. Check the canonical home before adding material. Update Section 2 only when durable project-state facts change. Update `README.md` only for user-facing setup, requirements, or project information.
-* **Active-session Stop hook:** `scripts/maintain_active_session.py` checks that `WORKLOG.md` contains session headings and that `WORKLOAD_ACTIVE_SESSION.md` retains its required structure. It does not require numbered session entries, maintain a rolling ten-session window, or modify either document. Actual Claude Code Stop-hook execution still requires runtime testing; source inspection alone does not verify the hook.
-
-### 2. Environment & Shell Constraints
+### 1. Environment & Shell Constraints
 
 * **Shell & execution:** the sandbox shell is `dash` (no process substitution, brace expansion, or Bash substring expansion). Run scripts explicitly with Bash when they require Bash syntax. Individual commands may time out after 300 seconds; run long jobs in the background and poll their process/log output as appropriate.
 * **GitHub access:** use the existing GitHub integration or configured authentication. Do not ask the owner to paste tokens, expose credentials in prompts/logs, or write tokens to files. If the available authentication cannot perform an operation, report the limitation instead of inventing a credential workaround.
 
-### 3. Pruning & Dead Code Rules
+### 2. Pruning & Dead Code Rules
 
 * **Location:** prune/dead-code scripts live in `xp/strip/`.
 * **Safety checks:** prune files only after confirming the active configuration truly excludes them; a removed option ROM once broke the default NIC. Re-run the relevant standard checks afterward.
 * **Host-dependent backends:** host-dependent backends (UI/audio/net/block/util/crypto) can look dead in a library-poor sandbox. Do not delete them based on that signal; the dead-code method applies only to config-driven directories.
 
-### 4. Benchmarking & Development
+### 3. Benchmarking & Development
 
 * **Benchmark duration and repetition:** the sandbox is noisy. For microbenchmarks, use runs of at least one second and at least three repetitions; report the workload, configuration, and spread rather than relying on a single result. Keep loop counters off the code page because self-modifying code can make execution dramatically slower.
 * **A/B validation:** compare a changed binary against the same binary with the relevant optimization or kill switch disabled, not against an unrelated older build. Preserve comparable workload and configuration.
 
-### 5. Diagnostic Logging
+### 4. Diagnostic Logging
 
 Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in T19 in `TASKS.md`; detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
 
