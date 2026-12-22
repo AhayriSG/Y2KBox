@@ -347,23 +347,26 @@ idempotent (`git checkout` touched files first).
   build. Review the complete diff and never knowingly push broken or internally
   inconsistent changes. Before pausing an incomplete task, follow the checkpoint and handoff sequence in section 0 above. Update `HANDOFF.md` only for lasting decisions, constraints, or important current-state facts; keep task status in `TASKS.md`, chronological evidence in `WORKLOG.md`, and the concise recent-session context in `WORKLOAD_ACTIVE_SESSION.md`. If there is no safe checkpoint, leave broken/unverified changes unpushed and state exactly what remains to be recovered or verified.
 - **CI pipeline — standard required CI (`.github/workflows/build.yml`):** Linux CI builds the Linux KVM product and
-  Windows CI builds the TCG product. Both run boot/CPUID/memory-op and bare-metal TCG architectural checks
-  (`vmport_ring3_test.asm`, `vectest.asm`, `shuffletest.asm`, `packunpacktest.asm`, `tcg_arch_test.asm`), the
-  established architectural verification suites (`xp/x87verify/run_x87_verify.sh`, `xp/sseverify/run_sse_verify.sh`,
-  and `xp/fpuverify/run_fpu_verify.sh`, superseding the legacy `xp/bench/x87cmp.sh` harness retired in PR #18),
-  packaging, packaged-layout smoke tests, and the strict required `cpuburn-test` independent CPU verification
-  stage (`cpuburn-image`, `cpuburn-linux`, `cpuburn-windows`); they do not run TCG performance benchmarks. The completed T13d SSE2
-  and T13a FST A/B measurements are historical results; they are no longer repeated on every
-  artifact build. Keep their benchmark sources/scripts for deliberate manual A/B runs when
-  evaluating future performance changes.
-  The workflow detects changed paths first: when every changed file ends in `.md`, only the
-  lightweight `changes` job runs; Linux and Windows build/test jobs are skipped entirely,
-  so no binaries or artifacts are produced. Any non-Markdown change and manual
-  `workflow_dispatch` run execute the normal Linux and Windows build, functional checks,
-  packaging, packaged-layout smoke tests, and artifact uploads. `xp/bench/run.sh` reports raw median
-  wall time without subtracting an empty-loop control. It rejects unexpected QEMU exit statuses,
-  timeouts, and stderr output. Normal runs upload `y2kbox-linux-x86_64` and
-  `y2kbox-windows-x86_64` (`-L pc-bios`).
+  Windows CI builds the TCG product. Both run boot/CPUID/memory-op checks and bare-metal architectural regression
+  tests (`vmport_ring3_test.asm`, `vectest.asm`, `shuffletest.asm`, `packunpacktest.asm`, `tcg_arch_test.asm`).
+  Linux runs `tcg_arch_test.asm` under TCG and also under KVM when `/dev/kvm` is available; Windows runs it under
+  TCG. Both platforms run dedicated x87 (`xp/x87verify/`), SSE/SSE2 (`xp/sseverify/`), and MMX
+  (`xp/mmxverify/`) two-stage hardware-versus-SoftFloat and fast-path verification, followed by the unified
+  x87/MMX/SSE/SSE2 interaction suite (`xp/fpuverify/`, extended tier). These suites supersede the legacy
+  `xp/bench/x87cmp.sh` harness retired in PR #18. Both platforms also run SVGA FIFO, BQL, and SDL2 concurrency
+  verification via `xp/bench/run_concurrency_verify.sh` (Linux Layers A–D; Windows Layers A/B/D), packaging,
+  packaged-layout smoke tests, and the strict independent `cpuburn-test` stage (`cpuburn-image`,
+  `cpuburn-linux`, `cpuburn-windows`), which verifies Linux KVM, Linux TCG, and Windows TCG. Standard build CI
+  does not run TCG performance benchmarks. The completed T13d SSE2 and T13a FST A/B measurements are historical
+  results, not repeated on every artifact build; retain their benchmark sources/scripts for deliberate manual A/B
+  comparisons when evaluating future performance changes.
+
+  The workflow detects changed paths first: when every changed file ends in `.md`, only the lightweight
+  `changes` job runs; Linux, Windows, guest-tools, and dependent CPU-verification jobs are skipped, so no
+  binaries or normal build artifacts are produced. Any non-Markdown change and manual `workflow_dispatch` run
+  execute the normal pipeline. `xp/bench/run.sh` reports raw median wall time without subtracting an empty-loop
+  control. It rejects unexpected QEMU exit statuses, timeouts, and stderr output. Normal runs upload
+  `y2kbox-linux-x86_64` and `y2kbox-windows-x86_64` (`-L pc-bios`).
 - **CI & Codacy feedback loop (never poll after pushing):**
   - The `UserPromptSubmit` hook (`scripts/session_status.sh`, registered in `.claude/settings.json`; also runs on
     `SessionStart` after compaction) injects GitHub Actions and Codacy status whenever `HEAD` has an unverified push, and
