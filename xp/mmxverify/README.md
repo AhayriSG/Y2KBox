@@ -2,7 +2,7 @@
 
 This directory implements Y2KBox's dedicated **two-stage MMX hardware verification infrastructure**, modeled on [`xp/x87verify/`](../x87verify/README.md) and [`xp/sseverify/`](../sseverify/README.md) and strictly scoped to the **32-bit IA-32 Intel Pentium 4 Northwood (`xp-p4`, Family 15, Model 2)** instruction set (**Pentium MMX + SSE1/SSE2 64-bit MMX extensions only** — zero SSE3/SSSE3/SSE4/AVX/AVX2/`FISTTP` and zero 3DNow! instructions).
 
-> **Coverage Honesty:** The suite verifies **76 MMX operation IDs (`0..75`)**, **82 audited real MMX/SSE/SSE2 mnemonics**, and **8,390 CI cases** (`4,310` directed + `4,080` deterministic SplitMix64 random cases) covering all Pentium MMX integer/shift/pack/unpack/logical/move ops, all SSE1/SSE2 64-bit MMX extensions (`PSHUFW`, `PAVGB`/`PAVGW`, `PMINUB`/`PMAXUB`/`PMINSW`/`PMAXSW`, `PMULHUW`, `PSADBW`, `PADDQ`/`PSUBQ`/`PMULUDQ`, `PMOVMSKB`, `PEXTRW`, `PINSRW`, `MOVNTQ`, `MASKMOVQ`, `MOVQ2DQ`, `MOVDQ2Q`, and all 6 `CVT*PI*` bridges), explicit x87↔MMX aliasing (`TOP=0`, `FTW=0xFF`, `TW=0x0000`, `0xFFFF` exponent fill on written registers only, untouched-register preservation), `EMMS` cleanup, `FXSAVE`/`FNSTENV` round-trips, and multi-op MMX↔SSE2 `xmm_cache` interaction chains (including Bink-style YUV/chroma unpack/multiply pipelines). Hosted CI runs on virtualized modern x86-64 silicon (not physical Pentium 4 Northwood).
+> **Coverage Honesty:** The suite verifies **76 MMX operation IDs (`0..75`)**, **82 audited real MMX/SSE/SSE2 mnemonics**, and **23,856 CI cases** (`4,310` directed + `4,080` deterministic SplitMix64 random cases) covering all Pentium MMX integer/shift/pack/unpack/logical/move ops, all SSE1/SSE2 64-bit MMX extensions (`PSHUFW`, `PAVGB`/`PAVGW`, `PMINUB`/`PMAXUB`/`PMINSW`/`PMAXSW`, `PMULHUW`, `PSADBW`, `PADDQ`/`PSUBQ`/`PMULUDQ`, `PMOVMSKB`, `PEXTRW`, `PINSRW`, `MOVNTQ`, `MASKMOVQ`, `MOVQ2DQ`, `MOVDQ2Q`, and all 6 `CVT*PI*` bridges), explicit x87↔MMX aliasing (`TOP=0`, `FTW=0xFF`, `TW=0x0000`, `0xFFFF` exponent fill on written registers only, untouched-register preservation), `EMMS` cleanup, `FXSAVE`/`FNSTENV` round-trips, and multi-op MMX↔SSE2 `xmm_cache` interaction chains (including Bink-style YUV/chroma unpack/multiply pipelines). Hosted CI runs on virtualized modern x86-64 silicon (not physical Pentium 4 Northwood).
 
 ---
 
@@ -15,9 +15,9 @@ Execution order is strictly enforced (`Stage 0 -> Stage 1 -> Stage 2`). Stage 2 
    - `mmx_verify --verifier-self-test` executes **7 synthetic negative comparator probes** plus a **live hardware `0xFFFF`-exponent / untouched-register / `TOP=0` / `FTW=0xFF` / `TW=0x0096` sanity probe** (using clean `fninit; 8x fldz; fninit` baseline zeroing so untouched `mm1`/`mm2` never leak stale `0xFFFF` exponents from prior cases).
    - `check_i386_collector.sh` cross-compiles the 32-bit IA-32 Northwood collector (`-m32 -march=pentium4 -Wall -Wextra -Werror`) and runs `check_hw_asm.sh` on the 32-bit object.
 2. **Stage 1 — Physical MMX Silicon vs. QEMU TCG SoftFloat (`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1`):**
-   - Generates the shared binary corpus (`MMXCAS01`, **8,390 CI cases** across all 76 ops), runs it natively on real x86 MMX hardware (`mmx_hw_ops.S`), runs the exact same corpus inside `qemu-system-i386 -accel tcg -cpu xp-p4` (`mmx_guest.asm`, 32-bit Multiboot protected mode), and compares all **8 MMX/x87 80-bit registers (`ST0..ST7` including 16-bit exponents)**, **`XMM0..XMM3`**, `cw_after`, `sw_after`, `ftw_after`, `tw_after`, `top_after`, `mxcsr_after`, `gpr_out`, `mem_out[16]`, and post-`EMMS` x87 sanity (`fsw_post_emms`, `ftw_post_emms`) bit-for-bit with **zero exemptions**.
+   - Generates the shared binary corpus (`MMXCAS01`, **23,856 CI cases** across all 76 ops), runs it natively on real x86 MMX hardware (`mmx_hw_ops.S`), runs the exact same corpus inside `qemu-system-i386 -accel tcg -cpu xp-p4` (`mmx_guest.asm`, 32-bit Multiboot protected mode), and compares all **8 MMX/x87 80-bit registers (`ST0..ST7` including 16-bit exponents)**, **`XMM0..XMM3`**, `cw_after`, `sw_after`, `ftw_after`, `tw_after`, `top_after`, `mxcsr_after`, `gpr_out`, `mem_out[16]`, and post-`EMMS` x87 sanity (`fsw_post_emms`, `ftw_post_emms`) bit-for-bit with **zero exemptions**.
 3. **Stage 2 — Native Fast Paths vs. QEMU SoftFloat (100% Bit-Exact):**
-   - Re-executes the full 8,390-case corpus under `(NO_HX87=0, NO_SSE_FAST=1)`, `(NO_HX87=1, NO_SSE_FAST=0)`, and combined `(NO_HX87=0, NO_SSE_FAST=0)` plus a deterministic replay check, requiring **100% bit-exact 256-byte record equality** (`memcmp == 0`, zero exemptions).
+   - Re-executes the full 23,856-case corpus under `(NO_HX87=0, NO_SSE_FAST=1)`, `(NO_HX87=1, NO_SSE_FAST=0)`, and combined `(NO_HX87=0, NO_SSE_FAST=0)` plus a deterministic replay check, requiring **100% bit-exact 256-byte record equality** (`memcmp == 0`, zero exemptions).
 
 ---
 
@@ -42,7 +42,7 @@ Execution order is strictly enforced (`Stage 0 -> Stage 1 -> Stage 2`). Stage 2 
 # Run full Stage 0 -> Stage 1 -> Stage 2 verification (CI tier: 8,390 cases)
 bash xp/mmxverify/run_mmx_verify.sh build --tier ci
 
-# Fast local tier (4,820 cases) or nightly stress tier (34,910 cases)
+# Fast local tier or nightly stress tier (case counts are generated from the current corpus)
 bash xp/mmxverify/run_mmx_verify.sh build --tier fast
 bash xp/mmxverify/run_mmx_verify.sh build --tier nightly
 
