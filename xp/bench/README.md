@@ -30,6 +30,8 @@ When modifying a protected invariant, add a deterministic regression where possi
 For concurrency-related optimizations, establish that the optimized path is exercised and use equivalent workloads/configurations for enabled/disabled A/B comparisons. Correctness and teardown safety remain hard requirements, not performance trade-offs.
 
 
+## SSE2 TCG microbenchmark
+
 `sse2.asm` is a 512-byte real-mode boot sector. It enables SSE, runs LOOPS
 iterations of a fixed mix (paddd, pmullw, pxor, pshufd, pcmpeqb, pand, por,
 psrld, paddw, psubb), optionally with 128-bit loads/stores (`-DMEM`), and exits
