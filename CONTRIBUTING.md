@@ -4,9 +4,11 @@ Thanks for your interest in contributing to Y2KBox.
 
 ## Contribution workflow
 
-External contributions must be submitted through pull requests targeting
-`main`. Direct pushes to `main` are reserved for repository maintainers and
-coding agents explicitly authorized by the repository owner.
+Agent-authored and external contributions use focused branches and pull
+requests targeting `main`. Direct pushes by coding agents are permitted only
+when the repository owner explicitly authorizes them for a specific task;
+general authorization to work on Y2KBox is not direct-push authorization.
+The owner reviews and merges agent pull requests.
 
 1. **Discuss substantial work first.** For a tracked task, coordinate with a
    maintainer before starting so work is not duplicated or in conflict with
