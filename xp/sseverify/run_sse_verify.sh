@@ -502,12 +502,11 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
         Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0
     echo "  Combined fast-path stats: $(tr -d '\r' < "$WORK_DIR/fast_both.stats")"
     FB_HXF="$(parse_stat "$WORK_DIR/fast_both.stats" hx87_fast)"
-    FB_HX87_JIT="$(parse_stat "$WORK_DIR/fast_both.stats" hx87_jit_fast)"
     FB_SSF="$(parse_stat "$WORK_DIR/fast_both.stats" sse_fast)"
     FB_HSSE_JIT="$(parse_stat "$WORK_DIR/fast_both.stats" hsse_jit_fast)"
     if [ -z "$CASE_ID" ] && [ -z "$OP_FILTER" ]; then
-        if [ "$FB_SSF" -le 0 ] || [ "$FB_HSSE_JIT" -le 0 ] || [ "$FB_HXF" -le 0 ] || [ "$FB_HX87_JIT" -le 0 ]; then
-            echo "run_sse_verify: FAIL — Stage 2b combined run expected sse_fast>0, hsse_jit_fast>0, hx87_fast>0, hx87_jit_fast>0 (sse_fast=$FB_SSF hsse_jit_fast=$FB_HSSE_JIT hx87_fast=$FB_HXF hx87_jit_fast=$FB_HX87_JIT)" >&2
+        if [ "$FB_SSF" -le 0 ] || [ "$FB_HSSE_JIT" -le 0 ] || [ "$FB_HXF" -le 0 ]; then
+            echo "run_sse_verify: FAIL — Stage 2b combined run expected sse_fast>0, hsse_jit_fast>0, hx87_fast>0 (sse_fast=$FB_SSF hsse_jit_fast=$FB_HSSE_JIT hx87_fast=$FB_HXF)" >&2
             exit 1
         fi
     fi

@@ -1944,6 +1944,8 @@ static uint8_t *hx87_emit_try_fst(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
     } else {
         hx87_e8(b, 0x48); hx87_e8(b, 0xc1); hx87_e8(b, 0xe0); hx87_e8(b, 48); /* shl rax, 48 */
     }
+    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
+    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
     hx87_e8(b, 0xba);
     hx87_e32(b, 0x10000U); /* mov edx, 0x10000 */
     hx87_pop(b, HX87_RCX);

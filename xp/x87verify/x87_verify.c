@@ -4580,15 +4580,77 @@ static int find_op_by_name(const char *name)
     return -1;
 }
 
+static int cmd_extract_op(const char *in_cases_path, const char *in_res_path,
+                          const char *op_name, const char *out_cases_path,
+                          const char *out_res_path, int warm_jit)
+{
+    int target_op = find_op_by_name(op_name);
+    if (target_op < 0) {
+        fprintf(stderr, "x87_verify: unknown op '%s'\n", op_name);
+        return 2;
+    }
+    X87TestCase *cases = NULL;
+    X87TestResult *res = NULL;
+    size_t n_cases = 0, n_res = 0;
+    uint64_t seed = 0;
+    if (!read_cases_file(in_cases_path, &cases, &n_cases, &seed)) {
+        return 1;
+    }
+    if (!read_results_file(in_res_path, &res, &n_res, NULL, NULL)) {
+        free(cases);
+        return 1;
+    }
+    if (n_cases != n_res) {
+        fprintf(stderr, "x87_verify: extract-op count mismatch (%zu vs %zu)\n", n_cases, n_res);
+        free(cases);
+        free(res);
+        return 1;
+    }
+    size_t out_n = 0;
+    for (size_t i = 0; i < n_cases; i++) {
+        if (cases[i].op_id == (uint16_t)target_op) {
+            out_n++;
+        }
+    }
+    X87TestCase *oc = (X87TestCase *)malloc((out_n ? out_n : 1) * sizeof(X87TestCase));
+    X87TestResult *ores = (X87TestResult *)malloc((out_n ? out_n : 1) * sizeof(X87TestResult));
+    if (!oc || !ores) {
+        free(cases); free(res); free(oc); free(ores);
+        return 1;
+    }
+    size_t k = 0;
+    for (size_t i = 0; i < n_cases; i++) {
+        if (cases[i].op_id == (uint16_t)target_op) {
+            oc[k] = cases[i];
+            if (warm_jit) {
+                oc[k].flags |= X87_CASE_WARM_HX87_JIT;
+            }
+            ores[k] = res[i];
+            k++;
+        }
+    }
+    bool ok = write_cases_file(out_cases_path, oc, out_n, seed) &&
+              write_results_file(out_res_path, ores, out_n, NULL);
+    free(cases); free(res); free(oc); free(ores);
+    if (!ok) {
+        return 1;
+    }
+    printf("EXTRACT_OP_OK op=%s count=%zu\n", op_name, out_n);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = NULL;
     const char *arg1 = NULL;
     const char *arg2 = NULL;
     const char *arg3 = NULL;
+    const char *arg4 = NULL;
+    const char *arg5 = NULL;
     const char *ref_out = NULL;
     const char *summary_md = NULL;
     const char *op_filter = NULL;
+    int warm_jit = 0;
     int trials = 380; /* default ci tier */
     uint64_t seed = 0x59324B4258383701ULL;
     int64_t case_id_filter = -1;
@@ -4617,6 +4679,15 @@ int main(int argc, char **argv)
             arg1 = argv[++i];
             arg2 = argv[++i];
             arg3 = argv[++i];
+        } else if (strcmp(argv[i], "--extract-op") == 0 && i + 5 < argc) {
+            mode = "extract-op";
+            arg1 = argv[++i];
+            arg2 = argv[++i];
+            arg3 = argv[++i];
+            arg4 = argv[++i];
+            arg5 = argv[++i];
+        } else if (strcmp(argv[i], "--warm-jit") == 0) {
+            warm_jit = 1;
         } else if (strcmp(argv[i], "--compare-ref") == 0 && i + 2 < argc) {
             mode = "compare-ref";
             arg1 = argv[++i];
@@ -4756,6 +4827,9 @@ int main(int argc, char **argv)
         return run_compare_stage2(arg1, arg2, arg3, max_diffs, summary_md);
     }
 
+    if (strcmp(mode, "extract-op") == 0) {
+        return cmd_extract_op(arg1, arg2, arg3, arg4, arg5, warm_jit);
+    }
     if (strcmp(mode, "compare-ref") == 0) {
         return run_compare_ref(arg1, arg2);
     }
