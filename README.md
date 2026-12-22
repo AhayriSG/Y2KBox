@@ -43,7 +43,7 @@ their contributors.
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/images/_JOTR.JPG" alt="Joint Operations Typhoon Rising" width="240"><br>
+      <img src="docs/images/_JOTR.JPG" alt="Joint Operations: Typhoon Rising" width="240"><br>
       <strong>Joint Operations: Typhoon Rising</strong>
     </td>
     <td align="center">
@@ -51,8 +51,8 @@ their contributors.
       <strong>The Sims 2</strong>
     </td>
     <td align="center">
-      <img src="docs/images/_NFS%20HP2%20%232.jpg" alt="Need for Speed: Hot Pursuit 2" width="240"><br>
-      <strong>Need for Speed: Hot Pursuit 2</strong>
+      <img src="docs/images/_NFSU2.JPG" alt="Need for Speed: Underground 2" width="240"><br>
+      <strong>Need for Speed: Underground 2</strong>
     </td>
     <td align="center">
       <img src="docs/images/_VC%20%233.jpg" alt="Grand Theft Auto: Vice City" width="240"><br>
