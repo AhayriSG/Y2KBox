@@ -51,16 +51,23 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 
 Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, SDL2 display-thread/lifecycle behavior, or related performance paths:
 
-- Trace the current lock and ownership rules before changing them. In particular, preserve the established **BQL -> `device_lock`** order, correct BQL release/reacquisition behavior, and teardown/in-flight-operation draining.
+- Trace the current lock and ownership rules before changing them. Preserve the established **BQL -> `device_lock`** order, correct BQL release/reacquisition behavior, and teardown/in-flight-operation draining.
 - Understand the FIFO invariants affected by the change: ring wraparound, STOP publication, lost-wakeup prevention, BUSY state, callback/yield behavior, reset, and device teardown.
 - Preserve SDL2 main-thread affinity. Review deferred-state ordering, event/refresh scheduling, cursor/window/renderer lifetime, and cancellation/draining during shutdown.
-- Add or extend deterministic unit/state-machine regressions for each changed invariant, plus adversarial multi-threaded stress with watchdogs. A stress test passing once is not a substitute for a deterministic regression where one can be constructed.
-- For performance optimizations, prove the optimized path is actually exercised and compare equivalent workloads/configurations with the optimization enabled and disabled. Do not trade lock safety, ordering, teardown correctness, or failure containment for throughput.
-- Hosted tests do not replace Windows XP runtime validation when a change affects guest display transitions, SDL lifecycle, or the previously observed freeze/deadlock scenarios. Use the relevant owner XP scenarios and record what was actually tested.
+- Add or extend deterministic unit/state-machine regressions for each changed invariant, alongside adversarial multi-threaded stress with watchdogs. A stress test passing once is not a substitute for a deterministic regression where one can be constructed.
+- For performance optimizations, prove the optimized path is actually exercised and compare equivalent workloads/configurations with the optimization enabled and disabled. Never trade lock safety, ordering, teardown correctness, or failure containment for throughput.
+- Identify and run the relevant Windows XP guest scenarios when changes affect display transitions, SDL lifecycle, or previously observed freeze/deadlock behavior. Record what was actually tested; hosted CI cannot replace this runtime validation.
 
-**Mandatory T33b verification policy:** Every code change or optimization affecting SVGA FIFO synchronization, VMVGA BQL/device-lock behavior, SDL2 concurrency/thread affinity, or their teardown/lifecycle interactions must satisfy the T33b verification gate in [`TASKS.md`](TASKS.md#t33b-p0-svga-fifo-synchronization-bql-and-sdl2-concurrency-reliability--done) in the same PR/commit series. At minimum, run `bash xp/bench/run_concurrency_verify.sh --mode all` on Linux and pass the Windows MSYS2 UCRT64 `--mode windows` workflow stage. Extend the deterministic tests, stress scenarios, sanitizer coverage, and platform CI stage whenever the changed code or newly discovered failure mode is not covered by the existing suite. Keep the dedicated concurrency verification step in `.github/workflows/build.yml`; do not replace it with a generic build or smoke test. Local testing alone is never sufficient, and a skipped, unavailable, or unexecuted platform/stage must be reported as such, never as a pass.
+**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`TASKS.md`](TASKS.md#t33b-p0-svga-fifo-synchronization-bql-and-sdl2-concurrency-reliability--done) in the same PR/commit series.
 
-**Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and T33b task entry in the same PR/commit series whenever commands, test inventory, invariants, seeds, sanitizer coverage, platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record the review and why. Keep detailed chronological evidence in `WORKLOG.md`; do not copy session history into HANDOFF or TASKS.
+At minimum:
+- Run `bash xp/bench/run_concurrency_verify.sh --mode all` on Linux.
+- Pass the Windows MSYS2 UCRT64 `--mode windows` workflow stage.
+- Expand deterministic tests, stress scenarios, sanitizer coverage, or platform CI whenever the changed code or a newly discovered failure mode is not covered by the existing suite.
+- Preserve the dedicated concurrency verification step in `.github/workflows/build.yml`; a generic build or smoke test is not a substitute.
+- Report skipped, unavailable, or unexecuted stages accurately. Local testing alone does not satisfy the gate.
+
+**Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and T33b task entry in the same PR/commit series whenever verification commands, test inventory, invariants, seeds, sanitizer/platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record why. Keep chronological evidence in `WORKLOG.md`, not in HANDOFF or TASKS.
 
 ### During Implementation and Before Merging
 
