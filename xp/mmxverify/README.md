@@ -17,7 +17,10 @@ Execution order is strictly enforced (`Stage 0 -> Stage 1 -> Stage 2`). Stage 2 
 2. **Stage 1 — Physical MMX Silicon vs. QEMU TCG SoftFloat (`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1`):**
    - Generates the shared binary corpus (`MMXCAS01`, **23,856 CI cases** across all 76 ops), runs it natively on real x86 MMX hardware (`mmx_hw_ops.S`), runs the exact same corpus inside `qemu-system-i386 -accel tcg -cpu xp-p4` (`mmx_guest.asm`, 32-bit Multiboot protected mode), and compares all **8 MMX/x87 80-bit registers (`ST0..ST7` including 16-bit exponents)**, **`XMM0..XMM3`**, `cw_after`, `sw_after`, `ftw_after`, `tw_after`, `top_after`, `mxcsr_after`, `gpr_out`, `mem_out[16]`, and post-`EMMS` x87 sanity (`fsw_post_emms`, `ftw_post_emms`) bit-for-bit with **zero exemptions**.
 3. **Stage 2 — Native Fast Paths vs. QEMU SoftFloat (100% Bit-Exact):**
-   - Re-executes the full 23,856-case corpus under `(NO_HX87=0, NO_SSE_FAST=1)`, `(NO_HX87=1, NO_SSE_FAST=0)`, and combined `(NO_HX87=0, NO_SSE_FAST=0)` plus a deterministic replay check, requiring **100% bit-exact 256-byte record equality** (`memcmp == 0`, zero exemptions).
+   - **Stage 2a — Host-x87 fast path (including host-x87 JIT):** `(Y2KBOX_NO_HX87=0, Y2KBOX_NO_SSE_FAST=1)`; requires x87 fast-path activity while SSE2 fast paths remain disabled.
+   - **Stage 2b — SSE2 fast path only:** `(Y2KBOX_NO_HX87=1, Y2KBOX_NO_SSE_FAST=0)`; requires SSE2 fast-path activity while host-x87 remains disabled.
+   - **Stage 2c — Combined fast paths:** `(Y2KBOX_NO_HX87=0, Y2KBOX_NO_SSE_FAST=0)`; requires both fast paths to be active, followed by a deterministic second-run replay check.
+   - The runner also controls `Y2KBOX_NO_HX87_JIT` explicitly in the SoftFloat and optimized runs, so host-x87 JIT execution is not conflated with the non-JIT host-x87 path. Every configuration requires **100% bit-exact 256-byte record equality** (`memcmp == 0`, zero exemptions).
 
 ---
 
