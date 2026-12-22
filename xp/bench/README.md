@@ -1,4 +1,34 @@
-# SSE2 TCG microbenchmark
+# XP Verification and Benchmark Notes
+
+## SVGA FIFO, BQL, and SDL2 concurrency verification
+
+The dedicated concurrency suite is maintained in `xp/bench/run_concurrency_verify.sh`. It covers four focused test programs:
+
+- `test_vmsvga_fifo_sync.c` — FIFO ring/protocol invariants, wraparound, and adversarial synchronization stress.
+- `test_vmsvga_bql_concurrency.c` — BQL/device-lock ordering, release/reacquisition, stale-pass handling, and teardown races.
+- `test_sdl2_lifecycle_concurrency.c` — SDL2 main-thread affinity, deferred lifecycle state, and resource teardown.
+- `test_vmsvga_buffer_ring.c` — VMVGA buffer-ring behavior.
+
+Run the full Linux verification matrix from the repository root:
+
+```sh
+bash xp/bench/run_concurrency_verify.sh --mode all
+```
+
+The Linux `all` mode performs the strict standard build and deterministic/adversarial tests (Layers A/B), AddressSanitizer + UndefinedBehaviorSanitizer (Layer C1), ThreadSanitizer (Layer C2), and repeated multi-seed stress (Layer D). The dedicated Linux step in `.github/workflows/build.yml` runs this mode.
+
+Windows CI runs the supported MSYS2 UCRT64 standard/stress/multi-seed matrix:
+
+```sh
+bash xp/bench/run_concurrency_verify.sh --mode windows
+```
+
+The Windows workflow stage covers the standard tests and repeated seeds (Layers A/B/D); the sanitizer modes are currently part of the Linux stage. Do not report Windows sanitizer coverage unless a Windows sanitizer stage is actually added and passes. Both platform stages are part of the concurrency gate and must remain synchronized with the runner when tests or coverage change.
+
+When modifying a protected invariant, add a deterministic regression where possible and extend the adversarial stress scenario to exercise the new interleaving or lifecycle boundary. Keep watchdogs and strict compiler warnings enabled. Do not weaken or remove an existing invariant check merely to make the suite pass. TSan and stress testing increase confidence but are not a mathematical proof of deadlock freedom; relevant Windows XP guest display-transition and game-replay stress remains a separate runtime-validation layer.
+
+For concurrency-related optimizations, establish that the optimized path is exercised and use equivalent workloads/configurations for enabled/disabled A/B comparisons. Correctness and teardown safety remain hard requirements, not performance trade-offs.
+
 
 `sse2.asm` is a 512-byte real-mode boot sector. It enables SSE, runs LOOPS
 iterations of a fixed mix (paddd, pmullw, pxor, pshufd, pcmpeqb, pand, por,
