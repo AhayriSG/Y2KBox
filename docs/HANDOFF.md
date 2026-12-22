@@ -130,12 +130,19 @@ The normal workflow is sequential handoff between agents (for example, Claude to
     config; removing its dead machine compatibility hook must not remove generic KVM support.
     Optional KVM RAPL guest energy-MSR emulation is unsupported; its vmsr_energy backend was
     removed during XP pruning.
-  * **KVM trace-generation checkpoint (2026-11-19):** the restored KVM trace-event
+  * **KVM restoration and runtime validation:** the restored KVM trace-event
     directories are registered in root `meson.build`. Their directory-local `trace.h`
     wrappers were initially missing, causing undeclared trace calls and linker failures;
     the three wrappers have since been restored from the exact upstream baseline. Linux
-    KVM build/CI validation is restored; KVM runtime validation on a KVM-capable host
-    remains a separate requirement before T17 can be closed.
+    KVM build/CI validation is restored, and community testing now confirms real Windows
+    XP guest workloads running under Linux/KVM: [Issue #6](https://github.com/AhayriSG/Y2KBox/issues/6)
+    records the resolved KVM/APIC desktop-boot crash, while [Issue #29](https://github.com/AhayriSG/Y2KBox/issues/29)
+    documents two running XP game workloads with `perf kvm stat` profiling. The low
+    frame rates in #29 are a separate guest/graphics performance issue, not a KVM
+    runtime blocker. T17 is complete; Linux remains KVM-only and Windows remains
+    TCG/MTTCG-only. The `/dev/kvm` availability check and actionable no-fallback
+    launcher behavior remain product requirements, tracked separately from accelerator
+    restoration.
 * **Host:** x86-64, **x86-64-v3 minimum**, **Windows and Linux only** (no macOS, BSD,
   Solaris, ...). AVX-512 stays runtime-detected (measured: no gain for SSE2 guests).
 * **SDL display policy (owner decision, 2026-11-22):** SDL is a fixed-size
