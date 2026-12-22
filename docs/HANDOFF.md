@@ -71,12 +71,16 @@ The normal workflow is sequential handoff between agents (for example, Claude to
   `y2kbox` (`y2kbox.exe` on Windows), built from that target with the SDL2 + Dear ImGui frontend.
   `qemu-system-i386` remains the headless binary used by CI checks. No 64-bit guests.
 * **Guest hardware is fixed** (owner decisions, 2026-11-14):
-  - guest RAM **2048 MB, set automatically, NOT user-configurable** (no RAM option at all,
-    no 3.5 GB mode, no above-4G / 64-bit-hole logic);
+  - guest RAM defaults to **2048 MB**. The current machine remains fixed at that
+    default until the configurable RAM presets in T23 are implemented; do not describe
+    RAM as permanently non-configurable. No 3.5 GB mode or above-4G / 64-bit-hole logic;
   - guest CPU: model `xp-p4` (Pentium 4 Northwood class), **SSE2 is the maximum**
     (no SSE3/SSSE3/SSE4/AVX in the guest, so those translators can be deleted);
   - **Exactly 1 vCPU** (uniprocessor); multi-vCPU/SMP configurations are outside the product target.
-    (decision and reasoning in section 4, Q1);
+  - **Pointing input:** use the PC machine's default PS/2 IntelliMouse. Do not instantiate
+    `usb-mouse` or `usb-tablet` in product presets; their relative/absolute input behavior
+    can cause tracking, camera-recentering, and legacy DirectInput compatibility problems.
+    Keep shared USB HID support available for USB keyboards.
   - no user-facing QEMU flags (-smp, -cpu, -m, -machine ...). Our own front end will only
     ask for: qcow2 disk (made with qemu-img), floppy image, CD/ISO image.
 * **Host accelerator policy (owner decision, 2026-11-19; clarified 2026-11-19):** Linux
@@ -241,79 +245,13 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
   * Benchmark methodology: [`xp/bench/README.md`](../xp/bench/README.md).
   * Frontend design and integration constraints:
     [`T12_FRONTEND_ARCHITECTURE.md`](T12_FRONTEND_ARCHITECTURE.md).
-## 4. Decisions on the former open questions (owner answers + rationale)
+## 4. Owner Decisions and Design Rationale
 
-**Q1 vCPU count / host threads / HAL (owner decision, 2026-11-24).** Y2KBox has a strict
-**one-vCPU uniprocessor target**. `default_cpus` and `max_cpus` are both 1, and the QEMU
-`-smp` command-line option is removed; multi-vCPU/SMP configurations are not supported.
-This is a product-scope decision, not a claim that multiple vCPUs are technically impossible
-or slower in every workload. Windows XP-era dual-core systems were period-appropriate, but
-multi-vCPU TCG/MTTCG execution adds cross-vCPU coordination and synchronization that can
-create overhead, particularly for workloads dominated by one guest thread. The impact is
-workload-dependent; do not describe two vCPUs as universally slower. Y2KBox chooses the
-simpler fixed uniprocessor target and keeps the XP guest on the uniprocessor ACPI PC HAL.
-Do not add a second vCPU or experimental SMP mode without an explicit owner decision to
-revise this target.
-Host threads remain distinct from guest vCPUs: QEMU also runs the main loop/IO, audio,
-and 3D rendering on host threads. **Thread pinning** (vCPU thread on a dedicated
-fast core, others elsewhere, Windows and Linux affinity APIs) is task T14 and must retain
-the fixed one-vCPU guest configuration. Note: "host passthrough" CPU models are a KVM
-concept and do not apply to TCG (the guest CPU is emulated); what we *can* do is use host
-CPU features inside TCG (AVX2/BMI/etc. already assumed) and pass host resources such as the
-GPU through our own 3D path.
+Current product constraints and owner decisions are maintained in Section 1. Implementation status and subsystem locations are covered by Sections 2–3.
 
-**Q2 3D method (owner: unsure, then proposed qemu-vmvga).** Decision (updated 2026-11-14):
-**primary = qemu-vmvga (VMware SVGA II + SVGA3D, DXVK backend)**, integration tasks T09-T10 plus owner-run validation; VBoxVGA 5.2.x
-(Chromium-based host service) is the frozen alternative, task T16. Reasoning in 8a: an implementation already exists for the same QEMU generation, GPL-2.0-or-later,
-XP explicitly supported, no 100k-line port of legacy VirtualBox/Chromium code. XP now boots in the
-owner's environment; remaining D3D9 acceleration, D3D8/DirectDraw coverage, and Windows-host
-visual correctness require owner-run validation per workload (checklist in TASKS.md).
+Detailed implementation decisions, task-specific constraints, and their rationale belong in the corresponding `TASKS.md` entries. Historical experiments, superseded approaches, and the reasoning behind past changes belong in `WORKLOG.md`.
 
-**Q3 NIC / storage drivers (owner proposed VirtIO as a faster path).** The standard XP
-launch profile now uses **VirtIO Net + VirtIO Block**: `virtio-net-pci` for networking and
-`virtio-blk-pci` for the system disk. Linux and Windows CI both pass on the validated
-source state at `d95d75703577a65e913d2451d0f01bfbb915a477`; owner reports that QEMU launches
-and boots XP with VirtIO enabled and that initial interactive performance is substantially
-better. The minimal guest VirtIO source set was restored from upstream QEMU 11.1.90
-(`9d7d057a558b9a1c232cea390b4481dd20d9c9ce`), including shared core, PCI transport,
-Block/Net frontends and implementations, and required headers.
-
-The earlier Linux failures were host-backend build-gate issues, not guest VirtIO queue
-requirements. The product explicitly disables `vhost_kernel`, `vhost_user`,
-`vhost_crypto`, `vhost_net`, and `vhost_vdpa`; plain guest VirtIO uses QEMU userspace
-queues. The optional `efi-virtio.rom` request was removed because this BIOS-based XP
-product does not ship a UEFI PXE ROM. Keep Linux KVM and Windows TCG policies unchanged.
-
-Keep **PIIX IDE** and **RTL8139** enabled as independent fallbacks. A later frontend
-enhancement (outside the implemented T12 milestone, which exposes no virtual-hardware selectors)
-should expose independent network-adapter and system-disk-controller selectors, with VirtIO Net and VirtIO Block as their defaults. The CD-ROM is deliberately
-separate: retain the existing **PIIX IDE CD-ROM** as the default, preserving its optical
-drive emulation behavior. That enhancement may offer an optional **VirtIO SCSI CD-ROM** choice after
-the SCSI device implementation and XP driver path are restored and validated; do not
-enable VirtIO SCSI in the current Block/Net restoration.
-
-For pointing input, the supported product device is the PC machine's default **PS/2 IntelliMouse**.
-Do not add USB mouse (`usb-mouse`) or USB tablet (`usb-tablet`) selectors or recommend
-those devices for XP games; their relative/absolute input behavior can cause tracking,
-camera-recentering, and legacy DirectInput compatibility problems. Keep the shared USB HID
-implementation available for USB keyboard support, but do not remove or fork upstream HID
-source merely to hide its optional mouse/tablet models. They are not part of Y2KBox's
-supported device profile and must not be instantiated by product presets.
-
-For a fresh XP installation, load the XP x86 `viostor` driver from
-`virtio-win-0.1.141_x86.vfd` through text-mode Setup's F6 flow; install XP x86 NetKVM
-after setup. An existing IDE installation must have `viostor` installed before switching
-its boot disk to VirtIO Block. Owner-led disk/network performance comparisons remain
-manual; do not add recurring CI performance benchmarks.
-**Q4 RAM.** Current decision (owner): always 2048 MiB, automatic, no user setting.
-Implemented as `mc->default_ram_size = 2 GiB` in `hw/i386/pc.c`; the above-4G/hole64
-code is dead and is removed by T01. This is a product default, not a claim that 32-bit
-XP cannot use more physical RAM. A future GUI option up to 4 GiB may be considered,
-but actual XP-visible RAM can be lower because PCI/MMIO ranges occupy part of the
-32-bit physical address space. More guest RAM does not enlarge a normal 32-bit
-process's default 2 GiB user virtual address space; XP Professional's /3GB boot
-switch and an executable's LARGEADDRESSAWARE flag are separate, compatibility-sensitive
-requirements for a process to use up to 3 GiB.
+Do not treat old task descriptions, historical worklog entries, or archived design discussions as current requirements. When sources conflict, follow the latest explicit owner decision and verify it against the current implementation.
 
 ## 5. Findings and design notes (evidence)
 
