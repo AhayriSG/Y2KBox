@@ -50,11 +50,11 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
   - **Stage 0 Verifier Self-Test (`STAGE0_VERIFIER_SELF_TEST`, `--verifier-self-test`):** 19 negative comparator tests inject stack-fault corruptions (wrong `SF`/`IE`/`C1`/`TOP`, stale `ST(i)` payload instead of QNaN Indefinite, unmasked `#IS` clobbering destination/memory/TOP, missing `#IS` on `FCMOVcc`, post-overflow `C1` left set after `FINCSTP`/`FDECSTP`/`FFREE`, `MMX`-without-`EMMS` overflow, `#PF`-before-`#IS` ordering) and assert every corruption returns `S1_FAIL`.
   - **Independent Architectural x87 Stack Model (`STAGE1_STACK_MODEL`):** Replays every sequence's architectural stack occupancy (`TOP` + 8-bit `valid` slot map across `FLDCW`, `FNCLEX`, x87 ALU/unary/stack/load/store/compare/`FFREE`/`FINCSTP`/`FDECSTP`, `MMX`, `EMMS`, and SSE-x87 bridge steps, stopping before `fault_step` on faulting cases) and verifies 100% agreement (`fp=0, fn=0`) between predicted live `SW.SF` (`sf_live`) and hardware `SW.SF` (`10,882 / 10,882` on `--tier extended`). The summary reports two distinct, mutually exclusive partitions of the same `sf_live` set (`10,882` cases): by first stack fault (`uf_first=10,123` + `of_first=759` = `10,882`) and by sequence-wide fault kinds (`uf_only=10,045` + `of_only=717` + `both=120` = `10,882`, where `both` comprises `78` UF-first and `42` OF-first sequences).
   - **Directed Strict Stack Regressions (`STAGE1_STACK_STRICT`):** 94 permanent strict-hardware cases (`50,087` total extended cases: `407` directed + `49,680` random) covering masked and unmasked stack underflow/overflow across inline TCG, host-x87 fast paths, and SoftFloat helpers, `FLD ST(i)` underflow-over-overflow precedence, 2-output `FPTAN`/`FSINCOS`/`FXTRACT`, unconditional `FCMOVcc` empty-slot checks, `MMX`-without-`EMMS` push overflow, `MMX` -> `EMMS` -> underflow, `FINCSTP`/`FDECSTP`/`FFREE` `C1`-clearing vs `FCOMI`/`FUCOMI` `C1`-preservation, `FNCLEX` recovery, and `#PF`-before-`#IS` atomicity.
-- **Remaining x87 Architectural Correctness Regressions & Hardening (PR #24):**
+- **Historical intermediate x87 correctness snapshot (PR #24; superseded by PR #28 below):**
   - Removed Stage 1 exemptions for `fpuverify GAP-002/003` (`FRNDINT`/`FPREM` under `PC!=64`), `fpuverify GAP-006` (`SW.DE` denormal flag), `fpuverify GAP-007` (unmasked `#MF` destination/stack overwrite), and `fpuverify GAP-013` (`FSCALE` 2-NaN tie-break), dropping all four to `0` (`49,806` strict passes / `313` remaining known upstream gaps / `0` failures on `--tier extended`).
   - Expanded `STAGE0_VERIFIER_SELF_TEST` from `19` to `23` (`+4` negative tests verifying that `GAP-002/003`, `GAP-006`, `GAP-007`, and `GAP-013` regressions now hard-fail with `S1_FAIL`) and appended `+32` directed multi-instruction x87 regressions (`50,087 -> 50,119` total extended cases: `439` directed + `49,680` random).
   - Remaining documented known gaps in `--tier extended` (`313` total): `fpuverify GAP-001(c1_roundup)` (`167`, up from `115` because `52` cases previously masked by higher-priority `GAP-002/003` and `GAP-006` now pass every check except `SW.C1`), `fpuverify GAP-005/009(trans)` (`4`), and out-of-scope `SSE-GAP-001..003` (`142`: `1` `LDMXCSR`, `2` `#XM`, `139` dual-NaN including cross-width XMM->x87 bridged cascades).
-- **Remaining SSE/SSE2 Architectural Correctness Regressions & Hardening (PR #26):**
+- **Historical intermediate SSE/SSE2 correctness snapshot (PR #26; superseded by PR #28 below):**
   - Removed all Stage 1 exemptions for `fpuverify SSE-GAP-001` (reserved `LDMXCSR` `#GP`), `SSE-GAP-002` (unmasked `#XM`), `SSE-GAP-003` (2-NaN first-operand propagation + XMM->x87/cross-width cascades), and `SSE-GAP-004` (`DAZ=1` `MIN`/`MAX`), dropping all four to **`0`** (`49,979` strict passes / `171` remaining known x87 gaps / `0` failures on `--tier extended`).
   - Tightened `SV-13` in `STAGE0_SELF_VALIDATE` (`16/16`) to strictly require `#XM` on QEMU SoftFloat; expanded `STAGE0_VERIFIER_SELF_TEST` from `23` to `27` (`+4` negative tests proving `SSE-GAP-001..004` regressions now hard-fail with `S1_FAIL`).
   - Appended `+31` directed PR #26 SSE/cross-unit regressions after the random loop (`50,119 -> 50,150` total extended cases: `470` directed + `49,680` random, preserving all `0..50,118` historical `case_id`s).
@@ -64,21 +64,30 @@ Added in **PR #21**, `xp/fpuverify/` extends the PR #15–18 verification founda
   - Expanded `STAGE0_VERIFIER_SELF_TEST` from `27` to `29` (`+2` negative tests proving `GAP-001` missing `SW.C1` and `GAP-005` 53-bit `FSIN` deviation now hard-fail with `S1_FAIL`).
   - Appended `+20` directed PR #28 precision regressions after PR #26 (`50,150 -> 50,170` total extended cases: `490` directed + `49,680` random, preserving all `0..50,149` historical `case_id`s).
   - Hosted Linux and Windows CI (`--tier extended`) achieved `50,170 / 50,170` Stage 1 pass, `0` known gaps, `0` failures, and `50,170 / 50,170` bit-exact Stage 2 equivalence on PR #28.
-- **Session 205 JOTR, MMX 32-Bit Page-Edge, XMM-Cache Burst & 80-Bit Trig Sequence Expansion (`31` ops, `140` audited mnemonics):**
+- **Session 205 JOTR, MMX 32-Bit Page-Edge, XMM-Cache Burst & 80-Bit Trig Sequence Expansion (`31` ops, `140` audited mnemonics; historical pre-Session-208 baseline):**
   - Added `FSEQ_OP_X87_TRIG = 30` (`FSIN`, `FCOS`, `FSINCOS`, `FPTAN`) for mixed x87/SSE/MMX sequences, expanded `FSEQ_OP_MMX_ALU` (`a=12..21`, adding `PSHUFW`, `PMULHW`, `PMULHUW`, `PMADDWD`, `PACKUSWB`, `PACKSSDW`, `PUNPCKHWD`, and **32-bit `PUNPCKL{BW,WD,DQ} m32`**), and expanded `FSEQ_OP_SSE_SHUF_INT` (`a=8..11`, adding straight-line 8-register `xmm0..xmm7` `xmm_cache` bursts interleaved with `PSHUF*/PACK*/PUNPCK*`, MMX, and x87).
   - Appended `gen_session205_jotr_and_mmx_suite()` (`+478` directed cases -> **`2,648`** CI cases: `968` directed + `1,680` random; **`50,648`** extended cases: `968` directed + `49,680` random, preserving all `0..50,169` historical `case_id`s): exercises 32-bit `PUNPCKL{BW,WD,DQ} m32` at exact `0x1FFC` (valid 4-byte read on Page 1 -> `EMMS` reached, `0` fault) vs. `0x1FFD` (1-byte overflow onto Guard Page 2 -> `#PF` with `CR2=0x2000`), `FSIN`/`FCOS`/`FSINCOS`/`FPTAN` interleaved with `FLDCW` `PC`/`RC` toggles and `FXSAVE`/`FNSAVE`, 8-register `xmm_cache` eviction bursts across MMX/`EMMS`/x87 boundaries, and JOTR-style mixed `MMX -> EMMS -> x87 -> SSE2` pipelines.
-- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (`50,648` cases) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~200k cases by default).
+- **Session 208 Multi-Cycle Cross-Unit, Guard-Page Edge & Randomized Stress Expansion:**
+  - Added `gen_session208_verification_expansion()` after the Session 205 generator, preserving all earlier case IDs. It contributes **128 directed multi-cycle MMX -> EMMS -> x87 -> SSE2 -> MMX -> EMMS -> x87 cases** across x87 control-word, MXCSR, and conversion combinations, plus **16 directed memory-boundary cases** covering legal Page 1 accesses and one-byte-over guard-page `#PF` edges.
+  - Adds tier-scaled cross-unit randomized stress: **200** cases for `fast`, **1,500** for `ci`, **3,000** for `nightly`, and **4,000** for `extended`.
+  - The resulting source-derived totals are **4,292 CI cases** (`1,112` directed + `3,180` random) and **54,792 extended cases** (`1,112` directed + `53,680` random). These totals are calculated from the checked-in generator additions; they are **not represented here as freshly executed verifier results**.
+
+- **3. Deterministic Randomized Sequences (`RANDOM_SEQ`):** Seeded SplitMix64 generator (`fast`: 250, `ci`: 1,680, `nightly`: 9,680, `extended`: 49,680 per seed). Standard PR and `main` CI (`.github/workflows/build.yml`) runs `--tier extended` (`54,792` cases: `1,112` directed + `53,680` random, based on the current generator) automatically on Linux and Windows; `.github/workflows/fpu-interaction-nightly.yml` runs a longer multi-seed soak campaign (`--tier extended --extra-seeds 3`, ~200k cases by default).
 
 ## Usage & Reproducing / Minimizing Failures
+
+The current generator includes the Session 208 expansion above. Its `4,292` CI and `54,792`
+extended totals are source-derived counts; consult actual runner output/CI artifacts before
+claiming a particular run passed.
 
 ```bash
 # Run Stage 0 verifier self-test standalone (29 negative comparator checks)
 build/fpuverify-work/fpu_verify --verifier-self-test
 
-# Run standard PR CI extended tier locally (50,648 cases)
+# Run standard PR CI extended tier locally (54,792 source-derived cases; not a recorded run)
 bash xp/fpuverify/run_fpu_verify.sh build --tier extended
 
-# Run nightly (10k) or extended (50k large deterministic stress campaign)
+# Run nightly or extended (54.8k source-derived large deterministic stress campaign)
 bash xp/fpuverify/run_fpu_verify.sh build --tier nightly --seed 0x20260421CAFEBABE
 bash xp/fpuverify/run_fpu_verify.sh build --tier extended --seed 0x20260421CAFEBABE --extra-seeds 1
 
