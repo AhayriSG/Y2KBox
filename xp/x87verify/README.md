@@ -26,16 +26,16 @@ Execution order is strictly enforced (`Pre-flight Isolation -> Stage 1 -> Stage 
 
 1. **Real x87 instruction check (`check_hw_asm.sh`):** The Stage 1 native kernel (`x87_hw_ops.S`) is written in pure Intel-syntax x86-64 and 32-bit IA-32 assembly. Every run inspects the compiled object via `objdump -M intel -d --disassemble=x87_hw_exec_case` to verify all **85 required real x87 mnemonics** are emitted and **zero** SSE/SSE2/AVX floating-point arithmetic instructions exist in the kernel.
 2. **Independent fast-path controls (`target/i386/tcg/fpu_helper.c`, `target/i386/ops_sse.h`):**
-   - `Y2KBOX_NO_HX87=1` — disables **native host-x87 fast paths ONLY** (legacy `XPQEMU_NO_HX87=1` is honored only when `Y2KBOX_NO_HX87` is unset, and now also affects x87 ONLY).
-   - `Y2KBOX_NO_SSE_FAST=1` — disables **native host-SSE2 fast paths ONLY**.
-   - `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1` — pure SoftFloat execution for both x87 and SSE2.
-   - `Y2KBOX_FP_PATH_STATS=1` (opt-in diagnostic mode, off by default with zero measurable normal-execution overhead) — emits exact runtime hit counts (`hx87_fast`, `hx87_soft`, `sse_fast`, `sse_soft`).
-3. **4-Mode Isolation Probe (`sse2_isolation_probe.asm`):** Runs both normal-range SSE2 (`add/sub/mul` `ps/pd/ss/sd` with `MXCSR=0x1F80` and sticky `PE` set) and normal-range x87 ops across all 4 `(Y2KBOX_NO_HX87, Y2KBOX_NO_SSE_FAST)` modes plus legacy `XPQEMU_NO_HX87=1`, asserting both exact counter routing and bit-identical checksums.
+   - `Y2KBOX_NO_HX87=1` — disables native host-x87 C-helper and JIT fast paths. The legacy `XPQEMU_NO_HX87=1` alias is honored only when `Y2KBOX_NO_HX87` is unset and also disables x87 only.
+   - `Y2KBOX_NO_HX87_JIT=1` — disables only the host-x87 JIT trampolines; native host-x87 C-helper fast paths remain enabled.
+   - `Y2KBOX_NO_SSE_FAST=1` — disables native SSE2 C-helper fast paths and, because the SSE JIT enable predicate depends on this flag, also suppresses the `hsse_try` JIT trampolines.
+   - `Y2KBOX_FP_PATH_STATS=1` — opt-in diagnostic mode that reports runtime hit counts, including `hx87_fast`, `hx87_jit_enabled`, `hx87_jit_fast`, `sse_fast`, `sse_soft`, `hsse_jit_enabled`, and `hsse_jit_fast`.
+3. **5-Configuration Isolation Probe (`sse2_isolation_probe.asm`):** Exercises pure SoftFloat, x87 fast paths with JIT enabled, x87 fast paths with JIT disabled, SSE2-only fast paths, and combined x87/SSE2 fast paths. It checks exact counter routing and bit-identical guest checksums in every configuration, plus the legacy `XPQEMU_NO_HX87=1` alias.
 
 ### Stage 1: Physical x87 Hardware vs QEMU SoftFloat
 
 - **Purpose:** Independently ground QEMU's SoftFloat x87 emulation (`fpu/softfloat.c` + `target/i386/tcg/fpu_helper.c` + `translate.c`) against actual physical x87 silicon.
-- **How it works:** Generates a shared binary corpus (`X87TestCase[N]`, 64 bytes/case, format unchanged) covering **133 x87 operations and multi-step sequences** across directed edge cases (**14,972 directed cases**) and deterministic SplitMix64 randomized stress cases (**42,472 total CI cases**). Executes the exact same corpus:
+- **How it works:** Generates a shared binary corpus (`X87TestCase[N]`, 64 bytes/case, format unchanged) covering **133 x87 operations and multi-step sequences** across directed edge cases and deterministic SplitMix64 randomized stress cases. The CI preset currently uses **380 random trials** for the legacy operation corpus, with additional operation-specific randomized coverage in the extended T35 corpus. The generator prints the exact directed, random, and total case counts for the selected tier; use that output rather than relying on a hard-coded total. Executes the exact same corpus:
   1. Natively on host x87 hardware (`x87_verify --run-hw` -> `x87_hw_ops.S`).
   2. Inside `qemu-system-i386 -accel tcg -cpu xp-p4` (`x87_guest.asm`, Multiboot 32-bit protected mode with a scoped IDT vector 16 `#MF` handler) with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1` (verified via `Y2KBOX_FP_PATH_STATS=1` that `hx87_fast == 0`).
 - **Instruction & Sequence Coverage (133 operations, 85 audited x87 mnemonics):**
@@ -57,8 +57,10 @@ Execution order is strictly enforced (`Pre-flight Isolation -> Stage 1 -> Stage 
 
 ### Stage 2: Native Host-x87 Fast Path vs QEMU SoftFloat
 
-- **Purpose:** Verify that Y2KBox's native host-x87 fast paths (`Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=1`) are **100% bit-identical** to QEMU SoftFloat (`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1`) across the entire shared corpus (all 133 ops, all directed edge cases, and all randomized stress cases).
+- **Purpose:** Verify that Y2KBox's native host-x87 fast paths are **100% bit-identical** to QEMU SoftFloat across the shared corpus (all 133 ops, directed edge cases, and tier-specific randomized stress cases).
 - **Difference from Stage 1:** Stage 1 validates **SoftFloat vs real hardware silicon**; Stage 2 validates **host-x87 fast path vs SoftFloat** (exact 64-byte record equality plus aggregate per-op FNV-1a checksums, with runtime verification that `hx87_fast > 0` and `sse_fast == 0`).
+- **Stage 2a — Per-Operation Host-x87 JIT Trampoline Gate (PR #50 + PR #53):** Extracts and tests **36 named operation forms** individually. Each extracted operation must produce `hx87_fast > 0` and `hx87_jit_fast > 0`, keep `sse_fast == 0`, and compare bit-for-bit with its extracted SoftFloat reference. The gate covers arithmetic, integer-memory arithmetic, comparisons, integer stores, memory stores, and the control-word toggle sequence.
+- **Stage 2b — Full-Corpus C-Helper Gate:** Re-runs the complete selected corpus with `Y2KBOX_NO_HX87_JIT=1`. This requires `hx87_jit_fast == 0`, `sse_fast == 0`, and `hx87_fast > 0`, then compares the C-helper path against SoftFloat bit-for-bit. This keeps JIT trampoline correctness separate from the underlying C-helper fast paths.
 - **Legacy 46-op test retired (PR #18):** After auditing `xp/bench/x87cmp.sh` + `xp/bench/x87diff_ops.asm` against `xp/x87verify/` and migrating non-empty-stack load checks, directed edge coverage for all 23 previously random-only ops, and special `m64`/`m32`/`int32` random inputs into `x87_verify.c`, the redundant legacy CI stage and obsolete `xp/bench/x87cmp.sh` / `x87diff*.asm` files were retired. `xp/x87verify/` is now the single authoritative x87 verification suite.
 
 ---
@@ -82,7 +84,7 @@ Notable upstream QEMU SoftFloat discrepancies empirically confirmed by Stage 1 o
 - **`GAP-001` (`SW.C1` round-up bit) — FIXED in PR #28:** Removed the `GAP_C1_ROUNDUP_ONLY` exemption from `x87_verify.c` (`GAP-001=0`). SoftFloat now tracks non-sticky `float_flag_round_up` (`0x8000`) across `uncanon_normal`, `round_to_int_normal`, `float_to_sint`, and `roundAndPackFloatx80` (`PC=24/53/64`, subnormals, overflows), `fpu_raise_softfloat_flags` sets `SW.C1` without clobbering `FPREM`/`FPREM1` `q0`, `translate.c` preserves `C1` on `FIST*`, and native host-x87 fast paths (`fx_arith_do`/`m64`/`m32`, `fsqrt`, `fsts_mem`, `fstl_mem`) capture hardware `SW.C1` via `fnstsw`. All `EXACT` ops enforce `SW.C1` bit-for-bit; finite inexact transcendentals (`PE=1, C2=0, IE=0`) remain within `<= 2` extended ULPs with exact `C2`/`PE`/`DE`/`UE`/`IE` (acknowledging the documented Intel vs AMD silicon `C1` difference on inexact transcendentals).
 - **`GAP-005` (`FSIN`/`FCOS`/`FSINCOS`/`FPTAN`) — FIXED in PR #28:** Removed the `GAP_TRIG_DOUBLE_OR_PC` exemption from `x87_verify.c` (`GAP-005=0`). Replaced host-`double`/`libm` trig helpers with a deterministic 80-bit SoftFloat implementation (`x87_trig_helper` + 128-bit integer Q0.128 Horner evaluation) featuring exact IA-32 66-bit `pi/2` argument reduction (`|arg| < 2^63`), `C2=1`/`C1=0` out-of-range handling, `PC=64` independence, exact special values/denormals/unmasked exceptions, and architectural 2-result stack semantics for `FSINCOS`/`FPTAN`.
 
-Baseline modern-x86 reference artifact committed under `xp/x87verify/references/intel_f6_m85_s4_xeon8173m_ci.json` (`Intel(R) Xeon(R) Platinum 8173M`, Family 6, Model 85, Stepping 4, `is_northwood: false`, `--tier ci` 34,840 cases: 7,340 directed + 27,500 random; hosted CI Stage 1 `27,879` exact/ULP pass, `6,961` tracked known SoftFloat gaps across `GAP-001`..`GAP-014`, `0` unexpected failures; Stage 2 `34,840 / 34,840` bit-exact match).
+Historical modern-x86 reference artifact committed under `xp/x87verify/references/intel_f6_m85_s4_xeon8173m_ci.json` (`Intel(R) Xeon(R) Platinum 8173M`, Family 6, Model 85, Stepping 4, `is_northwood: false`) records an earlier CI corpus of 34,840 cases (7,340 directed + 27,500 random), with Stage 1 `27,879` exact/ULP pass, `6,961` tracked known SoftFloat gaps, and Stage 2 `34,840 / 34,840` bit-exact match. This artifact is historical and its case totals are **not** the current CI preset totals.
 
 ---
 
@@ -108,20 +110,23 @@ Y2KBox's sole guest CPU target is **Intel Pentium 4 Northwood (`xp-p4`: `Genuine
 ### Run full two-stage verification (Isolation -> Stage 1 -> Stage 2)
 
 ```bash
-# Fast local check (50 random trials/op + 7,340 directed cases = 12,840 cases)
+# Fast local check (50 random trials per legacy operation)
 bash xp/x87verify/run_x87_verify.sh build --tier fast
 
-# Standard CI tier (250 random trials/op + 7,340 directed cases = 34,840 cases)
+# Standard CI tier (380 random trials per legacy operation)
 bash xp/x87verify/run_x87_verify.sh build --tier ci
 
-# Extensive nightly stress tier (2,500 random trials/op + 7,340 directed cases = 282,340 cases)
+# Extensive nightly stress tier (2,500 random trials per legacy operation)
 bash xp/x87verify/run_x87_verify.sh build --tier nightly
+
+# Each run prints the exact directed, random, and total generated case counts.
+# Extended operation families also have their own bounded random-trial schedules.
 ```
 
 ### Run individual stages, custom seed, single op, or rerun one failed case
 
 ```bash
-# Isolation matrix only (verifies Y2KBOX_NO_HX87 vs Y2KBOX_NO_SSE_FAST)
+# Isolation matrix only (x87/SSE2 controls, including the x87 no-JIT mode)
 bash xp/x87verify/run_x87_verify.sh build --stage isolation
 
 # Stage 1 strict mode (also fails on documented known QEMU SoftFloat gaps)
@@ -141,9 +146,9 @@ build/x87verify-work/x87_verify --compare-ref ref_cpu_a.bin ref_cpu_b.bin
 
 | Workflow / Trigger | Tier | Approx. Cases | Expected Runtime (Hosted x86-64) |
 |---|---|---:|---:|
-| `build.yml` (push / PR, Linux & Windows) | `ci` | 34,840 | ~10–25 s per OS |
-| `x87-verify-nightly.yml` (PR touching x87/FPU) | `ci` | 34,840 | ~15–25 s (+ build) |
-| `x87-verify-nightly.yml` (nightly 03:00 UTC) | `nightly` | 282,340 | ~90–180 s (+ build) |
+| `build.yml` (push / PR, Linux & Windows) | `ci` | Generator-reported total | ~10–25 s per OS |
+| `x87-verify-nightly.yml` (PR touching x87/FPU) | `ci` | Generator-reported total | ~15–25 s (+ build) |
+| `x87-verify-nightly.yml` (nightly 03:00 UTC) | `nightly` | Generator-reported total | ~90–180 s (+ build) |
 
 ## PR #21 Directed Edge-Case Expansion
 
