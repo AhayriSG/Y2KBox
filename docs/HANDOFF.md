@@ -398,32 +398,8 @@ Y2KBox's verification architecture has three distinct layers:
   - Integrates upstream `solskogen/cpuburn-test` pinned at `e11c7ecb583094b32e9ae7c5c0fbdb01cc44c20b` (`v0.1.0`, MIT) via `xp/cpuburn/` (`UPSTREAM_PIN`, `workloads.json`, `build_cpuburn_image.sh`, `run_cpuburn.py`, `test_run_cpuburn.py`) executed by `build.yml` jobs `cpuburn-image`, `cpuburn-linux`, and `cpuburn-windows`.
   - Builds a reproducible 1.44 MiB accuracy-mode floppy image (`SUITE=accuracy ROUNDS=1 HEAVY_SCALE=1`, no guest OS, no hard disk; verified SHA-256 `b3ea68a72fcb2ffb742d664fad60b51bc4f1fdba6747335e2de571a10ff3330d`), runs `xp/cpuburn/test_run_cpuburn.py` (`12/12` unit tests), and executes **90 curated accuracy workloads** under Y2KBox's fixed Pentium 4 Northwood-class `-cpu xp-p4` contract (1 vCPU) covering integer (`14`), x87 (`34`), MMX (`10`, including SSE1 `mmx_extended`), protected-mode exceptions/priority/restart (`20`), paging/memory (`10`), and CPUID/CR (`2`).
   - Runs `run_cpuburn.py --strict` without `continue-on-error`: captures raw COM1 serial logs, performs a clean QMP shutdown after `DONE`, verifies `Y2KBOX_FP_PATH_STATS`, enforces `PASS` on every requested mode (including Linux `/dev/kvm`), `hx87_fast > 0` in `tcg-combined`, and `0` cross-mode status/checksum divergences. No aggregate pass-percentage threshold is used, and a `SKIP` on any selected workload is never treated as a `PASS` (upstream's unconditionally executed `cpu_model_contract` `SKIP (model_contract_unavailable)` for Family 15 Model 2 is tracked separately as `harness_injected`).
-- **QEMU i386 TCG architectural fixes & regression suite (PR #27):** All 4 architectural discrepancies originally exposed by `cpuburn-test` under TCG are fixed in QEMU i386 TCG and covered by the 25-case bare-metal regression test `xp/bench/tcg_arch_test.asm` (run on Linux TCG, Linux KVM, and Windows TCG in `build.yml`):
-  1. `pg_pse36_permissions` — `target/i386/tcg/system/excp_helper.c` (`do_fault_rsvd`): include `PG_ERROR_P_MASK` alongside `PG_ERROR_RSVD_MASK` on present reserved-bit `#PF` (`0x0d`/`0x0f`/`0x09`/`0x0b`).
-  2. `priority_segment_page` — `target/i386/{cpu.h,cpu.c,helper.c,helper.h,tcg/excp_helper.c,tcg/translate.c}`: enforce protected-mode data/stack/CS/FS/GS segment limit and rights checks (`#GP(0)` / `#SS(0)`) before paging (`#PF`) and `#AC`, using `HF_SEGLIM_MASK` so flat 4 GiB RW segments pay zero translation overhead.
-  3. `pm_alignment_check` & `priority_alignment_page` — `target/i386/{cpu.h,cpu.c,helper.c,helper.h,tcg/excp_helper.c,tcg/translate.c,tcg/decode-new.c.inc}`: enforce ring-3 alignment check (`CPL == 3 && CR0.AM && EFLAGS.AC -> #AC(17), err=0`) via `HF_AM_MASK | HF_AC_MASK` after segment checks and before paging, preserving aligned `#PF` and SSE `MO_ALIGN_16` `#GP(0)` semantics.
-- **Coverage boundary:** `cpuburn-test` is a complementary required CPU/system verification stage. It does **not** verify SSE/SSE2 floating-point (`xp/sseverify/` remains authoritative) and is **not** a complete x87 transcendental precision certification suite (`xp/x87verify/` and `xp/fpuverify/` remain required).
-- **Verified PR #27 strict CI results** (`1b710cd55e`, `build` run `48757874832`, alongside green `x87-fpu-verification` run `48757875123` and `sse-sse2-verification` run `48757874961`):
-
-  | Environment (hosted virtualized x86-64 — NOT physical Northwood) | Mode | Selected workloads (90) | Notes |
-  | --- | --- | --- | --- |
-  | Linux (`Intel(R) Xeon(R) 6975P-C`, `/dev/kvm`) | `kvm` | `90/90` PASS (`0` FAIL, `0` FAULT, `0` SKIP) | Modern host KVM reference, not physical Northwood (`9.1s`) |
-  | Linux (`Intel(R) Xeon(R) 6975P-C`) | `tcg-softfloat` | `90/90` PASS (`0` FAIL, `0` FAULT, `0` SKIP) | `hx87_fast=0`, `hx87_soft=232,469` (`6.4s`) |
-  | Linux (`Intel(R) Xeon(R) 6975P-C`) | `tcg-combined` | `90/90` PASS (`0` FAIL, `0` FAULT, `0` SKIP) | `hx87_fast=219,633`, `hx87_soft=12,836`; `0` divergences (`6.4s`) |
-  | Windows (`Windows 2025Server`, `AMD64 F26 M2 S1`) | `tcg-softfloat` | `90/90` PASS (`0` FAIL, `0` FAULT, `0` SKIP) | `hx87_fast=0`, `hx87_soft=232,469` (`6.4s`) |
-  | Windows (`Windows 2025Server`, `AMD64 F26 M2 S1`) | `tcg-combined` | `90/90` PASS (`0` FAIL, `0` FAULT, `0` SKIP) | `hx87_fast=219,633`, `hx87_soft=12,836`; `0` divergences (`6.2s`) |
-
-- **Host provenance:** All hosted CI runners are virtualized modern x86-64 environments (`is_physical_pentium4_northwood: false`). Neither Linux KVM (`90/90`) nor Linux/Windows TCG is a physical Pentium 4 Northwood hardware reference; no physical Northwood execution was performed.
-- **Native x87 fast-path evidence (`FPUPROBE` vs `Y2KBOX_FP_PATH_STATS`):** Guest `FPUPROBE` reports `softfloat (fsin=exact_reduction)` for both `tcg-softfloat` and `tcg-combined` because both produce 80-bit results under TCG; `FPUPROBE` alone cannot distinguish the internal native host-x87 fast path from SoftFloat fallback. QEMU's internal `Y2KBOX_FP_PATH_STATS` counters (bit-identical on Linux and Windows in run `48757874832`) provide the path evidence:
-
-  | Counter | `tcg-softfloat` | `tcg-combined` |
-  | --- | ---: | ---: |
-  | `hx87_fast` | `0` | `219,633` |
-  | `hx87_soft` | `232,469` | `12,836` |
-  | `sse_fast` | `0` | `0` |
-  | `sse_soft` | `0` | `0` |
-
-  This demonstrates native host-x87 fast-path execution in `tcg-combined` with `0` status/checksum divergences against `tcg-softfloat`, while `sse_fast=0` / `sse_soft=0` confirms `cpuburn-test` does not verify native SSE/SSE2 fast paths.
+- **QEMU i386 TCG architectural fixes (PR #27):** The four TCG architectural discrepancies exposed by `cpuburn-test` were fixed and covered by the 25-case bare-metal regression suite `xp/bench/tcg_arch_test.asm`. The detailed discrepancy-by-discrepancy implementation record, affected QEMU files, strict CI results, native x87 fast-path counters, and host-provenance caveats are documented in [`WORKLOG.md`](WORKLOG.md) (search for `PR #27`). See [PR #27](https://github.com/AhayriSG/Y2KBox/pull/27).
+- **Coverage boundary:** `cpuburn-test` is a complementary required CPU/system verification stage. It does **not** verify SSE/SSE2 floating-point (`xp/sseverify/` remains authoritative) and is **not** a complete x87 transcendental precision certification suite (`xp/x87verify/` and `xp/fpuverify/` remain required). Hosted CI results are from modern virtualized x86-64 environments, not physical Pentium 4 Northwood hardware.
 
 ### SDL runtime packaging (Windows)
 
