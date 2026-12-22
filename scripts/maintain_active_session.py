@@ -7,6 +7,7 @@ entries, mutate the handoff, or compare it with WORKLOG session numbers.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -26,8 +27,8 @@ REQUIRED_ACTIVE_HEADINGS = (
 
 def stop(message: str) -> int:
     # Claude Code Stop hooks understand this decision and keep the session open.
-    print(message)
-    return 2
+    print(json.dumps({"decision": "block", "reason": message}))
+    return 0
 
 
 def main() -> int:
