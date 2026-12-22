@@ -287,6 +287,23 @@ Implement in independently reviewable increments:
 
 This is a **CPU compatibility and correctness** task, not an attempt to emulate the physical Pentium 4 at cycle or microarchitectural level. Y2KBox succeeds when the intended Windows XP-era software and games behave correctly and reliably within the supported guest CPU contract. Do not add cycle-accurate timing, undocumented pipeline behavior, bus-level simulation or later x86 extensions as requirements.
 
+### Related task context
+
+The following tasks contain implementation, performance and verification work
+that is relevant to this CPU-compatibility effort. They remain independently
+tracked; their scopes and completion criteria are not absorbed into T37.
+
+* **[T13 — Windows TCG performance for ALL guest instruction classes](#t13-p1-windows-tcg-performance-for-all-guest-instruction-classes):**
+  Tracks Windows TCG performance across supported guest instruction classes,
+  including the existing x87 fast paths and verification infrastructure.
+  T37 complements this work with broader architectural correctness and
+  interaction coverage; it does not turn T13 into a CPU-verification task.
+
+* **[T32 — Recover PR #12 native host-x87 JIT trampolines](#t32-p1-recover-pr-12-native-host-x87-jit-trampolines):**
+  Completed recovery of native host-x87 JIT optimizations, including
+  fast-path activation and isolation verification. T37 extends the wider
+  CPU verification coverage around these and other execution paths.
+
 ### Preserve and extend the existing verification system
 
 * Retain and extend the existing CI checks; do not replace, weaken or silently reduce:
