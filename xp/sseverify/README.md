@@ -8,7 +8,7 @@ instructions, and zero x86-64-only 64-bit GPR forms).
 
 > **Coverage Honesty:** The suite verifies a **targeted, high-value subset** of the IA-32
 > SSE/SSE2 ISA (**126 operation IDs**, **181 audited real SSE/SSE2 mnemonics**, **24,029 CI cases**),
-> including **all 12 native host-SSE2 fast-path operations** (register and memory-operand forms),
+> including the **20 currently CI-gated native fast-path operation forms**: 16 `hsse_try` JIT forms (`ADD/SUB/MUL/DIV × PS/SS/PD/SD`) and 4 native helper `SQRT` forms;
 > **all 22 IA-32 SSE/SSE2 conversion instructions**, floating-point arithmetic/comparisons,
 > 128-bit packed integer ops, immediate-count shifts, self-aliasing/memory inline shuffles,
 > 8-register `xmm_cache` pressure & all-op eviction/barrier chains, scalar upper-lane preservation,
@@ -20,53 +20,63 @@ instructions, and zero x86-64-only 64-bit GPR forms).
 
 ## Why Two Stages?
 
-Comparing Y2KBox's native host-SSE2 fast path (`SSE_HELPER_S_FAST`) only against
-QEMU SoftFloat proves equivalence between two software implementations, but does
-**not** prove that QEMU SoftFloat itself matches real x86 SSE/SSE2 silicon.
+The suite separates three independently controlled execution layers: native host-x87,
+native SSE/SSE2 C-helper fast paths, and the `hsse_try` SSE2/AVX JIT trampolines.
+Comparing an optimized path only against QEMU SoftFloat proves equivalence between two
+software implementations, but does **not** prove that QEMU SoftFloat itself matches
+real x86 SSE/SSE2 silicon.
 
-1. **Stage 0 — Execution-Path Isolation (`Y2KBOX_NO_HX87` vs `Y2KBOX_NO_SSE_FAST`):**
-   Verifies all 4 independent combinations of `(Y2KBOX_NO_HX87, Y2KBOX_NO_SSE_FAST)`
-   plus legacy `XPQEMU_NO_HX87=1` (x87-only) using `xp/x87verify/sse2_isolation_probe.asm`
-   and runtime `Y2KBOX_FP_PATH_STATS=1` path counters, asserting bit-identical guest
-   checksums (`SSE=666D99E3 X87=4B27C885 ISO=FB5F2B3B`) and exact counter dispatch.
+1. **Stage 0 — Execution-Path Isolation (`Y2KBOX_NO_HX87`, `Y2KBOX_NO_SSE_FAST`, and `Y2KBOX_NO_HSSE_JIT`):**
+   Verifies five targeted configurations that independently exercise the x87 path, the
+   SSE2 C-helper path with JIT disabled, the SSE2 JIT path, and combined fast paths.
+   `Y2KBOX_NO_HSSE_JIT=1` disables only the `hsse_try` JIT trampolines; it does not
+   disable `Y2KBOX_NO_SSE_FAST`'s C-helper fast paths. Runtime
+   `Y2KBOX_FP_PATH_STATS=1` counters assert the expected `hx87_fast`, `sse_fast`,
+   `hsse_jit_enabled`, and `hsse_jit_fast` dispatch, while all configurations retain
+   bit-identical guest checksums (`SSE=666D99E3 X87=4B27C885 ISO=FB5F2B3B`).
+   The legacy `XPQEMU_NO_HX87=1` alias is also checked to disable x87 only.
 2. **Stage 1 — Physical SSE/SSE2 Hardware Reference vs QEMU SoftFloat/TCG:**
    Executes the shared binary corpus (`SSECAS01`, **24,029 CI cases** across **126 ops**)
    directly on real x86 SSE/SSE2 silicon via a pure-assembly execution kernel
    (`sse_hw_ops.S`) and compares every case against `qemu-system-i386 -accel tcg -cpu xp-p4`
    with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=1`. Stage 1 **always runs first**; if
    Stage 1 fails, Stage 2 does not run.
-3. **Stage 2 — Isolated Native Host-SSE2 Fast Path vs QEMU SoftFloat (100% Bit-Exact):**
-   Re-executes the exact same corpus with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0`,
-   asserting `sse_fast > 0` and `hx87_fast == 0` via `Y2KBOX_FP_PATH_STATS=1`, and
-   requiring **100% 64-byte bit-exact equality** (`memcmp == 0`, zero exemptions)
-   across all 24,029 cases.
-4. **Stage 2a — Per-Operation Native Fast-Path Accounting & CI Gate (All 12 Native Ops):**
-   Extracts each of the 12 native fast-path operations individually (`--extract-op`) and
-   executes it under `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0 Y2KBOX_FP_PATH_STATS=1` against
-   the unmodified QEMU binary. Reports per-operation generated cases, actual native `sse_fast`
-   executions, software `sse_soft` fallbacks, and bit-exact comparison status. **CI fails** if
-   any of the 12 operations records `sse_fast == 0`, breaches x87 isolation (`hx87_fast != 0`),
-   fails exact accounting (`sse_fast + sse_soft != cases`), or has any bit-exact diff.
-5. **Stage 2b — Combined Fast Paths (`NO_HX87=0 NO_SSE_FAST=0`) vs QEMU SoftFloat:**
-   Re-executes the full corpus with both fast paths enabled, asserting `sse_fast > 0`
-   and `hx87_fast > 0` and **100% bit-exact equality** across cross-unit x87/SSE2
-   sequences including opposing x87 CW vs MXCSR and x87 `#MF` recovery.
+3. **Stage 2 — Isolated Native Host-SSE2 Fast Paths vs QEMU SoftFloat (100% Bit-Exact):**
+   Re-executes the corpus with `Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0` and the
+   `hsse_try` JIT enabled (the default). It requires `sse_fast > 0`,
+   `hsse_jit_fast > 0`, and `hx87_fast == 0` via `Y2KBOX_FP_PATH_STATS=1`, with
+   **100% 64-byte bit-exact equality** (`memcmp == 0`, zero exemptions) across all
+   24,029 cases.
+4. **Stage 2a — Per-Operation Native Fast-Path Accounting & CI Gate (20 Native Ops):**
+   Extracts and tests all 20 native fast-path operation forms individually (`--extract-op`):
+   16 `hsse_try` JIT forms (`ADD/SUB/MUL/DIV × PS/SS/PD/SD`) and 4 native helper
+   `SQRT` forms (`SQRTPS/SS/PD/SD`). Each operation is compared bit-for-bit with its
+   extracted SoftFloat reference. CI requires `sse_fast > 0` for every operation,
+   `hsse_jit_fast > 0` for all 16 JIT forms and `hsse_jit_fast == 0` for the 4 `SQRT`
+   helper forms; it also checks `hx87_fast == 0`, exact `sse_fast + sse_soft` case
+   accounting, and zero bit-exact differences.
+5. **Stage 2b — Combined Fast Paths (`Y2KBOX_NO_HX87=0 Y2KBOX_NO_SSE_FAST=0`) vs QEMU SoftFloat:**
+   Re-executes the full corpus with x87, SSE2 helper, and `hsse_try` JIT fast paths
+   enabled. It requires `sse_fast > 0`, `hsse_jit_fast > 0`, and `hx87_fast > 0`, with
+   **100% bit-exact equality** across cross-unit x87/SSE2 sequences including opposing
+   x87 CW vs MXCSR and x87 `#MF` recovery.
 
 ## Y2KBox Native Host-SSE2 Fast-Path Inventory
 
-Direct audit of `target/i386/ops_sse.h` (`SSE_HELPER_S_FAST`) and
-`target/i386/tcg/fpu_helper.c` (`sse_fast_ready`, `x86_sse_fast_enabled`):
+The SSE2 fast paths now have two separately controlled layers:
 
-- **Exactly 12 instructions** have native host-SSE2 fast paths on x86-64 hosts:
-  - **SSE (6):** `ADDPS`, `SUBPS`, `MULPS`, `ADDSS`, `SUBSS`, `MULSS`
-  - **SSE2 (6):** `ADDPD`, `SUBPD`, `MULPD`, `ADDSD`, `SUBSD`, `MULSD`
-- **Dispatch predicate (`sse_fast_ready(env)`):**
-  - `!sse_fast_off` (`Y2KBOX_NO_SSE_FAST` not enabled; independent of `Y2KBOX_NO_HX87`/`XPQEMU_NO_HX87`)
-  - `(env->mxcsr & 0x7f80) == 0x1f80` (all 6 SIMD exceptions masked, RN-even rounding, DAZ=0, FTZ=0)
-  - `(env->sse_status.float_exception_flags & float_flag_inexact) != 0` (`PE` already set)
-  - Safe operand exponent bands (or `±0.0`):
-    - `f32` add/sub: `e ∈ [25, 253]`; `f32` mul: `e ∈ [65, 189]`
-    - `f64` add/sub: `e ∈ [54, 2044]`; `f64` mul: `e ∈ [514, 1533]`
+- **Native C-helper fast paths (`sse_fast`):** The existing `SSE_HELPER_S_FAST`
+  arithmetic paths cover `ADD/SUB/MUL × PS/SS/PD/SD` (12 forms). The `SQRT × PS/SS/PD/SD`
+  helpers add 4 more native forms. These remain available when the JIT layer is disabled.
+- **`hsse_try` JIT trampolines (`hsse_jit_fast`):** 16 register-preserving native
+  trampolines cover `ADD/SUB/MUL/DIV × PS/SS/PD/SD`. The `DIV` forms are JIT-only in
+  this inventory; the `SQRT` forms use the native helper path, not `hsse_try`.
+- **Independent controls:** `Y2KBOX_NO_SSE_FAST=1` disables the native SSE2 C-helper
+  fast paths; `Y2KBOX_NO_HSSE_JIT=1` disables only the `hsse_try` JIT trampolines.
+  With both variables unset/zero, both layers may run. `Y2KBOX_NO_HX87` controls the
+  separate host-x87 path and does not substitute for either SSE2 switch.
+- **Counters:** `sse_fast` counts native SSE2 fast-path executions; `hsse_jit_fast`
+  counts the JIT-trampoline subset. The verifier checks both independently.
 - **Host MXCSR invariant:** Y2KBox never modifies the host `MXCSR` register (unlike host-x87
   `fldcw`); it relies on the x86-64 SysV/Win64 ABI invariant (`MXCSR == 0x1F80`). This
   invariant is actively stress-tested across guest `#MF` (`cpu_loop_exit` / `siglongjmp`)
@@ -120,12 +130,14 @@ hard-fail Stage 1 and are guarded by Stage 0 `--verifier-self-test`, `13/13`):
 | `SSE-GAP-004` | 20 | **0** | Flushed denormal inputs to signed zero under `MXCSR.DAZ=1` before IEEE comparison and operand selection in `MIN*`/`MAX*` helpers. |
 | `SSE-GAP-005` | 172 | **0** | Flushed subnormal inputs (regardless of `DAZ`) and `|x| >= 2^126` reciprocal underflows to signed zero using a clean SoftFloat status in `RCP*`/`RSQRT*` without mutating MXCSR sticky flags. |
 
-## Verified Per-Operation Native Host-SSE2 Fast-Path Accounting (`--tier ci`)
+## Historical 12-Operation Native Host-SSE2 Helper-Path Snapshot
 
-Measured directly from unmodified QEMU runtime `Y2KBOX_FP_PATH_STATS=1` counters in
-isolated SSE2 fast-path mode (`Y2KBOX_NO_HX87=1 Y2KBOX_NO_SSE_FAST=0`, identical on
-both Linux x86-64 and Windows x64 UCRT64 CI). Software fallbacks (`sse_soft`) are
-reported separately and never counted as native fast-path executions (`sse_fast`):
+This table preserves the earlier 12-operation helper-only measurement; it is not the
+current 20-operation Stage 2a gate. The current gate also exercises 16 `hsse_try` JIT
+forms and 4 native `SQRT` helper forms, with separate `sse_fast` and `hsse_jit_fast`
+accounting as described above. These historical counters were measured directly from
+unmodified QEMU runtime `Y2KBOX_FP_PATH_STATS=1` in isolated SSE2 mode. Software
+fallbacks (`sse_soft`) are reported separately:
 
 | Operation | Generated Cases | Native `sse_fast` | Software `sse_soft` | Fast-Path Share | Bit-Exact |
 |---|---:|---:|---:|---:|---|
