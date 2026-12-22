@@ -47,8 +47,8 @@ their contributors.
       <strong>Scooby-Doo 2: Monsters Unleashed</strong>
     </td>
     <td align="center">
-      <img src="docs/images/_Spider%232.JPG" alt="Spider-Man" width="240"><br>
-      <strong>Spider-Man</strong>
+      <img src="docs/images/_Sims2.jpeg" alt="The Sims 2" width="240"><br>
+      <strong>The Sims 2</strong>
     </td>
     <td align="center">
       <img src="docs/images/_NFS%20HP2%20%232.jpg" alt="Need for Speed: Hot Pursuit 2" width="240"><br>
@@ -69,8 +69,8 @@ their contributors.
       <strong>Internet Explorer w/ ProtoWeb</strong>
     </td>
     <td align="center">
-      <img src="docs/images/CMR2%20-%20768%20high%20by%20dimman88.webp" alt="Colin McRae Rally 2 at 768-pixel resolution by dimman88" width="240"><br>
-      <strong>Colin McRae Rally 2</strong>
+      <img src="docs/images/_cmr3.JPG" alt="Colin McRae Rally 3" width="240"><br>
+      <strong>Colin McRae Rally 3</strong>
     </td>
     <td align="center">
       <img src="docs/images/far%20cry%201024x768%20everything%20low%20by%20dimman88.webp" alt="Far Cry at 1024x768 with all settings low by dimman88" width="240"><br>
