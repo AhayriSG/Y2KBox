@@ -14,7 +14,7 @@ runtime is TCG-only. VMVGA is the sole display/3D path.
 - Current source and tests: verify implementation claims against these, not just
   old notes. Claude Code's configured status hook reports pushed CI/Codacy results
   on a later prompt. Other agents must not assume that hook is available; the owner
-  or a later session reviews their pushed results. No agent should poll after pushing.
+  or a later session reviews their pushed results.
 
 If sources conflict, do not silently choose the convenient version. Check current
 code and the latest owner decision, then correct the stale document.
