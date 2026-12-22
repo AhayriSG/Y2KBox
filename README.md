@@ -83,7 +83,7 @@ their contributors.
 
 ### Want to help your favorite game run better?
 
-You don't need to be an emulator developer to help improve Y2KBox. If you have a favorite Direct3D 8 or Direct3D 9 game, you can help us investigate graphics glitches, compatibility problems, and performance issues by capturing diagnostic logs and sharing them with an AI coding agent.
+You don't need to be an emulator developer to contribute to Y2KBox. If you have a favorite Direct3D 8 or Direct3D 9 game, you can use an AI coding agent to investigate graphics glitches, compatibility problems, and performance issues, make improvements, and submit your work as a pull request. Diagnostic logs and other evidence can help you and your coding agent understand and reproduce problems.
 
 **The basic workflow is simple:**
 
