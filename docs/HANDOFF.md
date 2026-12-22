@@ -345,77 +345,29 @@ idempotent (`git checkout` touched files first).
 - **SDL runtime and DXVK WSI are separate mechanisms:** The Windows SDL3 runtime dependency is unrelated to the Linux DXVK WSI shim. The latter's SDL2/SDL3 ABI behavior and Windows hidden Win32 window implementation are documented in [Section 8](#8-3d-research-notes).
 
 
-## 8. 3D research notes
+## 8. 3D architecture and research references
 
-### 8a. PRIMARY: qemu-vmvga (VMware SVGA II / SVGA3D)  - evaluation 2026-11-14 (read from the repo)
-* Repo https://github.com/qemus/qemu-vmvga : a 44-file **overlay** for a QEMU tree (`hw/display/vmware_vga.c`,
-  `vmware_vga_3d*.c`, `vmware_vga_vgpu9/10/11.c`, `vmware_vga_dxvk*.c`, `vmware_vga_gmr.c`,
-  `hw/display/include/svga*.h` (public VMware SVGA3D headers), `hw/i386/vmport.c`). Prebuilt binary is based on
-  QEMU 11.1.1 (our base is 11.1.90, so the overlay should apply with modest adaptation). License:
-  GPL-2.0-or-later (compatible). Derived from QEMU's own `vmware_vga.c` (Zaborowski) plus later work
-  (Christopher Eric Lentocha).
-* Provides the full legacy 2D FIFO command set and SVGA3D (D3D9-level vgpu9; vgpu10/11 for newer guests);
-  3D is rendered via DXVK -> Vulkan. README host requirements: Vulkan-capable GPU + `dxvk-native`.
-  Usage: `-device vmvga` and `-machine ...,vmport=on` (VMware backdoor port).
-* **XP is explicitly supported:** README table: Windows XP / Server 2003 -> SVGA driver 12.01.08 from VMware
-  Tools 10.0.12 (`https://packages.vmware.com/tools/frozen/windows/winPreVista.iso`; also Win2000 11.09.01).
-  Other rows (Vista 8.16.01, 7/8 8.17.03, 10/11 9.17.11, 95/98/ME 10.7.0) are not our concern.
-* **TCG Ring-3 backdoor exemption (T09 integration implemented):** `gen_check_io` -> `HELPER(check_io)`
-  (`target/i386/tcg/system/seg_helper.c`) now exempts `0x5658` and `0x5659` (`size <= 4`) when
-  `vmport_tcg_backdoor_enabled` is true (`hw/i386/vmport.c`). Verified on CI via `xp/bench/vmport_ring3_test.asm`
-  (CPL=3, IOPL=0, 0xFF TSS IOPB: allows `0x5658`/`0x5659`, traps `#GP` on `0x565A`). This completes the T09 integration/CI scope; real XP driver and application acceptance is recorded separately in the owner-run manual checklist in TASKS.md.
-* **Host-side 3D backends (T10 integration implemented):**
-  * **Linux:** `hw/display/vmware_vga_dxvk_wsi.c` synthesizes a sealed-memfd `libSDL2-2.0.so.0` WSI shim (`"SDL2"`),
-    or `libSDL3.so.0` (`"SDL3"`) implementing the 21 `wsi_platform_sdl3_funcs.h` symbols if `--enable-sdl` already
-    loaded SDL2 (`RTLD_NOLOAD`). `vmware_vga_dxvk.c` searches `<exec_dir>/`, `<exec_dir>/lib/`, then system paths,
-    pre-loading `libdxvk_dxgi.so.0` (`RTLD_GLOBAL`). CI ships `dxvk-native` 3.1.1 `.so.0` libs into `dist/` and runs
-    a headless smoke check with `Y2KBOX_3D_HEADLESS=1` + `lvp_icd.x86_64.json` (lavapipe).
-  * **Windows (`CONFIG_WIN32`):** `vmware_vga_dxvk_wsi.c` creates a hidden `WS_POPUP | WS_DISABLED` `"STATIC"`
-    `HWND` (`"Win32"`), and `vmware_vga_dxvk.c` loads `"d3d9.dll"` / `"d3d11.dll"` via `LoadLibraryA` with
-    `D3D_DRIVER_TYPE_WARP` fallback on D3D11 (working with inbox Windows Direct3D or optional DXVK Windows DLLs
-    placed beside `y2kbox.exe`).
-  * **Headless benchmark safety:** `vmsvga3d_renderer_realize()` skips 3D backend init when `-display none` is
-    active (`display_backend_active == false`) unless Y2KBox diagnostics (`-y2kboxdebugmode simple|on`) or `Y2KBOX_3D_HEADLESS` is set.
-* Risks: single small upstream; D3D9 is the ceiling for the XP driver (no DX10+); D3D8 and DirectDraw/D3D7
-  coverage unknown (owner-run validation: try `d3d8to9` and a ddraw wrapper in the guest); performance of the device thread
-  under TCG; Vulkan requirement. Benefits: vmmouse/absolute pointer comes with the VMware stack.
+### 8a. Primary: VMware SVGA II / SVGA3D
 
+Y2KBox's primary display and 3D path is [qemu-vmvga](https://github.com/qemus/qemu-vmvga), retaining the VMware SVGA II guest-facing device and driver interface. Windows XP uses the VMware SVGA driver; the relevant target is **SVGA3D vgpu9 / Direct3D 9**, not the newer vgpu10/11 paths.
 
-### 8b. ALTERNATIVE (frozen, task T16): VBoxVGA 5.2.x
-* 86Box PR #6183 ("Add Initial Support for VBoxVGA Emulation") extends the Bochs
-  VBE device; it is early/stalled, shows no 3D, XP BSODs without one register; it
-  reports Guest Additions < 4.0.0 only (3.2.28 best) because of 86Box's missing
-  SSE (not a VBoxVGA limit - QEMU TCG has SSE2).
-* **Licensing:** VirtualBox **7.x is GPL-3.0-only - do not copy** into this
-  GPLv2 tree. The **5.2.x / 6.1.x** headers checked (DevVGA.cpp, DevVGA_VBVA.cpp,
-  VMMDev.cpp, crservice.cpp) say **GPL version 2** (plus MIT for the Bellard VGA
-  core). Audit every file's header before porting; not legal advice.
-* Official mirror https://github.com/VirtualBox/virtualbox has tags v5.2.2, v6.0.x,
-  v6.1.x, v7.x. **The Chromium-based 3D host service (`HostServices/SharedOpenGL`,
-  `GuestHost/OpenGL`) exists in v5.2.2 but not in v6.1.4**. XPDM display driver is
-  in `src/VBox/Additions/WINNT/Graphics/Video/{disp,mp}/xpdm`; it is 2D/VBVA/VHWA;
-  3D goes through the Chromium path (HGCM via VMMDev, PCI 80ee:cafe).
-  Use sparse + blobless clone (`git clone --filter=blob:none --no-checkout
-  --depth 1 --branch v5.2.2 ...`; never `git grep` on a blobless clone - it
-  downloads everything and times out).
-* Needed pieces: VBoxVGA (VBE dispi + HGSMI + VBVA, see `DevVGA_VBVA.cpp`, `HGSMI/`),
-  VMMDev + HGCM, and the Chromium-based GL stream receiver/replay service
-  (`crserver`). The legacy 3D host-service path is present in VirtualBox 5.2.2 but absent
-  from 6.1.4, so this alternative is tied to the older Guest Additions / host-service
-  architecture; do not assume later VirtualBox releases retain it. The XPDM driver is
-  documented as 2D/VBVA/VHWA, with 3D routed through Chromium. Direct3D 8/9 support through
-  that bridge was not established by the reviewed evidence and must not be claimed without
-  testing. More generally, the guest driver is a protocol client: host rendering,
-  presentation, and batching can evolve independently only while the device implements
-  the exact guest-visible protocol and semantics. The primary qemu-vmvga route already
-  provides VMware SVGA3D and an XP driver (see §8a); VBoxVGA remains an alternative, not
-  a prerequisite or a reason to reverse-engineer the VMware protocol.
+- **Linux:** SVGA3D rendering uses DXVK with Vulkan and `dxvk-native`.
+- **Windows:** the host backend uses Windows Direct3D, with optional DXVK DLLs supported alongside the executable.
+- The VMware backdoor/VMport integration is required for the guest driver path. The XP driver and TCG behavior are covered by T09.
+- D3D9 is the practical XP-era target. Do not assume universal game compatibility or established DirectDraw/D3D7/D3D8 coverage without guest testing.
 
+T09 and T10 in [TASKS.md](TASKS.md) own the integration details, CI evidence, backend implementation, and runtime validation status. Keep this handoff focused on the architecture; update those task records and WORKLOG when implementation or validation evidence changes.
 
+### 8b. Frozen alternative: VBoxVGA
 
-### 8d–8i. OpenGL investigation moved to T25
+The VBoxVGA 5.2.x / Chromium-based 3D route is a **frozen fallback**, tracked by T16 in [TASKS.md](TASKS.md). It is not a prerequisite for Y2KBox and should not displace the working VMware SVGA II path.
 
-The detailed Windows XP guest OpenGL diagnosis, VMware documentation research, ICD-discovery analysis, architecture leads, and owner-run wrapper tests are maintained under [T25 in TASKS.md](TASKS.md#t25-p2-investigate-guest-opengl-support-through-vmware-svga3d). T25 is paused; see that task for the evidence, caveats, and current decision gate.
+**Licensing constraint:** VirtualBox 7.x is GPL-3.0-only and must not be copied into this GPLv2 codebase. Older VirtualBox source components were found with GPLv2 headers, but any future port would require a fresh, file-by-file license audit. The historical research and feasibility caveats belong in T16, not here.
+
+### 8c. Guest OpenGL investigation
+
+Guest-visible OpenGL is not currently implemented. T25 in [TASKS.md](TASKS.md#t25-p2-investigate-guest-opengl-support-through-vmware-svga3d) is paused; no implementation work is authorized while it remains paused. Its diagnosis, research evidence, feasibility questions, and decision gate are maintained there.
+
 ## 9. References and resources for development
 
 QEMU-based x86 emulation
