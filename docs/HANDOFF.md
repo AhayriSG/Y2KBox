@@ -150,14 +150,75 @@ The normal workflow is sequential handoff between agents (for example, Claude to
 - **Verification baseline:** Always follow the mandatory CI Baseline Review in [Section 0](#0-if-you-are-a-new-aihuman-taking-over-2-minutes) before starting new work. Do not rely on status or test results copied into an old handoff.
 ## 3. Code map (where things live)
 
-* TCG core: `tcg/` ; x86 host backend: `tcg/x86_64/` ; x86 guest frontend:
-  `target/i386/tcg/` (`decode-new.c.inc`, `emit.c.inc`, `translate.c`).
-* PC machine: `hw/i386/pc.c`, `pc_piix.c`, `x86-common.c`, `acpi-build.c`.
-* Memory core: `system/physmem.c`, `system/memory.c`. Devices: `hw/*/`.
-* Scripted removals: `xp/strip/*` (reproducible). Benchmarks/tests: `xp/bench/`.
-* Option defaults: `meson_options.txt` (`x86_version` = 3), device set:
-  `configs/devices/i386-softmmu/default.mak`.
+Use this as an entry-point map, not an exhaustive file inventory. Follow the relevant subsystem's headers, Meson source lists, and tests when tracing deeper.
 
+* **CPU execution and translation**
+  * TCG core: `tcg/`; x86-64 host backend: `tcg/x86_64/`.
+  * x86 guest translator: `target/i386/tcg/` (including `decode-new.c.inc`,
+    `emit.c.inc`, and `translate.c`).
+  * x86 CPU model and feature definitions: `target/i386/cpu.c`,
+    `target/i386/cpu.h`, and related files under `target/i386/`.
+
+* **PC machine, memory, and device configuration**
+  * PC machine and platform setup: `hw/i386/pc.c`, `pc_piix.c`,
+    `x86-common.c`, and `acpi-build.c`.
+  * Physical-memory and address-space core: `system/physmem.c` and
+    `system/memory.c`; device implementations are grouped under `hw/*/`.
+  * Enabled i386 device set: `configs/devices/i386-softmmu/default.mak`.
+    Machine and device defaults/options are also defined across the relevant
+    machine source and `meson_options.txt`.
+
+* **VMware SVGA II, SVGA3D, and host rendering**
+  * Main VMware display device and SVGA protocol/FIFO integration:
+    `hw/display/vmware_vga.c`.
+  * D3D9/VGPU execution and renderer integration:
+    `hw/display/vmware_vga_vgpu9.c`,
+    `hw/display/vmware_vga_dxvk.c`, and the related
+    `hw/display/vmware_vga_vgpu*.c` files.
+  * DXVK WSI/platform bridge: `hw/display/vmware_vga_dxvk_wsi.c`.
+  * Device-private interfaces and compatibility declarations:
+    `hw/display/include/vmware_vga_*.h`.
+  * Start with the source and its Meson entries when tracing a renderer or
+    guest SVGA command; the DXVK WSI is not the visible SDL presentation path.
+
+* **SDL2 frontend, presentation, and application startup**
+  * QEMU SDL2 window lifecycle, event processing, and display integration:
+    `ui/sdl2.c`.
+  * Normal SDL2 2D texture composition and presentation:
+    `ui/sdl2-2d.c`.
+  * Integrated Y2KBox Dear ImGui frontend:
+    `ui/y2kbox-ui.cpp` and its adjacent frontend sources/headers.
+  * Product executable and QEMU startup integration:
+    `system/main.c`. For the intended frontend architecture and lifecycle
+    constraints, see [T12 Frontend Architecture](T12_FRONTEND_ARCHITECTURE.md).
+
+* **Build configuration and platform integration**
+  * Top-level build options: `meson_options.txt`; enabled device selection:
+    `configs/devices/i386-softmmu/default.mak`.
+  * Subsystem source registration is maintained in the corresponding
+    `meson.build` files (for example, `hw/display/meson.build` and
+    `ui/meson.build`).
+  * Platform-specific build, dependency, packaging, and CI behavior:
+    `.github/workflows/` and the relevant build/packaging scripts. Check the
+    active workflow rather than assuming a platform path is still used.
+
+* **XP-specific tooling, benchmarks, and tests**
+  * Reproducible source-pruning scripts: `xp/strip/`. Inspect the script and
+    its associated checks before changing the fixed XP configuration.
+  * Benchmark methodology, scripts, and focused regression tests:
+    `xp/bench/` (start with [the benchmark README](../xp/bench/README.md)).
+  * Extended x87 differential verification: `xp/x87verify/`.
+  * CI workflow definitions and test invocation: `.github/workflows/build.yml`.
+    CI coverage does not replace owner-run Windows XP guest validation.
+
+* **Project documentation**
+  * Current queue, status, blockers, and resume instructions:
+    [`TASKS.md`](TASKS.md).
+  * Chronological implementation history and supporting evidence:
+    [`WORKLOG.md`](WORKLOG.md).
+  * Benchmark methodology: [`xp/bench/README.md`](../xp/bench/README.md).
+  * Frontend design and integration constraints:
+    [`T12_FRONTEND_ARCHITECTURE.md`](T12_FRONTEND_ARCHITECTURE.md).
 ## 4. Decisions on the former open questions (owner answers + rationale)
 
 **Q1 vCPU count / host threads / HAL (owner decision, 2026-11-24).** Y2KBox has a strict
