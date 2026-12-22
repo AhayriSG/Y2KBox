@@ -175,21 +175,27 @@ fallbacks (`sse_soft`) are reported separately:
   (`xp-p4`, Family 15 Model 2) silicon.
 - **32-bit IA-32 Northwood collector audit (`check_i386_collector.sh`):** Compiles and
   links `sse_verify.c` + `sse_hw_ops.S` with `-m32 -march=pentium4 -msse2 -mno-sse3 -Wall -Wextra -Werror`
-  (both non-PIC and `-fPIC`), verifying **180 real SSE/SSE2 mnemonics**, **0 SSE3/SSSE3/SSE4/AVX/`FISTTP`
+  (both non-PIC and `-fPIC`), verifying **181 real SSE/SSE2 mnemonics**, **0 SSE3/SSSE3/SSE4/AVX/`FISTTP`
   instructions**, **0 64-bit/`xmm8..15` registers**, and **0 `R_386_` relocations** in PIC mode.
 - **Self-hosted Northwood job:** Gated in `.github/workflows/sse-verify-nightly.yml` behind
   `vars.Y2KBOX_NORTHWOOD_RUNNER_AVAILABLE == 'true'` (never triggered on untrusted `pull_request`
   events) and guarded by `--require-northwood`.
 
-## Verified CI Baseline Results (`--tier ci`, seed `0x59324B4253534501`)
+## Historical CI Baseline Results (`--tier ci`, seed `0x59324B4253534501`)
+
+The captured runs in this table predate the current `24,029`-case corpus. They are preserved
+for provenance and do not establish current-corpus CI results.
 
 | Environment / Silicon | Assembly Audit | Stage 0 (Isolation) | Stage 1 (HW vs SoftFloat) | Ref Compare vs Xeon 8173M | Stage 2 / 2a (Isolated SSE2 Fast) | Stage 2b (Combined Fast) |
 |---|---|---|---|---|---|---|
-| **Linux x86-64 CI** (`Intel Xeon Platinum 8573C`, KVM, `modern-x86-virtualized`) | PASS (180 ops, 0 post-SSE2; IA-32 full link 0 PIC relocs) | PASS (`hx87`/`sse` independent) | **PASS** (19,395 exact/12b + 507 gaps, 0 failed; `gp=13 xm=7 mf=26`) | `exact_diffs=0, approx_diffs=0` | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=0`; all 12 native ops 67–89 hits each) | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=1858`) |
-| **Windows x64 UCRT64 CI** (`Intel Xeon Platinum 8573C`, Hyper-V, `modern-x86-virtualized`) | PASS (180 ops, 0 post-SSE2) | PASS (`hx87`/`sse` independent) | **PASS** (19,395 exact/12b + 507 gaps, 0 failed; `gp=13 xm=7 mf=26`) | `exact_diffs=0, approx_diffs=0` | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=0`; all 12 native ops 67–89 hits each) | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=1858`) |
+| **Linux x86-64 CI** (`Intel Xeon Platinum 8573C`, KVM, `modern-x86-virtualized`) | PASS (181 ops, 0 post-SSE2; IA-32 full link 0 PIC relocs) | PASS (`hx87`/`sse` independent) | **PASS** (19,395 exact/12b + 507 gaps, 0 failed; `gp=13 xm=7 mf=26`) | `exact_diffs=0, approx_diffs=0` | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=0`; all 12 native ops 67–89 hits each) | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=1858`) |
+| **Windows x64 UCRT64 CI** (`Intel Xeon Platinum 8573C`, Hyper-V, `modern-x86-virtualized`) | PASS (181 ops, 0 post-SSE2) | PASS (`hx87`/`sse` independent) | **PASS** (19,395 exact/12b + 507 gaps, 0 failed; `gp=13 xm=7 mf=26`) | `exact_diffs=0, approx_diffs=0` | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=0`; all 12 native ops 67–89 hits each) | **19,902/19,902 PASS** (`sse_fast=985, hx87_fast=1858`) |
 
 Checked-in hardware reference corpus: `xp/sseverify/references/intel_f6_m85_s7_xeon8273cl_ci.json`
-(`Intel(R) Xeon(R) Platinum 8273CL`, Family 6 Model 85 Stepping 7, `21,449` `--tier ci` cases).
+(`Intel(R) Xeon(R) Platinum 8273CL`, Family 6 Model 85 Stepping 7, `21,449` cases). This is a
+historical hardware capture, not the current `24,029`-case generated CI corpus. Likewise, the
+`19,902`-case Stage 2 counters and the `21,449`-case Linux/Windows results below are retained
+as historical run records; they must not be read as fresh results for the current corpus.
 
 ## Developer Usage
 
