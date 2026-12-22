@@ -61,7 +61,7 @@ their contributors.
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/images/_Y2KBox%20and%20VGA%20CRT%20shader%20preset.JPG" alt="Y2KBox with VGA CRT shader preset" width="240"><br>
+      <img src="docs/images/_VGA%20CRT%20shader%20preset%20%232-crop.JPG" alt="Y2KBox with VGA CRT shader preset" width="240"><br>
       <strong>Y2KBox - VGA CRT shader preset</strong>
     </td>
     <td align="center">
