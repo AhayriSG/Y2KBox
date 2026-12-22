@@ -12,7 +12,7 @@ Keep each project record in its canonical document; do not copy the same detaile
 - `TASKS.md` is the current work queue: record the task's purpose, current status, important active constraints/blockers, and a concise **Resume here** instruction. Do not put per-session implementation narratives, long test inventories, benchmark tables, or PR-session summaries in task entries.
 - `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and evidence there.
 - `WORKLOG_INDEX.md` is navigation: provide concise session summaries and links into `WORKLOG.md`; do not reproduce the full session record.
-- `WORKLOAD_ACTIVE_SESSION.md` is a short handoff for the latest active sessions, not a second permanent worklog. Link to the relevant worklog sessions for full details.
+- `WORKLOAD_ACTIVE_SESSION.md` is a concise handoff for the next-session immediate focus and resume instructions, not a session archive or second permanent worklog. Link to the relevant worklog sessions for full details.
 - When a task relates to recorded implementation or investigation sessions, include the relevant **Session ID(s) as direct links to their `WORKLOG.md` anchors** in the task entry. Keep the `TASKS.md` entry limited to its purpose, current status, active constraints/blockers, and a concise **Resume here** instruction. **Do not duplicate session narratives, implementation details, test results, benchmark data, or PR-session summaries from `WORKLOG.md` in `TASKS.md`.** Update the canonical `WORKLOG.md` record first, then add only the minimum task status and Session ID links needed in `TASKS.md`.
 
 Before adding documentation, check whether the information already has a canonical home. Prefer updating that record and linking to it over duplicating content.
@@ -91,9 +91,10 @@ The objective is to ensure every new contribution starts with an accurate unders
    Push a coherent, safe, recoverable state directly to `main` (never knowingly push
    broken or internally inconsistent changes), then update `TASKS.md` with the current
    status and an exact "Resume here:" instruction, append completed work/evidence/
-   outstanding issues to `WORKLOG.md`, and add the concise matching entry to
-   `WORKLOAD_ACTIVE_SESSION.md`. If no safe checkpoint exists, do not push broken
-   changes merely to preserve progress; document the unpushed work and recovery steps.
+   and outstanding issues to `WORKLOG.md`. Refresh `WORKLOAD_ACTIVE_SESSION.md` only
+   when the next-session immediate focus or resume instructions materially change;
+   do not add a numbered session entry. If no safe checkpoint exists, do not push
+   broken changes merely to preserve progress; document the unpushed work and recovery steps.
 The normal workflow is sequential handoff between agents (for example, Claude to Gemini or Codex); the shared files are the durable continuity record, not a shared live memory. Parallel work is allowed only when deliberately intended, with task claims coordinated and writes to `main` serialized. If two tasks touch `hw/i386/pc*.c` (T01, T05, T06), coordinate through TASKS.md.
 
 ## 1. Project aim and non-negotiable constraints (owner decisions)
@@ -739,7 +740,7 @@ Shader and post-processing integration
 * **WORKLOG_INDEX.md:** Add or adjust topic-to-session pointers when a session introduces a substantial new area or materially improves an existing topic map. Keep this file as navigation only: topic names, useful session pointers, and brief guidance—not another session-by-session summary.
 * **WORKLOAD_ACTIVE_SESSION.md:** Keep this as the concise handoff for the next session. Refresh its current focus, priorities, or resume instructions only when they materially change. Do not append numbered session histories, maintain a rolling copy of the worklog, or duplicate task details; link to the relevant `TASKS.md` entries and `WORKLOG.md` sessions instead.
 * **Documentation ownership:** Keep detailed implementation and investigation history in `WORKLOG.md`; keep current status and resume instructions in `TASKS.md`; use `WORKLOG_INDEX.md` to find historical evidence; and use `WORKLOAD_ACTIVE_SESSION.md` only for immediate continuity. Before adding material, check its canonical home and link rather than copying it. Update this handoff's section 2 only when durable project-state facts change. Update `README.md` only when user-facing setup, requirements, or project information changes; it is not a task tracker.
-* **Active-session Stop-hook caveat:** The checked-in `scripts/maintain_active_session.py` still expects numbered `### Session N` entries in `WORKLOAD_ACTIVE_SESSION.md` and blocks when those entries do not match the latest ten `WORKLOG.md` sessions. That behavior conflicts with the current active-handoff policy above and in `WORKLOAD_ACTIVE_SESSION.md`. Do not reintroduce duplicated session history merely to satisfy the stale hook; the hook must be reconciled with the concise-handoff policy before its enforcement can be relied on. Do not claim that the current hook validates the new policy.
+* **Active-session Stop hook:** `scripts/maintain_active_session.py` checks that the append-only worklog has session headings and that the concise active handoff retains its required structure. It does not require numbered session entries, compare session counts, prune the handoff, or modify either document. The active handoff is refreshed only when its immediate priorities or resume instructions materially change.
 
 
 ### 2. Environment & Shell Constraints
