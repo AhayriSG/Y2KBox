@@ -1,26 +1,16 @@
 # Gemini CLI — Y2KBox
 
-Follow `AGENTS.md` as the canonical repository policy. It defines the
-project constraints, token-efficient session onboarding, task-claim protocol,
-safe checkpoints, the Gemini 4 Neon-only local-build exception, CI behavior,
-and verification standards. The exception applies only when the active model
-is specifically Gemini 4 Neon; it does not extend to other Gemini models or
-other agents. Gemini 4 Neon also has standing owner authorization for relevant, bounded
-performance benchmarks and controlled A/B experiments using established
-scripts/methodology (including `xp/bench/run.sh` and `xp/bench/perf.py`).
-This benchmarking exception is specific to Gemini 4 Neon and does not extend
-to other agents or Gemini models. Preserve comparable before/after evidence,
-avoid needless repetitions, and report exact commands, workload, and results.
-Report local checks separately from GitHub Actions.
+Follow `AGENTS.md` as the canonical repository policy. It defines project
+constraints, onboarding, task coordination, repository workflow, build and
+benchmark permissions, CI behavior, and verification requirements.
 
-Before starting a task, use the fresh-session reading sequence in `AGENTS.md`:
-read `docs/HANDOFF.md` sections 0-3, the task overview and only the relevant task
-entry in `docs/TASKS.md`, `docs/WORKLOAD_ACTIVE_SESSION.md`, and
-`docs/WORKLOG_INDEX.md`. Open only relevant historical sections from
-`docs/WORKLOG.md`; never load the full archive by default.
+The standing local-build and benchmarking exceptions apply only when the
+active model is specifically **Gemini 4 Neon**. They do not extend to Gemini
+CLI generally, other Gemini models, or other agents. The exact permissions
+and restrictions are defined in `AGENTS.md`; do not duplicate or broaden them
+here.
 
-When taking over work from Claude, Codex, or another agent, use the shared task status and exact resume point; do not assume access to that agent's private session memory or repeat completed onboarding. The owner normally uses one active agent at a time.
-
-Do not duplicate shared instructions here. Make universal policy changes in
-`AGENTS.md`, durable project decisions in `docs/HANDOFF.md`, task-status changes
-in `docs/TASKS.md`, and historical records in `docs/WORKLOG.md`.
+Keep this file limited to Gemini-specific instructions. Make universal policy
+changes in `AGENTS.md`, durable project decisions in `docs/HANDOFF.md`,
+task-status changes in `docs/TASKS.md`, and historical records in
+`docs/WORKLOG.md`.
