@@ -1358,9 +1358,9 @@ Selectively revisit closed PR #12 (`perf/nfsu2-part12-hx87-vmvga-qht-tlb`, final
 
 **Implementation and verification record:** The SDL2 main-thread-affinity/deferred-state fix, VMVGA BQL/device-lock and teardown hardening, FIFO wraparound/lifecycle fixes, multi-layer A–E verification, hosted CI, and owner Windows XP stress results are preserved in [Sessions 201–202](WORKLOG.md#L3286). T33b is complete; reopen only if the previously observed freezes or deadlocks recur.
 
-## T37 (P1) I.G.I.-2: Covert Strike FPS optimization — 🟡 IN PROGRESS (PR #53 merged; performance-target validation pending)
+## T40 (P1) I.G.I.-2: Covert Strike FPS optimization — 🟡 IN PROGRESS (PR #53 merged; performance-target validation pending)
 
-**Status:** PR #53 was merged to `main` on 2026-12-22 as `20ddae454c47bdf7c4c2bb33aaab3289eae9636e`. The owner had already tested core-code commit [`25e77fc`](https://github.com/AhayriSG/Y2KBox/commit/25e77fc4cbbcd708d374a87ffdf752934f1dd8dc) in Windows XP and reported no regressions in other games. Keep T37 open until the I.G.I.-2 performance outcome is assessed; no new FPS result or completed performance target is claimed.
+**Status:** PR #53 was merged to `main` on 2026-12-22 as `20ddae454c47bdf7c4c2bb33aaab3289eae9636e`. The owner had already tested core-code commit [`25e77fc`](https://github.com/AhayriSG/Y2KBox/commit/25e77fc4cbbcd708d374a87ffdf752934f1dd8dc) in Windows XP and reported no regressions in other games. Keep T40 open until the I.G.I.-2 performance outcome is assessed; no new FPS result or completed performance target is claimed.
 
 **Goal:** Improve I.G.I.-2 performance through evidence-backed DXVK buffer-management and host-x87/SSE2 execution optimizations while preserving the fixed Pentium 4 Northwood guest contract and the required T37 CPU-correctness verification.
 
