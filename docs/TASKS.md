@@ -780,8 +780,9 @@ workloads running under Linux/KVM, beyond compile-only CI:
 The KVM restoration and runtime acceptance objective is therefore met. Keep Linux
 product runtime KVM-only and do not silently fall back to TCG. The `/dev/kvm`
 availability check and actionable no-KVM error remain expected launcher behavior;
-treat any future failure there as a separate launcher issue rather than reopening
-the completed KVM accelerator restoration.
+the negative-path UX was not established by the community runtime reports and should
+be validated or tracked as separate launcher work if it is not already implemented.
+Do not reopen the completed KVM accelerator restoration for that independent issue.
 
 * Optional KVM RAPL guest energy-MSR emulation remains outside XP product scope;
   its `vmsr_energy` backend was removed during XP pruning.
