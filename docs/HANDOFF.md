@@ -5,6 +5,18 @@ Files: `HANDOFF.md` (context, rules, design notes) - `TASKS.md` (claimable work 
 `WORKLOG.md` (append-only chronological archive) - `README.md` (user-facing project overview).
 Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it building).
 
+## Documentation ownership and cross-linking rule
+
+Keep each project record in its canonical document; do not copy the same detailed history into multiple Markdown files.
+
+- `TASKS.md` is the current work queue: record the task's purpose, current status, important active constraints/blockers, and a concise **Resume here** instruction. Do not put per-session implementation narratives, long test inventories, benchmark tables, or PR-session summaries in task entries.
+- `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and evidence there.
+- `WORKLOG_INDEX.md` is navigation: provide concise session summaries and links into `WORKLOG.md`; do not reproduce the full session record.
+- `WORKLOAD_ACTIVE_SESSION.md` is a short handoff for the latest active sessions, not a second permanent worklog. Link to the relevant worklog sessions for full details.
+- When a task relates to recorded sessions, link the relevant **Session ID(s)** directly to their `WORKLOG.md` anchors instead of copying those session entries into `TASKS.md`. Update the canonical record first, then add only the minimum status/link needed in the other documents.
+
+Before adding documentation, check whether the information already has a canonical home. Prefer updating that record and linking to it over duplicating content.
+
 ## 0. If you are a new AI/human taking over (2 minutes)
 
 ### CI Baseline and Known-Gap Review — Mandatory Before New Work
