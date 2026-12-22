@@ -85,8 +85,9 @@ sections; do not restart the full-history read.
   broken or internally inconsistent changes. Never force-push.
 - Before pausing: push the latest safe recoverable state; set the task to
   `PAUSED` with a precise `Resume here:` note; append completed work, evidence,
-  and unresolved issues to `docs/WORKLOG.md`; add the concise matching entry to
-  `docs/WORKLOAD_ACTIVE_SESSION.md`. If no safe checkpoint exists, do not push it;
+  and unresolved issues to `docs/WORKLOG.md`. Refresh `docs/WORKLOAD_ACTIVE_SESSION.md`
+  only if the next-session immediate focus or resume instructions materially change;
+  do not append a numbered session entry. If no safe checkpoint exists, do not push it;
   document how to recover it.
 - Update `docs/HANDOFF.md` only for durable decisions, constraints, or important
   current-state facts. Update `docs/WORKLOG_INDEX.md` when a new historical topic
