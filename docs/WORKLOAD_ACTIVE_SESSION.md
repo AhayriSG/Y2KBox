@@ -1,6 +1,6 @@
 # Y2KBox active session context
 
-> **Purpose:** A short, replaceable handoff for the next coding-agent session. This file is not a worklog, task tracker, or second project handoff. `TASKS.md` is authoritative for task status and resume instructions; `WORKLOG.md` is the canonical detailed history; `WORKLOG_INDEX.md` is the history navigator; `HANDOFF.md` contains durable project context, constraints, and operating rules.
+> **Purpose:** A short, replaceable handoff for the next coding-agent session. This file is not a worklog, task tracker, or second project handoff. `TASKS.md` is authoritative for task status and resume instructions; `WORKLOG.md` is the canonical detailed history; `WORKLOG_INDEX.md` is the topic-based navigation aid into `WORKLOG.md`; `HANDOFF.md` contains durable project context, constraints, and operating rules.
 
 ## Read this first
 
