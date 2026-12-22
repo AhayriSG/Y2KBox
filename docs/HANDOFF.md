@@ -202,11 +202,36 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
     `.github/workflows/` and the relevant build/packaging scripts. Check the
     active workflow rather than assuming a platform path is still used.
 
-* **XP-specific tooling, benchmarks, and tests**
+* **CPU verification and Pentium 4 Northwood reference testing**
+  * Windows TCG CPU verification suites:
+    - x87/FPU: `xp/fpuverify/` and `xp/x87verify/`.
+    - MMX: `xp/mmxverify/`.
+    - SSE/SSE2: `xp/sseverify/`.
+    - Unified x87/MMX/SSE/SSE2 extended verification: `xp/fpuverify/`.
+    - CPUBurn strict verification (`cpuburn-test`): `xp/cpuburn/`.
+  * CI integration and execution-mode coverage:
+    `.github/workflows/build.yml`.
+  * Physical Pentium 4 Northwood reference testing is a separate,
+    hardware-dependent activity. GitHub-hosted runners cannot provide a
+    physical Northwood CPU; do not treat modern-host reference results as
+    Northwood hardware results.
+
+* **SVGA FIFO, BQL, and SDL2 concurrency verification**
+  * Dedicated multi-layer verification runner:
+    `xp/bench/run_concurrency_verify.sh`.
+  * Layer A: deterministic unit and state-machine model verification.
+  * Layer B: adversarial multi-threaded stress testing with watchdogs.
+  * Layer C: AddressSanitizer (ASan), UndefinedBehaviorSanitizer (UBSan),
+    and strict compiler-warning checks.
+  * Layer D: ThreadSanitizer (TSan) and multi-seed stress verification.
+  * Relevant regression tests and models are maintained alongside the
+    runner under `xp/bench/`.
+
+* **Benchmark methodology and performance tests**
+  * Benchmark scripts, workloads, and comparison methodology:
+    `xp/bench/` (start with [`xp/bench/README.md`](../xp/bench/README.md)).
   * Reproducible source-pruning scripts: `xp/strip/`. Inspect the script and
     its associated checks before changing the fixed XP configuration.
-  * Benchmark methodology, scripts, and focused regression tests:
-    `xp/bench/` (start with [the benchmark README](../xp/bench/README.md)).
   * Extended x87 differential verification: `xp/x87verify/`.
   * CI workflow definitions and test invocation: `.github/workflows/build.yml`.
     CI coverage does not replace owner-run Windows XP guest validation.
