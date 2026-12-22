@@ -113,7 +113,7 @@ qemu-system-i386 -L <pc-bios> -machine pc -accel <tcg|kvm> -cpu xp-p4 -m 64 \
 
 Guest `FPUPROBE` only evaluates `1/3` at 64-bit precision (checking the low 11 significand bits) and `FSIN` at `2^62 - 38912`. That distinguishes 53-bit host-`double` FPU emulators (`backend=host`) from 80-bit extended-precision backends (`backend=softfloat` under TCG, `backend=native` under KVM). Because both Y2KBox SoftFloat (`Y2KBOX_NO_HX87=1`) and Y2KBox's native host-x87 fast path (`Y2KBOX_NO_HX87=0`) produce full 80-bit results under TCG, guest `FPUPROBE` reports the exact same `backend=softfloat (fsin=exact_reduction)` in both modes.
 
-Proving whether Y2KBox actually executed its native host-x87 fast path therefore relies strictly on QEMU's `Y2KBOX_FP_PATH_STATS=1` runtime counters (`hx87_fast` vs `hx87_soft`), which `run_cpuburn.py --strict` parses and enforces on every TCG run.
+Proving whether Y2KBox actually executed its native host-x87 fast path therefore relies on QEMU's `Y2KBOX_FP_PATH_STATS=1` runtime counters (`hx87_fast` vs `hx87_soft`), which `run_cpuburn.py --strict` parses and enforces on every TCG run. The parser also accepts the optional `hx87_jit_enabled` / `hx87_jit_fast` and `hsse_jit_enabled` / `hsse_jit_fast` fields when present, so artifacts can expose JIT activity. These optional fields are diagnostic; the cpuburn strict gate does not independently require JIT hits.
 
 ---
 
