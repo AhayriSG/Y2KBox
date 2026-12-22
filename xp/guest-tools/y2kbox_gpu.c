@@ -25,6 +25,101 @@ static volatile LONG g_profile_state = 0; /* 0 = uninit, 1 = resolving, 2 = read
 static Y2KBoxGpuProfileId g_active_profile = Y2KBOX_PROFILE_NATIVE;
 static volatile LONG g_saw_vmware_adapter = 0;
 
+/* --- Hook & trace attach diagnostics --- */
+typedef FARPROC (WINAPI *PFN_GetProcAddress)(HMODULE, LPCSTR);
+static PFN_GetProcAddress g_orig_GetProcAddress = NULL;
+static volatile LONG g_dllmain_hook_mask = 0;
+static volatile LONG g_d3d9_called = 0;
+static volatile LONG g_d3d8_called = 0;
+static volatile LONG g_ddraw_called = 0;
+static volatile LONG g_attach_diag_logged = 0;
+
+static FARPROC raw_get_proc_address(HMODULE mod, LPCSTR name)
+{
+    PFN_GetProcAddress orig = g_orig_GetProcAddress;
+    return orig ? orig(mod, name) : GetProcAddress(mod, name);
+}
+
+/*
+ * Safe main-module PE IAT fallback when an imported Direct3D factory export
+ * lacks a standard XP SP2/SP3 hotpatch prologue (e.g. local wrapper DLLs or
+ * non-/hotpatch d3d8.dll builds). Walks only the current process's own PE
+ * import table with strict SizeOfImage bounds checks and swaps the 4-byte IAT
+ * pointer atomically without rewriting any code bytes.
+ */
+static int try_patch_main_iat(const char *dll_name, void *target_fn,
+                              void *hook_fn, void **out_orig)
+{
+    unsigned char *base;
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS *nt;
+    DWORD img_size;
+    DWORD imp_rva;
+    const IMAGE_IMPORT_DESCRIPTOR *desc;
+    int patched = 0;
+
+    if (!dll_name || !target_fn || !hook_fn || !out_orig) {
+        return 0;
+    }
+    base = (unsigned char *)GetModuleHandleA(NULL);
+    if (!base) {
+        return 0;
+    }
+    dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 ||
+        (DWORD)dos->e_lfanew > 0x100000u) {
+        return 0;
+    }
+    nt = (const IMAGE_NT_HEADERS *)(base + (DWORD)dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) {
+        return 0;
+    }
+    img_size = nt->OptionalHeader.SizeOfImage;
+    if (img_size < sizeof(IMAGE_DOS_HEADER) + sizeof(IMAGE_NT_HEADERS)) {
+        return 0;
+    }
+    if (nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT) {
+        return 0;
+    }
+    imp_rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    if (imp_rva == 0 || imp_rva + sizeof(IMAGE_IMPORT_DESCRIPTOR) > img_size) {
+        return 0;
+    }
+
+    for (desc = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp_rva);
+         (DWORD)((const unsigned char *)desc - base) + sizeof(*desc) <= img_size &&
+         desc->Name != 0;
+         desc++) {
+        const char *mod_name;
+        void **thunk;
+
+        if (desc->Name >= img_size || desc->FirstThunk == 0 ||
+            desc->FirstThunk + sizeof(void *) > img_size) {
+            continue;
+        }
+        mod_name = (const char *)(base + desc->Name);
+        if (y2kbox_stricmp_ascii(mod_name, dll_name) != 0) {
+            continue;
+        }
+        for (thunk = (void **)(base + desc->FirstThunk);
+             (DWORD)((const unsigned char *)thunk - base) + sizeof(void *) <= img_size &&
+             *thunk != NULL;
+             thunk++) {
+            if (*thunk == target_fn) {
+                DWORD old_prot = 0;
+                InterlockedCompareExchangePointer(out_orig, target_fn, NULL);
+                if (VirtualProtect(thunk, sizeof(void *),
+                                   PAGE_READWRITE, &old_prot)) {
+                    InterlockedExchangePointer(thunk, hook_fn);
+                    VirtualProtect(thunk, sizeof(void *), old_prot, &old_prot);
+                    patched = 1;
+                }
+            }
+        }
+    }
+    return patched;
+}
+
 static const Y2KBoxGpuProfile *get_active_profile(void)
 {
     LONG state = InterlockedCompareExchange(&g_profile_state, 0, 0);
@@ -80,7 +175,7 @@ typedef HRESULT (WINAPI *PFN_D3D9_CreateDevice)(
 typedef HRESULT (WINAPI *PFN_D3D9_Dev_ValidateDevice)(
     void *self, DWORD *num_passes);
 
-static PFN_Direct3DCreate9 g_orig_Direct3DCreate9 = NULL;
+static void *g_orig_Direct3DCreate9 = NULL;
 static void *g_orig_D3D9_GetAdapterIdentifier = NULL;
 static void *g_orig_D3D9_CreateDevice = NULL;
 static void *g_orig_D3D9_Dev_ValidateDevice = NULL;
@@ -159,7 +254,9 @@ static HRESULT WINAPI hook_D3D9_CreateDevice(
 
 static void *WINAPI hook_Direct3DCreate9(UINT sdk_version)
 {
-    void *obj = g_orig_Direct3DCreate9 ? g_orig_Direct3DCreate9(sdk_version) : NULL;
+    PFN_Direct3DCreate9 orig = (PFN_Direct3DCreate9)g_orig_Direct3DCreate9;
+    void *obj = orig ? orig(sdk_version) : NULL;
+    InterlockedExchange(&g_d3d9_called, 1);
     if (y2kbox_d3d9_trace_enabled()) {
         char buf[128];
         snprintf(buf, sizeof(buf), "Direct3DCreate9(sdk=%u) -> %p", sdk_version, obj);
@@ -221,9 +318,16 @@ static void try_hook_d3d9(HMODULE mod, int allow_trace_log)
     if (!mod || InterlockedCompareExchange(&g_d3d9_hooked, 1, 0) != 0) {
         return;
     }
-    fn = (void *)GetProcAddress(mod, "Direct3DCreate9");
+    fn = (void *)raw_get_proc_address(mod, "Direct3DCreate9");
     if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_Direct3DCreate9,
-                                        (void **)&g_orig_Direct3DCreate9)) {
+                                        &g_orig_Direct3DCreate9)) {
+        if (fn && try_patch_main_iat("d3d9.dll", fn, (void *)hook_Direct3DCreate9,
+                                     &g_orig_Direct3DCreate9)) {
+            if (allow_trace_log && y2kbox_d3d9_trace_enabled()) {
+                y2kbox_d3d9_trace_write("Direct3DCreate9 hooked via main-module IAT fallback");
+            }
+            return;
+        }
         InterlockedExchange(&g_d3d9_hooked, 0);
         if (fn && allow_trace_log) {
             log_hotpatch_failure("Direct3DCreate9", mod, fn,
@@ -238,7 +342,7 @@ typedef void *(WINAPI *PFN_Direct3DCreate8)(UINT);
 typedef HRESULT (WINAPI *PFN_D3D8_GetAdapterIdentifier)(
     void *self, UINT adapter, DWORD flags, Y2K_D3DADAPTER_IDENTIFIER8 *ident);
 
-static PFN_Direct3DCreate8 g_orig_Direct3DCreate8 = NULL;
+static void *g_orig_Direct3DCreate8 = NULL;
 static void *g_orig_D3D8_GetAdapterIdentifier = NULL;
 static volatile LONG g_d3d8_hooked = 0;
 
@@ -262,7 +366,9 @@ static HRESULT WINAPI hook_D3D8_GetAdapterIdentifier(
 
 static void *WINAPI hook_Direct3DCreate8(UINT sdk_version)
 {
-    void *obj = g_orig_Direct3DCreate8 ? g_orig_Direct3DCreate8(sdk_version) : NULL;
+    PFN_Direct3DCreate8 orig = (PFN_Direct3DCreate8)g_orig_Direct3DCreate8;
+    void *obj = orig ? orig(sdk_version) : NULL;
+    InterlockedExchange(&g_d3d8_called, 1);
     if (y2kbox_d3d9_trace_enabled()) {
         char buf[192];
         snprintf(buf, sizeof(buf),
@@ -285,9 +391,16 @@ static void try_hook_d3d8(HMODULE mod, int allow_trace_log)
     if (!mod || InterlockedCompareExchange(&g_d3d8_hooked, 1, 0) != 0) {
         return;
     }
-    fn = (void *)GetProcAddress(mod, "Direct3DCreate8");
+    fn = (void *)raw_get_proc_address(mod, "Direct3DCreate8");
     if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_Direct3DCreate8,
-                                        (void **)&g_orig_Direct3DCreate8)) {
+                                        &g_orig_Direct3DCreate8)) {
+        if (fn && try_patch_main_iat("d3d8.dll", fn, (void *)hook_Direct3DCreate8,
+                                     &g_orig_Direct3DCreate8)) {
+            if (allow_trace_log && y2kbox_d3d9_trace_enabled()) {
+                y2kbox_d3d9_trace_write("Direct3DCreate8 hooked via main-module IAT fallback");
+            }
+            return;
+        }
         InterlockedExchange(&g_d3d8_hooked, 0);
         if (fn && allow_trace_log) {
             log_hotpatch_failure("Direct3DCreate8", mod, fn,
@@ -303,7 +416,7 @@ typedef HRESULT (WINAPI *PFN_DirectDrawCreateEx)(
 typedef HRESULT (WINAPI *PFN_DD7_GetDeviceIdentifier)(
     void *self, Y2K_DDDEVICEIDENTIFIER2 *dddi, DWORD flags);
 
-static PFN_DirectDrawCreateEx g_orig_DirectDrawCreateEx = NULL;
+static void *g_orig_DirectDrawCreateEx = NULL;
 static void *g_orig_DD7_GetDeviceIdentifier = NULL;
 static volatile LONG g_ddraw_hooked = 0;
 
@@ -328,8 +441,15 @@ static HRESULT WINAPI hook_DD7_GetDeviceIdentifier(
 static HRESULT WINAPI hook_DirectDrawCreateEx(
     GUID *lpGuid, void **lplpDD, const GUID *iid, void *pUnkOuter)
 {
-    HRESULT hr = g_orig_DirectDrawCreateEx ?
-        g_orig_DirectDrawCreateEx(lpGuid, lplpDD, iid, pUnkOuter) : E_FAIL;
+    PFN_DirectDrawCreateEx orig = (PFN_DirectDrawCreateEx)g_orig_DirectDrawCreateEx;
+    HRESULT hr = orig ? orig(lpGuid, lplpDD, iid, pUnkOuter) : E_FAIL;
+    InterlockedExchange(&g_ddraw_called, 1);
+    if (y2kbox_d3d9_trace_enabled()) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "DirectDrawCreateEx() -> hr=0x%08lX obj=%p",
+                 (unsigned long)hr, lplpDD ? *lplpDD : NULL);
+        y2kbox_d3d9_trace_write(buf);
+    }
     if (SUCCEEDED(hr) && lplpDD && *lplpDD && iid &&
         memcmp(iid, &Y2K_IID_IDirectDraw7, sizeof(GUID)) == 0) {
         /* IDirectDraw7::GetDeviceIdentifier is vtable slot 27 */
@@ -345,9 +465,9 @@ static void try_hook_ddraw(HMODULE mod)
     if (!mod || InterlockedCompareExchange(&g_ddraw_hooked, 1, 0) != 0) {
         return;
     }
-    fn = (void *)GetProcAddress(mod, "DirectDrawCreateEx");
+    fn = (void *)raw_get_proc_address(mod, "DirectDrawCreateEx");
     if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreateEx,
-                                        (void **)&g_orig_DirectDrawCreateEx)) {
+                                        &g_orig_DirectDrawCreateEx)) {
         InterlockedExchange(&g_ddraw_hooked, 0);
     }
 }
@@ -534,6 +654,96 @@ static HMODULE WINAPI hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     return mod;
 }
 
+/* --- GetProcAddress & CreateWindowEx hooks (catch late/non-hotpatch D3D8/9) --- */
+
+static FARPROC WINAPI hook_GetProcAddress(HMODULE hModule, LPCSTR lpProcName)
+{
+    FARPROC p = g_orig_GetProcAddress ?
+        g_orig_GetProcAddress(hModule, lpProcName) : NULL;
+
+    if (p && ((uintptr_t)lpProcName > 0xFFFFu) && lpProcName[0] == 'D') {
+        if (strcmp(lpProcName, "Direct3DCreate8") == 0) {
+            try_hook_d3d8(hModule, 1);
+            if (InterlockedCompareExchange(&g_d3d8_hooked, 0, 0) == 0) {
+                InterlockedCompareExchangePointer(
+                    &g_orig_Direct3DCreate8, (void *)p, NULL);
+                return (FARPROC)(void *)hook_Direct3DCreate8;
+            }
+        } else if (strcmp(lpProcName, "Direct3DCreate9") == 0) {
+            try_hook_d3d9(hModule, 1);
+            if (InterlockedCompareExchange(&g_d3d9_hooked, 0, 0) == 0) {
+                InterlockedCompareExchangePointer(
+                    &g_orig_Direct3DCreate9, (void *)p, NULL);
+                return (FARPROC)(void *)hook_Direct3DCreate9;
+            }
+        } else if (strcmp(lpProcName, "DirectDrawCreateEx") == 0) {
+            try_hook_ddraw(hModule);
+            if (InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0) {
+                InterlockedCompareExchangePointer(
+                    &g_orig_DirectDrawCreateEx, (void *)p, NULL);
+                return (FARPROC)(void *)hook_DirectDrawCreateEx;
+            }
+        }
+    }
+    return p;
+}
+
+typedef HWND (WINAPI *PFN_CreateWindowExA)(
+    DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int,
+    HWND, HMENU, HINSTANCE, LPVOID);
+typedef HWND (WINAPI *PFN_CreateWindowExW)(
+    DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int,
+    HWND, HMENU, HINSTANCE, LPVOID);
+
+static PFN_CreateWindowExA g_orig_CreateWindowExA = NULL;
+static PFN_CreateWindowExW g_orig_CreateWindowExW = NULL;
+
+static void maybe_check_gfx_and_log_attach(void)
+{
+    check_and_hook_loaded_gfx_dlls(1);
+    if (y2kbox_d3d9_trace_enabled() &&
+        InterlockedCompareExchange(&g_d3d9_called, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_d3d8_called, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_ddraw_called, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_attach_diag_logged, 1, 0) == 0) {
+        char buf[256];
+        snprintf(buf, sizeof(buf),
+                 "attach_diag hooks=0x%lX d3d9=%p(h=%ld) d3d8=%p(h=%ld) ddraw=%p(h=%ld)",
+                 (unsigned long)InterlockedCompareExchange(&g_dllmain_hook_mask, 0, 0),
+                 (void *)GetModuleHandleA("d3d9.dll"),
+                 (long)InterlockedCompareExchange(&g_d3d9_hooked, 0, 0),
+                 (void *)GetModuleHandleA("d3d8.dll"),
+                 (long)InterlockedCompareExchange(&g_d3d8_hooked, 0, 0),
+                 (void *)GetModuleHandleA("ddraw.dll"),
+                 (long)InterlockedCompareExchange(&g_ddraw_hooked, 0, 0));
+        y2kbox_d3d9_trace_write(buf);
+    }
+}
+
+static HWND WINAPI hook_CreateWindowExA(
+    DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName, DWORD dwStyle,
+    int X, int Y, int nWidth, int nHeight,
+    HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
+{
+    maybe_check_gfx_and_log_attach();
+    return g_orig_CreateWindowExA ?
+        g_orig_CreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle,
+                               X, Y, nWidth, nHeight,
+                               hWndParent, hMenu, hInstance, lpParam) : NULL;
+}
+
+static HWND WINAPI hook_CreateWindowExW(
+    DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR lpWindowName, DWORD dwStyle,
+    int X, int Y, int nWidth, int nHeight,
+    HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
+{
+    maybe_check_gfx_and_log_attach();
+    return g_orig_CreateWindowExW ?
+        g_orig_CreateWindowExW(dwExStyle, lpClassName, lpWindowName, dwStyle,
+                               X, Y, nWidth, nHeight,
+                               hWndParent, hMenu, hInstance, lpParam) : NULL;
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 {
     (void)reserved;
@@ -541,6 +751,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
     if (reason == DLL_PROCESS_ATTACH) {
         HMODULE hKernel32;
         HMODULE hUser32;
+        LONG mask = 0;
 
         DisableThreadLibraryCalls(hinst);
         if (y2kbox_should_skip_current_process()) {
@@ -549,30 +760,58 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 
         hKernel32 = GetModuleHandleA("kernel32.dll");
         if (hKernel32) {
-            y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryA"),
-                                    (void *)hook_LoadLibraryA,
-                                    (void **)&g_orig_LoadLibraryA);
-            y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryW"),
-                                    (void *)hook_LoadLibraryW,
-                                    (void **)&g_orig_LoadLibraryW);
-            y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryExA"),
-                                    (void *)hook_LoadLibraryExA,
-                                    (void **)&g_orig_LoadLibraryExA);
-            y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryExW"),
-                                    (void *)hook_LoadLibraryExW,
-                                    (void **)&g_orig_LoadLibraryExW);
+            if (y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryA"),
+                                        (void *)hook_LoadLibraryA,
+                                        (void **)&g_orig_LoadLibraryA)) {
+                mask |= (1L << 0);
+            }
+            if (y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryW"),
+                                        (void *)hook_LoadLibraryW,
+                                        (void **)&g_orig_LoadLibraryW)) {
+                mask |= (1L << 1);
+            }
+            if (y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryExA"),
+                                        (void *)hook_LoadLibraryExA,
+                                        (void **)&g_orig_LoadLibraryExA)) {
+                mask |= (1L << 2);
+            }
+            if (y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "LoadLibraryExW"),
+                                        (void *)hook_LoadLibraryExW,
+                                        (void **)&g_orig_LoadLibraryExW)) {
+                mask |= (1L << 3);
+            }
+            if (y2kbox_install_hotpatch((void *)GetProcAddress(hKernel32, "GetProcAddress"),
+                                        (void *)hook_GetProcAddress,
+                                        (void **)&g_orig_GetProcAddress)) {
+                mask |= (1L << 6);
+            }
         }
 
         hUser32 = GetModuleHandleA("user32.dll");
         if (hUser32) {
-            y2kbox_install_hotpatch((void *)GetProcAddress(hUser32, "EnumDisplayDevicesA"),
-                                    (void *)hook_EnumDisplayDevicesA,
-                                    (void **)&g_orig_EnumDisplayDevicesA);
-            y2kbox_install_hotpatch((void *)GetProcAddress(hUser32, "EnumDisplayDevicesW"),
-                                    (void *)hook_EnumDisplayDevicesW,
-                                    (void **)&g_orig_EnumDisplayDevicesW);
+            if (y2kbox_install_hotpatch((void *)raw_get_proc_address(hUser32, "EnumDisplayDevicesA"),
+                                        (void *)hook_EnumDisplayDevicesA,
+                                        (void **)&g_orig_EnumDisplayDevicesA)) {
+                mask |= (1L << 4);
+            }
+            if (y2kbox_install_hotpatch((void *)raw_get_proc_address(hUser32, "EnumDisplayDevicesW"),
+                                        (void *)hook_EnumDisplayDevicesW,
+                                        (void **)&g_orig_EnumDisplayDevicesW)) {
+                mask |= (1L << 5);
+            }
+            if (y2kbox_install_hotpatch((void *)raw_get_proc_address(hUser32, "CreateWindowExA"),
+                                        (void *)hook_CreateWindowExA,
+                                        (void **)&g_orig_CreateWindowExA)) {
+                mask |= (1L << 7);
+            }
+            if (y2kbox_install_hotpatch((void *)raw_get_proc_address(hUser32, "CreateWindowExW"),
+                                        (void *)hook_CreateWindowExW,
+                                        (void **)&g_orig_CreateWindowExW)) {
+                mask |= (1L << 8);
+            }
         }
 
+        InterlockedExchange(&g_dllmain_hook_mask, mask);
         check_and_hook_loaded_gfx_dlls(0);
     }
     return TRUE;

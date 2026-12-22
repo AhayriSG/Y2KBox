@@ -17374,13 +17374,27 @@ static bool vmsvga3d_dxvk_surface_upload_buffer_range(
             next_ring_high = MAX(surface->d3d9_ring_high,
                                  (uint32_t)(abs_off + size));
             add_nooverwrite_bytes = true;
-        } else if (shadow_size == surface->d3d9_length) {
-            did_ring_wrap = is_ring_vb && host_len > surface->d3d9_length;
+        } else if (is_ring_vb && host_len > surface->d3d9_length) {
             /*
              * A sub-allocated ring generation grew past the end of host_len;
-             * wrap cleanly to base 0 with D3DLOCK_DISCARD from shadow so
-             * earlier bytes in this generation remain intact.
+             * wrap cleanly to base 0 with a sparse D3DLOCK_DISCARD copying
+             * only [offset, offset + size). Untouched guest ranges remain
+             * absent in d3d9_gen_populated and are backfilled on demand from
+             * shadow_data before any draw that reads them.
              */
+            did_ring_wrap = true;
+            lock_offset = offset;
+            lock_size = size;
+            copy_src = (const uint8_t *)shadow_data + offset;
+            copy_size = size;
+            lock_flags = VMSVGA3D_DXVK_D3DLOCK_DISCARD;
+            lock_flags_stat = QEMU_PERF_DXVK_UPLOAD_BUFFER_LOCK_DISCARD;
+            next_ring_base = 0;
+            next_ring_high = offset + size;
+            clear_generation = true;
+            sparse_generation = !full_range;
+        } else if (shadow_size == surface->d3d9_length) {
+            /* Non-ring fallback when abs_off exceeds host_len. */
             lock_offset = 0;
             lock_size = surface->d3d9_length;
             copy_src = (const uint8_t *)shadow_data;

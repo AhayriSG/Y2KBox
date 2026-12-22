@@ -577,7 +577,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
 
 #if defined(__x86_64__) && defined(__SSE2__)
 #if SHIFT == 1
-#define SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)        \
+#define SSE_HELPER_P_FAST(name, F, BAD32V_A, BAD32V_B, BAD64V_A, BAD64V_B, MM_PS, MM_PD) \
     static __attribute__((noinline, cold)) void                         \
     glue(sse_slow_ ## name ## ps, SUFFIX)(CPUX86State *env,             \
             Reg *d, Reg *v, Reg *s, uintptr_t ra)                       \
@@ -609,8 +609,8 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             __m128i bad;                                                \
             memcpy(&a, &v->ZMM_L(0), sizeof(a));                        \
             memcpy(&b, &s->ZMM_L(0), sizeof(b));                        \
-            bad = _mm_or_si128(BAD32V(_mm_castps_si128(a)),             \
-                               BAD32V(_mm_castps_si128(b)));            \
+            bad = _mm_or_si128(BAD32V_A(_mm_castps_si128(a)),           \
+                               BAD32V_B(_mm_castps_si128(b)));          \
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128 r = MM_PS(a, b);                                 \
                 fp_note_sse_fast();                                     \
@@ -653,8 +653,8 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             __m128i bad;                                                \
             memcpy(&a, &v->ZMM_Q(0), sizeof(a));                        \
             memcpy(&b, &s->ZMM_Q(0), sizeof(b));                        \
-            bad = _mm_or_si128(BAD64V(_mm_castpd_si128(a)),             \
-                               BAD64V(_mm_castpd_si128(b)));            \
+            bad = _mm_or_si128(BAD64V_A(_mm_castpd_si128(a)),           \
+                               BAD64V_B(_mm_castpd_si128(b)));          \
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128d r = MM_PD(a, b);                                \
                 fp_note_sse_fast();                                     \
@@ -666,7 +666,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
         glue(sse_slow_ ## name ## pd, SUFFIX)(env, d, v, s, GETPC());   \
     }
 #else
-#define SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)        \
+#define SSE_HELPER_P_FAST(name, F, BAD32V_A, BAD32V_B, BAD64V_A, BAD64V_B, MM_PS, MM_PD) \
     static __attribute__((noinline, cold)) void                         \
     glue(sse_slow_ ## name ## ps, SUFFIX)(CPUX86State *env,             \
             Reg *d, Reg *v, Reg *s, uintptr_t ra)                       \
@@ -701,10 +701,10 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             memcpy(&a1, &v->ZMM_L(4), sizeof(a1));                      \
             memcpy(&b1, &s->ZMM_L(4), sizeof(b1));                      \
             bad = _mm_or_si128(                                         \
-                      _mm_or_si128(BAD32V(_mm_castps_si128(a0)),        \
-                                   BAD32V(_mm_castps_si128(b0))),       \
-                      _mm_or_si128(BAD32V(_mm_castps_si128(a1)),        \
-                                   BAD32V(_mm_castps_si128(b1))));      \
+                      _mm_or_si128(BAD32V_A(_mm_castps_si128(a0)),      \
+                                   BAD32V_B(_mm_castps_si128(b0))),     \
+                      _mm_or_si128(BAD32V_A(_mm_castps_si128(a1)),      \
+                                   BAD32V_B(_mm_castps_si128(b1))));    \
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128 r0 = MM_PS(a0, b0);                              \
                 __m128 r1 = MM_PS(a1, b1);                              \
@@ -752,10 +752,10 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
             memcpy(&a1, &v->ZMM_Q(2), sizeof(a1));                      \
             memcpy(&b1, &s->ZMM_Q(2), sizeof(b1));                      \
             bad = _mm_or_si128(                                         \
-                      _mm_or_si128(BAD64V(_mm_castpd_si128(a0)),        \
-                                   BAD64V(_mm_castpd_si128(b0))),       \
-                      _mm_or_si128(BAD64V(_mm_castpd_si128(a1)),        \
-                                   BAD64V(_mm_castpd_si128(b1))));      \
+                      _mm_or_si128(BAD64V_A(_mm_castpd_si128(a0)),      \
+                                   BAD64V_B(_mm_castpd_si128(b0))),     \
+                      _mm_or_si128(BAD64V_A(_mm_castpd_si128(a1)),      \
+                                   BAD64V_B(_mm_castpd_si128(b1))));    \
             if (likely(sse_v128_is_zero(bad))) {                        \
                 __m128d r0 = MM_PD(a0, b0);                             \
                 __m128d r1 = MM_PD(a1, b1);                             \
@@ -771,8 +771,8 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
 #endif
 
 #if SHIFT == 1
-#define SSE_HELPER_S_FAST(name, F, SAFE32, SAFE64, BAD32V, BAD64V, MM_PS, MM_PD, MM_SS, MM_SD) \
-    SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)            \
+#define SSE_HELPER_S_FAST(name, F, SAFE32_A, SAFE32_B, SAFE64_A, SAFE64_B, BAD32V_A, BAD32V_B, BAD64V_A, BAD64V_B, MM_PS, MM_PD, MM_SS, MM_SD) \
+    SSE_HELPER_P_FAST(name, F, BAD32V_A, BAD32V_B, BAD64V_A, BAD64V_B, MM_PS, MM_PD) \
                                                                         \
     static __attribute__((noinline, cold)) void                         \
     sse_slow_ ## name ## ss(CPUX86State *env, Reg *d, Reg *v, Reg *s,   \
@@ -800,7 +800,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     void HELPER(name ## ss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
     {                                                                   \
         if (likely(sse_fast_ready(env) &&                               \
-                   SAFE32(v->ZMM_L(0)) && SAFE32(s->ZMM_L(0)))) {       \
+                   SAFE32_A(v->ZMM_L(0)) && SAFE32_B(s->ZMM_L(0)))) {   \
             fp_note_sse_fast();                                         \
             if (likely(d == v)) {                                       \
                 float fa, fb, fr;                                       \
@@ -849,7 +849,7 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
     void HELPER(name ## sd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)   \
     {                                                                   \
         if (likely(sse_fast_ready(env) &&                               \
-                   SAFE64(v->ZMM_Q(0)) && SAFE64(s->ZMM_Q(0)))) {       \
+                   SAFE64_A(v->ZMM_Q(0)) && SAFE64_B(s->ZMM_Q(0)))) {   \
             fp_note_sse_fast();                                         \
             if (likely(d == v)) {                                       \
                 double da, db, dr;                                      \
@@ -872,19 +872,34 @@ void glue(HELPER(pshufhw), SUFFIX)(Reg *d, Reg *s, int order)
         sse_slow_ ## name ## sd(env, d, v, s, GETPC());                 \
     }
 #else
-#define SSE_HELPER_S_FAST(name, F, SAFE32, SAFE64, BAD32V, BAD64V, MM_PS, MM_PD, MM_SS, MM_SD) \
-    SSE_HELPER_P_FAST(name, F, BAD32V, BAD64V, MM_PS, MM_PD)
+#define SSE_HELPER_S_FAST(name, F, SAFE32_A, SAFE32_B, SAFE64_A, SAFE64_B, BAD32V_A, BAD32V_B, BAD64V_A, BAD64V_B, MM_PS, MM_PD, MM_SS, MM_SD) \
+    SSE_HELPER_P_FAST(name, F, BAD32V_A, BAD32V_B, BAD64V_A, BAD64V_B, MM_PS, MM_PD)
 #endif
 
-SSE_HELPER_S_FAST(add, FPU_ADD, sse_f32_safe_add, sse_f64_safe_add,
-                  sse_f32x4_bad_add, sse_f64x2_bad_add,
+SSE_HELPER_S_FAST(add, FPU_ADD,
+                  sse_f32_safe_add, sse_f32_safe_add,
+                  sse_f64_safe_add, sse_f64_safe_add,
+                  sse_f32x4_bad_add, sse_f32x4_bad_add,
+                  sse_f64x2_bad_add, sse_f64x2_bad_add,
                   _mm_add_ps, _mm_add_pd, _mm_add_ss, _mm_add_sd)
-SSE_HELPER_S_FAST(sub, FPU_SUB, sse_f32_safe_add, sse_f64_safe_add,
-                  sse_f32x4_bad_add, sse_f64x2_bad_add,
+SSE_HELPER_S_FAST(sub, FPU_SUB,
+                  sse_f32_safe_add, sse_f32_safe_add,
+                  sse_f64_safe_add, sse_f64_safe_add,
+                  sse_f32x4_bad_add, sse_f32x4_bad_add,
+                  sse_f64x2_bad_add, sse_f64x2_bad_add,
                   _mm_sub_ps, _mm_sub_pd, _mm_sub_ss, _mm_sub_sd)
-SSE_HELPER_S_FAST(mul, FPU_MUL, sse_f32_safe_mul, sse_f64_safe_mul,
-                  sse_f32x4_bad_mul, sse_f64x2_bad_mul,
+SSE_HELPER_S_FAST(mul, FPU_MUL,
+                  sse_f32_safe_mul, sse_f32_safe_mul,
+                  sse_f64_safe_mul, sse_f64_safe_mul,
+                  sse_f32x4_bad_mul, sse_f32x4_bad_mul,
+                  sse_f64x2_bad_mul, sse_f64x2_bad_mul,
                   _mm_mul_ps, _mm_mul_pd, _mm_mul_ss, _mm_mul_sd)
+SSE_HELPER_S_FAST(div, FPU_DIV,
+                  sse_f32_safe_mul, sse_f32_safe_div_rhs,
+                  sse_f64_safe_mul, sse_f64_safe_div_rhs,
+                  sse_f32x4_bad_mul, sse_f32x4_bad_div_rhs,
+                  sse_f64x2_bad_mul, sse_f64x2_bad_div_rhs,
+                  _mm_div_ps, _mm_div_pd, _mm_div_ss, _mm_div_sd)
 
 #undef SSE_HELPER_P_FAST
 #undef SSE_HELPER_S_FAST
@@ -892,14 +907,44 @@ SSE_HELPER_S_FAST(mul, FPU_MUL, sse_f32_safe_mul, sse_f64_safe_mul,
 SSE_HELPER_S(add, FPU_ADD)
 SSE_HELPER_S(sub, FPU_SUB)
 SSE_HELPER_S(mul, FPU_MUL)
-#endif
 SSE_HELPER_S(div, FPU_DIV)
+#endif
 SSE_HELPER_S(min, FPU_MIN)
 SSE_HELPER_S(max, FPU_MAX)
 
 void glue(HELPER(sqrtps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+#if defined(__x86_64__) && defined(__SSE2__)
+    if (likely(sse_fast_ready(env))) {
+#if SHIFT == 1
+        __m128 a;
+        memcpy(&a, &s->ZMM_L(0), sizeof(a));
+        if (likely(sse_v128_is_zero(sse_f32x4_bad_sqrt(_mm_castps_si128(a))))) {
+            __m128 r = _mm_sqrt_ps(a);
+            fp_note_sse_fast();
+            memcpy(&d->ZMM_L(0), &r, sizeof(r));
+            return;
+        }
+#else
+        __m128 a0, a1;
+        __m128i bad;
+        memcpy(&a0, &s->ZMM_L(0), sizeof(a0));
+        memcpy(&a1, &s->ZMM_L(4), sizeof(a1));
+        bad = _mm_or_si128(sse_f32x4_bad_sqrt(_mm_castps_si128(a0)),
+                           sse_f32x4_bad_sqrt(_mm_castps_si128(a1)));
+        if (likely(sse_v128_is_zero(bad))) {
+            __m128 r0 = _mm_sqrt_ps(a0);
+            __m128 r1 = _mm_sqrt_ps(a1);
+            fp_note_sse_fast();
+            memcpy(&d->ZMM_L(0), &r0, sizeof(r0));
+            memcpy(&d->ZMM_L(4), &r1, sizeof(r1));
+            return;
+        }
+#endif
+    }
+    fp_note_sse_soft();
+#endif
     if (unlikely(sse_has_unmasked_excp(env))) {
         int old_flags = get_float_exception_flags(&env->sse_status);
         float32 tmp[2 << SHIFT];
@@ -921,6 +966,36 @@ void glue(HELPER(sqrtps), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 void glue(HELPER(sqrtpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 {
     int i;
+#if defined(__x86_64__) && defined(__SSE2__)
+    if (likely(sse_fast_ready(env))) {
+#if SHIFT == 1
+        __m128d a;
+        memcpy(&a, &s->ZMM_Q(0), sizeof(a));
+        if (likely(sse_v128_is_zero(sse_f64x2_bad_sqrt(_mm_castpd_si128(a))))) {
+            __m128d r = _mm_sqrt_pd(a);
+            fp_note_sse_fast();
+            memcpy(&d->ZMM_Q(0), &r, sizeof(r));
+            return;
+        }
+#else
+        __m128d a0, a1;
+        __m128i bad;
+        memcpy(&a0, &s->ZMM_Q(0), sizeof(a0));
+        memcpy(&a1, &s->ZMM_Q(2), sizeof(a1));
+        bad = _mm_or_si128(sse_f64x2_bad_sqrt(_mm_castpd_si128(a0)),
+                           sse_f64x2_bad_sqrt(_mm_castpd_si128(a1)));
+        if (likely(sse_v128_is_zero(bad))) {
+            __m128d r0 = _mm_sqrt_pd(a0);
+            __m128d r1 = _mm_sqrt_pd(a1);
+            fp_note_sse_fast();
+            memcpy(&d->ZMM_Q(0), &r0, sizeof(r0));
+            memcpy(&d->ZMM_Q(2), &r1, sizeof(r1));
+            return;
+        }
+#endif
+    }
+    fp_note_sse_soft();
+#endif
     if (unlikely(sse_has_unmasked_excp(env))) {
         int old_flags = get_float_exception_flags(&env->sse_status);
         float64 tmp[1 << SHIFT];
@@ -943,6 +1018,27 @@ void glue(HELPER(sqrtpd), SUFFIX)(CPUX86State *env, Reg *d, Reg *s)
 void HELPER(sqrtss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 {
     int i;
+#if defined(__x86_64__) && defined(__SSE2__)
+    if (likely(sse_fast_ready(env) && sse_f32_safe_sqrt(s->ZMM_L(0)))) {
+        fp_note_sse_fast();
+        if (likely(d == v)) {
+            float fa, fr;
+            memcpy(&fa, &s->ZMM_L(0), sizeof(fa));
+            fr = _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(fa)));
+            memcpy(&d->ZMM_L(0), &fr, sizeof(fr));
+        } else {
+            __m128 va, r;
+            float fs;
+            memcpy(&va, &v->ZMM_L(0), sizeof(va));
+            memcpy(&fs, &s->ZMM_L(0), sizeof(fs));
+            r = _mm_sqrt_ss(_mm_set_ss(fs));
+            r = _mm_move_ss(va, r);
+            memcpy(&d->ZMM_L(0), &r, sizeof(r));
+        }
+        return;
+    }
+    fp_note_sse_soft();
+#endif
     if (unlikely(sse_has_unmasked_excp(env))) {
         int old_flags = get_float_exception_flags(&env->sse_status);
         float32 r;
@@ -964,6 +1060,26 @@ void HELPER(sqrtss)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 void HELPER(sqrtsd)(CPUX86State *env, Reg *d, Reg *v, Reg *s)
 {
     int i;
+#if defined(__x86_64__) && defined(__SSE2__)
+    if (likely(sse_fast_ready(env) && sse_f64_safe_sqrt(s->ZMM_Q(0)))) {
+        fp_note_sse_fast();
+        if (likely(d == v)) {
+            double da, dr;
+            memcpy(&da, &s->ZMM_Q(0), sizeof(da));
+            dr = _mm_cvtsd_f64(_mm_sqrt_sd(_mm_set_sd(da), _mm_set_sd(da)));
+            memcpy(&d->ZMM_Q(0), &dr, sizeof(dr));
+        } else {
+            __m128d va, r;
+            double ds;
+            memcpy(&va, &v->ZMM_Q(0), sizeof(va));
+            memcpy(&ds, &s->ZMM_Q(0), sizeof(ds));
+            r = _mm_sqrt_sd(va, _mm_set_sd(ds));
+            memcpy(&d->ZMM_Q(0), &r, sizeof(r));
+        }
+        return;
+    }
+    fp_note_sse_soft();
+#endif
     if (unlikely(sse_has_unmasked_excp(env))) {
         int old_flags = get_float_exception_flags(&env->sse_status);
         float64 r;

@@ -73,6 +73,7 @@ enum {
     HX87_CC_AE = 0x3,
     HX87_CC_E  = 0x4,
     HX87_CC_NE = 0x5,
+    HX87_CC_A  = 0x7,
 };
 
 static void hx87_push(HX87EmitBuf *b, int reg)
@@ -231,20 +232,23 @@ static void hx87_patch8(HX87EmitBuf *b, uint8_t *patch)
 /*
  * Emit one shared slow-path tail stub.
  *
- * kind == 0: m32/m64 (entry pushed rax, rcx, rdx; val at [rsp+16]; returns via ret)
- * kind == 1: reg     (entry pushed rax, rcx, rdx, r8; st_index at [rsp+40]; returns via ret 8)
- *
- * On entry to stub: %rsp % 16 == 0, rax = helper function pointer, rbp = env (TCG_AREG0).
+ * kind == 0: m32/m64 (entry pushed rax, rcx, rdx; rsp%16==0; val at [rsp+16]; returns via ret)
+ * kind == 1: reg     (entry pushed rax, rcx, rdx, r8; rsp%16==0; st_index at [rsp+40]; ret 8)
+ * kind == 2: op0     (entry pushed rax, rcx, rdx; rsp%16==0; 1-arg fn(env); ret)
+ * kind == 3: to_int  (entry pushed rcx, rdx; rsp%16==8; 1-arg int32/64 fn(env); ret in rax)
+ * kind == 4: fcomi   (entry pushed rcx, rdx, r8; rsp%16==8; st_index at [rsp+32]; reloads eax=cc_src; ret 8)
  */
 static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
-                                    bool win64_abi, bool use_avx)
+                                    bool win64_abi, bool use_avx,
+                                    size_t ofs_cc_src)
 {
     uint8_t *entry;
+    bool tramp_saved_r8 = (kind == 1 || kind == 4);
     uint32_t vec_stride = use_avx ? 32 : 16;
     /* Win64 only preserves XMM6..15 low 128b; YMM6..15 upper 128b are volatile. */
     uint32_t vec_count = (win64_abi && !use_avx) ? 6 : 16;
     uint32_t shadow = win64_abi ? 32 : 0;
-    uint32_t align_pad = (kind == 1) ? 8 : 0;
+    uint32_t align_pad = (kind == 1 || kind == 3) ? 8 : 0;
     uint32_t frame = shadow + vec_count * vec_stride + align_pad;
     uint32_t pushed_here;
     uint32_t arg2_ofs = 0;
@@ -254,7 +258,7 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
     entry = b->ptr;
 
     if (win64_abi) {
-        if (kind == 1) {
+        if (tramp_saved_r8) {
             hx87_push(b, HX87_R9);
             hx87_push(b, HX87_R10);
             hx87_push(b, HX87_R11);
@@ -269,13 +273,13 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
     } else {
         hx87_push(b, HX87_RSI);
         hx87_push(b, HX87_RDI);
-        if (kind != 1) {
+        if (!tramp_saved_r8) {
             hx87_push(b, HX87_R8);
         }
         hx87_push(b, HX87_R9);
         hx87_push(b, HX87_R10);
         hx87_push(b, HX87_R11);
-        pushed_here = (kind == 1) ? 40 : 48;
+        pushed_here = tramp_saved_r8 ? 40 : 48;
     }
 
     hx87_sub_rsp(b, frame);
@@ -289,8 +293,10 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
 
     if (kind == 0) {
         arg2_ofs = frame + pushed_here + 16; /* saved rax = val */
-    } else {
+    } else if (kind == 1) {
         arg2_ofs = frame + pushed_here + 40; /* pushed imm8 = st_index */
+    } else if (kind == 4) {
+        arg2_ofs = frame + pushed_here + 32; /* pushed imm8 = st_index (no rax push) */
     }
 
     if (win64_abi) {
@@ -305,7 +311,7 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
             hx87_e8(b, 0x94);
             hx87_e8(b, 0x24);
             hx87_e32(b, arg2_ofs);
-        } else {
+        } else if (kind == 1 || kind == 4) {
             /* mov edx, [rsp + arg2_ofs] */
             hx87_e8(b, 0x8b);
             hx87_e8(b, 0x94);
@@ -324,7 +330,7 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
             hx87_e8(b, 0xb4);
             hx87_e8(b, 0x24);
             hx87_e32(b, arg2_ofs);
-        } else {
+        } else if (kind == 1 || kind == 4) {
             /* mov esi, [rsp + arg2_ofs] */
             hx87_e8(b, 0x8b);
             hx87_e8(b, 0xb4);
@@ -337,6 +343,13 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
     hx87_e8(b, 0xff);
     hx87_e8(b, 0xd0);
 
+    if (kind == 4) {
+        /* mov eax, dword ptr [rbp + ofs_cc_src] */
+        hx87_e8(b, 0x8b);
+        hx87_e8(b, 0x85);
+        hx87_e32(b, (uint32_t)ofs_cc_src);
+    }
+
     for (i = 0; i < vec_count; i++) {
         hx87_vec_rsp(b, (int)i, shadow + i * vec_stride, false, use_avx);
     }
@@ -347,25 +360,36 @@ static uint8_t *hx87_emit_slow_stub(HX87EmitBuf *b, int kind,
         hx87_pop(b, HX87_R11);
         hx87_pop(b, HX87_R10);
         hx87_pop(b, HX87_R9);
-        if (kind != 1) {
+        if (!tramp_saved_r8) {
             hx87_pop(b, HX87_R8);
         }
     } else {
         hx87_pop(b, HX87_R11);
         hx87_pop(b, HX87_R10);
         hx87_pop(b, HX87_R9);
-        if (kind != 1) {
+        if (!tramp_saved_r8) {
             hx87_pop(b, HX87_R8);
         }
         hx87_pop(b, HX87_RDI);
         hx87_pop(b, HX87_RSI);
     }
 
-    if (kind == 0) {
+    if (kind == 0 || kind == 2) {
         hx87_pop(b, HX87_RDX);
         hx87_pop(b, HX87_RCX);
         hx87_pop(b, HX87_RAX);
         hx87_e8(b, 0xc3); /* ret */
+    } else if (kind == 3) {
+        hx87_pop(b, HX87_RDX);
+        hx87_pop(b, HX87_RCX);
+        hx87_e8(b, 0xc3); /* ret (rax holds return value) */
+    } else if (kind == 4) {
+        hx87_pop(b, HX87_R8);
+        hx87_pop(b, HX87_RDX);
+        hx87_pop(b, HX87_RCX);
+        hx87_e8(b, 0xc2); /* ret 8 (eax holds cc_src) */
+        hx87_e8(b, 0x08);
+        hx87_e8(b, 0x00);
     } else {
         hx87_pop(b, HX87_R8);
         hx87_pop(b, HX87_RDX);
@@ -1280,13 +1304,672 @@ static uint8_t *hx87_emit_fcom_reg(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
     return entry;
 }
 
+
+/*
+ * Emit trampoline for FTST (compare ST(0) against +0.0).
+ * Preserves all host GPRs and XMM/YMM registers.
+ */
+static uint8_t *hx87_emit_ftst(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
+                               const uint8_t *slow_stub, void *helper_fn)
+{
+    uint8_t *slow_patches[8];
+    int nslow = 0;
+    uint8_t *entry;
+    int i;
+
+    hx87_align16(b);
+    entry = b->ptr;
+
+    hx87_push(b, HX87_RAX);
+    hx87_push(b, HX87_RCX);
+    hx87_push(b, HX87_RDX);
+
+    /* cmp byte ptr [rbp + ofs_hx87_sw_dirty], 0; je slow */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbd);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_sw_dirty);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* eax = env->fpstt & 7 */
+    hx87_e8(b, 0x8b);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for ST0 */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* rcx = &env->fpregs[eax] */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+
+    /* Validate ST0 (normal or zero) */
+    hx87_emit_check_f80(b, HX87_RCX, true, slow_patches, &nslow);
+
+    /* fldz; fldt [rcx]; fcompp (compares ST0 vs +0.0, pops both) */
+    hx87_e8(b, 0xd9);
+    hx87_e8(b, 0xee);
+    hx87_emit_fldt(b, HX87_RCX);
+    hx87_e8(b, 0xde);
+    hx87_e8(b, 0xd9);
+
+    hx87_emit_update_fcom_cc(b, cfg);
+
+    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
+    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+
+    hx87_pop(b, HX87_RDX);
+    hx87_pop(b, HX87_RCX);
+    hx87_pop(b, HX87_RAX);
+    hx87_e8(b, 0xc3);
+
+    /* slow: */
+    for (i = 0; i < nslow; i++) {
+        hx87_patch32(b, slow_patches[i]);
+    }
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0xb8);
+    hx87_e64(b, (uintptr_t)helper_fn);
+    hx87_jmp_target(b, slow_stub);
+    return entry;
+}
+
+/*
+ * Emit trampoline for FCOMPP / FUCOMPP (compare ST(0) vs ST(1), pop twice).
+ * Preserves all host GPRs and XMM/YMM registers.
+ */
+static uint8_t *hx87_emit_fcompp(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
+                                 const uint8_t *slow_stub, void *helper_fn)
+{
+    uint8_t *slow_patches[12];
+    int nslow = 0;
+    uint8_t *entry;
+    int i;
+
+    hx87_align16(b);
+    entry = b->ptr;
+
+    hx87_push(b, HX87_RAX);
+    hx87_push(b, HX87_RCX);
+    hx87_push(b, HX87_RDX);
+
+    /* cmp byte ptr [rbp + ofs_hx87_sw_dirty], 0; je slow */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbd);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_sw_dirty);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* eax = env->fpstt & 7 */
+    hx87_e8(b, 0x8b);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for ST0 */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* rcx = &env->fpregs[eax]; validate ST0 */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+    hx87_emit_check_f80(b, HX87_RCX, true, slow_patches, &nslow);
+
+    /* edx = (eax + 1) & 7 */
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x50);
+    hx87_e8(b, 0x01);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe2);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for ST1 */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x15);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* rcx = &env->fpregs[edx]; validate ST1 */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xd1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+    hx87_emit_check_f80(b, HX87_RCX, true, slow_patches, &nslow);
+
+    /* Both ST0 and ST1 validated: fldt [ST1]; fldt [ST0]; fcompp */
+    hx87_emit_fldt(b, HX87_RCX);
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+    hx87_emit_fldt(b, HX87_RCX);
+    hx87_e8(b, 0xde);
+    hx87_e8(b, 0xd9);
+
+    /* Pop twice: fptags[s0]=1, fptags[(s0+1)&7]=1, fpstt=(s0+2)&7 */
+    hx87_e8(b, 0xc6);
+    hx87_e8(b, 0x84);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x01);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xc0);
+    hx87_e8(b, 0x01);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+    hx87_e8(b, 0xc6);
+    hx87_e8(b, 0x84);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x01);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xc0);
+    hx87_e8(b, 0x01);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+
+    hx87_emit_update_fcom_cc(b, cfg);
+
+    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
+    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+
+    hx87_pop(b, HX87_RDX);
+    hx87_pop(b, HX87_RCX);
+    hx87_pop(b, HX87_RAX);
+    hx87_e8(b, 0xc3);
+
+    /* slow: */
+    for (i = 0; i < nslow; i++) {
+        hx87_patch32(b, slow_patches[i]);
+    }
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0xb8);
+    hx87_e64(b, (uintptr_t)helper_fn);
+    hx87_jmp_target(b, slow_stub);
+    return entry;
+}
+
+/*
+ * Emit trampoline for FCOMI/FCOMIP/FUCOMI/FUCOMIP ST(0), ST(i).
+ * Input: [rsp + 8] = st_index (popped via ret 8), rbp = env.
+ * Output: eax = CC_SRC (CC_C=0x01, CC_Z=0x40, CC_P=0x04).
+ */
+static uint8_t *hx87_emit_fcomi_reg(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
+                                    const uint8_t *slow_stub, bool do_pop,
+                                    void *helper_fn)
+{
+    uint8_t *slow_patches[12];
+    int nslow = 0;
+    uint8_t *entry;
+    int i;
+
+    hx87_align16(b);
+    entry = b->ptr;
+
+    hx87_push(b, HX87_RCX);
+    hx87_push(b, HX87_RDX);
+    hx87_push(b, HX87_R8);
+    /* [rsp + 32] = st_index */
+
+    /* cmp byte ptr [rbp + ofs_hx87_sw_dirty], 0; je slow */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbd);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_sw_dirty);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* eax = env->fpstt & 7 */
+    hx87_e8(b, 0x8b);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for ST0 */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* rcx = &env->fpregs[eax] */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+
+    /* edx = (eax + [rsp + 32]) & 7 */
+    hx87_e8(b, 0x8b);
+    hx87_e8(b, 0x54);
+    hx87_e8(b, 0x24);
+    hx87_e8(b, 32);
+    hx87_e8(b, 0x01);
+    hx87_e8(b, 0xc2);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe2);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for STN */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x15);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* r8 = &env->fpregs[edx] */
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe2);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x4c);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x84);
+    hx87_e8(b, 0x15);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+
+    /* Validate ST0 and STN (normal or zero) */
+    hx87_emit_check_f80(b, HX87_RCX, true, slow_patches, &nslow);
+    hx87_emit_check_f80(b, HX87_R8, true, slow_patches, &nslow);
+
+    /* fldt [r8]; fldt [rcx]; fcomip st(0), st(1); fstp st(0) */
+    hx87_emit_fldt(b, HX87_R8);
+    hx87_emit_fldt(b, HX87_RCX);
+    hx87_e8(b, 0xdf);
+    hx87_e8(b, 0xf1);
+    hx87_e8(b, 0xdd);
+    hx87_e8(b, 0xd8);
+
+    /* Branchlessly pack CF (bit 0) and ZF (bit 6) into edx; PF is 0 */
+    hx87_e8(b, 0x0f); hx87_e8(b, 0x92); hx87_e8(b, 0xc2); /* setb dl */
+    hx87_e8(b, 0x0f); hx87_e8(b, 0x94); hx87_e8(b, 0xc1); /* sete cl */
+    hx87_e8(b, 0x0f); hx87_e8(b, 0xb6); hx87_e8(b, 0xd2); /* movzx edx, dl */
+    hx87_e8(b, 0x0f); hx87_e8(b, 0xb6); hx87_e8(b, 0xc9); /* movzx ecx, cl */
+    hx87_e8(b, 0xc1); hx87_e8(b, 0xe1); hx87_e8(b, 0x06); /* shl ecx, 6 */
+    hx87_e8(b, 0x09); hx87_e8(b, 0xca);                   /* or edx, ecx */
+
+    if (do_pop) {
+        hx87_e8(b, 0xc6);
+        hx87_e8(b, 0x84);
+        hx87_e8(b, 0x05);
+        hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+        hx87_e8(b, 0x01);
+        hx87_e8(b, 0x83);
+        hx87_e8(b, 0xc0);
+        hx87_e8(b, 0x01);
+        hx87_e8(b, 0x83);
+        hx87_e8(b, 0xe0);
+        hx87_e8(b, 0x07);
+        hx87_e8(b, 0x89);
+        hx87_e8(b, 0x85);
+        hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+    }
+
+    /* mov eax, edx (return CC_SRC in eax before inc_counter clobbers rdx) */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xd0);
+
+    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
+    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+
+    hx87_pop(b, HX87_R8);
+    hx87_pop(b, HX87_RDX);
+    hx87_pop(b, HX87_RCX);
+    hx87_e8(b, 0xc2); /* ret 8 */
+    hx87_e8(b, 0x08);
+    hx87_e8(b, 0x00);
+
+    /* slow: */
+    for (i = 0; i < nslow; i++) {
+        hx87_patch32(b, slow_patches[i]);
+    }
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0xb8);
+    hx87_e64(b, (uintptr_t)helper_fn);
+    hx87_jmp_target(b, slow_stub);
+    return entry;
+}
+
+/*
+ * Emit trampoline for FIST (width=2) / FISTL (width=4) / FISTLL (width=8).
+ * Output: rax = converted signed integer (sign-extended to 32-bit for width=2).
+ * Updates env->fpus C1 from host x87 SW.
+ */
+static uint8_t *hx87_emit_fist(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
+                               const uint8_t *slow_stub, int width,
+                               void *helper_fn)
+{
+    uint8_t *slow_patches[8];
+    int nslow = 0;
+    uint8_t *entry;
+    int i;
+
+    hx87_align16(b);
+    entry = b->ptr;
+
+    hx87_push(b, HX87_RCX);
+    hx87_push(b, HX87_RDX);
+
+    /* cmp byte ptr [rbp + ofs_hx87_sw_dirty], 0; je slow */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbd);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_sw_dirty);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* eax = env->fpstt & 7 */
+    hx87_e8(b, 0x8b);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for ST0 */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    slow_patches[nslow++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* rcx = &env->fpregs[eax] */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+
+    /* Validate ST0 (normal or zero) */
+    hx87_emit_check_f80(b, HX87_RCX, true, slow_patches, &nslow);
+
+    /* sub rsp, 8; fldt [rcx]; fistp[s/l/q] [rsp]; fnstsw ax; load rcx; add rsp, 8 */
+    hx87_sub_rsp(b, 8);
+    hx87_emit_fldt(b, HX87_RCX);
+    if (width == 2) {
+        hx87_e8(b, 0xdf); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fistps [rsp] */
+        hx87_e8(b, 0xdf); hx87_e8(b, 0xe0);                   /* fnstsw ax */
+        hx87_e8(b, 0x0f); hx87_e8(b, 0xbf); hx87_e8(b, 0x0c); hx87_e8(b, 0x24); /* movsx ecx, word [rsp] */
+    } else if (width == 4) {
+        hx87_e8(b, 0xdb); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fistpl [rsp] */
+        hx87_e8(b, 0xdf); hx87_e8(b, 0xe0);                   /* fnstsw ax */
+        hx87_e8(b, 0x8b); hx87_e8(b, 0x0c); hx87_e8(b, 0x24); /* mov ecx, dword [rsp] */
+    } else {
+        hx87_e8(b, 0xdf); hx87_e8(b, 0x3c); hx87_e8(b, 0x24); /* fistpq [rsp] */
+        hx87_e8(b, 0xdf); hx87_e8(b, 0xe0);                   /* fnstsw ax */
+        hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x0c); hx87_e8(b, 0x24); /* mov rcx, qword [rsp] */
+    }
+    hx87_add_rsp(b, 8);
+
+    /* Update env->fpus C1 (bit 9) from ax */
+    hx87_e8(b, 0x25);
+    hx87_e32(b, 0x0200U);
+    hx87_e8(b, 0x0f);
+    hx87_e8(b, 0xb7);
+    hx87_e8(b, 0x95);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpus);
+    hx87_e8(b, 0x81);
+    hx87_e8(b, 0xe2);
+    hx87_e32(b, 0xfffffdffU);
+    hx87_e8(b, 0x09);
+    hx87_e8(b, 0xc2);
+    hx87_e8(b, 0x66);
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0x95);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpus);
+
+    /* mov rax, rcx */
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc8);
+
+    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
+    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+
+    hx87_pop(b, HX87_RDX);
+    hx87_pop(b, HX87_RCX);
+    hx87_e8(b, 0xc3);
+
+    /* slow: */
+    for (i = 0; i < nslow; i++) {
+        hx87_patch32(b, slow_patches[i]);
+    }
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0xb8);
+    hx87_e64(b, (uintptr_t)helper_fn);
+    hx87_jmp_target(b, slow_stub);
+    return entry;
+}
+
+/*
+ * Emit trampoline for TRY_FSTS (is_f64=false) / TRY_FSTL (is_f64=true).
+ * Does NOT mutate env->fpstt, env->fptags, env->fpus, or sticky PE unless PE
+ * is ALREADY sticky in (host SW | env->fpus), guaranteeing 100% #PF atomicity
+ * when the TB executes tcg_gen_qemu_st_* before popping and updating C1.
+ *
+ * Output: rax = IEEE-754 float32/float64 bits (valid iff edx != 0)
+ *         edx = 0 on miss, or (0x10000 | (sw & 0x0200)) on hit.
+ */
+static uint8_t *hx87_emit_try_fst(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
+                                  bool is_f64)
+{
+    uint8_t *miss_patches[8];
+    int nmiss = 0;
+    uint8_t *j_check_zero;
+    uint8_t *entry;
+    uint32_t min_exp = is_f64 ? 15361U : 16257U;
+    uint32_t span = is_f64 ? (17405U - 15361U) : (16509U - 16257U);
+    int i;
+
+    hx87_align16(b);
+    entry = b->ptr;
+
+    hx87_push(b, HX87_RCX);
+
+    /* eax = env->fpstt & 7 */
+    hx87_e8(b, 0x8b);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0xe0);
+    hx87_e8(b, 0x07);
+
+    /* Stack-underflow guard for ST0 */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbc);
+    hx87_e8(b, 0x05);
+    hx87_e32(b, (uint32_t)cfg->ofs_fptags);
+    hx87_e8(b, 0x00);
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* rcx = &env->fpregs[eax] */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xc1);
+    hx87_e8(b, 0xe1);
+    hx87_e8(b, 0x04);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x8d);
+    hx87_e8(b, 0x8c);
+    hx87_e8(b, 0x0d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+
+    /* edx = high = word ptr [rcx + 8]; eax = (edx & 0x7fff) - min_exp */
+    hx87_e8(b, 0x0f);
+    hx87_e8(b, 0xb7);
+    hx87_e8(b, 0x51);
+    hx87_e8(b, 0x08);
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xd0);
+    hx87_e8(b, 0x25);
+    hx87_e32(b, 0x7fffU);
+    hx87_e8(b, 0x2d);
+    hx87_e32(b, min_exp);
+    hx87_e8(b, 0x3d);
+    hx87_e32(b, span);
+    j_check_zero = hx87_jcc32_fwd(b, HX87_CC_A);
+
+    /* Normal bit 63 must be set */
+    hx87_e8(b, 0xf6);
+    hx87_e8(b, 0x41);
+    hx87_e8(b, 0x07);
+    hx87_e8(b, 0x80);
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* Must have hx87_sw_dirty != 0 (host FCW matches guest RC, all masked) */
+    hx87_e8(b, 0x80);
+    hx87_e8(b, 0xbd);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_sw_dirty);
+    hx87_e8(b, 0x00);
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* #PF atomicity: require PE (0x20) already sticky in (host SW | env->fpus) */
+    hx87_e8(b, 0xdf);
+    hx87_e8(b, 0xe0); /* fnstsw ax */
+    hx87_e8(b, 0x66);
+    hx87_e8(b, 0x0b);
+    hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpus); /* or ax, word ptr [rbp + ofs_fpus] */
+    hx87_e8(b, 0xa8);
+    hx87_e8(b, 0x20); /* test al, 0x20 */
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* Convert via host x87: sub rsp, 8; fldt [rcx]; fstp[s/l] [rsp]; fnstsw ax */
+    hx87_sub_rsp(b, 8);
+    hx87_emit_fldt(b, HX87_RCX);
+    if (!is_f64) {
+        hx87_e8(b, 0xd9); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstps [rsp] */
+        hx87_e8(b, 0xdf); hx87_e8(b, 0xe0);                   /* fnstsw ax */
+        hx87_e8(b, 0x89); hx87_e8(b, 0xc1);                   /* mov ecx, eax */
+        hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24); /* mov eax, dword [rsp] */
+    } else {
+        hx87_e8(b, 0xdd); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstpl [rsp] */
+        hx87_e8(b, 0xdf); hx87_e8(b, 0xe0);                   /* fnstsw ax */
+        hx87_e8(b, 0x89); hx87_e8(b, 0xc1);                   /* mov ecx, eax */
+        hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24); /* mov rax, qword [rsp] */
+    }
+    hx87_add_rsp(b, 8);
+
+    /* ecx = 0x10000 | (ecx & 0x0200) */
+    hx87_e8(b, 0x81); hx87_e8(b, 0xe1); hx87_e32(b, 0x0200U);
+    hx87_e8(b, 0x81); hx87_e8(b, 0xc9); hx87_e32(b, 0x10000U);
+
+    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
+    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+
+    /* mov edx, ecx; pop rcx; ret */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xca);
+    hx87_pop(b, HX87_RCX);
+    hx87_e8(b, 0xc3);
+
+    /* check_zero: edx still holds high */
+    hx87_patch32(b, j_check_zero);
+    hx87_e8(b, 0xf7);
+    hx87_e8(b, 0xc2);
+    hx87_e32(b, 0x7fffU); /* test edx, 0x7fff */
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+    hx87_e8(b, 0x48);
+    hx87_e8(b, 0x83);
+    hx87_e8(b, 0x39);
+    hx87_e8(b, 0x00); /* cmp qword ptr [rcx], 0 */
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+
+    /* Signed zero: eax/rax = (high & 0x8000) << (16 or 48), edx = 0x10000 (C1=0) */
+    hx87_e8(b, 0x89);
+    hx87_e8(b, 0xd0); /* mov eax, edx */
+    if (!is_f64) {
+        hx87_e8(b, 0xc1); hx87_e8(b, 0xe0); hx87_e8(b, 16); /* shl eax, 16 */
+    } else {
+        hx87_e8(b, 0x48); hx87_e8(b, 0xc1); hx87_e8(b, 0xe0); hx87_e8(b, 48); /* shl rax, 48 */
+    }
+    hx87_e8(b, 0xba);
+    hx87_e32(b, 0x10000U); /* mov edx, 0x10000 */
+    hx87_pop(b, HX87_RCX);
+    hx87_e8(b, 0xc3);
+
+    /* miss: */
+    for (i = 0; i < nmiss; i++) {
+        hx87_patch32(b, miss_patches[i]);
+    }
+    hx87_e8(b, 0x31);
+    hx87_e8(b, 0xd2); /* xor edx, edx */
+    hx87_pop(b, HX87_RCX);
+    hx87_e8(b, 0xc3);
+    return entry;
+}
+
 static bool hx87_emit_all_trampolines(HX87EmitBuf *b,
                                       const TCGX86Hx87Config *cfg,
                                       bool win64_abi, bool use_avx,
                                       uint8_t *entries[TCG_X86_HX87_OP_COUNT])
 {
-    uint8_t *slow_m = hx87_emit_slow_stub(b, 0, win64_abi, use_avx);
-    uint8_t *slow_r = hx87_emit_slow_stub(b, 1, win64_abi, use_avx);
+    uint8_t *slow_m = hx87_emit_slow_stub(b, 0, win64_abi, use_avx, cfg->ofs_cc_src);
+    uint8_t *slow_r = hx87_emit_slow_stub(b, 1, win64_abi, use_avx, cfg->ofs_cc_src);
+    uint8_t *slow_op0 = hx87_emit_slow_stub(b, 2, win64_abi, use_avx, cfg->ofs_cc_src);
+    uint8_t *slow_ret = hx87_emit_slow_stub(b, 3, win64_abi, use_avx, cfg->ofs_cc_src);
+    uint8_t *slow_fcomi = hx87_emit_slow_stub(b, 4, win64_abi, use_avx, cfg->ofs_cc_src);
     int i;
 
     for (i = 0; i < 6; i++) {
@@ -1331,6 +2014,32 @@ static bool hx87_emit_all_trampolines(HX87EmitBuf *b,
         b, cfg, slow_r, false, cfg->helpers[TCG_X86_HX87_FCOM_ST0_STN]);
     entries[TCG_X86_HX87_FCOMP_ST0_STN] = hx87_emit_fcom_reg(
         b, cfg, slow_r, true, cfg->helpers[TCG_X86_HX87_FCOMP_ST0_STN]);
+    entries[TCG_X86_HX87_FTST] = hx87_emit_ftst(
+        b, cfg, slow_op0, cfg->helpers[TCG_X86_HX87_FTST]);
+    entries[TCG_X86_HX87_FCOMPP] = hx87_emit_fcompp(
+        b, cfg, slow_op0, cfg->helpers[TCG_X86_HX87_FCOMPP]);
+    entries[TCG_X86_HX87_FUCOM_ST0_STN] = hx87_emit_fcom_reg(
+        b, cfg, slow_r, false, cfg->helpers[TCG_X86_HX87_FUCOM_ST0_STN]);
+    entries[TCG_X86_HX87_FUCOMP_ST0_STN] = hx87_emit_fcom_reg(
+        b, cfg, slow_r, true, cfg->helpers[TCG_X86_HX87_FUCOMP_ST0_STN]);
+    entries[TCG_X86_HX87_FUCOMPP] = hx87_emit_fcompp(
+        b, cfg, slow_op0, cfg->helpers[TCG_X86_HX87_FUCOMPP]);
+    entries[TCG_X86_HX87_FCOMI_ST0_STN] = hx87_emit_fcomi_reg(
+        b, cfg, slow_fcomi, false, cfg->helpers[TCG_X86_HX87_FCOMI_ST0_STN]);
+    entries[TCG_X86_HX87_FCOMIP_ST0_STN] = hx87_emit_fcomi_reg(
+        b, cfg, slow_fcomi, true, cfg->helpers[TCG_X86_HX87_FCOMIP_ST0_STN]);
+    entries[TCG_X86_HX87_FUCOMI_ST0_STN] = hx87_emit_fcomi_reg(
+        b, cfg, slow_fcomi, false, cfg->helpers[TCG_X86_HX87_FUCOMI_ST0_STN]);
+    entries[TCG_X86_HX87_FUCOMIP_ST0_STN] = hx87_emit_fcomi_reg(
+        b, cfg, slow_fcomi, true, cfg->helpers[TCG_X86_HX87_FUCOMIP_ST0_STN]);
+    entries[TCG_X86_HX87_FIST] = hx87_emit_fist(
+        b, cfg, slow_ret, 2, cfg->helpers[TCG_X86_HX87_FIST]);
+    entries[TCG_X86_HX87_FISTL] = hx87_emit_fist(
+        b, cfg, slow_ret, 4, cfg->helpers[TCG_X86_HX87_FISTL]);
+    entries[TCG_X86_HX87_FISTLL] = hx87_emit_fist(
+        b, cfg, slow_ret, 8, cfg->helpers[TCG_X86_HX87_FISTLL]);
+    entries[TCG_X86_HX87_TRY_FSTS] = hx87_emit_try_fst(b, cfg, false);
+    entries[TCG_X86_HX87_TRY_FSTL] = hx87_emit_try_fst(b, cfg, true);
 
     hx87_align16(b);
     return !b->overflow;

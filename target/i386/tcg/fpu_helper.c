@@ -423,11 +423,14 @@ static bool hx87_off;
 static bool hx87_jit_off;
 static bool hx87_jit_active;
 static bool sse_fast_off;
+static bool hsse_jit_off;
+static bool hsse_jit_active;
 static bool fp_path_stats_on;
 static uint64_t fp_hx87_fast_hits;
 static uint64_t fp_hx87_jit_fast_hits;
 static uint64_t fp_hx87_soft_hits;
 static uint64_t fp_sse_fast_hits;
+static uint64_t fp_hsse_jit_fast_hits;
 static uint64_t fp_sse_soft_hits;
 
 static bool fp_env_flag_enabled(const char *val)
@@ -465,7 +468,8 @@ static void fp_path_stats_report(void)
             "Y2KBOX_FP_PATH_STATS hx87_enabled=%d sse_fast_enabled=%d "
             "hx87_fast=%" PRIu64 " hx87_soft=%" PRIu64 " "
             "sse_fast=%" PRIu64 " sse_soft=%" PRIu64 " "
-            "hx87_jit_enabled=%d hx87_jit_fast=%" PRIu64 "\n",
+            "hx87_jit_enabled=%d hx87_jit_fast=%" PRIu64 " "
+            "hsse_jit_enabled=%d hsse_jit_fast=%" PRIu64 "\n",
             hx87_off ? 0 : 1,
             sse_fast_off ? 0 : 1,
             qatomic_read(&fp_hx87_fast_hits),
@@ -473,7 +477,9 @@ static void fp_path_stats_report(void)
             qatomic_read(&fp_sse_fast_hits),
             qatomic_read(&fp_sse_soft_hits),
             hx87_jit_active ? 1 : 0,
-            qatomic_read(&fp_hx87_jit_fast_hits));
+            qatomic_read(&fp_hx87_jit_fast_hits),
+            hsse_jit_active ? 1 : 0,
+            qatomic_read(&fp_hsse_jit_fast_hits));
     fflush(fp);
     if (close_fp) {
         fclose(fp);
@@ -530,11 +536,34 @@ void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
     }
 }
 
+bool x86_hsse_jit_enabled(void)
+{
+    return !sse_fast_off && !hsse_jit_off;
+}
+
+void x86_hsse_jit_set_active(bool active)
+{
+    hsse_jit_active = active;
+}
+
+void x86_hsse_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
+                                 uint64_t **jit_fast_hits_ptr)
+{
+    if (fp_path_stats_on) {
+        *fast_hits_ptr = &fp_sse_fast_hits;
+        *jit_fast_hits_ptr = &fp_hsse_jit_fast_hits;
+    } else {
+        *fast_hits_ptr = NULL;
+        *jit_fast_hits_ptr = NULL;
+    }
+}
+
 static void __attribute__((constructor)) hx87_init(void)
 {
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
     const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
+    const char *no_hsse_jit = getenv("Y2KBOX_NO_HSSE_JIT");
     const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
 
     QEMU_BUILD_BUG_ON(offsetof(floatx80, low) != 0 ||
@@ -546,6 +575,7 @@ static void __attribute__((constructor)) hx87_init(void)
     }
     hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
     sse_fast_off = fp_env_flag_enabled(no_sse);
+    hsse_jit_off = fp_env_flag_enabled(no_hsse_jit);
     fp_path_stats_on = fp_env_flag_enabled(stats);
     if (fp_path_stats_on) {
         atexit(fp_path_stats_report);
@@ -2051,6 +2081,15 @@ void HELPER(fcompp_ST0_ST1)(CPUX86State *env)
         fpop(env);
         fpop(env);
     }
+}
+
+void HELPER(ftst_ST0)(CPUX86State *env)
+{
+    if (unlikely(env->fptags[env->fpstt] != 0)) {
+        fpu_fcom_underflow(env, 0);
+        return;
+    }
+    fx_fcom_do(env, ST0, floatx80_zero, false);
 }
 
 void HELPER(fucom_ST0_STN)(CPUX86State *env, int st_index)
@@ -6220,6 +6259,83 @@ static inline __m128i sse_f64x2_bad_add(__m128i v)
 static inline __m128i sse_f64x2_bad_mul(__m128i v)
 {
     return sse_f64x2_bad_range(v, 514, 1533);
+}
+
+static inline bool sse_f32_safe_div_rhs(uint32_t u)
+{
+    uint32_t e = (u >> 23) & 0xff;
+    return (uint32_t)(e - 65) <= (189 - 65);
+}
+
+static inline bool sse_f64_safe_div_rhs(uint64_t u)
+{
+    uint32_t e = (uint32_t)((u >> 52) & 0x7ff);
+    return (uint32_t)(e - 514) <= (1533 - 514);
+}
+
+static inline bool sse_f32_safe_sqrt(uint32_t u)
+{
+    return (uint32_t)(u - 0x00800000U) < 0x7f000000U || (u << 1) == 0;
+}
+
+static inline bool sse_f64_safe_sqrt(uint64_t u)
+{
+    return (uint64_t)(u - (1ULL << 52)) < (2046ULL << 52) || (u << 1) == 0;
+}
+
+static inline __m128i sse_f32x4_bad_range_nz(__m128i v, int lo_exp, int hi_exp)
+{
+    __m128i ma = _mm_and_si128(v, _mm_set1_epi32(0x7fffffff));
+    __m128i v_lo = _mm_set1_epi32(lo_exp << 23);
+    __m128i v_hi_m1 = _mm_set1_epi32(((hi_exp + 1) << 23) - 1);
+    __m128i too_lo = _mm_cmpgt_epi32(v_lo, ma);
+    __m128i too_hi = _mm_cmpgt_epi32(ma, v_hi_m1);
+    return _mm_or_si128(too_lo, too_hi);
+}
+
+static inline __m128i sse_f32x4_bad_div_rhs(__m128i v)
+{
+    return sse_f32x4_bad_range_nz(v, 65, 189);
+}
+
+static inline __m128i sse_f64x2_bad_range_nz(__m128i v, int lo_exp, int hi_exp)
+{
+    __m128i abs_mask = _mm_set_epi32(0x7fffffff, -1, 0x7fffffff, -1);
+    __m128i hi_mask = _mm_set_epi32(-1, 0, -1, 0);
+    __m128i ma = _mm_and_si128(v, abs_mask);
+    __m128i v_lo = _mm_set1_epi32(lo_exp << 20);
+    __m128i v_hi_m1 = _mm_set1_epi32(((hi_exp + 1) << 20) - 1);
+    __m128i too_lo = _mm_cmpgt_epi32(v_lo, ma);
+    __m128i too_hi = _mm_cmpgt_epi32(ma, v_hi_m1);
+    return _mm_and_si128(_mm_or_si128(too_lo, too_hi), hi_mask);
+}
+
+static inline __m128i sse_f64x2_bad_div_rhs(__m128i v)
+{
+    return sse_f64x2_bad_range_nz(v, 514, 1533);
+}
+
+static inline __m128i sse_f32x4_bad_sqrt(__m128i v)
+{
+    __m128i ma = _mm_and_si128(v, _mm_set1_epi32(0x7fffffff));
+    __m128i is_zero = _mm_cmpeq_epi32(ma, _mm_setzero_si128());
+    __m128i too_lo = _mm_andnot_si128(
+        is_zero, _mm_cmpgt_epi32(_mm_set1_epi32(0x00800000), v));
+    __m128i too_hi = _mm_cmpgt_epi32(v, _mm_set1_epi32(0x7f7fffff));
+    return _mm_or_si128(too_lo, too_hi);
+}
+
+static inline __m128i sse_f64x2_bad_sqrt(__m128i v)
+{
+    __m128i abs_mask = _mm_set_epi32(0x7fffffff, -1, 0x7fffffff, -1);
+    __m128i hi_mask = _mm_set_epi32(-1, 0, -1, 0);
+    __m128i ma = _mm_and_si128(v, abs_mask);
+    __m128i eq0 = _mm_cmpeq_epi32(ma, _mm_setzero_si128());
+    __m128i is_zero64 = _mm_and_si128(eq0, _mm_shuffle_epi32(eq0, 0xb1));
+    __m128i too_lo = _mm_andnot_si128(
+        is_zero64, _mm_cmpgt_epi32(_mm_set1_epi32(1 << 20), v));
+    __m128i too_hi = _mm_cmpgt_epi32(v, _mm_set1_epi32((2047 << 20) - 1));
+    return _mm_and_si128(_mm_or_si128(too_lo, too_hi), hi_mask);
 }
 #endif
 

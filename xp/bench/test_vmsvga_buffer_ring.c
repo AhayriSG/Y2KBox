@@ -71,6 +71,8 @@ typedef struct {
     uint64_t ring_upgrades;
     uint64_t ring_advances;
     uint64_t ring_wraps;
+    uint64_t disjoint_ring_wraps;
+    uint64_t copied_bytes;
     uint64_t backfill_nooverwrite;
     uint64_t backfill_full_shadow;
     uint64_t populated_hits;
@@ -310,6 +312,7 @@ static void upload_range(MockDxvkState *d, MockRingSurface *s,
         /* Full-buffer upload -> DISCARD at base 0. */
         memset(s->host_buf, 0xCD, s->host_bytes);
         memcpy(s->host_buf, s->shadow, s->guest_bytes);
+        s->copied_bytes += s->guest_bytes;
         s->lock_discard++;
         s->ring_base = 0;
         s->ring_cursor = s->ring_enabled
@@ -326,26 +329,50 @@ static void upload_range(MockDxvkState *d, MockRingSurface *s,
 
     uint32_t host_offset = s->ring_base + offset;
     uint32_t host_end = host_offset + size;
-    bool overlap = (host_end > s->host_bytes) ||
-                   inflight_overlaps(s, host_offset, host_end);
+    bool inflight_hit = inflight_overlaps(s, host_offset, host_end);
 
-    if (!overlap) {
-        memcpy(s->host_buf + host_offset, s->shadow + offset, size);
-        s->lock_nooverwrite++;
-        if (s->ring_enabled) {
-            uint32_t end_aligned = align_up_u32(host_end, RING_ALIGN_BYTES);
-            if (end_aligned > s->ring_cursor) {
-                s->ring_cursor = end_aligned;
+    if (!inflight_hit) {
+        if (host_end <= s->host_bytes) {
+            memcpy(s->host_buf + host_offset, s->shadow + offset, size);
+            s->copied_bytes += size;
+            s->lock_nooverwrite++;
+            if (s->ring_enabled) {
+                uint32_t end_aligned = align_up_u32(host_end, RING_ALIGN_BYTES);
+                if (end_aligned > s->ring_cursor) {
+                    s->ring_cursor = end_aligned;
+                }
             }
+            inflight_add(s, host_offset, host_end);
+            populated_add(s, offset, offset + size);
+            s->last_was_overlap_discard = false;
+            s->nooverwrite_ops++;
+            if (s->nooverwrite_ops >= 4u) {
+                s->overlap_count = 0;
+            }
+            return;
         }
-        inflight_add(s, host_offset, host_end);
-        populated_add(s, offset, offset + size);
-        s->last_was_overlap_discard = false;
-        s->nooverwrite_ops++;
-        if (s->nooverwrite_ops >= 4u) {
-            s->overlap_count = 0;
+        if (s->ring_enabled) {
+            /*
+             * Disjoint subrange grew past host_bytes -> sparse DISCARD wrap to
+             * base 0 copying ONLY [offset, offset + size). Untouched ranges
+             * remain absent in populated and backfill on demand before draws.
+             */
+            memset(s->host_buf, 0xCD, s->host_bytes);
+            memcpy(s->host_buf + offset, s->shadow + offset, size);
+            s->copied_bytes += size;
+            s->lock_discard++;
+            s->ring_wraps++;
+            s->disjoint_ring_wraps++;
+            s->ring_base = 0;
+            s->ring_cursor = align_up_u32(offset + size, RING_ALIGN_BYTES);
+            s->sparse_gen = true;
+            s->last_was_overlap_discard = false;
+            inflight_reset(s);
+            inflight_add(s, offset, offset + size);
+            populated_reset(s);
+            populated_add(s, offset, offset + size);
+            return;
         }
-        return;
     }
 
     /* Overlap detected */
@@ -368,6 +395,7 @@ static void upload_range(MockDxvkState *d, MockRingSurface *s,
         if (next_host_end <= s->host_bytes) {
             /* Sparse ring advance via NOOVERWRITE (only copy [offset, offset+size)). */
             memcpy(s->host_buf + next_host_off, s->shadow + offset, size);
+            s->copied_bytes += size;
             s->lock_nooverwrite++;
             s->ring_advances++;
             s->ring_base = next_base;
@@ -382,6 +410,7 @@ static void upload_range(MockDxvkState *d, MockRingSurface *s,
         /* Ring full -> DISCARD wrap to base 0 (sparse). */
         memset(s->host_buf, 0xCD, s->host_bytes);
         memcpy(s->host_buf + offset, s->shadow + offset, size);
+        s->copied_bytes += size;
         s->lock_discard++;
         s->ring_wraps++;
         s->ring_base = 0;
@@ -397,6 +426,7 @@ static void upload_range(MockDxvkState *d, MockRingSurface *s,
 
     /* Non-ring fallback: Lock(..., flags=0) on subrange. */
     memcpy(s->host_buf + offset, s->shadow + offset, size);
+    s->copied_bytes += size;
     s->lock_flags_zero++;
     s->last_was_overlap_discard = false;
     inflight_add(s, offset, offset + size);
@@ -425,6 +455,7 @@ static void ensure_buffer_populated(MockRingSurface *s, uint32_t start,
     if (host_end <= s->host_bytes &&
         !inflight_overlaps(s, host_start, host_end)) {
         memcpy(s->host_buf + host_start, s->shadow + start, end - start);
+        s->copied_bytes += (end - start);
         s->lock_nooverwrite++;
         s->backfill_nooverwrite++;
         if (s->ring_enabled) {
@@ -614,6 +645,86 @@ static void test_igi2_sid5_vb_and_sid6_disjoint_slots(void)
     surface_destroy(&ib6);
 }
 
+static void test_disjoint_ring_wrap_sparse_discard(void)
+{
+    MockDxvkState d = {0};
+    MockRingSurface ib;
+    uint8_t buf[8192];
+
+    /* 1 MiB guest buffer upgrades to 4 MiB host ring on overlap. */
+    surface_init(&ib, true, 2u, 1024u * 1024u);
+
+    /* Trigger ring upgrade via 1 initial write + 2 overlaps on [0, 4096). */
+    memset(buf, 0x41, 4096u);
+    upload_range(&d, &ib, 0u, buf, 4096u);
+    memset(buf, 0x42, 4096u);
+    upload_range(&d, &ib, 0u, buf, 4096u);
+    memset(buf, 0x43, 4096u);
+    upload_range(&d, &ib, 0u, buf, 4096u);
+    CHECK("disjoint_wrap_upgraded", ib.ring_enabled && ib.host_bytes > ib.guest_bytes,
+          "expected ring upgrade: enabled=%d host=%u guest=%u",
+          (int)ib.ring_enabled, ib.host_bytes, ib.guest_bytes);
+
+    /*
+     * Advance ring_base toward the end of the 4 MiB host ring via repeated
+     * low-offset writes until a high-offset disjoint write exceeds host_bytes.
+     */
+    const uint32_t high_off = 960u * 1024u;
+    const uint32_t high_sz = 4096u;
+    uint32_t guard = 0;
+    while ((uint64_t)ib.ring_base + high_off + high_sz <= ib.host_bytes) {
+        uint32_t step_off = 0u;
+        uint32_t step_sz = 512u * 1024u;
+        uint8_t *big = (uint8_t *)malloc(step_sz);
+        CHECK("disjoint_wrap_malloc", big != NULL, "malloc failed");
+        memset(big, (int)(0x50u + (guard & 0x1Fu)), step_sz);
+        upload_range(&d, &ib, step_off, big, step_sz);
+        free(big);
+        guard++;
+        CHECK("disjoint_wrap_guard", guard < 32u,
+              "failed to advance ring_base near host_bytes");
+    }
+
+    /* Now [high_off, high_off + high_sz) is disjoint from inflight AND overflows host_bytes! */
+    uint64_t copied_before = ib.copied_bytes;
+    uint64_t wraps_before = ib.disjoint_ring_wraps;
+    uint64_t discards_before = ib.lock_discard;
+    memset(buf, 0xA7, high_sz);
+    buf[0] = 0xDE;
+    buf[high_sz - 1u] = 0xAD;
+    upload_range(&d, &ib, high_off, buf, high_sz);
+
+    CHECK("disjoint_wrap_sparse_count",
+          ib.disjoint_ring_wraps == wraps_before + 1u &&
+          ib.lock_discard == discards_before + 1u &&
+          ib.ring_base == 0u && ib.sparse_gen,
+          "expected sparse disjoint ring-wrap: wraps=%" PRIu64 " discards=%" PRIu64
+          " base=%u sparse=%d",
+          ib.disjoint_ring_wraps, ib.lock_discard, ib.ring_base, (int)ib.sparse_gen);
+    CHECK("disjoint_wrap_no_overcopy",
+          ib.copied_bytes - copied_before == high_sz,
+          "disjoint ring-wrap copied %" PRIu64 " bytes instead of %u",
+          ib.copied_bytes - copied_before, high_sz);
+
+    /* Drawing the freshly uploaded slice requires ZERO backfill copies. */
+    uint64_t bf_before = ib.backfill_nooverwrite + ib.backfill_full_shadow;
+    verify_draw_read("disjoint_wrap_hot", &ib, high_off, high_off + high_sz);
+    CHECK("disjoint_wrap_hot_no_bf",
+          ib.backfill_nooverwrite + ib.backfill_full_shadow == bf_before,
+          "hot slice should already be populated");
+
+    /* Drawing an earlier untouched slice triggers on-demand sparse backfill and matches shadow! */
+    verify_draw_read("disjoint_wrap_backfill", &ib, 0u, 8192u);
+    CHECK("disjoint_wrap_backfilled",
+          ib.backfill_nooverwrite > 0u && ib.backfill_full_shadow == 0u,
+          "expected sparse NOOVERWRITE backfill: noow=%" PRIu64 " full=%" PRIu64,
+          ib.backfill_nooverwrite, ib.backfill_full_shadow);
+
+    printf("  [PASS] disjoint_ring_wrap_sparse_discard (copied=%u vs guest=%u bf_noow=%" PRIu64 ")\n",
+           high_sz, ib.guest_bytes, ib.backfill_nooverwrite);
+    surface_destroy(&ib);
+}
+
 static void test_non_ring_large_buffer_recovery(void)
 {
     MockDxvkState d = {0};
@@ -745,6 +856,7 @@ int main(int argc, char **argv)
     test_populated_strict_subset_invariant();
     test_igi2_sid12_ib_streaming();
     test_igi2_sid5_vb_and_sid6_disjoint_slots();
+    test_disjoint_ring_wrap_sparse_discard();
     test_non_ring_large_buffer_recovery();
     test_randomized_seeded_model_verifier();
     printf("test_vmsvga_buffer_ring: ALL PASSED (seed=0x%" PRIx64 ")\n", g_seed);
