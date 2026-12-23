@@ -619,10 +619,11 @@ int main(void)
         Y2K_DDSURFACEDESC2 ddsd2;
         RECT full_rect = { 0, 0, 640, 480 };
         RECT small_rect = { 0, 21, 81, 43 };
-        void *dd1_obj = &objects[16];
-        void *dd7_obj = &objects[32];
-        void *pri_surf = &objects[48];
-        void *ovl_surf = &objects[64];
+        static char dd_test_objs[128];
+        void *dd1_obj = &dd_test_objs[16];
+        void *dd7_obj = &dd_test_objs[32];
+        void *pri_surf = &dd_test_objs[48];
+        void *ovl_surf = &dd_test_objs[64];
 
         /* Dormant when both trace and perf are disabled: zero vtable patches. */
         g_enabled_state = 1;
@@ -758,6 +759,7 @@ int main(void)
             return 49;
         }
 
+        fake_dd_out_obj = NULL;
         fake_dd_hr = S_OK;
         fake_d3d9_trace_on = 0;
         g_enabled_state = saved_enabled;
