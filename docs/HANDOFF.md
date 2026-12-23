@@ -74,6 +74,8 @@ At minimum:
 - Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
 - For every CI verification change, review the corresponding `xp/**/README.md` files against the final scripts, source, and workflow. Update stale or incomplete documentation in the same PR/commit series; if no update is warranted, state that the README review found no required change.
 - Investigate new failures and newly classified gaps rather than silently accepting them.
+
+When investigating a problem, distinguish what the available evidence establishes from what remains unknown. If the cause or a reliable fix cannot be established, report the uncertainty and identify what additional evidence would help. If existing diagnostics cannot answer the relevant questions, propose and implement targeted improvements across the host `.log.gz` capture and guest-side logs or telemetry as appropriate. Add only the events, timings, identifiers, counters, or cross-layer correlations needed to close those gaps. Keep instrumentation bounded and efficient; it must not materially affect performance or gameplay, or change the behavior being investigated.
 - Never weaken tests, remove known-gap cases, or alter hardware-reference expectations merely to obtain green CI.
 - Record newly discovered discrepancies with reproducible evidence and explicit classifications.
 - Before merging, inspect the final head commit's actual workflow conclusions and verification summaries. A skipped, unavailable, or unexecuted stage must never be reported as a pass.
@@ -561,8 +563,6 @@ Shader and post-processing integration
 ### 4. Diagnostic Logging
 
 Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in T19 in `TASKS.md`; detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
-
-When investigating a problem, distinguish what the available evidence establishes from what remains unknown. If the cause or a reliable fix cannot be established, report the uncertainty and identify what additional evidence would help. If existing diagnostics cannot answer the relevant questions, propose and implement targeted improvements across the host `.log.gz` capture and guest-side logs or telemetry as appropriate. Add only the events, timings, identifiers, counters, or cross-layer correlations needed to close those gaps. Keep instrumentation bounded and efficient; it must not materially affect performance or gameplay, or change the behavior being investigated.
 
 Two easy-to-break rules:
 
