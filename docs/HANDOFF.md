@@ -49,12 +49,12 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 
 ### SVGA FIFO, BQL, and SDL2 Concurrency Verification Requirements
 
-Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, SDL2 display-thread/lifecycle behavior, or related performance paths:
+Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, Screen Target presentation/palette/handoff/quiesce, DXVK buffer-ring invariants, SDL2 display-thread/lifecycle behavior, or related performance paths:
 
 - Trace the current lock and ownership rules before changing them. Preserve the established **BQL -> `device_lock`** order, correct BQL release/reacquisition behavior, and teardown/in-flight-operation draining.
 - Understand the FIFO invariants affected by the change: ring wraparound, STOP publication, lost-wakeup prevention, BUSY state, callback/yield behavior, reset, and device teardown.
 - Preserve SDL2 main-thread affinity. Review deferred-state ordering, event/refresh scheduling, cursor/window/renderer lifetime, and cancellation/draining during shutdown.
-- Add or extend deterministic unit/state-machine regressions for each changed invariant, alongside adversarial multi-threaded stress with watchdogs. A stress test passing once is not a substitute for a deterministic regression where one can be constructed.
+- Add or extend deterministic unit/state-machine regressions for each changed invariant, alongside adversarial multi-threaded stress with watchdogs (exercising shared dependency-free production headers under `hw/display/include/` or `include/ui/`, such as `vmsvga_fifo_sync.h`, `vmsvga_bql_sync.h`, `vmsvga_screen_present.h`, and `sdl2-refresh.h`). A stress test passing once is not a substitute for a deterministic regression where one can be constructed.
 - For performance optimizations, prove the optimized path is actually exercised and compare equivalent workloads/configurations with the optimization enabled and disabled. Never trade lock safety, ordering, teardown correctness, or failure containment for throughput.
 - Identify and run the relevant Windows XP guest scenarios when changes affect display transitions, SDL lifecycle, or previously observed freeze/deadlock behavior. Record what was actually tested; hosted CI cannot replace this runtime validation.
 

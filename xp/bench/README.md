@@ -247,3 +247,29 @@ verification, including the 36-operation JIT gate and full-corpus no-JIT
 C-helper gate)—lives in `xp/x87verify/`. See
 `xp/x87verify/README.md` for full architecture, hardware provenance, comparison
 rules, CI policy, and local reproduction commands.
+
+
+## T33b SVGA FIFO, BQL, Screen Target & SDL2 Concurrency Verification
+
+`xp/bench/run_concurrency_verify.sh` compiles and executes the standalone C11
+verification suites (`-std=c11 -O2 -Wall -Wextra -Werror -pthread`) against the
+shared dependency-free production headers used by QEMU:
+
+| Suite (`xp/bench/*.c`) | Production header(s) / subsystem covered | Key invariants & regressions |
+|---|---|---|
+| `test_vmsvga_fifo_sync.c` | `hw/display/include/vmsvga_fifo_sync.h` | FIFO ring wraparound, `STOP` publication, Dekker `BUSY` completion, lost-wakeup prevention, post-CB-yield `BUSY=0`, reset/teardown, 50k-step 9-invariant state-machine model + adversarial MT stress |
+| `test_vmsvga_bql_concurrency.c` | `hw/display/include/vmsvga_bql_sync.h` | Strict `ALWAYS BQL -> device_lock` lock hierarchy (TLS runtime enforcer), `reentrancy_guard` save/restore, `io_waiters` yield, `config_generation` stale-pass aborts, lockless `SVGA_REG_SYNC` teardown refcount gating |
+| `test_sdl2_lifecycle_concurrency.c` | `include/ui/sdl2-refresh.h` | SDL2 main-thread affinity, coalesced deferred state ordering, cursor refcounting, WM-clamp resize-loop cap, bounded `SDL_PollEvent` draining, shutdown draining |
+| `test_vmsvga_buffer_ring.c` | `hw/display/vmware_vga_dxvk.c` (VB/IB ring model) | Dynamic VB/IB ring upgrades, sparse `NOOVERWRITE` advances, `StartIndex` offsetting, disjoint ring-wrap sparse `DISCARD`, strict-subset `d3d9_gen_populated` backfill/fallback |
+| `test_vmsvga_screen_present.c` | `hw/display/include/vmsvga_screen_present.h` | `SVGA3D_P8` (8-bit palettized) LUT presentation across depths `8/15/16/24/32` and scaled blits, DirectDraw 3/6/6.1 mode switches & deferred-frontend handoff release, O(1)-coalesced 768-write `SVGA_REG_PALETTE_*` re-presentation, unpresentable-format quiesce recovery (no `SCREEN_TARGET_PENDING` wedge), and 3-thread vCPU/FIFO/display concurrent stress under `BQL -> device_lock` |
+
+### Verification Layers & Commands
+
+- **Linux CI (`--mode all`):** `bash xp/bench/run_concurrency_verify.sh --mode all`
+  - **Layer A/B (`std`, seed `0x1001`):** Deterministic unit/state-machine tests + adversarial multi-threaded stress with explicit wall-clock watchdogs.
+  - **Layer C1 (`asan_ubsan`, seed `0x2002`):** AddressSanitizer + LeakSanitizer + UndefinedBehaviorSanitizer (`halt_on_error=1`).
+  - **Layer C2 (`tsan`, seed `0x3003`):** ThreadSanitizer data-race and lock-order inversion detection (`halt_on_error=1:second_deadlock_stack=1`).
+  - **Layer D (5 seeds):** `0xA11CE001`, `0xB22DF002`, `0xC33EA003`, `0xD44FB004`, `0xE550C005`.
+- **Windows MSYS2 UCRT64 CI (`--mode windows`):** `bash xp/bench/run_concurrency_verify.sh --mode windows`
+  - **Layers A/B/D (3 seeds):** `0x77770001`, `0x77770002`, `0x77770003` built natively with UCRT64 GCC (`-std=c11 -O2 -Wall -Wextra -Werror -pthread`).
+- **Quick local modes:** `--mode fast`, `--mode sanitizers`, `--mode tsan`, `--mode stress`.

@@ -428,8 +428,10 @@ static void try_hook_d3d8(HMODULE mod, int allow_trace_log)
     }
 }
 
-/* --- DirectDraw 7 hook --- */
+/* --- DirectDraw 1-7 hooks --- */
 
+typedef HRESULT (WINAPI *PFN_DirectDrawCreate)(
+    GUID *lpGuid, void **lplpDD, void *pUnkOuter);
 typedef HRESULT (WINAPI *PFN_DirectDrawCreateEx)(
     GUID *lpGuid, void **lplpDD, const GUID *iid, void *pUnkOuter);
 typedef HRESULT (WINAPI *PFN_DD7_QueryInterface)(
@@ -437,10 +439,12 @@ typedef HRESULT (WINAPI *PFN_DD7_QueryInterface)(
 typedef HRESULT (WINAPI *PFN_DD7_GetDeviceIdentifier)(
     void *self, Y2K_DDDEVICEIDENTIFIER2 *dddi, DWORD flags);
 
+static void *g_orig_DirectDrawCreate = NULL;
 static void *g_orig_DirectDrawCreateEx = NULL;
 static void *g_orig_DD7_QueryInterface = NULL;
 static void *g_orig_DD7_GetDeviceIdentifier = NULL;
 static volatile LONG g_ddraw_hooked = 0;
+static volatile LONG g_ddraw_legacy_hooked = 0;
 static volatile LONG g_dd7_d3d_qi_logged = 0;
 
 static HRESULT WINAPI hook_DD7_QueryInterface(
@@ -486,6 +490,27 @@ static HRESULT WINAPI hook_DD7_GetDeviceIdentifier(
     return hr;
 }
 
+static HRESULT WINAPI hook_DirectDrawCreate(
+    GUID *lpGuid, void **lplpDD, void *pUnkOuter)
+{
+    PFN_DirectDrawCreate orig = (PFN_DirectDrawCreate)g_orig_DirectDrawCreate;
+    HRESULT hr = orig ? orig(lpGuid, lplpDD, pUnkOuter) : E_FAIL;
+    InterlockedExchange(&g_ddraw_called, 1);
+    check_and_hook_loaded_gfx_dlls(1);
+    if (y2kbox_d3d9_trace_enabled()) {
+        char buf[224];
+        snprintf(buf, sizeof(buf),
+                 "DirectDrawCreate() -> hr=0x%08lX obj=%p d3d9=%p(h=%ld) d3d8=%p(h=%ld)",
+                 (unsigned long)hr, lplpDD ? *lplpDD : NULL,
+                 (void *)GetModuleHandleA("d3d9.dll"),
+                 (long)InterlockedCompareExchange(&g_d3d9_hooked, 0, 0),
+                 (void *)GetModuleHandleA("d3d8.dll"),
+                 (long)InterlockedCompareExchange(&g_d3d8_hooked, 0, 0));
+        y2kbox_d3d9_trace_write(buf);
+    }
+    return hr;
+}
+
 static HRESULT WINAPI hook_DirectDrawCreateEx(
     GUID *lpGuid, void **lplpDD, const GUID *iid, void *pUnkOuter)
 {
@@ -519,13 +544,22 @@ static HRESULT WINAPI hook_DirectDrawCreateEx(
 static void try_hook_ddraw(HMODULE mod)
 {
     void *fn;
-    if (!mod || InterlockedCompareExchange(&g_ddraw_hooked, 1, 0) != 0) {
+    if (!mod) {
         return;
     }
-    fn = (void *)raw_get_proc_address(mod, "DirectDrawCreateEx");
-    if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreateEx,
-                                        &g_orig_DirectDrawCreateEx)) {
-        InterlockedExchange(&g_ddraw_hooked, 0);
+    if (InterlockedCompareExchange(&g_ddraw_hooked, 1, 0) == 0) {
+        fn = (void *)raw_get_proc_address(mod, "DirectDrawCreateEx");
+        if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreateEx,
+                                            &g_orig_DirectDrawCreateEx)) {
+            InterlockedExchange(&g_ddraw_hooked, 0);
+        }
+    }
+    if (InterlockedCompareExchange(&g_ddraw_legacy_hooked, 1, 0) == 0) {
+        fn = (void *)raw_get_proc_address(mod, "DirectDrawCreate");
+        if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreate,
+                                            &g_orig_DirectDrawCreate)) {
+            InterlockedExchange(&g_ddraw_legacy_hooked, 0);
+        }
     }
 }
 
@@ -544,7 +578,8 @@ static void check_and_hook_loaded_gfx_dlls(int allow_trace_log)
             try_hook_d3d8(mod, allow_trace_log);
         }
     }
-    if (InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0) {
+    if (InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0 ||
+        InterlockedCompareExchange(&g_ddraw_legacy_hooked, 0, 0) == 0) {
         mod = GetModuleHandleA("ddraw.dll");
         if (mod) {
             try_hook_ddraw(mod);
@@ -732,7 +767,8 @@ static LONG WINAPI hook_LdrLoadDll(
     if (st >= 0 &&
         (InterlockedCompareExchange(&g_d3d8_hooked, 0, 0) == 0 ||
          InterlockedCompareExchange(&g_d3d9_hooked, 0, 0) == 0 ||
-         InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0)) {
+         InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0 ||
+         InterlockedCompareExchange(&g_ddraw_legacy_hooked, 0, 0) == 0)) {
         if (InterlockedCompareExchange(&g_in_ldr_hook, 1, 0) == 0) {
             check_and_hook_loaded_gfx_dlls(1);
             InterlockedExchange(&g_in_ldr_hook, 0);
@@ -769,6 +805,13 @@ static FARPROC WINAPI hook_GetProcAddress(HMODULE hModule, LPCSTR lpProcName)
                 InterlockedCompareExchangePointer(
                     &g_orig_DirectDrawCreateEx, (void *)p, NULL);
                 return (FARPROC)(void *)hook_DirectDrawCreateEx;
+            }
+        } else if (strcmp(lpProcName, "DirectDrawCreate") == 0) {
+            try_hook_ddraw(hModule);
+            if (InterlockedCompareExchange(&g_ddraw_legacy_hooked, 0, 0) == 0) {
+                InterlockedCompareExchangePointer(
+                    &g_orig_DirectDrawCreate, (void *)p, NULL);
+                return (FARPROC)(void *)hook_DirectDrawCreate;
             }
         }
     }

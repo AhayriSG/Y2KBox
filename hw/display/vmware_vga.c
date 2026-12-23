@@ -53,6 +53,7 @@
 #include "include/vmware_vga_gmr.h"
 #include "include/vmsvga_fifo_sync.h"
 #include "include/vmsvga_bql_sync.h"
+#include "include/vmsvga_screen_present.h"
 #include "include/includeCheck.h"
 #pragma pack(push, 1)
 #include "include/svga_types.h"
@@ -10539,6 +10540,7 @@ static void vmsvga_value_write(void *opaque, uint32_t address, uint32_t value)
         }
 #endif
         vmsvga_cursor_palette_changed(s);
+        vmsvga3d_screen_target_palette_changed(s);
         return;
     }
 
