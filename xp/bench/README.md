@@ -2,12 +2,17 @@
 
 ## SVGA FIFO, BQL, and SDL2 concurrency verification
 
-The dedicated concurrency suite is maintained in `xp/bench/run_concurrency_verify.sh`. It covers four focused test programs:
+The dedicated concurrency suite is maintained in `xp/bench/run_concurrency_verify.sh`. It covers five focused test programs:
 
-- `test_vmsvga_fifo_sync.c` — FIFO ring/protocol invariants, wraparound, and adversarial synchronization stress.
-- `test_vmsvga_bql_concurrency.c` — BQL/device-lock ordering, release/reacquisition, stale-pass handling, and teardown races.
-- `test_sdl2_lifecycle_concurrency.c` — SDL2 main-thread affinity, deferred lifecycle state, and resource teardown.
-- `test_vmsvga_buffer_ring.c` — VMVGA buffer-ring behavior.
+| Suite (`xp/bench/*.c`) | Production header(s) / subsystem covered | Key invariants & regressions |
+|---|---|---|
+| `test_vmsvga_fifo_sync.c` | `hw/display/include/vmsvga_fifo_sync.h` | FIFO ring/protocol invariants, wraparound, STOP publication, lost-wakeup prevention, reset/teardown, and adversarial synchronization stress. |
+| `test_vmsvga_bql_concurrency.c` | `hw/display/include/vmsvga_bql_sync.h` | BQL -> `device_lock` ordering, reentrancy, waiter yields, stale-pass handling, and teardown races. |
+| `test_sdl2_lifecycle_concurrency.c` | `include/ui/sdl2-refresh.h` | SDL2 main-thread affinity, deferred lifecycle state, event/refresh scheduling, and resource teardown. |
+| `test_vmsvga_buffer_ring.c` | `hw/display/vmware_vga_dxvk.c` (VB/IB ring model) | Dynamic VB/IB ring upgrades, sparse NOOVERWRITE/DISCARD behavior, StartIndex offsetting, and populated-range backfill/fallback. |
+| `test_vmsvga_screen_present.c` | `hw/display/include/vmsvga_screen_present.h` | SVGA3D_P8 palette-LUT presentation across scanout depths 8/15/16/24/32, scaled blits, DirectDraw 3/6/6.1 mode switches and Screen Target handoff, coalesced palette re-presentation, unpresentable-format quiesce recovery, and concurrent vCPU/FIFO/display stress. |
+
+Keep all documentation for this concurrency suite in this section. When tests, covered invariants, or CI layers are added or changed, extend the existing section rather than creating another section for the same suite.
 
 Run the full Linux verification matrix from the repository root:
 
@@ -15,7 +20,7 @@ Run the full Linux verification matrix from the repository root:
 bash xp/bench/run_concurrency_verify.sh --mode all
 ```
 
-The Linux `all` mode performs the strict standard build and deterministic/adversarial tests (Layers A/B), AddressSanitizer + UndefinedBehaviorSanitizer (Layer C1), ThreadSanitizer (Layer C2), and repeated multi-seed stress (Layer D). The dedicated Linux step in `.github/workflows/build.yml` runs this mode.
+The Linux `all` mode performs the strict standard build and deterministic/adversarial tests (Layers A/B), AddressSanitizer + LeakSanitizer + UndefinedBehaviorSanitizer (Layer C1), ThreadSanitizer (Layer C2), and repeated multi-seed stress (Layer D). The dedicated Linux step in `.github/workflows/build.yml` runs this mode.
 
 Windows CI runs the supported MSYS2 UCRT64 standard/stress/multi-seed matrix:
 
@@ -29,7 +34,11 @@ When modifying a protected invariant, add a deterministic regression where possi
 
 For concurrency-related optimizations, establish that the optimized path is exercised and use equivalent workloads/configurations for enabled/disabled A/B comparisons. Correctness and teardown safety remain hard requirements, not performance trade-offs.
 
+### Verification Layers & Commands
 
+- **Linux CI (\`--mode all\`):** standard deterministic/adversarial tests (Layers A/B), ASan/LSan/UBSan (C1), TSan (C2), and five-seed stress (D).
+- **Windows MSYS2 UCRT64 CI (\`--mode windows\`):** standard tests and three-seed stress (Layers A/B/D); sanitizers are currently Linux-only.
+- **Quick local modes:** \`--mode fast\`, \`--mode sanitizers\`, \`--mode tsan\`, and \`--mode stress\`.
 ## SSE2 TCG microbenchmark
 
 `sse2.asm` is a 512-byte real-mode boot sector. It enables SSE, runs LOOPS
@@ -247,29 +256,3 @@ verification, including the 36-operation JIT gate and full-corpus no-JIT
 C-helper gate)—lives in `xp/x87verify/`. See
 `xp/x87verify/README.md` for full architecture, hardware provenance, comparison
 rules, CI policy, and local reproduction commands.
-
-
-## T33b SVGA FIFO, BQL, Screen Target & SDL2 Concurrency Verification
-
-`xp/bench/run_concurrency_verify.sh` compiles and executes the standalone C11
-verification suites (`-std=c11 -O2 -Wall -Wextra -Werror -pthread`) against the
-shared dependency-free production headers used by QEMU:
-
-| Suite (`xp/bench/*.c`) | Production header(s) / subsystem covered | Key invariants & regressions |
-|---|---|---|
-| `test_vmsvga_fifo_sync.c` | `hw/display/include/vmsvga_fifo_sync.h` | FIFO ring wraparound, `STOP` publication, Dekker `BUSY` completion, lost-wakeup prevention, post-CB-yield `BUSY=0`, reset/teardown, 50k-step 9-invariant state-machine model + adversarial MT stress |
-| `test_vmsvga_bql_concurrency.c` | `hw/display/include/vmsvga_bql_sync.h` | Strict `ALWAYS BQL -> device_lock` lock hierarchy (TLS runtime enforcer), `reentrancy_guard` save/restore, `io_waiters` yield, `config_generation` stale-pass aborts, lockless `SVGA_REG_SYNC` teardown refcount gating |
-| `test_sdl2_lifecycle_concurrency.c` | `include/ui/sdl2-refresh.h` | SDL2 main-thread affinity, coalesced deferred state ordering, cursor refcounting, WM-clamp resize-loop cap, bounded `SDL_PollEvent` draining, shutdown draining |
-| `test_vmsvga_buffer_ring.c` | `hw/display/vmware_vga_dxvk.c` (VB/IB ring model) | Dynamic VB/IB ring upgrades, sparse `NOOVERWRITE` advances, `StartIndex` offsetting, disjoint ring-wrap sparse `DISCARD`, strict-subset `d3d9_gen_populated` backfill/fallback |
-| `test_vmsvga_screen_present.c` | `hw/display/include/vmsvga_screen_present.h` | `SVGA3D_P8` (8-bit palettized) LUT presentation across depths `8/15/16/24/32` and scaled blits, DirectDraw 3/6/6.1 mode switches & deferred-frontend handoff release, O(1)-coalesced 768-write `SVGA_REG_PALETTE_*` re-presentation, unpresentable-format quiesce recovery (no `SCREEN_TARGET_PENDING` wedge), and 3-thread vCPU/FIFO/display concurrent stress under `BQL -> device_lock` |
-
-### Verification Layers & Commands
-
-- **Linux CI (`--mode all`):** `bash xp/bench/run_concurrency_verify.sh --mode all`
-  - **Layer A/B (`std`, seed `0x1001`):** Deterministic unit/state-machine tests + adversarial multi-threaded stress with explicit wall-clock watchdogs.
-  - **Layer C1 (`asan_ubsan`, seed `0x2002`):** AddressSanitizer + LeakSanitizer + UndefinedBehaviorSanitizer (`halt_on_error=1`).
-  - **Layer C2 (`tsan`, seed `0x3003`):** ThreadSanitizer data-race and lock-order inversion detection (`halt_on_error=1:second_deadlock_stack=1`).
-  - **Layer D (5 seeds):** `0xA11CE001`, `0xB22DF002`, `0xC33EA003`, `0xD44FB004`, `0xE550C005`.
-- **Windows MSYS2 UCRT64 CI (`--mode windows`):** `bash xp/bench/run_concurrency_verify.sh --mode windows`
-  - **Layers A/B/D (3 seeds):** `0x77770001`, `0x77770002`, `0x77770003` built natively with UCRT64 GCC (`-std=c11 -O2 -Wall -Wextra -Werror -pthread`).
-- **Quick local modes:** `--mode fast`, `--mode sanitizers`, `--mode tsan`, `--mode stress`.
