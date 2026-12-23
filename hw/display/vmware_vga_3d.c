@@ -16995,8 +16995,7 @@ static bool vmsvga2d_screen_target_quiesce_live(struct vmsvga_state_s *s)
             if (vmsvga_trace_flight_enabled()) {
                 y2kbox_diag_log_printf(
                         "VMVGA-2D-SCREEN-TARGET phase=quiesce-drop-unpresentable "
-                        "sid=%u format=%u rects=%u
-",
+                        "sid=%u format=%u rects=%u\n",
                         sid, surface != NULL ? (unsigned)surface->format : 0u,
                         state->screen_target_dirty_count);
             }
@@ -18805,8 +18804,7 @@ static bool vmsvga3d_screen_target_quiesce_live(struct vmsvga_state_s *s)
             if (vmsvga_trace_flight_enabled()) {
                 y2kbox_diag_log_printf(
                         "VMVGA-SCREEN-TARGET phase=quiesce-drop-unpresentable "
-                        "sid=%u format=%u rects=%u
-",
+                        "sid=%u format=%u rects=%u\n",
                         sid, surface != NULL ? (unsigned)surface->format : 0u,
                         state->screen_target_dirty_count);
             }
