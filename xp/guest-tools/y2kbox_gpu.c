@@ -11,22 +11,13 @@
 #include "y2kbox_d3d9_trace.h"
 #include "y2kbox_d3d9_dev_trace.h"
 #include "y2kbox_d3d_perf.h"
+#include "y2kbox_ddraw_trace.h"
 #include <stdio.h>
 
 /* IID_IDirectDraw7 = {15e65ec0-3b9c-11d2-b92f-00609797ea5b} */
 static const GUID Y2K_IID_IDirectDraw7 = {
     0x15E65EC0u, 0x3B9Cu, 0x11D2u,
     { 0xB9, 0x2F, 0x00, 0x60, 0x97, 0x97, 0xEA, 0x5B }
-};
-/* IID_IDirect3D7 = {f5049e77-4861-11d2-a407-00a0c90629a8} */
-static const GUID Y2K_IID_IDirect3D7 = {
-    0xF5049E77u, 0x4861u, 0x11D2u,
-    { 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8 }
-};
-/* IID_IDirect3D3 = {bb223240-e72b-11d0-a9b4-00aa00c0993e} */
-static const GUID Y2K_IID_IDirect3D3 = {
-    0xBB223240u, 0xE72Bu, 0x11D0u,
-    { 0xA9, 0xB4, 0x00, 0xAA, 0x00, 0xC0, 0x99, 0x3E }
 };
 
 static void check_and_hook_loaded_gfx_dlls(int allow_trace_log);
@@ -434,43 +425,14 @@ typedef HRESULT (WINAPI *PFN_DirectDrawCreate)(
     GUID *lpGuid, void **lplpDD, void *pUnkOuter);
 typedef HRESULT (WINAPI *PFN_DirectDrawCreateEx)(
     GUID *lpGuid, void **lplpDD, const GUID *iid, void *pUnkOuter);
-typedef HRESULT (WINAPI *PFN_DD7_QueryInterface)(
-    void *self, const GUID *riid, void **ppv);
 typedef HRESULT (WINAPI *PFN_DD7_GetDeviceIdentifier)(
     void *self, Y2K_DDDEVICEIDENTIFIER2 *dddi, DWORD flags);
 
 static void *g_orig_DirectDrawCreate = NULL;
 static void *g_orig_DirectDrawCreateEx = NULL;
-static void *g_orig_DD7_QueryInterface = NULL;
 static void *g_orig_DD7_GetDeviceIdentifier = NULL;
 static volatile LONG g_ddraw_hooked = 0;
 static volatile LONG g_ddraw_legacy_hooked = 0;
-static volatile LONG g_dd7_d3d_qi_logged = 0;
-
-static HRESULT WINAPI hook_DD7_QueryInterface(
-    void *self, const GUID *riid, void **ppv)
-{
-    PFN_DD7_QueryInterface orig =
-        (PFN_DD7_QueryInterface)g_orig_DD7_QueryInterface;
-    HRESULT hr = orig ? orig(self, riid, ppv) : E_FAIL;
-
-    if (riid && y2kbox_d3d9_trace_enabled()) {
-        const char *tag = NULL;
-        if (memcmp(riid, &Y2K_IID_IDirect3D7, sizeof(GUID)) == 0) {
-            tag = "IID_IDirect3D7";
-        } else if (memcmp(riid, &Y2K_IID_IDirect3D3, sizeof(GUID)) == 0) {
-            tag = "IID_IDirect3D3";
-        }
-        if (tag && InterlockedCompareExchange(&g_dd7_d3d_qi_logged, 1, 0) == 0) {
-            char buf[192];
-            snprintf(buf, sizeof(buf),
-                     "IDirectDraw7::QueryInterface(%s) -> hr=0x%08lX obj=%p",
-                     tag, (unsigned long)hr, ppv ? *ppv : NULL);
-            y2kbox_d3d9_trace_write(buf);
-        }
-    }
-    return hr;
-}
 
 static HRESULT WINAPI hook_DD7_GetDeviceIdentifier(
     void *self, Y2K_DDDEVICEIDENTIFIER2 *dddi, DWORD flags)
@@ -508,6 +470,9 @@ static HRESULT WINAPI hook_DirectDrawCreate(
                  (long)InterlockedCompareExchange(&g_d3d8_hooked, 0, 0));
         y2kbox_d3d9_trace_write(buf);
     }
+    if (SUCCEEDED(hr) && lplpDD && *lplpDD) {
+        y2kbox_ddraw_trace_attach(*lplpDD, 1);
+    }
     return hr;
 }
 
@@ -529,14 +494,14 @@ static HRESULT WINAPI hook_DirectDrawCreateEx(
                  (long)InterlockedCompareExchange(&g_d3d8_hooked, 0, 0));
         y2kbox_d3d9_trace_write(buf);
     }
-    if (SUCCEEDED(hr) && lplpDD && *lplpDD && iid &&
-        memcmp(iid, &Y2K_IID_IDirectDraw7, sizeof(GUID)) == 0) {
-        /* IDirectDraw7::QueryInterface is vtable slot 0 */
-        y2kbox_patch_vtable_slot(*lplpDD, 0, (void *)hook_DD7_QueryInterface,
-                                 &g_orig_DD7_QueryInterface);
-        /* IDirectDraw7::GetDeviceIdentifier is vtable slot 27 */
-        y2kbox_patch_vtable_slot(*lplpDD, 27, (void *)hook_DD7_GetDeviceIdentifier,
-                                 &g_orig_DD7_GetDeviceIdentifier);
+    if (SUCCEEDED(hr) && lplpDD && *lplpDD) {
+        unsigned dd_ver = y2kbox_ddraw_iid_to_ver(iid);
+        if (iid && memcmp(iid, &Y2K_IID_IDirectDraw7, sizeof(GUID)) == 0) {
+            /* IDirectDraw7::GetDeviceIdentifier is vtable slot 27 */
+            y2kbox_patch_vtable_slot(*lplpDD, 27, (void *)hook_DD7_GetDeviceIdentifier,
+                                     &g_orig_DD7_GetDeviceIdentifier);
+        }
+        y2kbox_ddraw_trace_attach(*lplpDD, dd_ver ? dd_ver : 7);
     }
     return hr;
 }
@@ -549,15 +514,21 @@ static void try_hook_ddraw(HMODULE mod)
     }
     if (InterlockedCompareExchange(&g_ddraw_hooked, 1, 0) == 0) {
         fn = (void *)raw_get_proc_address(mod, "DirectDrawCreateEx");
-        if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreateEx,
-                                            &g_orig_DirectDrawCreateEx)) {
+        if (!fn || (!y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreateEx,
+                                             &g_orig_DirectDrawCreateEx) &&
+                    !try_patch_main_iat("ddraw.dll", fn,
+                                        (void *)hook_DirectDrawCreateEx,
+                                        &g_orig_DirectDrawCreateEx))) {
             InterlockedExchange(&g_ddraw_hooked, 0);
         }
     }
     if (InterlockedCompareExchange(&g_ddraw_legacy_hooked, 1, 0) == 0) {
         fn = (void *)raw_get_proc_address(mod, "DirectDrawCreate");
-        if (!fn || !y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreate,
-                                            &g_orig_DirectDrawCreate)) {
+        if (!fn || (!y2kbox_install_hotpatch(fn, (void *)hook_DirectDrawCreate,
+                                             &g_orig_DirectDrawCreate) &&
+                    !try_patch_main_iat("ddraw.dll", fn,
+                                        (void *)hook_DirectDrawCreate,
+                                        &g_orig_DirectDrawCreate))) {
             InterlockedExchange(&g_ddraw_legacy_hooked, 0);
         }
     }

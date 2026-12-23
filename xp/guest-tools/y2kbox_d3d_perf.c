@@ -100,6 +100,12 @@ static Y2KResourceBucket g_resource_stats[2][4];
 static unsigned long long g_frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
 static unsigned g_frame_sample_count[2], g_frame_sample_next[2];
 static unsigned long long g_last_present_t0[2];
+static unsigned long long g_ddraw_frame_samples[Y2K_FRAME_SAMPLE_CAP];
+static unsigned g_ddraw_frame_sample_count, g_ddraw_frame_sample_next;
+static unsigned long long g_ddraw_last_present_t0;
+static volatile LONG g_ddraw_present_sequence;
+static volatile LONG g_ddraw_init_records;
+static volatile LONG g_d3d_device_created;
 static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
 static volatile LONG g_d3d8_trace_last_bucket[32];
 static volatile LONG g_d3d8_module_map_state;
@@ -1298,6 +1304,37 @@ static void report_frame_percentiles(unsigned api,
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
 }
 
+static void report_ddraw_frame_percentiles(
+    unsigned long long *samples, unsigned count)
+{
+    char cmd[320], reply[64];
+    int n;
+    unsigned long long p50, p90, p95, p99, max_frame = 0;
+    unsigned long long sorted[Y2K_FRAME_SAMPLE_CAP];
+    unsigned hitch2x = 0, hitch3x = 0, i;
+    LONG sequence;
+    if (!count) return;
+    memcpy(sorted, samples, count * sizeof(sorted[0]));
+    p50 = frame_percentile_kc(sorted, count, 50);
+    p90 = frame_percentile_kc(sorted, count, 90);
+    p95 = frame_percentile_kc(sorted, count, 95);
+    p99 = frame_percentile_kc(sorted, count, 99);
+    for (i = 0; i < count; i++) {
+        unsigned long long kc = samples[i] / 1000ull;
+        if (kc > max_frame) max_frame = kc;
+        if (kc > p50 * 2ull) hitch2x++;
+        if (kc > p50 * 3ull) hitch3x++;
+    }
+    sequence = InterlockedCompareExchange(&g_ddraw_present_sequence, 0, 0);
+    n = snprintf(cmd, sizeof(cmd),
+        "log y2kbox-telem-frameq pid=%lu born=%llu exe=%s api=ddraw seq=%lu n=%u "
+        "p50_kc=%lu p90_kc=%lu p95_kc=%lu p99_kc=%lu max_kc=%lu hitch2x=%u hitch3x=%u",
+        (unsigned long)GetCurrentProcessId(), g_process_start_time, g_exe_name,
+        (unsigned long)sequence, count, (unsigned long)p50, (unsigned long)p90,
+        (unsigned long)p95, (unsigned long)p99, (unsigned long)max_frame, hitch2x, hitch3x);
+    if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+}
+
 static DWORD WINAPI telemetry_flusher(LPVOID arg)
 {
     DWORD last_tick = GetTickCount();
@@ -1317,6 +1354,8 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         Y2KResourceBucket resource_stats[2][4];
         unsigned long long frame_samples[2][Y2K_FRAME_SAMPLE_CAP];
         unsigned frame_sample_count[2];
+        unsigned long long ddraw_frame_samples[Y2K_FRAME_SAMPLE_CAP];
+        unsigned ddraw_frame_sample_count;
         DWORD now, dt_ms;
 
         Sleep(Y2KBOX_TELEM_INTERVAL_MS);
@@ -1334,12 +1373,17 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         memcpy(frame_samples, g_frame_samples, sizeof(frame_samples));
         frame_sample_count[0] = g_frame_sample_count[0];
         frame_sample_count[1] = g_frame_sample_count[1];
+        memcpy(ddraw_frame_samples, g_ddraw_frame_samples, sizeof(ddraw_frame_samples));
+        ddraw_frame_sample_count = g_ddraw_frame_sample_count;
         memset(g_stage, 0, sizeof(g_stage));
         memset(g_draw_primitive, 0, sizeof(g_draw_primitive));
         memset(g_resource_stats, 0, sizeof(g_resource_stats));
         memset(g_frame_samples, 0, sizeof(g_frame_samples));
         g_frame_sample_count[0] = g_frame_sample_count[1] = 0;
         g_frame_sample_next[0] = g_frame_sample_next[1] = 0;
+        memset(g_ddraw_frame_samples, 0, sizeof(g_ddraw_frame_samples));
+        g_ddraw_frame_sample_count = 0;
+        g_ddraw_frame_sample_next = 0;
         g_frames = g_frame_sum = g_frame_max = 0;
         g_submit_sum = g_present_sum = g_lock_sum = 0;
         g_draws = g_locks = 0;
@@ -1359,12 +1403,17 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         report_resource_stats(resource_stats, now);
         report_frame_percentiles(0, frame_samples[0], frame_sample_count[0]);
         report_frame_percentiles(1, frame_samples[1], frame_sample_count[1]);
+        report_ddraw_frame_percentiles(ddraw_frame_samples, ddraw_frame_sample_count);
         report_guest_cpu(dt_ms);
         if (frames == 0) {
             continue;
         }
 
-        format_vp_mode(g_behavior, vp, sizeof(vp));
+        if (strcmp(g_api, "ddraw") == 0) {
+            y2kbox_copy_str(vp, sizeof(vp), "ddraw");
+        } else {
+            format_vp_mode(g_behavior, vp, sizeof(vp));
+        }
         /* Keep the frame summary within the Guest Tools RPCI request limit. Averages are in kilocycles per frame so they fit unsigned long. */
         snprintf(cmd, sizeof(cmd),
                  "log y2kbox-telem api=%s pid=%lu born=%llu exe=%s vp=%s ms=%lu frames=%lu "
@@ -1746,6 +1795,7 @@ static void trace_d3d8_create_device(UINT adapter, UINT type, DWORD behavior,
         unsigned long long elapsed = y2k_rdtsc() - t0; \
         int patched = 0; \
         if (SUCCEEDED(hr) && out && *out) { \
+            InterlockedExchange(&g_d3d_device_created, 1); \
             g_api = (API); \
             g_behavior = behavior; \
             patched = patch_device(*out, TBL, sizeof(TBL) / sizeof(TBL[0])); \
@@ -1853,4 +1903,95 @@ void y2kbox_d3d_perf_attach_d3d8(void *d3d8_obj)
         y2kbox_patch_vtable_slot(d3d8_obj, 15, (void *)hook_D8CreateDevice,
                                  &g_orig_hook_D8CreateDevice);
     }
+}
+
+void y2kbox_d3d_perf_record_ddraw_init(
+    unsigned dd_ver, DWORD width, DWORD height, DWORD bpp,
+    DWORD caps, HRESULT hr)
+{
+    char cmd[320], reply[64];
+    int n;
+    DWORD saved_error;
+
+    if (!y2kbox_d3d_perf_enabled()) {
+        return;
+    }
+    if (InterlockedIncrement(&g_ddraw_init_records) > 8) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_d3d_device_created, 0, 0) == 0) {
+        g_api = "ddraw";
+    }
+    saved_error = GetLastError();
+    n = snprintf(cmd, sizeof(cmd),
+                 "log y2kbox-telem-init pid=%lu born=%llu exe=%s api=ddraw "
+                 "ver=%u w=%lu h=%lu bpp=%lu caps=0x%08lx hr=0x%08lx",
+                 (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                 g_exe_name, dd_ver, (unsigned long)width, (unsigned long)height,
+                 (unsigned long)bpp, (unsigned long)caps, (unsigned long)(DWORD)hr);
+    if (n > 0 && (size_t)n < sizeof(cmd)) {
+        y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
+    SetLastError(saved_error);
+}
+
+void y2kbox_d3d_perf_record_ddraw_present(
+    unsigned long long t0, unsigned long long dur)
+{
+    if (!y2kbox_d3d_perf_enabled()) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_d3d_device_created, 0, 0) == 0) {
+        g_api = "ddraw";
+    }
+    InterlockedIncrement(&g_ddraw_present_sequence);
+    stat_lock();
+    if (g_ddraw_last_present_t0 != 0 && t0 >= g_ddraw_last_present_t0) {
+        unsigned long long frame = t0 - g_ddraw_last_present_t0;
+        unsigned slot = g_ddraw_frame_sample_next++ % Y2K_FRAME_SAMPLE_CAP;
+        g_frames++;
+        g_frame_sum += frame;
+        if (frame > g_frame_max) {
+            g_frame_max = frame;
+        }
+        g_ddraw_frame_samples[slot] = frame;
+        if (g_ddraw_frame_sample_count < Y2K_FRAME_SAMPLE_CAP) {
+            g_ddraw_frame_sample_count++;
+        }
+    }
+    g_ddraw_last_present_t0 = t0;
+    g_submit_sum += dur;
+    g_present_sum += dur;
+    stat_unlock();
+
+    if (InterlockedCompareExchange(&g_flusher_started, 1, 0) == 0) {
+        HANDLE th = CreateThread(NULL, 0, telemetry_flusher, NULL, 0, NULL);
+        if (th) {
+            CloseHandle(th);
+        } else {
+            InterlockedExchange(&g_flusher_started, 0);
+        }
+    }
+}
+
+void y2kbox_d3d_perf_record_ddraw_blt(unsigned long long dur)
+{
+    if (!y2kbox_d3d_perf_enabled()) {
+        return;
+    }
+    stat_lock();
+    g_draws++;
+    g_submit_sum += dur;
+    stat_unlock();
+}
+
+void y2kbox_d3d_perf_record_ddraw_lock(unsigned long long dur)
+{
+    if (!y2kbox_d3d_perf_enabled()) {
+        return;
+    }
+    stat_lock();
+    g_locks++;
+    g_lock_sum += dur;
+    stat_unlock();
 }

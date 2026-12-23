@@ -3,6 +3,17 @@
 #include <stdio.h>
 #include "y2kbox_d3d_perf.c"
 
+static int fake_d3d9_trace_on;
+static unsigned trace_write_calls;
+static char last_trace_line[512];
+int y2kbox_d3d9_trace_enabled(void) { return fake_d3d9_trace_on; }
+void y2kbox_d3d9_trace_write(const char *msg)
+{
+    trace_write_calls++;
+    y2kbox_copy_str(last_trace_line, sizeof(last_trace_line), msg ? msg : "");
+}
+#include "y2kbox_ddraw_trace.c"
+
 static unsigned rpc_calls, patch_calls;
 static char last_rpc[384];
 static char last_reply[64];
@@ -150,6 +161,59 @@ static DWORD WINAPI producer(void *arg)
         add_lock(123, 1, 0, Y2K_LOCK_VB, Y2K_D3DLOCK_DISCARD);
     }
     return 0;
+}
+
+static HRESULT fake_dd_hr = S_OK;
+static void *fake_dd_out_obj;
+static DWORD fake_dd_mode_w, fake_dd_mode_h, fake_dd_mode_bpp, fake_dd_mode_hz, fake_dd_mode_flags;
+static HRESULT WINAPI fake_dd_qi(void *self, const GUID *riid, void **ppv)
+{
+    (void)self; (void)riid;
+    if (ppv) *ppv = fake_dd_out_obj;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dd_create_surface(void *self, void *desc, void **out, void *outer)
+{
+    (void)self; (void)desc; (void)outer;
+    if (out) *out = fake_dd_out_obj;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dd1_set_mode(void *self, DWORD w, DWORD h, DWORD bpp)
+{
+    (void)self;
+    fake_dd_mode_w = w; fake_dd_mode_h = h; fake_dd_mode_bpp = bpp;
+    fake_dd_mode_hz = 0; fake_dd_mode_flags = 0;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dd7_set_mode(void *self, DWORD w, DWORD h, DWORD bpp,
+                                        DWORD hz, DWORD flags)
+{
+    (void)self;
+    fake_dd_mode_w = w; fake_dd_mode_h = h; fake_dd_mode_bpp = bpp;
+    fake_dd_mode_hz = hz; fake_dd_mode_flags = flags;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dds_flip(void *self, void *ovr, DWORD flags)
+{
+    (void)self; (void)ovr; (void)flags;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dds_blt(void *self, LPRECT dst, void *src, LPRECT sr,
+                                   DWORD flags, void *fx)
+{
+    (void)self; (void)dst; (void)src; (void)sr; (void)flags; (void)fx;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dds_lock(void *self, LPRECT r, void *desc, DWORD flags, HANDLE ev)
+{
+    (void)self; (void)r; (void)desc; (void)flags; (void)ev;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dds_update_overlay(void *self, LPRECT sr, void *dst,
+                                              LPRECT dr, DWORD flags, void *fx)
+{
+    (void)self; (void)sr; (void)dst; (void)dr; (void)flags; (void)fx;
+    return fake_dd_hr;
 }
 
 int main(void)
@@ -544,6 +608,164 @@ int main(void)
         g_d3d8_trace_state = saved_trace;
         g_d3d8_trace_records = saved_records;
     }
-    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles and bounded trace accounting OK");
+    /* Verify DirectDraw 1-7 tracing & telemetry hooks (dormant, ABI, primary Blt/Flip, overlay). */
+    {
+        LONG saved_enabled = g_enabled_state;
+        LONG saved_flusher = g_flusher_started;
+        LONG saved_d3d_created = g_d3d_device_created;
+        const char *saved_api = g_api;
+        unsigned before_patches = patch_calls;
+        Y2K_DDSURFACEDESC ddsd;
+        Y2K_DDSURFACEDESC2 ddsd2;
+        RECT full_rect = { 0, 0, 640, 480 };
+        RECT small_rect = { 0, 21, 81, 43 };
+        void *dd1_obj = &objects[16];
+        void *dd7_obj = &objects[32];
+        void *pri_surf = &objects[48];
+        void *ovl_surf = &objects[64];
+
+        /* Dormant when both trace and perf are disabled: zero vtable patches. */
+        g_enabled_state = 1;
+        fake_d3d9_trace_on = 0;
+        y2kbox_ddraw_trace_attach(dd1_obj, 1);
+        if (patch_calls != before_patches) {
+            return 38;
+        }
+
+        /* Active when trace is enabled: attaches 7 IDirectDraw slots. */
+        fake_d3d9_trace_on = 1;
+        trace_write_calls = 0;
+        y2kbox_ddraw_trace_attach(dd1_obj, 1);
+        if (patch_calls != before_patches + 7) {
+            return 39;
+        }
+
+        /* Active with perf enabled: verify DD1 (3-arg) vs DD7 (5-arg) SetDisplayMode & QI upgrade. */
+        g_enabled_state = 2;
+        g_flusher_started = 1; /* prevent spawning background flusher thread in unit test */
+        g_d3d_device_created = 0;
+        g_ddraw_init_records = 0;
+        g_ddraw_last_present_t0 = 0;
+        g_ddraw_frame_sample_count = 0;
+        g_ddraw_frame_sample_next = 0;
+        g_ddraw_present_sequence = 0;
+        g_frames = g_frame_sum = g_frame_max = 0;
+        g_draws = g_locks = g_submit_sum = g_present_sum = g_lock_sum = 0;
+        g_dd_uses_flip = 0;
+
+        g_orig_DD1_SetDisplayMode = (void *)fake_dd1_set_mode;
+        g_orig_DD1_QueryInterface = (void *)fake_dd_qi;
+        g_orig_DD1_CreateSurface = (void *)fake_dd_create_surface;
+        g_orig_DD7_SetDisplayMode = (void *)fake_dd7_set_mode;
+        g_orig_DD7_CreateSurface = (void *)fake_dd_create_surface;
+        g_orig_DDS1_Blt = (void *)fake_dds_blt;
+        g_orig_DDS1_Flip = (void *)fake_dds_flip;
+        g_orig_DDS1_Lock = (void *)fake_dds_lock;
+        g_orig_DDS7_UpdateOverlay = (void *)fake_dds_update_overlay;
+
+        rpc_calls = 0;
+        fake_dd_hr = S_OK;
+        if (hook_DD1_SetDisplayMode(dd1_obj, 800, 600, 8) != S_OK ||
+            fake_dd_mode_w != 800 || fake_dd_mode_h != 600 || fake_dd_mode_bpp != 8 ||
+            rpc_calls != 1 || !strstr(last_rpc, "y2kbox-telem-init") ||
+            !strstr(last_rpc, "api=ddraw") || !strstr(last_rpc, "w=800 h=600 bpp=8") ||
+            !strstr(last_trace_line, "DD1::SetDisplayMode(800x600@8")) {
+            return 40;
+        }
+
+        /* QueryInterface upgrade from DD1 -> DD7 attaches DD7 slots. */
+        before_patches = patch_calls;
+        fake_dd_out_obj = dd7_obj;
+        {
+            void *upgraded = NULL;
+            if (hook_DD1_QueryInterface(dd1_obj, &Y2K_DD_IID_IDirectDraw7, &upgraded) != S_OK ||
+                upgraded != dd7_obj || patch_calls != before_patches + 7) {
+                return 41;
+            }
+        }
+        if (hook_DD7_SetDisplayMode(dd7_obj, 640, 480, 16, 60, 0x10) != S_OK ||
+            fake_dd_mode_w != 640 || fake_dd_mode_h != 480 || fake_dd_mode_bpp != 16 ||
+            fake_dd_mode_hz != 60 || fake_dd_mode_flags != 0x10) {
+            return 42;
+        }
+
+        /* CreateSurface (108-byte DDSURFACEDESC primary) registers primary & attaches 7 DDS1 slots. */
+        memset(&ddsd, 0, sizeof(ddsd));
+        ddsd.dwSize = sizeof(ddsd);
+        ddsd.dwFlags = Y2K_DDSD_CAPS | Y2K_DDSD_BACKBUFFERCOUNT;
+        ddsd.dwBackBufferCount = 1;
+        ddsd.dwCaps = Y2K_DDSCAPS_PRIMARYSURFACE | Y2K_DDSCAPS_FLIP;
+        before_patches = patch_calls;
+        fake_dd_out_obj = pri_surf;
+        {
+            void *surf = NULL;
+            if (hook_DD1_CreateSurface(dd1_obj, &ddsd, &surf, NULL) != S_OK ||
+                surf != pri_surf || !dd_is_primary_surface(pri_surf) ||
+                patch_calls != before_patches + 7) {
+                return 43;
+            }
+        }
+
+        /* Blit-only primary present classification: partial rect ignored, full rect counted. */
+        if (dd_blt_is_present(1, 0, &small_rect, 640, 480) != 0 ||
+            dd_blt_is_present(1, 0, &full_rect, 640, 480) != 1 ||
+            dd_blt_is_present(1, 0, NULL, 640, 480) != 1 ||
+            dd_blt_is_present(1, 1, NULL, 640, 480) != 0 ||
+            dd_blt_is_present(0, 0, NULL, 640, 480) != 0) {
+            return 44;
+        }
+        if (hook_DDS1_Blt(pri_surf, &full_rect, ovl_surf, &full_rect, 0, NULL) != S_OK ||
+            hook_DDS1_Blt(pri_surf, NULL, ovl_surf, NULL, 0, NULL) != S_OK ||
+            g_draws != 2 || g_ddraw_present_sequence != 2 || g_frames != 1) {
+            return 45;
+        }
+
+        /* Flip marks g_dd_uses_flip=1 and records present; Lock increments lock count. */
+        if (hook_DDS1_Flip(pri_surf, NULL, 1) != S_OK ||
+            hook_DDS1_Lock(pri_surf, NULL, &ddsd, 0, NULL) != S_OK ||
+            g_dd_uses_flip != 1 || g_ddraw_present_sequence != 3 ||
+            g_frames != 2 || g_locks != 1) {
+            return 46;
+        }
+        rpc_calls = 0;
+        report_ddraw_frame_percentiles(g_ddraw_frame_samples, g_ddraw_frame_sample_count);
+        if (rpc_calls != 1 || !strstr(last_rpc, "y2kbox-telem-frameq") ||
+            !strstr(last_rpc, "api=ddraw")) {
+            return 47;
+        }
+
+        /* CreateSurface (124-byte DDSURFACEDESC2 overlay with YUY2 FOURCC) & UpdateOverlay failure trace. */
+        memset(&ddsd2, 0, sizeof(ddsd2));
+        ddsd2.base.dwSize = sizeof(ddsd2);
+        ddsd2.base.dwFlags = Y2K_DDSD_CAPS | Y2K_DDSD_WIDTH | Y2K_DDSD_HEIGHT | Y2K_DDSD_PIXELFORMAT;
+        ddsd2.base.dwWidth = 320;
+        ddsd2.base.dwHeight = 240;
+        ddsd2.base.dwCaps = Y2K_DDSCAPS_OVERLAY;
+        ddsd2.base.ddpfPixelFormat.dwSize = sizeof(Y2K_DDPIXELFORMAT);
+        ddsd2.base.ddpfPixelFormat.dwFlags = Y2K_DDPF_FOURCC;
+        ddsd2.base.ddpfPixelFormat.dwFourCC = 0x32595559u; /* 'YUY2' */
+        fake_dd_out_obj = ovl_surf;
+        {
+            void *surf = NULL;
+            if (hook_DD7_CreateSurface(dd7_obj, &ddsd2, &surf, NULL) != S_OK ||
+                !strstr(last_trace_line, "fcc='YUY2'")) {
+                return 48;
+            }
+        }
+        fake_dd_hr = E_FAIL;
+        if (hook_DDS7_UpdateOverlay(ovl_surf, &full_rect, pri_surf, &full_rect, 0x100, NULL) != E_FAIL ||
+            !strstr(last_trace_line, "DDS7::UpdateOverlay FAIL")) {
+            return 49;
+        }
+
+        fake_dd_hr = S_OK;
+        fake_d3d9_trace_on = 0;
+        g_enabled_state = saved_enabled;
+        g_flusher_started = saved_flusher;
+        g_d3d_device_created = saved_d3d_created;
+        g_api = saved_api;
+    }
+
+    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing and bounded trace accounting OK");
     return 0;
 }
