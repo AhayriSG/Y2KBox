@@ -14,7 +14,7 @@ void y2kbox_d3d9_trace_write(const char *msg)
 }
 #include "y2kbox_ddraw_trace.c"
 
-static unsigned rpc_calls, patch_calls;
+static unsigned rpc_calls, patch_calls, hotpatch_calls;
 static char last_rpc[384];
 static char last_reply[64];
 static char rpc_history[4][384];
@@ -28,6 +28,19 @@ void y2kbox_patch_vtable_slot(void *obj, size_t slot, void *hook, void **orig)
 {
     (void)obj; (void)slot; (void)hook; (void)orig;
     patch_calls++;
+}
+
+int y2kbox_install_hotpatch(void *target, void *detour, void **out_trampoline)
+{
+    (void)detour;
+    if (!target) {
+        return 0;
+    }
+    hotpatch_calls++;
+    if (out_trampoline) {
+        *out_trampoline = target;
+    }
+    return 1;
 }
 
 int y2kbox_vmport_rpci(const char *cmd, char *out, size_t cap)
@@ -214,6 +227,52 @@ static HRESULT WINAPI fake_dds_update_overlay(void *self, LPRECT sr, void *dst,
 {
     (void)self; (void)sr; (void)dst; (void)dr; (void)flags; (void)fx;
     return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dds_bltfast(void *self, DWORD x, DWORD y, void *src,
+                                       LPRECT sr, DWORD trans)
+{
+    (void)self; (void)x; (void)y; (void)src; (void)sr; (void)trans;
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dds_get_attached(void *self, void *caps, void **out)
+{
+    (void)self; (void)caps;
+    if (out) {
+        *out = fake_dd_out_obj;
+    }
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_dd_create_palette(void *self, DWORD flags, void *entries,
+                                             void **out, void *outer)
+{
+    (void)self; (void)flags; (void)entries; (void)outer;
+    if (out) {
+        *out = fake_dd_out_obj;
+    }
+    return fake_dd_hr;
+}
+static HRESULT WINAPI fake_ddpal_set_entries(void *self, DWORD flags, DWORD start,
+                                             DWORD count, const void *entries)
+{
+    (void)self; (void)flags; (void)start; (void)count; (void)entries;
+    return fake_dd_hr;
+}
+static DWORD fake_mci_err = 0;
+static DWORD WINAPI fake_mci_send_cmd(UINT dev, UINT msg, uintptr_t flags, uintptr_t param)
+{
+    (void)dev; (void)flags;
+    if (msg == Y2K_MCI_OPEN && param > 0xFFFFu) {
+        ((Y2K_MCI_OPEN_PARMSA *)param)->wDeviceID = 7u;
+    }
+    return fake_mci_err;
+}
+static DWORD WINAPI fake_mci_send_str(LPCSTR cmd, LPSTR ret_buf, UINT ret_len, HWND cb)
+{
+    (void)cmd; (void)cb;
+    if (fake_mci_err == 0 && ret_buf && ret_len >= 3u) {
+        ret_buf[0] = 'o'; ret_buf[1] = 'k'; ret_buf[2] = '\0';
+    }
+    return fake_mci_err;
 }
 
 int main(void)
@@ -624,6 +683,8 @@ int main(void)
         void *dd7_obj = &dd_test_objs[32];
         void *pri_surf = &dd_test_objs[48];
         void *ovl_surf = &dd_test_objs[64];
+        void *bb_surf  = &dd_test_objs[80];
+        void *pal_obj  = &dd_test_objs[96];
 
         /* Dormant when both trace and perf are disabled: zero vtable patches. */
         g_enabled_state = 1;
@@ -690,7 +751,7 @@ int main(void)
             return 42;
         }
 
-        /* CreateSurface (108-byte DDSURFACEDESC primary) registers primary & attaches 7 DDS1 slots. */
+        /* CreateSurface (108-byte DDSURFACEDESC primary) registers primary & attaches 8 DDS1 slots. */
         memset(&ddsd, 0, sizeof(ddsd));
         ddsd.dwSize = sizeof(ddsd);
         ddsd.dwFlags = Y2K_DDSD_CAPS | Y2K_DDSD_BACKBUFFERCOUNT;
@@ -702,7 +763,7 @@ int main(void)
             void *surf = NULL;
             if (hook_DD1_CreateSurface(dd1_obj, &ddsd, &surf, NULL) != S_OK ||
                 surf != pri_surf || !dd_is_primary_surface(pri_surf) ||
-                patch_calls != before_patches + 7) {
+                patch_calls != before_patches + 8) {
                 return 43;
             }
         }
@@ -757,6 +818,165 @@ int main(void)
         if (hook_DDS7_UpdateOverlay(ovl_surf, &full_rect, pri_surf, &full_rect, 0x100, NULL) != E_FAIL ||
             !strstr(last_trace_line, "DDS7::UpdateOverlay FAIL")) {
             return 49;
+        }
+
+        /* GetAttachedSurface registers backbuffer, patches 8 DDS1 slots, and BltFast logs bb=1. */
+        fake_dd_hr = S_OK;
+        g_orig_DDS1_GetAttachedSurface = (void *)fake_dds_get_attached;
+        g_orig_DDS1_BltFast = (void *)fake_dds_bltfast;
+        g_dd_bltfast_samples = 0;
+        before_patches = patch_calls;
+        fake_dd_out_obj = bb_surf;
+        {
+            DWORD bb_caps = Y2K_DDSCAPS_BACKBUFFER;
+            void *attached = NULL;
+            if (hook_DDS1_GetAttachedSurface(pri_surf, &bb_caps, &attached) != S_OK ||
+                attached != bb_surf || !dd_is_backbuffer_surface(bb_surf) ||
+                patch_calls != before_patches + 8 ||
+                !strstr(last_trace_line, "DDS1::GetAttachedSurface")) {
+                return 50;
+            }
+            if (hook_DDS1_BltFast(bb_surf, 0, 0, ovl_surf, NULL, 0x10) != S_OK ||
+                !strstr(last_trace_line, "pri=0 bb=1")) {
+                return 50;
+            }
+        }
+
+        /* CreatePalette attaches slot 6 only when tracing, and SetEntries logs all-black transitions. */
+        g_orig_DD1_CreatePalette = (void *)fake_dd_create_palette;
+        g_orig_DDPal_SetEntries = (void *)fake_ddpal_set_entries;
+        g_dd_pal_last_nonzero = -1;
+        g_dd_pal_entries_samples = Y2K_DDRAW_TRACE_HOT_SAMPLE + 1;
+        {
+            Y2K_PALETTEENTRY black_pal[256];
+            Y2K_PALETTEENTRY lit_pal[4];
+            void *pal = NULL;
+            memset(black_pal, 0, sizeof(black_pal));
+            memset(lit_pal, 0, sizeof(lit_pal));
+            lit_pal[1].peRed = 200;
+            lit_pal[2].peGreen = 128;
+            before_patches = patch_calls;
+            fake_dd_out_obj = pal_obj;
+            if (hook_DD1_CreatePalette(dd1_obj, Y2K_DDPCAPS_8BIT, black_pal, &pal, NULL) != S_OK ||
+                pal != pal_obj || patch_calls != before_patches + 1 ||
+                !strstr(last_trace_line, "nz=0")) {
+                return 51;
+            }
+            /* Even past hot-sample cap, all-black (nz=0) -> lit (nz=2) transition must log. */
+            trace_write_calls = 0;
+            if (hook_DDPal_SetEntries(pal_obj, 0, 0, 256, black_pal) != S_OK ||
+                trace_write_calls != 1 || !strstr(last_trace_line, "nz=0")) {
+                return 51;
+            }
+            if (hook_DDPal_SetEntries(pal_obj, 0, 0, 256, black_pal) != S_OK ||
+                trace_write_calls != 1) {
+                return 51;
+            }
+            if (hook_DDPal_SetEntries(pal_obj, 0, 0, 4, lit_pal) != S_OK ||
+                trace_write_calls != 2 || !strstr(last_trace_line, "nz=2")) {
+                return 51;
+            }
+        }
+
+        /* Incremental late module-load map: PE SizeOfImage parsing, basename, dedup, dormant gate. */
+        {
+            DWORD fake_pe_words[64];
+            unsigned char *fake_pe = (unsigned char *)fake_pe_words;
+            DWORD lfanew = 0x40u;
+            DWORD pe_sig = 0x00004550u;
+            DWORD img_sz = 0x0003C000u;
+            WCHAR wpath[] = { 'C', ':', '\\', 'S', 'Y', 'S', '\\', 'q', 'u', 'a', 'r', 't', 'z', '.', 'd', 'l', 'l', 0 };
+            memset(fake_pe_words, 0, sizeof(fake_pe_words));
+            fake_pe[0] = 'M'; fake_pe[1] = 'Z';
+            memcpy(fake_pe + 0x3Cu, &lfanew, sizeof(lfanew));
+            memcpy(fake_pe + lfanew, &pe_sig, sizeof(pe_sig));
+            memcpy(fake_pe + lfanew + 24u + 56u, &img_sz, sizeof(img_sz));
+
+            g_seen_module_count = 0;
+            trace_write_calls = 0;
+            fake_d3d9_trace_on = 0;
+            y2kbox_ddraw_trace_record_module_a("load", fake_pe, "C:\\Windows\\System32\\ir50_32.dll");
+            if (trace_write_calls != 0) {
+                return 52;
+            }
+            fake_d3d9_trace_on = 1;
+            y2kbox_ddraw_trace_record_module_a("load", fake_pe, "C:\\Windows\\System32\\ir50_32.dll");
+            if (trace_write_calls != 1 ||
+                !strstr(last_trace_line, "mod-map(load):") ||
+                !strstr(last_trace_line, "size=0x0003C000") ||
+                !strstr(last_trace_line, "name=ir50_32.dll")) {
+                return 52;
+            }
+            /* Duplicate base address is suppressed. */
+            y2kbox_ddraw_trace_record_module_a("load", fake_pe, "ir50_32.dll");
+            if (trace_write_calls != 1) {
+                return 52;
+            }
+            y2kbox_ddraw_trace_record_module_w("ldr", fake_pe + 64, wpath, 17);
+            if (trace_write_calls != 2 ||
+                !strstr(last_trace_line, "mod-map(ldr):") ||
+                !strstr(last_trace_line, "name=quartz.dll")) {
+                return 52;
+            }
+        }
+
+        /* Opt-in MCI hooks: dormant when trace off, bounded & decoded when trace on. */
+        {
+            unsigned before_hp;
+            Y2K_MCI_OPEN_PARMSA op;
+            char ret_str[32];
+            g_dd_mci_cmd_hooked = 0;
+            g_dd_mci_str_hooked = 0;
+            g_dd_mci_records = 0;
+            g_dd_mci_status_samples = 0;
+            before_hp = hotpatch_calls;
+            fake_d3d9_trace_on = 0;
+            y2kbox_ddraw_trace_try_hook_mci_fns((void *)fake_mci_send_cmd,
+                                                (void *)fake_mci_send_str);
+            if (hotpatch_calls != before_hp) {
+                return 53;
+            }
+            fake_d3d9_trace_on = 1;
+            y2kbox_ddraw_trace_try_hook_mci_fns((void *)fake_mci_send_cmd,
+                                                (void *)fake_mci_send_str);
+            if (hotpatch_calls != before_hp + 2) {
+                return 53;
+            }
+            memset(&op, 0, sizeof(op));
+            op.lpstrDeviceType = "avivideo";
+            op.lpstrElementName = "avi\\aok.avi";
+            fake_mci_err = 0;
+            if (hook_mciSendCommandA(0, Y2K_MCI_OPEN,
+                                     Y2K_MCI_OPEN_TYPE | Y2K_MCI_OPEN_ELEMENT,
+                                     (uintptr_t)&op) != 0 ||
+                !strstr(last_trace_line, "MCI::SendCommandA") ||
+                !strstr(last_trace_line, "msg=MCI_OPEN") ||
+                !strstr(last_trace_line, "out_dev=7") ||
+                !strstr(last_trace_line, "type=\"avivideo\"") ||
+                !strstr(last_trace_line, "elem=\"avi\\aok.avi\"")) {
+                return 53;
+            }
+            /* MCI_STATUS polling is throttled to Y2K_DDRAW_MCI_STATUS_SAMPLE successful entries. */
+            g_dd_mci_status_samples = Y2K_DDRAW_MCI_STATUS_SAMPLE;
+            trace_write_calls = 0;
+            if (hook_mciSendCommandA(7, Y2K_MCI_STATUS, 0x100, 0) != 0 ||
+                trace_write_calls != 0) {
+                return 53;
+            }
+            /* MCI errors still log even for MCI_STATUS. */
+            fake_mci_err = 0x115u;
+            if (hook_mciSendCommandA(7, Y2K_MCI_STATUS, 0x100, 0) != 0x115u ||
+                !strstr(last_trace_line, "err=0x00000115")) {
+                return 53;
+            }
+            fake_mci_err = 0;
+            memset(ret_str, 0, sizeof(ret_str));
+            if (hook_mciSendStringA("play intro fullscreen", ret_str, sizeof(ret_str), NULL) != 0 ||
+                !strstr(last_trace_line, "MCI::SendStringA") ||
+                !strstr(last_trace_line, "cmd=\"play intro fullscreen\"") ||
+                !strstr(last_trace_line, "ret=\"ok\"")) {
+                return 53;
+            }
         }
 
         fake_dd_out_obj = NULL;

@@ -56,9 +56,15 @@ static const GUID Y2K_DD_IID_IDirect3D7 = {
 #define Y2K_DDSD_BACKBUFFERCOUNT 0x00000020ul
 #define Y2K_DDSD_PIXELFORMAT     0x00001000ul
 
+#define Y2K_DDSCAPS_BACKBUFFER     0x00000004ul
 #define Y2K_DDSCAPS_OVERLAY        0x00000080ul
 #define Y2K_DDSCAPS_PRIMARYSURFACE 0x00000200ul
 #define Y2K_DDSCAPS_FLIP           0x00000010ul
+#define Y2K_DDPCAPS_4BIT           0x00000001ul
+#define Y2K_DDPCAPS_8BITENTRIES    0x00000002ul
+#define Y2K_DDPCAPS_8BIT           0x00000004ul
+#define Y2K_DDPCAPS_1BIT           0x00000100ul
+#define Y2K_DDPCAPS_2BIT           0x00000200ul
 
 #define Y2K_DDPF_FOURCC          0x00000004ul
 #define Y2K_DDPF_PALETTEINDEXED8 0x00000020ul
@@ -110,6 +116,48 @@ typedef char y2k_check_ddsd_size[(sizeof(Y2K_DDSURFACEDESC) == 108) ? 1 : -1];
 typedef char y2k_check_ddsd2_size[(sizeof(Y2K_DDSURFACEDESC2) == 124) ? 1 : -1];
 
 typedef struct {
+    BYTE peRed;
+    BYTE peGreen;
+    BYTE peBlue;
+    BYTE peFlags;
+} Y2K_PALETTEENTRY;
+
+typedef char y2k_check_palentry_size[(sizeof(Y2K_PALETTEENTRY) == 4) ? 1 : -1];
+
+/* Canonical 32-bit x86 mmsystem.h MCI_OPEN_PARMSA (1-byte packed). */
+#pragma pack(push, 1)
+typedef struct {
+    uintptr_t dwCallback;
+    UINT wDeviceID;
+    LPCSTR lpstrDeviceType;
+    LPCSTR lpstrElementName;
+    LPCSTR lpstrAlias;
+} Y2K_MCI_OPEN_PARMSA;
+#pragma pack(pop)
+
+#if defined(__i386__)
+typedef char y2k_check_mci_open_size[(sizeof(Y2K_MCI_OPEN_PARMSA) == 20) ? 1 : -1];
+#endif
+
+#define Y2K_MCI_OPEN            0x0803u
+#define Y2K_MCI_CLOSE           0x0804u
+#define Y2K_MCI_PLAY            0x0806u
+#define Y2K_MCI_SEEK            0x0807u
+#define Y2K_MCI_STOP            0x0808u
+#define Y2K_MCI_PAUSE           0x0809u
+#define Y2K_MCI_STATUS          0x0814u
+#define Y2K_MCI_SET             0x080Du
+#define Y2K_MCI_CUE             0x0830u
+#define Y2K_MCI_WINDOW          0x0841u
+#define Y2K_MCI_PUT             0x0842u
+#define Y2K_MCI_WHERE           0x0843u
+#define Y2K_MCI_UPDATE          0x0854u
+#define Y2K_MCI_OPEN_ELEMENT    0x00000200ul
+#define Y2K_MCI_OPEN_ELEMENT_ID 0x00000400ul
+#define Y2K_MCI_OPEN_TYPE_ID    0x00001000ul
+#define Y2K_MCI_OPEN_TYPE       0x00002000ul
+
+typedef struct {
     int valid;
     DWORD flags;
     DWORD width;
@@ -121,22 +169,31 @@ typedef struct {
     DWORD bpp;
 } Y2KDDParsedDesc;
 
-#define Y2K_DDRAW_TRACE_MAX_RECORDS 256
-#define Y2K_DDRAW_TRACE_FAIL_LIMIT  32
-#define Y2K_DDRAW_TRACE_HOT_SAMPLE  8
-#define Y2K_DDRAW_TRACE_OVL_SAMPLE  16
-#define Y2K_DDRAW_VBLANK_SLOW_CYCLES 5000000ull
-#define Y2K_DDRAW_TRACKED_SURFACES  16
-#define Y2K_DDRAW_MODULE_CAP        128
+#define Y2K_DDRAW_TRACE_MAX_RECORDS   384
+#define Y2K_DDRAW_TRACE_FAIL_LIMIT    32
+#define Y2K_DDRAW_TRACE_HOT_SAMPLE    8
+#define Y2K_DDRAW_TRACE_OVL_SAMPLE    16
+#define Y2K_DDRAW_MCI_TRACE_LIMIT     64
+#define Y2K_DDRAW_MCI_STATUS_SAMPLE   4
+#define Y2K_DDRAW_VBLANK_SLOW_CYCLES  5000000ull
+#define Y2K_DDRAW_TRACKED_SURFACES    16
+#define Y2K_DDRAW_MODULE_CAP          128
 
+static volatile LONG g_dd_attached = 0;
 static volatile LONG g_dd_trace_records = 0;
 static volatile LONG g_dd_fail_records = 0;
 static volatile LONG g_dd_flip_samples = 0;
 static volatile LONG g_dd_blt_samples = 0;
 static volatile LONG g_dd_bltfast_samples = 0;
 static volatile LONG g_dd_setpal_samples = 0;
+static volatile LONG g_dd_pal_entries_samples = 0;
+static volatile LONG g_dd_pal_last_nonzero = -1;
 static volatile LONG g_dd_ovl_samples = 0;
 static volatile LONG g_dd_vblank_samples = 0;
+static volatile LONG g_dd_mci_records = 0;
+static volatile LONG g_dd_mci_status_samples = 0;
+static volatile LONG g_dd_mci_cmd_hooked = 0;
+static volatile LONG g_dd_mci_str_hooked = 0;
 static volatile LONG g_dd_uses_flip = 0;
 static volatile LONG g_dd_mode_w = 0;
 static volatile LONG g_dd_mode_h = 0;
@@ -145,6 +202,8 @@ static volatile LONG g_dd_mode_bpp = 0;
 static volatile LONG g_dd_track_lock = 0;
 static void *g_primary_surfaces[Y2K_DDRAW_TRACKED_SURFACES];
 static unsigned g_primary_surface_next = 0;
+static void *g_backbuffer_surfaces[Y2K_DDRAW_TRACKED_SURFACES];
+static unsigned g_backbuffer_surface_next = 0;
 static uintptr_t g_seen_module_bases[Y2K_DDRAW_MODULE_CAP];
 static unsigned g_seen_module_count = 0;
 static volatile LONG g_mod_map_lock = 0;
@@ -308,6 +367,216 @@ static int dd_is_primary_surface(const void *surf)
     return found;
 }
 
+static void dd_record_backbuffer_surface(void *surf)
+{
+    unsigned i;
+    if (!surf) {
+        return;
+    }
+    dd_lock_acquire(&g_dd_track_lock);
+    for (i = 0; i < Y2K_DDRAW_TRACKED_SURFACES; i++) {
+        if (g_backbuffer_surfaces[i] == surf) {
+            dd_lock_release(&g_dd_track_lock);
+            return;
+        }
+    }
+    g_backbuffer_surfaces[g_backbuffer_surface_next % Y2K_DDRAW_TRACKED_SURFACES] = surf;
+    g_backbuffer_surface_next++;
+    dd_lock_release(&g_dd_track_lock);
+}
+
+static int dd_is_backbuffer_surface(const void *surf)
+{
+    unsigned i;
+    int found = 0;
+    if (!surf) {
+        return 0;
+    }
+    dd_lock_acquire(&g_dd_track_lock);
+    for (i = 0; i < Y2K_DDRAW_TRACKED_SURFACES; i++) {
+        if (g_backbuffer_surfaces[i] == surf) {
+            found = 1;
+            break;
+        }
+    }
+    dd_lock_release(&g_dd_track_lock);
+    return found;
+}
+
+static DWORD dd_palette_count_from_flags(DWORD flags)
+{
+    if (flags & Y2K_DDPCAPS_8BIT) {
+        return 256u;
+    }
+    if (flags & Y2K_DDPCAPS_4BIT) {
+        return 16u;
+    }
+    if (flags & Y2K_DDPCAPS_2BIT) {
+        return 4u;
+    }
+    if (flags & Y2K_DDPCAPS_1BIT) {
+        return 2u;
+    }
+    return 0u;
+}
+
+static long dd_count_palette_nonzero(const void *raw_entries, DWORD count)
+{
+    const Y2K_PALETTEENTRY *entries = (const Y2K_PALETTEENTRY *)raw_entries;
+    DWORD i;
+    DWORD limit;
+    long nonzero = 0;
+    if (!entries || count == 0) {
+        return -1;
+    }
+    limit = count > 256u ? 256u : count;
+    for (i = 0; i < limit; i++) {
+        if ((entries[i].peRed | entries[i].peGreen | entries[i].peBlue) != 0) {
+            nonzero++;
+        }
+    }
+    return nonzero;
+}
+
+static void dd_sanitize_ascii(const char *in, char *out, size_t out_size)
+{
+    size_t i = 0;
+    if (!out || out_size == 0) {
+        return;
+    }
+    if (!in) {
+        out[0] = '\0';
+        return;
+    }
+    while (i + 1 < out_size && in[i] != '\0') {
+        unsigned char c = (unsigned char)in[i];
+        out[i] = (c >= 32 && c < 127 && c != '"') ? (char)c : ' ';
+        i++;
+    }
+    out[i] = '\0';
+}
+
+static void dd_extract_basename_a(const char *path, char *out, size_t out_size)
+{
+    const char *base = path;
+    const char *p;
+    if (!out || out_size == 0) {
+        return;
+    }
+    if (!path || !path[0]) {
+        y2kbox_copy_str(out, out_size, "unknown");
+        return;
+    }
+    for (p = path; *p; p++) {
+        if (*p == '\\' || *p == '/') {
+            base = p + 1;
+        }
+    }
+    dd_sanitize_ascii(base[0] ? base : path, out, out_size);
+}
+
+static DWORD dd_pe_image_size(const void *mod_base)
+{
+    const unsigned char *b = (const unsigned char *)mod_base;
+    DWORD lfanew;
+    DWORD sig;
+    DWORD size_of_image;
+    if (!b) {
+        return 0;
+    }
+    if (b[0] != 'M' || b[1] != 'Z') {
+        return 0;
+    }
+    memcpy(&lfanew, b + 0x3Cu, sizeof(lfanew));
+    if (lfanew < 0x40u || lfanew > 0x1000u) {
+        return 0;
+    }
+    memcpy(&sig, b + lfanew, sizeof(sig));
+    if (sig != 0x00004550u) { /* "PE\0\0" */
+        return 0;
+    }
+    /* OptionalHeader begins at lfanew + 24; SizeOfImage is at +56 in PE32/PE32+. */
+    memcpy(&size_of_image, b + lfanew + 24u + 56u, sizeof(size_of_image));
+    return size_of_image;
+}
+
+static void dd_record_module_entry(const char *tag, uintptr_t base,
+                                   DWORD size, const char *name)
+{
+    unsigned i;
+    char line[384];
+    char clean_name[128];
+    if (!base || !y2kbox_d3d9_trace_enabled()) {
+        return;
+    }
+    dd_lock_acquire(&g_mod_map_lock);
+    if (g_seen_module_count >= Y2K_DDRAW_MODULE_CAP) {
+        dd_lock_release(&g_mod_map_lock);
+        return;
+    }
+    for (i = 0; i < g_seen_module_count; i++) {
+        if (g_seen_module_bases[i] == base) {
+            dd_lock_release(&g_mod_map_lock);
+            return;
+        }
+    }
+    g_seen_module_bases[g_seen_module_count++] = base;
+    dd_lock_release(&g_mod_map_lock);
+
+    dd_extract_basename_a(name, clean_name, sizeof(clean_name));
+    snprintf(line, sizeof(line),
+             "mod-map(%s): base=0x%08lX size=0x%08lX name=%s",
+             tag ? tag : "ddraw",
+             (unsigned long)base,
+             (unsigned long)size,
+             clean_name);
+    y2kbox_d3d9_trace_write(line);
+}
+
+int y2kbox_ddraw_trace_is_active(void)
+{
+    return InterlockedCompareExchange(&g_dd_attached, 0, 0) != 0 &&
+           y2kbox_d3d9_trace_enabled();
+}
+
+void y2kbox_ddraw_trace_record_module_a(const char *tag, void *mod_base,
+                                        const char *name_hint)
+{
+    if (!mod_base || ((uintptr_t)mod_base & 3u) != 0 || !y2kbox_ddraw_trace_is_active()) {
+        return;
+    }
+    dd_record_module_entry(tag, (uintptr_t)mod_base,
+                           dd_pe_image_size(mod_base), name_hint);
+}
+
+void y2kbox_ddraw_trace_record_module_w(const char *tag, void *mod_base,
+                                        const WCHAR *name_hint,
+                                        size_t name_chars)
+{
+    char ascii[256];
+    size_t i;
+    if (!mod_base || ((uintptr_t)mod_base & 3u) != 0 || !y2kbox_ddraw_trace_is_active()) {
+        return;
+    }
+    ascii[0] = '\0';
+    if (name_hint) {
+        for (i = 0; i + 1 < sizeof(ascii); i++) {
+            WCHAR wc;
+            if (name_chars != 0 && i >= name_chars) {
+                break;
+            }
+            wc = name_hint[i];
+            if (wc == 0) {
+                break;
+            }
+            ascii[i] = (wc < 128) ? (char)wc : '?';
+        }
+        ascii[i] = '\0';
+    }
+    dd_record_module_entry(tag, (uintptr_t)mod_base,
+                           dd_pe_image_size(mod_base), ascii);
+}
+
 /*
  * Records newly loaded user-mode modules in C:\y2kbox_d3d9_trace.txt so host
  * Y2KBOX-PROF-JIT guest PCs resolve directly to exact DLL names + RVAs.
@@ -412,6 +681,206 @@ const char *y2kbox_ddraw_iid_name(const GUID *iid)
     return NULL;
 }
 
+/* ---- Opt-in IDirectDrawPalette::SetEntries hook (vtable slot 6) ---- */
+
+typedef HRESULT (WINAPI *PFN_DDPal_SetEntries)(
+    void *self, DWORD flags, DWORD start, DWORD count, const void *entries);
+
+static void *g_orig_DDPal_SetEntries = NULL;
+
+static HRESULT WINAPI hook_DDPal_SetEntries(
+    void *self, DWORD flags, DWORD start, DWORD count, const void *entries)
+{
+    PFN_DDPal_SetEntries orig = (PFN_DDPal_SetEntries)g_orig_DDPal_SetEntries;
+    HRESULT hr = orig ? orig(self, flags, start, count, entries) : E_FAIL;
+    if (y2kbox_d3d9_trace_enabled()) {
+        long nz = dd_count_palette_nonzero(entries, count);
+        LONG state = (nz > 0) ? 1 : ((nz == 0) ? 0 : -1);
+        LONG prev = (state >= 0) ? InterlockedExchange(&g_dd_pal_last_nonzero, state) : -1;
+        int transitioned = (state >= 0 && prev != state);
+        if (FAILED(hr)) {
+            if (dd_should_log_failure()) {
+                char buf[224];
+                snprintf(buf, sizeof(buf),
+                         "DDPal::SetEntries FAIL(pal=%p flg=0x%lX start=%lu cnt=%lu nz=%ld) -> 0x%08lX",
+                         self, (unsigned long)flags, (unsigned long)start,
+                         (unsigned long)count, nz, (unsigned long)hr);
+                dd_trace_line(buf);
+            }
+        } else if (transitioned ||
+                   InterlockedIncrement(&g_dd_pal_entries_samples) <= Y2K_DDRAW_TRACE_HOT_SAMPLE) {
+            char buf[224];
+            snprintf(buf, sizeof(buf),
+                     "DDPal::SetEntries(pal=%p flg=0x%lX start=%lu cnt=%lu nz=%ld) -> 0x%08lX",
+                     self, (unsigned long)flags, (unsigned long)start,
+                     (unsigned long)count, nz, (unsigned long)hr);
+            dd_trace_line(buf);
+        }
+    }
+    return hr;
+}
+
+static void attach_ddpal_if_tracing(void *pal)
+{
+    if (!pal || !y2kbox_d3d9_trace_enabled()) {
+        return;
+    }
+    y2kbox_patch_vtable_slot(pal, 6, (void *)hook_DDPal_SetEntries,
+                             &g_orig_DDPal_SetEntries);
+}
+
+/* ---- Opt-in winmm.dll MCI tracing (dormant unless C:\y2kbox_d3d9_trace.txt exists) ---- */
+
+typedef DWORD (WINAPI *PFN_mciSendCommandA)(
+    UINT dev_id, UINT msg, uintptr_t flags, uintptr_t param);
+typedef DWORD (WINAPI *PFN_mciSendStringA)(
+    LPCSTR cmd, LPSTR ret_buf, UINT ret_len, HWND cb);
+
+static void *g_orig_mciSendCommandA = NULL;
+static void *g_orig_mciSendStringA = NULL;
+
+static const char *dd_mci_msg_name(UINT msg)
+{
+    switch (msg) {
+    case Y2K_MCI_OPEN:   return "MCI_OPEN";
+    case Y2K_MCI_CLOSE:  return "MCI_CLOSE";
+    case Y2K_MCI_PLAY:   return "MCI_PLAY";
+    case Y2K_MCI_SEEK:   return "MCI_SEEK";
+    case Y2K_MCI_STOP:   return "MCI_STOP";
+    case Y2K_MCI_PAUSE:  return "MCI_PAUSE";
+    case Y2K_MCI_STATUS: return "MCI_STATUS";
+    case Y2K_MCI_SET:    return "MCI_SET";
+    case Y2K_MCI_CUE:    return "MCI_CUE";
+    case Y2K_MCI_WINDOW: return "MCI_WINDOW";
+    case Y2K_MCI_PUT:    return "MCI_PUT";
+    case Y2K_MCI_WHERE:  return "MCI_WHERE";
+    case Y2K_MCI_UPDATE: return "MCI_UPDATE";
+    default:             return NULL;
+    }
+}
+
+static DWORD WINAPI hook_mciSendCommandA(
+    UINT dev_id, UINT msg, uintptr_t flags, uintptr_t param)
+{
+    PFN_mciSendCommandA orig = (PFN_mciSendCommandA)g_orig_mciSendCommandA;
+    DWORD err = orig ? orig(dev_id, msg, flags, param) : 1u;
+    if (y2kbox_d3d9_trace_enabled()) {
+        int is_status = (msg == Y2K_MCI_STATUS);
+        int should_log = 0;
+        if (err != 0) {
+            should_log = dd_should_log_failure();
+        } else if (is_status) {
+            should_log = (InterlockedIncrement(&g_dd_mci_status_samples) <= Y2K_DDRAW_MCI_STATUS_SAMPLE) &&
+                         (InterlockedIncrement(&g_dd_mci_records) <= Y2K_DDRAW_MCI_TRACE_LIMIT);
+        } else {
+            should_log = (InterlockedIncrement(&g_dd_mci_records) <= Y2K_DDRAW_MCI_TRACE_LIMIT);
+        }
+        if (msg == Y2K_MCI_OPEN || msg == Y2K_MCI_PLAY) {
+            dd_trace_user_module_map("mci");
+        }
+        if (should_log) {
+            const char *mname = dd_mci_msg_name(msg);
+            char mbuf[24];
+            char buf[384];
+            if (!mname) {
+                snprintf(mbuf, sizeof(mbuf), "0x%04X", msg);
+                mname = mbuf;
+            }
+            if (msg == Y2K_MCI_OPEN && param > 0xFFFFu) {
+                const Y2K_MCI_OPEN_PARMSA *op = (const Y2K_MCI_OPEN_PARMSA *)param;
+                char tbuf[64] = "";
+                char ebuf[128] = "";
+                if ((flags & Y2K_MCI_OPEN_TYPE) && !(flags & Y2K_MCI_OPEN_TYPE_ID) &&
+                    (uintptr_t)op->lpstrDeviceType > 0xFFFFu) {
+                    dd_sanitize_ascii(op->lpstrDeviceType, tbuf, sizeof(tbuf));
+                }
+                if ((flags & Y2K_MCI_OPEN_ELEMENT) && !(flags & Y2K_MCI_OPEN_ELEMENT_ID) &&
+                    (uintptr_t)op->lpstrElementName > 0xFFFFu) {
+                    dd_sanitize_ascii(op->lpstrElementName, ebuf, sizeof(ebuf));
+                }
+                snprintf(buf, sizeof(buf),
+                         "MCI::SendCommandA(dev=%u msg=%s flg=0x%lX out_dev=%u type=\"%s\" elem=\"%s\") -> err=0x%08lX",
+                         dev_id, mname, (unsigned long)flags, op->wDeviceID,
+                         tbuf, ebuf, (unsigned long)err);
+            } else {
+                snprintf(buf, sizeof(buf),
+                         "MCI::SendCommandA(dev=%u msg=%s flg=0x%lX) -> err=0x%08lX",
+                         dev_id, mname, (unsigned long)flags, (unsigned long)err);
+            }
+            dd_trace_line(buf);
+        }
+    }
+    return err;
+}
+
+static DWORD WINAPI hook_mciSendStringA(
+    LPCSTR cmd, LPSTR ret_buf, UINT ret_len, HWND cb)
+{
+    PFN_mciSendStringA orig = (PFN_mciSendStringA)g_orig_mciSendStringA;
+    DWORD err = orig ? orig(cmd, ret_buf, ret_len, cb) : 1u;
+    if (y2kbox_d3d9_trace_enabled()) {
+        int should_log = (err != 0) ?
+            dd_should_log_failure() :
+            (InterlockedIncrement(&g_dd_mci_records) <= Y2K_DDRAW_MCI_TRACE_LIMIT);
+        dd_trace_user_module_map("mci");
+        if (should_log) {
+            char cbuf[128];
+            char rbuf[48] = "";
+            char buf[320];
+            dd_sanitize_ascii(cmd, cbuf, sizeof(cbuf));
+            if (err == 0 && ret_buf && ret_len > 0 && ret_buf[0] != '\0') {
+                dd_sanitize_ascii(ret_buf, rbuf, sizeof(rbuf));
+            }
+            snprintf(buf, sizeof(buf),
+                     "MCI::SendStringA(cmd=\"%s\" ret=\"%s\") -> err=0x%08lX",
+                     cbuf, rbuf, (unsigned long)err);
+            dd_trace_line(buf);
+        }
+    }
+    return err;
+}
+
+void y2kbox_ddraw_trace_try_hook_mci_fns(void *mci_cmd_fn, void *mci_str_fn)
+{
+    if (!y2kbox_d3d9_trace_enabled()) {
+        return;
+    }
+    if (mci_cmd_fn && InterlockedCompareExchange(&g_dd_mci_cmd_hooked, 1, 0) == 0) {
+        if (!y2kbox_install_hotpatch(mci_cmd_fn, (void *)hook_mciSendCommandA,
+                                     &g_orig_mciSendCommandA)) {
+            InterlockedExchange(&g_dd_mci_cmd_hooked, 0);
+        }
+    }
+    if (mci_str_fn && InterlockedCompareExchange(&g_dd_mci_str_hooked, 1, 0) == 0) {
+        if (!y2kbox_install_hotpatch(mci_str_fn, (void *)hook_mciSendStringA,
+                                     &g_orig_mciSendStringA)) {
+            InterlockedExchange(&g_dd_mci_str_hooked, 0);
+        }
+    }
+}
+
+void y2kbox_ddraw_trace_try_hook_winmm(HMODULE winmm_mod)
+{
+    void *cmd_fn;
+    void *str_fn;
+    if (!y2kbox_d3d9_trace_enabled()) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_dd_mci_cmd_hooked, 0, 0) != 0 &&
+        InterlockedCompareExchange(&g_dd_mci_str_hooked, 0, 0) != 0) {
+        return;
+    }
+    if (!winmm_mod) {
+        winmm_mod = GetModuleHandleA("winmm.dll");
+    }
+    if (!winmm_mod) {
+        return;
+    }
+    cmd_fn = (void *)GetProcAddress(winmm_mod, "mciSendCommandA");
+    str_fn = (void *)GetProcAddress(winmm_mod, "mciSendStringA");
+    y2kbox_ddraw_trace_try_hook_mci_fns(cmd_fn, str_fn);
+}
+
 /* ---- IDirectDrawSurface* hooks (separate orig slots for DDS1, DDS4, DDS7) ---- */
 typedef HRESULT (WINAPI *PFN_DDS_Blt)(
     void *self, LPRECT dst_rect, void *src_surf, LPRECT src_rect,
@@ -420,6 +889,8 @@ typedef HRESULT (WINAPI *PFN_DDS_BltFast)(
     void *self, DWORD x, DWORD y, void *src_surf, LPRECT src_rect, DWORD trans);
 typedef HRESULT (WINAPI *PFN_DDS_Flip)(
     void *self, void *target_override, DWORD flags);
+typedef HRESULT (WINAPI *PFN_DDS_GetAttachedSurface)(
+    void *self, void *caps_ptr, void **out_surf);
 typedef HRESULT (WINAPI *PFN_DDS_Lock)(
     void *self, LPRECT rect, void *desc, DWORD flags, HANDLE event);
 typedef HRESULT (WINAPI *PFN_DDS_Restore)(void *self);
@@ -469,22 +940,23 @@ static void handle_dds_bltfast_after(
     DWORD trans, unsigned long long dur, HRESULT hr)
 {
     int is_primary = dd_is_primary_surface(self);
+    int is_bb = dd_is_backbuffer_surface(self);
     y2kbox_d3d_perf_record_ddraw_blt(dur);
     if (FAILED(hr)) {
         if (dd_should_log_failure()) {
-            char buf[224];
+            char buf[256];
             snprintf(buf, sizeof(buf),
-                     "DDS%u::BltFast FAIL(self=%p pri=%d xy=%lu,%lu src=%p tr=0x%lX) -> 0x%08lX",
-                     surf_ver, self, is_primary, (unsigned long)x, (unsigned long)y,
+                     "DDS%u::BltFast FAIL(self=%p pri=%d bb=%d xy=%lu,%lu src=%p tr=0x%lX) -> 0x%08lX",
+                     surf_ver, self, is_primary, is_bb, (unsigned long)x, (unsigned long)y,
                      src_surf, (unsigned long)trans, (unsigned long)hr);
             dd_trace_line(buf);
         }
-    } else if (is_primary && y2kbox_d3d9_trace_enabled() &&
+    } else if ((is_primary || is_bb) && y2kbox_d3d9_trace_enabled() &&
                InterlockedIncrement(&g_dd_bltfast_samples) <= Y2K_DDRAW_TRACE_HOT_SAMPLE) {
-        char buf[224];
+        char buf[256];
         snprintf(buf, sizeof(buf),
-                 "DDS%u::BltFast(self=%p pri=1 xy=%lu,%lu src=%p tr=0x%lX) -> 0x%08lX",
-                 surf_ver, self, (unsigned long)x, (unsigned long)y,
+                 "DDS%u::BltFast(self=%p pri=%d bb=%d xy=%lu,%lu src=%p tr=0x%lX) -> 0x%08lX",
+                 surf_ver, self, is_primary, is_bb, (unsigned long)x, (unsigned long)y,
                  src_surf, (unsigned long)trans, (unsigned long)hr);
         dd_trace_line(buf);
     }
@@ -563,6 +1035,32 @@ static void handle_dds_setpalette_after(
                  surf_ver, self, pal, (unsigned long)hr);
         dd_trace_line(buf);
     }
+    if (SUCCEEDED(hr) && pal) {
+        attach_ddpal_if_tracing(pal);
+    }
+}
+
+static void attach_dds_for_dd_ver(unsigned dd_ver, void *surf);
+
+static void handle_dds_get_attached_after(
+    unsigned surf_ver, void *self, const void *caps_ptr, void **out_surf, HRESULT hr)
+{
+    DWORD caps = caps_ptr ? *(const DWORD *)caps_ptr : 0u;
+    void *surf = (SUCCEEDED(hr) && out_surf) ? *out_surf : NULL;
+    if (y2kbox_d3d9_trace_enabled()) {
+        char buf[224];
+        snprintf(buf, sizeof(buf),
+                 "DDS%u::GetAttachedSurface(self=%p pri=%d caps=0x%lX) -> hr=0x%08lX surf=%p",
+                 surf_ver, self, dd_is_primary_surface(self),
+                 (unsigned long)caps, (unsigned long)hr, surf);
+        dd_trace_line(buf);
+    }
+    if (surf) {
+        if ((caps & Y2K_DDSCAPS_BACKBUFFER) || dd_is_primary_surface(self)) {
+            dd_record_backbuffer_surface(surf);
+        }
+        attach_dds_for_dd_ver(surf_ver, surf);
+    }
 }
 
 static void handle_dds_update_overlay_after(
@@ -597,6 +1095,7 @@ static void handle_dds_update_overlay_after(
     static void *g_orig_DDS##VER##_Blt; \
     static void *g_orig_DDS##VER##_BltFast; \
     static void *g_orig_DDS##VER##_Flip; \
+    static void *g_orig_DDS##VER##_GetAttachedSurface; \
     static void *g_orig_DDS##VER##_Lock; \
     static void *g_orig_DDS##VER##_Restore; \
     static void *g_orig_DDS##VER##_SetPalette; \
@@ -627,6 +1126,14 @@ static void handle_dds_update_overlay_after(
         unsigned long long t0 = dd_rdtsc(); \
         HRESULT hr = orig ? orig(self, target_override, flags) : E_FAIL; \
         handle_dds_flip_after(VER, self, target_override, flags, t0, dd_rdtsc() - t0, hr); \
+        return hr; \
+    } \
+    static HRESULT WINAPI hook_DDS##VER##_GetAttachedSurface( \
+        void *self, void *caps_ptr, void **out_surf) \
+    { \
+        PFN_DDS_GetAttachedSurface orig = (PFN_DDS_GetAttachedSurface)g_orig_DDS##VER##_GetAttachedSurface; \
+        HRESULT hr = orig ? orig(self, caps_ptr, out_surf) : E_FAIL; \
+        handle_dds_get_attached_after(VER, self, caps_ptr, out_surf, hr); \
         return hr; \
     } \
     static HRESULT WINAPI hook_DDS##VER##_Lock( \
@@ -668,7 +1175,8 @@ static void handle_dds_update_overlay_after(
         } \
         y2kbox_patch_vtable_slot(surf, 5,  (void *)hook_DDS##VER##_Blt,           &g_orig_DDS##VER##_Blt); \
         y2kbox_patch_vtable_slot(surf, 7,  (void *)hook_DDS##VER##_BltFast,       &g_orig_DDS##VER##_BltFast); \
-        y2kbox_patch_vtable_slot(surf, 11, (void *)hook_DDS##VER##_Flip,          &g_orig_DDS##VER##_Flip); \
+        y2kbox_patch_vtable_slot(surf, 11, (void *)hook_DDS##VER##_Flip,               &g_orig_DDS##VER##_Flip); \
+        y2kbox_patch_vtable_slot(surf, 12, (void *)hook_DDS##VER##_GetAttachedSurface, &g_orig_DDS##VER##_GetAttachedSurface); \
         y2kbox_patch_vtable_slot(surf, 25, (void *)hook_DDS##VER##_Lock,          &g_orig_DDS##VER##_Lock); \
         y2kbox_patch_vtable_slot(surf, 27, (void *)hook_DDS##VER##_Restore,       &g_orig_DDS##VER##_Restore); \
         y2kbox_patch_vtable_slot(surf, 31, (void *)hook_DDS##VER##_SetPalette,    &g_orig_DDS##VER##_SetPalette); \
@@ -729,15 +1237,19 @@ static void handle_dd_qi_after(
 }
 
 static void handle_dd_create_palette_after(
-    unsigned dd_ver, DWORD flags, void **out, HRESULT hr)
+    unsigned dd_ver, DWORD flags, const void *entries, void **out, HRESULT hr)
 {
+    void *pal = (SUCCEEDED(hr) && out) ? *out : NULL;
     if (y2kbox_d3d9_trace_enabled()) {
-        char buf[192];
+        long nz = dd_count_palette_nonzero(entries, dd_palette_count_from_flags(flags));
+        char buf[224];
         snprintf(buf, sizeof(buf),
-                 "DD%u::CreatePalette(flg=0x%lX) -> hr=0x%08lX pal=%p",
-                 dd_ver, (unsigned long)flags, (unsigned long)hr,
-                 out ? *out : NULL);
+                 "DD%u::CreatePalette(flg=0x%lX nz=%ld) -> hr=0x%08lX pal=%p",
+                 dd_ver, (unsigned long)flags, nz, (unsigned long)hr, pal);
         dd_trace_line(buf);
+        if (pal) {
+            attach_ddpal_if_tracing(pal);
+        }
     }
 }
 
@@ -811,6 +1323,7 @@ static void handle_dd_restore_mode_after(unsigned dd_ver, HRESULT hr)
 {
     if (y2kbox_d3d9_trace_enabled()) {
         char buf[128];
+        dd_trace_user_module_map("restore");
         snprintf(buf, sizeof(buf), "DD%u::RestoreDisplayMode() -> hr=0x%08lX",
                  dd_ver, (unsigned long)hr);
         dd_trace_line(buf);
@@ -860,7 +1373,7 @@ static void handle_dd_wait_vblank_after(
     { \
         PFN_DD_CreatePalette orig = (PFN_DD_CreatePalette)g_orig_DD##VER##_CreatePalette; \
         HRESULT hr = orig ? orig(self, flags, entries, out, outer) : E_FAIL; \
-        handle_dd_create_palette_after(VER, flags, out, hr); \
+        handle_dd_create_palette_after(VER, flags, entries, out, hr); \
         return hr; \
     } \
     static HRESULT WINAPI hook_DD##VER##_CreateSurface( \
@@ -944,9 +1457,11 @@ void y2kbox_ddraw_trace_attach(void *dd_obj, unsigned dd_ver)
     if (!trace_on && !perf_on) {
         return;
     }
+    InterlockedExchange(&g_dd_attached, 1);
 
     if (trace_on) {
         dd_trace_user_module_map("attach");
+        y2kbox_ddraw_trace_try_hook_winmm(NULL);
     }
 
     switch (dd_ver) {

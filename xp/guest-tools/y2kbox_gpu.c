@@ -556,6 +556,9 @@ static void check_and_hook_loaded_gfx_dlls(int allow_trace_log)
             try_hook_ddraw(mod);
         }
     }
+    if (y2kbox_ddraw_trace_is_active()) {
+        y2kbox_ddraw_trace_try_hook_winmm(NULL);
+    }
 }
 
 /* --- Application-level EnumDisplayDevicesA/W hooks --- */
@@ -665,7 +668,13 @@ static void maybe_hook_loaded_name_a(LPCSTR name, HMODULE mod)
             try_hook_d3d8(mod, 1);
         } else if (y2kbox_contains_ci_ascii(name, "ddraw")) {
             try_hook_ddraw(mod);
+        } else if (y2kbox_ddraw_trace_is_active() &&
+                   y2kbox_contains_ci_ascii(name, "winmm")) {
+            y2kbox_ddraw_trace_try_hook_winmm(mod);
         }
+    }
+    if (y2kbox_ddraw_trace_is_active()) {
+        y2kbox_ddraw_trace_record_module_a("load", (void *)mod, name);
     }
     /*
      * Catch transitive loads: games with modular renderer plugins (such as
@@ -736,11 +745,18 @@ static LONG WINAPI hook_LdrLoadDll(
     LONG st = g_orig_LdrLoadDll ?
         g_orig_LdrLoadDll(path_to_file, flags, mod_name, mod_handle) : -1L;
     if (st >= 0 &&
-        (InterlockedCompareExchange(&g_d3d8_hooked, 0, 0) == 0 ||
+        (y2kbox_ddraw_trace_is_active() ||
+         InterlockedCompareExchange(&g_d3d8_hooked, 0, 0) == 0 ||
          InterlockedCompareExchange(&g_d3d9_hooked, 0, 0) == 0 ||
          InterlockedCompareExchange(&g_ddraw_hooked, 0, 0) == 0 ||
          InterlockedCompareExchange(&g_ddraw_legacy_hooked, 0, 0) == 0)) {
         if (InterlockedCompareExchange(&g_in_ldr_hook, 1, 0) == 0) {
+            if (mod_handle && *mod_handle && y2kbox_ddraw_trace_is_active()) {
+                y2kbox_ddraw_trace_record_module_w(
+                    "ldr", (void *)*mod_handle,
+                    mod_name ? mod_name->Buffer : NULL,
+                    mod_name ? (size_t)(mod_name->Length / sizeof(WCHAR)) : 0u);
+            }
             check_and_hook_loaded_gfx_dlls(1);
             InterlockedExchange(&g_in_ldr_hook, 0);
         }
