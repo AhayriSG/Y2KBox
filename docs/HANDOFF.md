@@ -72,6 +72,7 @@ At minimum:
 ### During Implementation and Before Merging
 
 - Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
+- **User-facing documentation:** Whenever an implementation changes or adds user-visible behavior, configuration, diagnostics, telemetry, troubleshooting procedures, requirements, or workflows, review the relevant `README.md`, `docs/DIAGNOSTICS.md`, and affected `xp/**/README.md` files. Update documentation in the same PR/commit series so it accurately reflects the final implementation. Do not wait for the owner to request documentation updates. Do not edit unrelated documents; if no documentation update is warranted, explicitly record that the review found no required changes. Keep implementation history in `WORKLOG.md`, not in user-facing documentation.
 - For every CI verification change, review the corresponding `xp/**/README.md` files against the final scripts, source, and workflow. Update stale or incomplete documentation in the same PR/commit series; if no update is warranted, state that the README review found no required change.
 - Investigate new failures and newly classified gaps rather than silently accepting them.
 
