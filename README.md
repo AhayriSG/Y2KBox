@@ -19,8 +19,8 @@ experience you'd expect from the hardware of that time.
 
 Y2KBox also isn't intended to be a cycle-accurate, low-level hardware emulator.
 Projects such as 86Box do an excellent job emulating a wide range of earlier PC
-hardware, thanks to the dedication and talent of their contributors. For
-cycle-accurate emulation, MartyPC is another excellent project.
+hardware, thanks to the dedication and talent of their contributors. MartyPC
+deserves recognition as well for its work on cycle-accurate emulation.
 
 <table>
   <tr>
