@@ -4,7 +4,7 @@ Project documentation and development records live here.
 
 ## Project continuity
 - [HANDOFF](HANDOFF.md) — architecture, decisions, constraints, and onboarding.
-- [TASKS](TASKS.md) — task queue, status, and resume points.
+- [TASK INDEX](TASKS_INDEX.md) — task overview and status navigation; individual task details are in [tasks/](tasks/).
 - [WORKLOAD_ACTIVE_SESSION](WORKLOAD_ACTIVE_SESSION.md) — concise handoff for the next-session immediate focus and resume instructions.
 - [WORKLOG_INDEX](WORKLOG_INDEX.md) — navigation to historical work.
 - [WORKLOG](WORKLOG.md) — append-only session history.

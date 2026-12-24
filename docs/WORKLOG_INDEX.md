@@ -6,7 +6,7 @@ It is not a second worklog or a source of current project status.
 ## How to use
 
 1. Establish current state from `AGENTS.md`, `HANDOFF.md`,
-   `WORKLOAD_ACTIVE_SESSION.md`, and the relevant entry in `TASKS.md`.
+   `WORKLOAD_ACTIVE_SESSION.md`, and the relevant individual file under `tasks/` (located through `TASKS_INDEX.md`).
 2. Find the topic below and open the listed session heading(s) in
    `WORKLOG.md`. Session numbers may have follow-up subsections, and the
    numbering is not perfectly continuous.
@@ -44,7 +44,7 @@ It is not a second worklog or a source of current project status.
 
 ## Related project documents
 
-- `TASKS.md` — current task queue, status, blockers and next actions.
+- `TASKS_INDEX.md` — task overview, status navigation and coordination workflow; full task details are in `tasks/`.
 - `WORKLOAD_ACTIVE_SESSION.md` — concise handoff for the immediate next session.
 - `HANDOFF.md` — durable project context, constraints, decisions and references.
 - `WORKLOG.md` — complete historical record; this index only points into it.

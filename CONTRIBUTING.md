@@ -88,7 +88,7 @@ files, credentials, or sensitive host resources to an untrusted build.
 
 - Keep pull requests focused and reasonably small.
 - Preserve existing project constraints documented in `AGENTS.md`,
-  `HANDOFF.md`, and the relevant task entry in `TASKS.md`.
+  `HANDOFF.md`, and the relevant task file under `docs/tasks/`.
 - Add or update tests when practical, and describe any validation that could
   not be performed.
 - Do not claim tests, builds, or runtime behavior passed unless you observed

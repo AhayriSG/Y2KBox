@@ -1,6 +1,6 @@
 # Y2KBox handoff  -  READ THIS FIRST
 
-Files: `HANDOFF.md` (context, rules, design notes) - `TASKS.md` (claimable work queue) -
+Files: `HANDOFF.md` (context, rules, design notes) - `TASKS_INDEX.md` (task overview) and `tasks/` (individual task files) -
 `WORKLOAD_ACTIVE_SESSION.md` (concise current handoff) - `WORKLOG_INDEX.md` (historical navigation) -
 `WORKLOG.md` (append-only chronological archive) - `README.md` (user-facing project overview).
 Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it building).
@@ -9,7 +9,7 @@ Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it buildin
 
 Keep each project record in its canonical document; do not duplicate detailed history across multiple Markdown files.
 
-- `TASKS.md` is the current work queue. Record each task's purpose, current status, important active constraints or blockers, and a concise **Resume here** instruction. When relevant, include direct links to the corresponding `WORKLOG.md` session anchors. Do not include per-session implementation narratives, detailed test results, benchmark tables, or PR-session summaries.
+- `TASKS_INDEX.md` is the task overview and coordination guide; each task's canonical details, status, constraints, blockers, and **Resume here** instructions live in its own file under `tasks/`. Keep the index's status overview synchronized with each task file. Link to relevant `WORKLOG.md` session anchors, and do not duplicate per-session narratives, detailed test results, benchmark tables, or PR-session summaries.
 - `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and supporting evidence there.
 - Diagnostic files themselves live in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), not in the Y2KBox source tree. Historical captures are under [`old/`](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old); organize new evidence by game/application and issue. Keep `WORKLOG.md` as the chronological record and link to the relevant evidence there.
 - `WORKLOG_INDEX.md` is topic-based navigation into `WORKLOG.md`. Provide concise topic descriptions, useful pointers, and direct links to relevant sessions or sections. Do not reproduce session narratives or become a second chronological worklog.
@@ -46,7 +46,7 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Compare the changed binary against the same binary with the relevant optimization disabled.
 - Check interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
 
-**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, proving fast-path activation and architectural equivalence, and testing optimization isolation. Follow the shared README review/update rule under **During Implementation and Before Merging** below. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
+**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`tasks/T37.md`](tasks/T37.md) within the same PR/commit series. This includes expanding the relevant automated CI suites, proving fast-path activation and architectural equivalence, and testing optimization isolation. Follow the shared README review/update rule under **During Implementation and Before Merging** below. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
 
 ### SVGA FIFO, BQL, and SDL2 Concurrency Verification Requirements
 
@@ -168,7 +168,7 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
 
 ## 2. Current implementation status
 
-- **Current work:** Active tasks, blockers, outstanding validation, and resume instructions are maintained in [`TASKS.md`](TASKS.md).
+- **Current work:** Active tasks, blockers, outstanding validation, and resume instructions are maintained in [`TASKS_INDEX.md`](TASKS_INDEX.md).
 - **Historical evidence:** Implementation history, investigations, test results, and benchmark captures are maintained in [`WORKLOG.md`](WORKLOG.md).
 - **Verification baseline:** Always follow the mandatory CI Baseline Review in [Section 0](#0-if-you-are-a-new-aihuman-taking-over) before starting new work. Do not rely on status or test results copied into an old handoff.
 ## 3. Code map (where things live)
@@ -564,7 +564,7 @@ Shader and post-processing integration
 
 ### 4. Diagnostic Logging
 
-Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in T19 in `TASKS.md`; detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
+Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in [`tasks/T19.md`](tasks/T19.md); detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
 
 Store diagnostic logs, guest traces, and shared screenshots in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), not in the Y2KBox source repository. Historical captures from the former `logs/captures/` directory are in [`old/`](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old); organize new investigation evidence by game/application and issue.
 

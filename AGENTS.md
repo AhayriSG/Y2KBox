@@ -7,7 +7,7 @@ runtime is TCG-only. VMVGA is the sole display/3D path.
 ## Source of truth
 
 - `docs/HANDOFF.md`: owner-approved architecture, constraints, and durable decisions.
-- `docs/TASKS.md`: task queue, claims, status, and exact resume points. Its colored heading markers are human-only cues; the plain-text `Status:` field immediately below each task heading is authoritative.
+- `docs/TASKS_INDEX.md` and `docs/tasks/Txx.md`: task overview and individual task files. The task file's plain-text `Status:` field is authoritative; the index mirrors status for navigation.
 - `docs/WORKLOAD_ACTIVE_SESSION.md`: concise recent-session context.
 - `docs/WORKLOG_INDEX.md`: navigation to relevant historical evidence.
 - `docs/WORKLOG.md`: append-only chronological record; never load it all by default.
@@ -42,9 +42,9 @@ For a genuinely new agent runtime/sandbox:
 1. Read this file.
 2. Read only `docs/HANDOFF.md` sections 0-3 for onboarding, project constraints,
    current state, and code map. Read deeper sections only when the task needs them.
-3. Read the task-heading/status overview in `docs/TASKS.md`, then only the complete
-   entry for the task being claimed or continued. Do not load the entire task
-   archive by default.
+3. Read the task overview in `docs/TASKS_INDEX.md`, then only the complete
+   individual file for the task being claimed or continued under `docs/tasks/`.
+   Do not load unrelated task files.
 4. Read `docs/WORKLOAD_ACTIVE_SESSION.md` and `docs/WORKLOG_INDEX.md`.
 5. Use the index to open only relevant `docs/WORKLOG.md` session sections. Search
    specific terms/headings if the index does not cover the topic. Never read the

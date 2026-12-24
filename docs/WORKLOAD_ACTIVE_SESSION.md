@@ -5,7 +5,7 @@
 ## Read this first
 
 1. Read `AGENTS.md` and the applicable tool-specific instructions (`CLAUDE.md` or `GEMINI.md`).
-2. Read this file for the current focus, then read the relevant task entry in [`TASKS.md`](TASKS.md).
+2. Read this file for the current focus, then read the relevant individual task file under [`tasks/`](tasks/) (use [`TASKS_INDEX.md`](TASKS_INDEX.md) to find it).
 3. Consult [`HANDOFF.md`](HANDOFF.md) for project-wide constraints and [`WORKLOG_INDEX.md`](WORKLOG_INDEX.md) only when a task needs historical context.
 4. Verify current `main`, task status, source state, and CI evidence before acting. Do not treat this summary as more authoritative than the current repository.
 5. At the end of a genuinely new coding-agent work session, append its detailed record to `WORKLOG.md` and update the relevant `TASKS.md` entry. Refresh this file only if the next session's immediate priorities or resume instructions materially change. **Never append numbered session histories here and never copy the worklog into this file.**
@@ -26,7 +26,7 @@ The task queue is the source of truth. These are the current resume points, not 
 
 2. **T13e-F1 — F1 Challenge '99-'02 crowded-grid performance (IN PROGRESS).** The earlier general FlatView scene-transition bottleneck is fixed; this is a distinct residual workload. **Resume:** obtain fresh, comparable Windows TCG profiling for the crowded-grid scene, inspect the complete PERFSTATS/profiler records, and isolate a repeatable hotspot before changing source. Keep FIFA 2003 residual hitches separate. Do not widen deferred-update batching or change guest-visible update ordering without evidence. See [T13 in `TASKS.md`](TASKS.md#t13-p1-windows-tcg-performance-for-all-guest-instruction-classes) and the T13 performance history in `WORKLOG.md` / `WORKLOG_INDEX.md`.
 
-3. **T26 — Full-mode D3D9 resource and geometry diagnostics (IN PROGRESS).** The diagnostic implementation has been expanded, but acceptance is not complete. **Resume:** owner-run Full/Detailed capture validation of the remaining diagnostic usefulness (including the Joint Operations texgen/cube-map evidence where still relevant) and required Linux/Windows CI. Keep this diagnostic follow-up separate from the already-fixed NFSU2 minimap flicker and Joint Operations canopy issue. See [T26 in `TASKS.md`](TASKS.md#t26-p1-full-mode-d3d9-resource-and-geometry-diagnostics).
+3. **T26 — Full-mode D3D9 resource and geometry diagnostics (IN PROGRESS).** The diagnostic implementation has been expanded, but acceptance is not complete. **Resume:** owner-run Full/Detailed capture validation of the remaining diagnostic usefulness (including the Joint Operations texgen/cube-map evidence where still relevant) and required Linux/Windows CI. Keep this diagnostic follow-up separate from the already-fixed NFSU2 minimap flicker and Joint Operations canopy issue. See [T26](tasks/T26.md).
 
 4. **T28 — Guest-aware graphics diagnostics (IN PROGRESS).** Guest telemetry foundations are merged and owner-tested. **Resume:** implement and validate capture-synchronized guest signalling (Phase 1), then guest/host frame correlation (Phase 2), with owner-run XP evidence and Linux/Windows CI. Phases 3–5 remain later, separately approved follow-ups. See [T28 in `TASKS.md`](TASKS.md#t28-p2-guest-aware-graphics-diagnostics-guesthost-correlated-capture).
 
