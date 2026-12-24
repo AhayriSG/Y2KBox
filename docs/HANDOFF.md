@@ -59,7 +59,7 @@ Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, Scre
 - For performance optimizations, prove the optimized path is actually exercised and compare equivalent workloads/configurations with the optimization enabled and disabled. Never trade lock safety, ordering, teardown correctness, or failure containment for throughput.
 - Identify and run the relevant Windows XP guest scenarios when changes affect display transitions, SDL lifecycle, or previously observed freeze/deadlock behavior. Record what was actually tested; hosted CI cannot replace this runtime validation.
 
-**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`TASKS.md`](TASKS.md#t33b-p0-svga-fifo-synchronization-bql-and-sdl2-concurrency-reliability--done) in the same PR/commit series.
+**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`xp/bench/README.md`](../xp/bench/README.md); the completed T33b verification work is recorded in [WORKLOG Session 218](WORKLOG.md#session-218--fix-directdraw-3661-8-bit-svga3d_p8-screen-freeze-palette-invalidation-directdrawcreate-guest-hook--t33b-screen-target-ci-suite) in the same PR/commit series.
 
 At minimum:
 - Run `bash xp/bench/run_concurrency_verify.sh --mode all` on Linux.
@@ -68,7 +68,7 @@ At minimum:
 - Preserve the dedicated concurrency verification step in `.github/workflows/build.yml`; a generic build or smoke test is not a substitute.
 - Report skipped, unavailable, or unexecuted stages accurately. Local testing alone does not satisfy the gate.
 
-**Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and T33b task entry in the same PR/commit series whenever verification commands, test inventory, invariants, seeds, sanitizer/platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record why. Keep chronological evidence in `WORKLOG.md`, not in HANDOFF or TASKS.
+**Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and relevant test sources in the same PR/commit series whenever verification commands, test inventory, invariants, seeds, sanitizer/platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record why. Keep chronological evidence in `WORKLOG.md`, not in HANDOFF or individual task files.
 
 ### During Implementation and Before Merging
 
@@ -164,7 +164,7 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
 * Delete unrelated QEMU code freely as long as the Windows XP-32 guest continues to work
   under Windows TCG and Linux KVM product builds/runtime remain functional. Linux KVM is
   mandatory for the Linux product; Linux TCG is not a supported fallback.
-* Own SDL2 + Dear ImGui frontend (T12): implemented, with Dear ImGui as the chosen primary UI (see T12 in `TASKS.md`).
+* Own SDL2 + Dear ImGui frontend (T12): implemented, with Dear ImGui as the chosen primary UI (see [`tasks/T12.md`](tasks/T12.md)).
 
 ## 2. Current implementation status
 
@@ -258,7 +258,7 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
 
 * **Project documentation**
   * Current queue, status, blockers, and resume instructions:
-    [`TASKS.md`](TASKS.md).
+    [`TASKS_INDEX.md`](TASKS_INDEX.md).
   * Chronological implementation history and supporting evidence:
     [`WORKLOG.md`](WORKLOG.md).
   * Benchmark methodology: [`xp/bench/README.md`](../xp/bench/README.md).
@@ -268,7 +268,7 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
 
 Current product constraints and owner decisions are maintained in Section 1. Implementation status and subsystem locations are covered by Sections 2–3.
 
-Detailed implementation decisions, task-specific constraints, and their rationale belong in the corresponding `TASKS.md` entries. Historical experiments, superseded approaches, and the reasoning behind past changes belong in `WORKLOG.md`.
+Detailed implementation decisions, task-specific constraints, and their rationale belong in the corresponding individual task files under `tasks/`. Historical experiments, superseded approaches, and the reasoning behind past changes belong in `WORKLOG.md`.
 
 Do not treat old task descriptions, historical worklog entries, or archived design discussions as current requirements. When sources conflict, follow the latest explicit owner decision and verify it against the current implementation.
 
@@ -278,7 +278,7 @@ Do not treat old task descriptions, historical worklog entries, or archived desi
 
 - Detailed implementation history, profiling captures, experiments, benchmark results, and optimization decisions belong in [`WORKLOG.md`](WORKLOG.md).
 - Benchmark methodology and reproducible commands belong in [`xp/bench/README.md`](../xp/bench/README.md).
-- Current task status, outstanding validation, and resume instructions belong in [`TASKS.md`](TASKS.md).
+- Current task status, outstanding validation, and resume instructions belong in [`TASKS_INDEX.md`](TASKS_INDEX.md) and the relevant individual task file under [`tasks/`](tasks/).
 - Historical benchmark results are not directly comparable when the implementation, workload, configuration, or test environment has changed. Use controlled, comparable captures before claiming a performance improvement or regression.
 
 ### 5b. Config-driven pruning (done) and how to repeat it
@@ -331,17 +331,17 @@ Y2KBox's primary display and 3D path is [qemu-vmvga](https://github.com/qemus/qe
 - The VMware backdoor/VMport integration is required for the guest driver path. The XP driver and TCG behavior are covered by T09.
 - D3D9 is the practical XP-era target. Do not assume universal game compatibility or established DirectDraw/D3D7/D3D8 coverage without guest testing.
 
-T09 and T10 in [TASKS.md](TASKS.md) own the integration details, CI evidence, backend implementation, and runtime validation status. Keep this handoff focused on the architecture; update those task records and WORKLOG when implementation or validation evidence changes.
+[T09](tasks/T09.md) and [T10](tasks/T10.md) own the integration details, CI evidence, backend implementation, and runtime validation status. Keep this handoff focused on the architecture; update those task records and WORKLOG when implementation or validation evidence changes.
 
 ### 8b. Frozen alternative: VBoxVGA
 
-The VBoxVGA 5.2.x / Chromium-based 3D route is a **frozen fallback**, tracked by T16 in [TASKS.md](TASKS.md). It is not a prerequisite for Y2KBox and should not displace the working VMware SVGA II path.
+The VBoxVGA 5.2.x / Chromium-based 3D route is a **frozen fallback**, tracked by [T16](tasks/T16.md). It is not a prerequisite for Y2KBox and should not displace the working VMware SVGA II path.
 
 **Licensing constraint:** VirtualBox 7.x is GPL-3.0-only and must not be copied into this GPLv2 codebase. Older VirtualBox source components were found with GPLv2 headers, but any future port would require a fresh, file-by-file license audit. The historical research and feasibility caveats belong in T16, not here.
 
 ### 8c. Guest OpenGL investigation
 
-Guest-visible OpenGL is not currently implemented. T25 in [TASKS.md](TASKS.md#t25-p2-investigate-guest-opengl-support-through-vmware-svga3d) is paused; no implementation work is authorized while it remains paused. Its diagnosis, research evidence, feasibility questions, and decision gate are maintained there.
+Guest-visible OpenGL is not currently implemented. [T25](tasks/T25.md) is paused; no implementation work is authorized while it remains paused. Its diagnosis, research evidence, feasibility questions, and decision gate are maintained there.
 
 ## 9. References and resources for development
 
@@ -498,8 +498,8 @@ Guest-side 3D stacks for old Windows (alternatives / building blocks)
 
 CPU verification and CI references
 * `solskogen/cpuburn-test`: https://github.com/solskogen/cpuburn-test - pinned upstream CPU/system test suite used by Y2KBox's independent cpuburn verification stage (`xp/cpuburn/`). Y2KBox builds a reproducible bootable floppy and runs 90 selected accuracy workloads covering integer, x87, MMX, protected-mode exceptions, paging/memory, and CPU/system behavior. The strict required stage is part of `.github/workflows/build.yml` and must pass in Linux KVM, Linux TCG SoftFloat/Combined, and Windows TCG SoftFloat/Combined configurations. It complements, and does not replace, `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/`; cpuburn itself does not provide SSE/SSE2 architectural verification. See `xp/cpuburn/README.md` for workload selection, reporting, and host-provenance details.
-* [BinPrey/x86Tester](https://github.com/BinPrey/x86Tester) - physical x86 hardware instruction-vector generator that records architectural outputs (registers, flags, memory effects, and exceptions) with CPU provenance. T37a in `TASKS.md` tracks a bounded feasibility investigation for using a curated subset as an additional hardware-derived reference. The project is x86-64-oriented: vectors must not be assumed valid for 32-bit protected-mode execution without instruction- and mode-specific validation; keep this investigation additive to all existing CPU verification stages.
-* [SingleStepTests/80386](https://github.com/SingleStepTests/80386) - hardware-derived x86 instruction-state reference vectors for expanding CPU architectural verification as a **separate CI stage** alongside CPUBurn; it is additive and does not replace any existing verification stage. Its published vectors are primarily real-mode; see T39 in `TASKS.md` for the protected-mode availability gate and integration scope.
+* [BinPrey/x86Tester](https://github.com/BinPrey/x86Tester) - physical x86 hardware instruction-vector generator that records architectural outputs (registers, flags, memory effects, and exceptions) with CPU provenance. This remains an optional hardware-derived reference; treat each vector as untrusted until instruction- and mode-specific validation establishes its applicability. The project is x86-64-oriented: vectors must not be assumed valid for 32-bit protected-mode execution without instruction- and mode-specific validation; keep this investigation additive to all existing CPU verification stages.
+* [SingleStepTests/80386](https://github.com/SingleStepTests/80386) - hardware-derived x86 instruction-state reference vectors for expanding CPU architectural verification as a **separate CI stage** alongside CPUBurn; it is additive and does not replace any existing verification stage. Its published vectors are primarily real-mode; see [T39](tasks/T39.md) for the protected-mode availability gate and integration scope.
 * [SingleStepTests_80386_protected](https://github.com/nand2mario/SingleStepTests_80386_protected) - supplementary protected-mode instruction-state vectors covering protected-mode state, including segment-cache state. This corpus was generated with 86Box rather than captured from physical 80386 hardware, so treat it as an emulator-generated cross-check/prototype input, **not** as an independent hardware oracle and not as a replacement for the hardware-derived upstream corpus.
 
 EAX and legacy 3D-audio compatibility

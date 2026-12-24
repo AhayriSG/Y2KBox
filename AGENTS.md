@@ -23,7 +23,7 @@ code and the latest owner decision, then correct the stale document.
 
 The owner may switch between Claude, Gemini, Codex, or another coding agent
 sequentially as sessions expire or tasks change. This is a supported normal
-workflow: treat `AGENTS.md`, `docs/HANDOFF.md`, `docs/TASKS.md`,
+workflow: treat `AGENTS.md`, `docs/HANDOFF.md`, `docs/TASKS_INDEX.md`, `docs/tasks/`,
 `docs/WORKLOAD_ACTIVE_SESSION.md`, and `docs/WORKLOG.md` as the shared durable state.
 Do not assume another provider's private conversation or runtime memory is
 available. On takeover, resume from the recorded task status and exact
@@ -71,7 +71,7 @@ sections; do not restart the full-history read.
   follow `CONTRIBUTING.md`; do not push directly to `main`, bypass required CI,
   or merge your own contribution.
 - Claim or coordinate task ownership before starting and follow the claim/update
-  protocol in `docs/TASKS.md`. Coordinate overlapping work before editing shared
+  protocol in `docs/TASKS_INDEX.md` and the relevant individual task file. Coordinate overlapping work before editing shared
   task or handoff files.
 - Before creating or updating a task branch, fetch the latest `main` and the
   exact target file(s). Reconcile concurrent changes rather than overwriting
