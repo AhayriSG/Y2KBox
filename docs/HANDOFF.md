@@ -70,6 +70,8 @@ At minimum:
 
 **Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and relevant test sources in the same PR/commit series whenever verification commands, test inventory, invariants, seeds, sanitizer/platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record why. Keep chronological evidence in `WORKLOG.md`, not in HANDOFF or individual task files.
 
+**Benchmark documentation:** Whenever an implementation adds, removes, or materially changes a benchmark implementation, workload, or benchmark runner under `xp/bench/`, update [`xp/bench/README.md`](../xp/bench/README.md) in the same PR/commit series. Document the benchmark's purpose, execution instructions, workload and configuration, and how to interpret its results. If no README change is warranted, explicitly record why.
+
 ### During Implementation and Before Merging
 
 - Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
