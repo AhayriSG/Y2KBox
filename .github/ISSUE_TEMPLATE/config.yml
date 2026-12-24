@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Game compatibility reports
+    url: https://github.com/AhayriSG/Y2KBox-Compatibility
+    about: Report game compatibility, rendering, or performance issues in the Y2KBox-Compatibility repository.
