@@ -2,6 +2,8 @@
 
 This document explains how to capture host-side diagnostic logs and performance information, use Guest Tools for Direct3D diagnostics, and collect supporting files for investigation.
 
+For compatibility reports and known game or application issues, see the [Y2KBox Compatibility issue tracker](https://github.com/AhayriSG/Y2KBox-Compatibility/issues).
+
 ## Investigating graphics and performance issues
 
 The diagnostic capture procedures below provide the evidence needed to investigate rendering glitches, compatibility problems, and performance issues. When working with an AI coding agent or another developer, use a repeatable process:
