@@ -253,21 +253,21 @@ Ultimately, Y2KBox is about making the Windows XP and Y2K-era software experienc
 
 ### What about Windows Vista?
 
-Windows Vista — including the **Frutiger Aero** look and feel, and the early-to-mid Vista-era 32-bit gaming period — is within Y2KBox's broader historical interest. You can think of the project's wider era of interest as extending roughly through **2009**. For now, however, **our active development target remains Windows XP**; Vista is not a supported guest configuration or a promise of future support.
+Vista is also part of the era Y2KBox is interested in, especially the 32-bit gaming scene and the Frutiger Aero look that defined the period. Our interest in PC gaming broadly extends into the late 2000s, but **Windows XP remains the current development target**. Vista is not a supported guest configuration at this stage.
 
-The graphics requirements of the late-2000s PC game library are one reason this era remains interesting. Direct3D 10 and Shader Model 4.0 arrived with Vista, but they did not immediately replace Direct3D 9.0c. Many games offered a Direct3D 10 renderer or extra DX10-only visual effects while retaining a Direct3D 9 path. A Vista 32-bit system with a Direct3D 9.0c / Shader Model 3.0 graphics card could therefore run a very large share of games from the period, even if it missed some higher-end effects or settings.
+One reason the Vista era is interesting is that Direct3D 10 didn't make Direct3D 9.0c obsolete overnight. Many games from the late 2000s still supported DX9, even when they also offered a DX10 renderer or additional DX10 effects. This meant a Vista PC with a Shader Model 3.0 graphics card could still run a substantial part of that generation's game library.
 
-There were notable exceptions. **Stormrise** (2009) was explicitly designed as a Vista- and DirectX 10-only game, with no DirectX 9 fallback. **Shattered Horizon** (November 2009) was another Direct3D 10-exclusive release. By contrast, **Just Cause 2** arrived in March 2010 and required DirectX 10 hardware, marking a clearer shift beyond the period discussed here. These examples are a better way to describe the boundary than to claim that every late-2000s game supported Shader Model 3.0.
+There were exceptions. **Stormrise** (2009) and **Shattered Horizon** (2009) required Direct3D 10, with no DX9 fallback. **Just Cause 2** followed in 2010 with its own DirectX 10 hardware requirement. So, while DX9 support remained common, it certainly wasn't universal.
 
-Some early **Games for Windows – LIVE** releases, notably **Halo 2** and **Shadowrun** (2007), were advertised as Vista-exclusive. Their restrictions were tied to the operating system rather than a requirement for Direct3D 10-class graphics hardware; they used Direct3D 9-era rendering capabilities. In other words, a Vista-only label did not automatically mean a DX10 GPU was required.
+Some early **Games for Windows – LIVE (GFWL)** releases were also advertised as Vista-exclusive. **Halo 2** and **Shadowrun**, both released for Windows in 2007, are notable examples. Their Vista requirement was an operating-system restriction, not a requirement for Direct3D 10 graphics hardware. Both used Direct3D 9-era rendering capabilities.
 
-Vista's **Aero** desktop also did not require a Shader Model 4.0 card. Microsoft's Vista Premium graphics guidance called for DirectX 9 graphics, a WDDM driver, and hardware Pixel Shader 2.0 support. A suitable GeForce 6/7- or Radeon X1000-era card could therefore provide an Aero-capable desktop while remaining limited to Shader Model 3.0 for games. Actual driver availability and game compatibility still depended on the specific GPU and its Vista driver.
+Vista's Aero desktop also didn't require a DX10 GPU. A compatible DirectX 9 card with a WDDM driver and Pixel Shader 2.0 support could run Aero. This included some GeForce 6/7 and Radeon X1000 cards, although actual support depended on the model and available Vista drivers.
 
-The practical limitations were often **performance and memory**, not simply API support. Newer games could push older Shader Model 3.0 graphics cards hard, and demanding titles could also put pressure on the limited system memory available on 32-bit Vista systems.
+In practice, running newer games on these systems was often more about graphics performance and available memory than simply whether the card supported the required DirectX version. The limits of 32-bit Vista and older graphics hardware could become apparent pretty quickly.
 
-For now, Y2KBox is concentrating on making the **Windows XP experience** fast, compatible, and easy to preserve. The Vista-era context helps explain the wider period we care about, but it does not change the current guest OS or graphics target.
+**For now, Y2KBox is focused on Windows XP.** Vista is part of the wider period we're interested in, but expanding support for it is a separate matter.
 
-Further reading: [Stormrise's announced DX10-only requirement](https://www.shacknews.com/article/57505/stormrise-pc-to-require-directx), [the Direct3D 10-exclusive games list](https://www.pcgamingwiki.com/wiki/List_of_Direct3D_10_games).
+Further reading: [Stormrise's announced DX10-only requirement](https://www.shacknews.com/article/57505/stormrise-pc-to-require-directx), [Direct3D 10 games](https://www.pcgamingwiki.com/wiki/List_of_Direct3D_10_games).
 
 ## Credits & Acknowledgements
 
