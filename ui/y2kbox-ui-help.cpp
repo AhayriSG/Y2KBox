@@ -104,7 +104,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::BeginChild("UsageGuideAdditional", ImVec2(0.0f, 0.0f), false);
                     ImGui::TextUnformatted("Display");
                     ImGui::Separator();
-                    ImGui::TextWrapped("Refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and set the refresh rate to the maximum available for the selected resolution and VMware SVGA display mode.");
+                    ImGui::TextWrapped("Refresh rate: In Windows XP, open Display Properties > Settings > Advanced > Monitor and choose a higher refresh rate if you would like smoother motion. Available refresh rates depend on the selected resolution and VMware SVGA display mode.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("ReShade");
@@ -119,6 +119,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::TextUnformatted("Mouse");
                     ImGui::Separator();
                     ImGui::TextWrapped("Y2KBox uses grab-only 1:1 relative mouse tracking over the PS/2 IntelliMouse. Press Ctrl+Alt+G to grab or release the mouse in both windowed and fullscreen modes; while ungrabbed, the host mouse only controls the Y2KBox window and top menu bar, and while grabbed, all mouse input goes strictly to Windows XP. QEMU-emulated USB mouse/tablet devices are not used by default because USB absolute-coordinate/tablet and USB HID mouse paths can cause tracking, camera-recentering, or DirectInput compatibility problems in some XP-era games. In Control Panel > Mouse > Pointer Options, clear Enhance pointer precision to disable mouse acceleration.");
+                    ImGui::TextWrapped("You can optionally increase the PS/2 mouse sample rate to improve mouse responsiveness. Logitech MouseWare provides a setting for adjusting the sample rate: https://www.dell.com/support/home/en-us/drivers/driversdetails?driverid=r15032.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("File Transfer");
