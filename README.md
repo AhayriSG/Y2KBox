@@ -69,82 +69,13 @@ deserves recognition as well for its work on cycle-accurate emulation.
 
 ## Contribution
 
-### Want to help your favorite game run better?
+### Want to help improve Y2KBox?
 
-You don't need to be an emulator developer to contribute to Y2KBox. If you have a favorite Direct3D 8 or Direct3D 9 game, you can use an AI coding agent to investigate graphics glitches, compatibility problems, and performance issues, make improvements, and submit your work as a pull request. Diagnostic logs and other evidence can help you and your coding agent understand and reproduce problems.
+You don't need to be an emulator developer to contribute. If a game or application has graphics glitches, compatibility problems, or performance issues, you can use an AI coding agent to investigate the problem, work on an improvement, and submit a pull request. Clear reproduction steps and useful diagnostic evidence make that work much more effective.
 
-**The basic workflow is simple:**
+For the practical workflow—including Guest Tools setup, host and guest diagnostic captures, OBS frame-by-frame evidence for intermittent graphical issues, and testing proposed fixes—see the **[Y2KBox Diagnostics Guide](docs/DIAGNOSTICS.md#investigating-graphics-and-performance-issues)**.
 
-1. **Connect this repository to an AI coding agent** with your GitHub account linked.
-
-2. **Insert Guest Tools.** Use the Y2KBox UI to insert the Guest Tools disc into Windows XP. It's recommended to copy the entire Guest Tools folder to your Windows XP desktop, keeping the executable and its DLLs together. This way, you can use the D3D trace feature whenever needed without having to reinsert the disc.
-
-3. **Enable guest graphics diagnostics.** Open Guest Tools and enable its D3D telemetry checkbox. This enables guest-to-host frame-time telemetry for Direct3D 8/9 and DirectDraw 1–7, plus the D3D9 and DirectDraw API/startup traces and sparse D3D8 API tracing. The shared trace trigger is `C:\y2kbox_d3d9_trace.txt`; D3D8 failure/slow-call records are written separately to `C:\y2kbox_d3d8_trace.txt` when generated.
-
-4. **Launch your game and reproduce the issue.** Once you reach the affected scene, press **Ctrl+Alt+L** to start a **5-second Detailed capture**. It stops automatically; you can also stop it early by pressing Ctrl+Alt+L again after releasing the keys. Y2KBox saves a compressed `.log.gz` file and one `.png` screenshot of the guest display surface.
-
-5. **Collect the diagnostic files.** After exiting the game, collect the guest-side D3D8 trace (if generated) from `C:\y2kbox_d3d8_trace.txt` and the shared D3D9/DirectDraw API trace from `C:\y2kbox_d3d9_trace.txt`. If the game produces its own diagnostic logs or crash reports, collect those too; these are optional and depend on the game. Separately, collect the host-side `.log.gz` file and `.png` screenshot from the same directory as `y2kbox.exe`. Guest-side traces are separate files and are not automatically included in the host log. Once you've collected everything, disable the D3D telemetry checkbox in Guest Tools. This disables guest telemetry and removes the D3D9 trigger file; the D3D8 trace output remains available to collect.
-
-6. **Share the files with your AI coding agent.** Provide the host Detailed capture, its matching screenshot, and the guest-side diagnostic files. Describe the problem clearly, including what you expected to happen and what actually happened. The host log includes performance statistics and reports the diagnostic logger's own overhead, helping the agent account for the capture's impact when analyzing performance.
-
-7. **Provide a visual reference if possible.** A screenshot showing how the same scene is supposed to look can help the agent understand the difference. You can even use a screenshot taken from a YouTube video, but mention that it comes from YouTube. Video compression, color grading, and other processing may affect the colors and image quality, so it may not be an exact visual reference.
-
-8. **Mention VMware results if available.** If you know whether the same issue occurs in VMware, include that information. This can help identify a potential guest SVGA driver issue.
-
-9. **Test proposed fixes and improve diagnostics when the cause remains unknown.** When the coding agent proposes a fix in a pull request, build and test it in Y2KBox using the same game, scene, settings and reproduction steps that exposed the original issue. Capture the diagnostics again under comparable conditions and compare the new results with the original captures. Determine whether the fix actually resolves the issue, improves it, or leaves the underlying problem unchanged. Do not consider a fix verified simply because the code builds or the issue cannot be reproduced once.
-
-   **Capturing occasional, one-frame graphical issues with OBS**
-
-   If the graphical issue is a sudden, temporary event — for example, a flicker, a missing object, a missing water surface, or another visual anomaly that lasts only one frame before the next frame returns to normal — and it happens occasionally rather than remaining constantly visible, you can also record the game externally using **OBS Studio**.
-
-   While OBS is recording, use **Ctrl+Alt+L** to start a Y2KBox Detailed capture when the graphical issue occurs. This gives the coding agent two complementary sources of evidence:
-
-   - **OBS video:** An external recording that can be paused and examined frame by frame.
-   - **Y2KBox Detailed capture:** The host-side `.log.gz` diagnostic log and its accompanying `.png` screenshot.
-
-   Use the OBS recording to locate the exact frame where the graphical issue occurs. Extract and provide the screenshot of that affected frame, along with a screenshot of the **immediately following frame**, where the issue is no longer present. Give both images to the coding agent and clearly identify them as externally captured OBS video frames. Explain that the screenshots were extracted from the OBS recording, not generated by Y2KBox's own diagnostic logger.
-
-   This is particularly useful for intermittent one-frame anomalies because the affected frame and the immediately following normal frame provide a direct visual comparison. The OBS recording also gives the agent additional context about what happened immediately before and after the issue.
-
-   If the coding agent cannot identify the cause or find a reliable fix, that is not a failure. Explain what the available evidence establishes, what remains unknown, and what additional information would help narrow down the problem.
-
-   If the coding agent finds that the existing logging is insufficient to investigate or fix the issue, ask it to propose and implement targeted improvements to Y2KBox's diagnostic coverage. This includes both the host's detailed `.log.gz` capture and the guest-side logs and telemetry. Add the missing events, timings, identifiers, counters or cross-layer correlations needed to answer the unanswered questions. Keep the instrumentation bounded, efficient and appropriately scoped: diagnostic logging must not introduce significant performance overhead, disrupt gameplay, or change the behaviour being investigated.
-
-   Once the additional instrumentation is available, reproduce the issue again, collect the improved diagnostics and continue the investigation using the new evidence. Repeat this process as necessary. **The goal is to make every investigation more informative and every proposed fix verifiable, even when a fix cannot be found.**
-
-   [Full steps are explained here](docs/DIAGNOSTICS.md).
-
-   **Note — Windows TCG CPU verification and Pentium 4 Northwood reference testing**
-
-   If the investigation suggests that a graphical or compatibility issue originates from CPU emulation under **Windows TCG**, you can also ask the coding agent to improve Y2KBox's CPU verification system by adding new, targeted test cases strictly for CI verification. Relevant coverage includes:
-
-   - x87/FPU verification
-   - MMX verification
-   - SSE/SSE2 verification
-   - Unified x87/MMX/SSE/SSE2 extended verification
-   - **CPUBurn strict verification** (`cpuburn-test`), covering CPU-emulation stability under sustained workloads across supported execution modes.
-
-   Y2KBox also has a separate **SVGA FIFO, BQL, and SDL2 concurrency verification** stage, covering:
-
-   - **Layer A:** Unit and model verification
-   - **Layer B:** Stress testing
-   - **Layer C:** AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan)
-   - **Layer D:** ThreadSanitizer (TSan) and multi-seed verification
-
-   These tests strengthen automated verification of CPU emulation, graphics synchronization, and host-side concurrency, helping detect regressions before they reach users. They should be added to the CI verification system rather than introducing unnecessary runtime checks or changing the normal user's configuration.
-
-   **If you own or have access to a physical Pentium 4 Northwood system with a 32-bit Windows XP guest installation, you can help the project tremendously.**
-
-   Currently, our CPU verification system can use modern x86 CPUs provided by GitHub Actions runners as host-side references. We also have a Pentium 4 Northwood (`xp-p4`) reference-verification command in CI, but GitHub's hosted runners do not provide a physical Pentium 4 Northwood CPU. As a result, that verification currently reports:
-
-   ```text
-   Pentium 4 Northwood (xp-p4) Physical Reference Status
-   Status: UNAVAILABLE / NOT EXECUTED.
-   ```
-
-   If you have access to the actual hardware, you can work with a coding agent to establish a proper **physical Pentium 4 Northwood reference** for Y2KBox's CPU verification system. This involves running the relevant x87/FPU, SSE/SSE2, MMX, and unified x87/MMX/SSE/SSE2 extended verification tests on the real Northwood system and contributing the resulting reference data and verification support through a pull request.
-
-   This would allow Y2KBox to benefit from both sides of the verification process: modern x86 host CPU references from GitHub Actions and actual Pentium 4 Northwood reference results from physical hardware. It would give us a much stronger way to verify that our emulated Northwood-class guest CPU behaves as expected on real period hardware.
+Contributions that change CPU emulation or verification have additional CI requirements; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Contributors and coding agents
 
