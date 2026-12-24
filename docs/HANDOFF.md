@@ -108,10 +108,6 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
   required access. There is no supported Linux TCG runtime fallback. Windows builds are
   TCG/MTTCG-only; WHPX and every other Windows hardware-accelerator path remain out of scope.
   TCG performance development is exclusively for Windows. The XP guest/device target is unchanged.
-  * **Current restoration status:** the Linux x86 KVM implementation and build wiring
-    have been restored on main. T17 remains in progress until KVM runtime validation on a KVM-capable host is
-    completed. Do not claim
-    Linux runtime success from compile-only CI.
   * TCG optimization work is exclusively Windows-focused. Internal TCG-only Linux CI/
     development builds may be used when useful, but they are not supported Linux product
     builds or a runtime fallback; Linux TCG timings are not a product performance target.
