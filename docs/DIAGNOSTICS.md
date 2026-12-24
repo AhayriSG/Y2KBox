@@ -4,6 +4,8 @@ This document explains how to capture host-side diagnostic logs and performance 
 
 For compatibility reports and known game or application issues, see the [Y2KBox Compatibility issue tracker](https://github.com/AhayriSG/Y2KBox-Compatibility/issues).
 
+Diagnostic logs, guest traces, and screenshots selected for sharing should be stored in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), organized by game/application and issue. The historical captures from the former `logs/captures/` directory are kept in its [`old/` archive](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old). Do not commit diagnostic captures to the Y2KBox source repository.
+
 ## Investigating graphics and performance issues
 
 The diagnostic capture procedures below provide the evidence needed to investigate rendering glitches, compatibility problems, and performance issues. When working with an AI coding agent or another developer, use a repeatable process:
