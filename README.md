@@ -71,7 +71,7 @@ deserves recognition as well for its work on cycle-accurate emulation.
 
 ### Want to help improve Y2KBox?
 
-You don't need to be an emulator developer to contribute. If a game or application has graphics glitches, compatibility problems, or performance issues, you can use an AI coding agent to investigate the problem, work on an improvement, and submit a pull request. Clear reproduction steps and useful diagnostic evidence make that work much more effective.
+If a game or application has graphics glitches, compatibility problems, or performance issues, you can use an AI coding agent to investigate the problem, work on an improvement, and submit a pull request. Clear reproduction steps and useful diagnostic evidence make that work much more effective.
 
 For the practical workflow—including Guest Tools setup, host and guest diagnostic captures, OBS frame-by-frame evidence for intermittent graphical issues, and testing proposed fixes—see the **[Y2KBox Diagnostics Guide](docs/DIAGNOSTICS.md#investigating-graphics-and-performance-issues)**.
 
