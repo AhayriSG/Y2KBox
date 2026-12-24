@@ -10,6 +10,7 @@ This is the task overview and coordination guide. **Each task's individual file 
 | [T02](tasks/T02.md) | P0 | XP guest CPU model: SSE2 maximum | PAUSED (parts 1 and 2a done) |
 | [T03](tasks/T03.md) | P0 | Hosts: Windows and Linux only | PAUSED (pass 1 done; Linux + Windows CI verified) |
 | [T33](tasks/T33.md) | P0 | Independent live diagnostics process for emulator freezes | TODO |
+| [T33b](tasks/T33b.md) | P0 | SVGA FIFO synchronization, BQL and SDL2 concurrency reliability | DONE 2026-12-18 (PR #41) |
 | [T34](tasks/T34.md) | P0 | Shared D3D8/D3D9 reference and Y2KBox guest graphics test suite | TODO |
 | [T37](tasks/T37.md) | P0 | Pentium 4 Northwood non-HT CPU compatibility verification expansion | TODO |
 | [T04](tasks/T04.md) | P1 | Inline PSHUFD / PSHUFLW / PSHUFHW / PUNPCK* / PACK* / SHUFPS | DONE 2026-11-18 (implementation 746dae5; benchmark recorded df28ec6) |
