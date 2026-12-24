@@ -4,6 +4,8 @@ Different coding agents may take over sequentially; this shared task queue is th
 
 **Task-queue scope:** `WORKLOG.md` is the canonical, append-only record of session history, investigations, implementation details, measurements, and verification evidence. Keep `TASKS.md` focused on each task's purpose, current status, important active constraints or blockers, and a concise **Resume here** instruction. When relevant, include direct links to the corresponding `WORKLOG.md` session anchors. Do not duplicate per-session narratives, detailed test results, benchmark data, or PR-session summaries here.
 
+**Diagnostic evidence archive:** Historical captures formerly stored in `logs/captures/` are now in the [Y2KBox-logs historical archive](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old). New investigation evidence belongs in the [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), organized by game/application and issue. Do not add diagnostic captures back to this source repository.
+
 **External contributors:** coordinate with a maintainer before taking a tracked task. Submit the work through a pull request targeting `main`; do not push directly to `main` or edit the shared task queue without maintainer coordination. See `CONTRIBUTING.md`.
 
 **Maintainers and owner-authorized coding agents:** use the following direct-to-`main` task-claim workflow:
