@@ -13,8 +13,9 @@ shared policy here; update `AGENTS.md` instead.
 Configured in `.claude/settings.json`:
 
 - `UserPromptSubmit`: `scripts/session_status.sh` reports GitHub Actions and
-  Codacy status for an unverified pushed HEAD. It is silent after that HEAD's
-  completed result has been reported.
+  the CI result for an unverified pushed HEAD plus a separate Codacy
+  main-branch issue baseline. Codacy is not queried for the current HEAD or PR.
+  It is silent after that HEAD's completed result has been reported.
 - `SessionStart` with matcher `compact`: runs the same status check after
   context compaction. Recover project context from
   `docs/WORKLOAD_ACTIVE_SESSION.md` and the relevant `docs/HANDOFF.md`/`docs/TASKS_INDEX.md`
