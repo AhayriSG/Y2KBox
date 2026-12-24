@@ -2,6 +2,35 @@
 
 This document explains how to capture host-side diagnostic logs and performance information, use Guest Tools for Direct3D diagnostics, and collect supporting files for investigation.
 
+## Investigating graphics and performance issues
+
+The diagnostic capture procedures below provide the evidence needed to investigate rendering glitches, compatibility problems, and performance issues. When working with an AI coding agent or another developer, use a repeatable process:
+
+1. **Describe the problem precisely.** Identify the game or application, version, Y2KBox build, affected scene or operation, resolution, settings, and relevant guest configuration. Explain what you expected and what actually happened.
+2. **Reproduce the issue and collect evidence.** Follow the Guest Tools and Detailed capture steps above. Provide the host-side .log.gz capture and matching .png snapshot, plus the guest-side D3D8/D3D9/DirectDraw traces when available. Include application-generated logs or crash reports when relevant; these are optional and depend on the software.
+3. **Add visual context where useful.** A reference image of the expected result can help. If it comes from a video or another processed source, identify it as such because compression, color grading, and scaling can affect its appearance.
+4. **Compare against VMware when possible.** If the same guest and software version can be tested in VMware, report whether the issue also occurs there. This can help narrow down a possible guest SVGA driver issue, but a difference alone does not prove the cause.
+5. **Test proposed fixes under comparable conditions.** Rebuild and test the proposed change using the same software version, scene, settings, and reproduction steps that exposed the original issue. Capture diagnostics again and compare the results. A successful build or a single run in which the issue does not appear is not sufficient verification.
+
+### Capturing intermittent one-frame graphical issues with OBS
+
+For an occasional visual anomaly that lasts only one frame—such as flickering, a missing object, or a missing water surface—an external OBS Studio recording can provide evidence that the host-side diagnostic snapshot may miss.
+
+1. Record the game with OBS while reproducing the issue.
+2. When the anomaly occurs, use **Ctrl+Alt+L** to start a Y2KBox Detailed capture as well.
+3. Find the affected frame in the OBS recording and extract it, along with the **immediately following frame** where the anomaly is no longer present.
+4. Give the coding agent both images and identify them explicitly as frames extracted from OBS, not screenshots produced by Y2KBox's diagnostic logger.
+
+The affected frame and its immediately following normal frame provide a direct comparison. The OBS recording also preserves context from immediately before and after the anomaly.
+
+### When the cause is still unknown
+
+An investigation does not need to end with a confirmed root cause or a fix. Record what the available evidence establishes, what remains uncertain, and what additional evidence would help narrow the problem down.
+
+If the existing diagnostics cannot answer the relevant questions, propose targeted improvements to the host Detailed capture and/or guest-side logs and telemetry. Add only the missing events, timings, identifiers, counters, or cross-layer correlations needed for the investigation. Keep instrumentation bounded and appropriately scoped: it must not introduce significant performance overhead, disrupt normal use, or change the behavior being investigated.
+
+Reproduce the issue again with the improved instrumentation, collect the new evidence, and continue the investigation. The goal is to make each investigation more informative and each proposed fix verifiable—even when a fix cannot be found.
+
 ## Capturing diagnostic logs and performance information
 
 Y2KBox uses **Detailed** capture mode by default. CDVD-ATAPI remains an independent tracing option.
@@ -74,33 +103,3 @@ For bounded DISCARD investigation, additionally create `C:\y2kbox_discard_probe.
 **VMVGA vertex-buffer ring failure attribution:** The Detailed capture's final per-surface summary retains the aggregate `vb_ring_profile_allocation_failures` count and breaks it down into ring-upgrade, COM method-lookup, NOOVERWRITE Lock and Unlock failures (`vb_ring_profile_upgrade_failures`, `vb_ring_profile_method_failures`, `vb_ring_profile_lock_failures`, `vb_ring_profile_unlock_failures`). The last failure context records its stage, HRESULT when available, flags and VMVGA sequence. These are capture-only counters on existing failure paths; they do not change allocator decisions or emit a log line for every upload.
 
 **Advanced graphics diagnostics:** Developers investigating VMware SVGA graphics issues can optionally enable `VMVGA_TRACE_DEEP_GB_UPDATE` at compile time to capture detailed successful GB-UPDATE operations. This trace is **disabled by default** because it can generate substantial logging volume. It is intended for targeted graphics investigations, not ordinary tester logging; the regular Detailed capture hotkey does not require it.
-
-## Investigating graphics and performance issues
-
-The diagnostic capture procedures above provide the evidence needed to investigate rendering glitches, compatibility problems, and performance issues. When working with an AI coding agent or another developer, use a repeatable process:
-
-1. **Describe the problem precisely.** Identify the game or application, version, Y2KBox build, affected scene or operation, resolution, settings, and relevant guest configuration. Explain what you expected and what actually happened.
-2. **Reproduce the issue and collect evidence.** Follow the Guest Tools and Detailed capture steps above. Provide the host-side .log.gz capture and matching .png snapshot, plus the guest-side D3D8/D3D9/DirectDraw traces when available. Include application-generated logs or crash reports when relevant; these are optional and depend on the software.
-3. **Add visual context where useful.** A reference image of the expected result can help. If it comes from a video or another processed source, identify it as such because compression, color grading, and scaling can affect its appearance.
-4. **Compare against VMware when possible.** If the same guest and software version can be tested in VMware, report whether the issue also occurs there. This can help narrow down a possible guest SVGA driver issue, but a difference alone does not prove the cause.
-5. **Test proposed fixes under comparable conditions.** Rebuild and test the proposed change using the same software version, scene, settings, and reproduction steps that exposed the original issue. Capture diagnostics again and compare the results. A successful build or a single run in which the issue does not appear is not sufficient verification.
-
-### Capturing intermittent one-frame graphical issues with OBS
-
-For an occasional visual anomaly that lasts only one frame—such as flickering, a missing object, or a missing water surface—an external OBS Studio recording can provide evidence that the host-side diagnostic snapshot may miss.
-
-1. Record the game with OBS while reproducing the issue.
-2. When the anomaly occurs, use **Ctrl+Alt+L** to start a Y2KBox Detailed capture as well.
-3. Find the affected frame in the OBS recording and extract it, along with the **immediately following frame** where the anomaly is no longer present.
-4. Give the coding agent both images and identify them explicitly as frames extracted from OBS, not screenshots produced by Y2KBox's diagnostic logger.
-
-The affected frame and its immediately following normal frame provide a direct comparison. The OBS recording also preserves context from immediately before and after the anomaly.
-
-### When the cause is still unknown
-
-An investigation does not need to end with a confirmed root cause or a fix. Record what the available evidence establishes, what remains uncertain, and what additional evidence would help narrow the problem down.
-
-If the existing diagnostics cannot answer the relevant questions, propose targeted improvements to the host Detailed capture and/or guest-side logs and telemetry. Add only the missing events, timings, identifiers, counters, or cross-layer correlations needed for the investigation. Keep instrumentation bounded and appropriately scoped: it must not introduce significant performance overhead, disrupt normal use, or change the behavior being investigated.
-
-Reproduce the issue again with the improved instrumentation, collect the new evidence, and continue the investigation. The goal is to make each investigation more informative and each proposed fix verifiable—even when a fix cannot be found.
-
