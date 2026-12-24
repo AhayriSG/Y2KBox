@@ -30,6 +30,37 @@ The owner reviews and merges agent pull requests.
 6. **Wait for maintainer review and merge.** Contributors should not merge their
    own PRs unless a maintainer has explicitly granted that responsibility.
 
+## Compatibility investigations and verification improvements
+
+When investigating a game or application problem, start with the
+[Y2KBox Diagnostics Guide](docs/DIAGNOSTICS.md#investigating-graphics-and-performance-issues).
+It covers the host-side captures, Guest Tools, guest-side Direct3D and
+DirectDraw traces, and a repeatable investigation workflow.
+
+An investigation does not have to produce an immediate fix. If the available
+evidence is insufficient, improving the tools that produce or validate that
+evidence is a valuable contribution:
+
+- **Improve diagnostics.** Extend host Detailed capture or guest-side D3D8,
+  D3D9, and DirectDraw tracing when an investigation needs missing events,
+  timings, identifiers, counters, or cross-layer context. Keep instrumentation
+  bounded and avoid significant overhead or changes to the behavior being
+  investigated.
+- **Improve automated verification.** Add targeted regression tests and CI
+  stages when a failure exposes an uncovered behavior, an ambiguous result, or
+  a gap in existing coverage. Prefer deterministic tests where possible, with
+  appropriate stress, sanitizer, platform, or hardware-reference coverage for
+  the behavior being verified.
+- **Use the evidence to guide the next step.** Reproduce the issue with improved
+  diagnostics, then use the resulting evidence to fix the defect or refine the
+  verification. A test passing without exercising the relevant path is not
+  sufficient proof.
+
+Diagnostic instrumentation and CI verification serve different purposes:
+diagnostics help explain what happened during a real guest run, while CI tests
+check defined behavior repeatedly and guard against regressions. Improving
+either—or both—can move an unresolved compatibility investigation forward.
+
 ## CI and artifact expectations
 
 The GitHub Actions workflow builds and packages Linux and Windows artifacts
@@ -93,4 +124,3 @@ If you own or can access a physical Pentium 4 Northwood system with a 32-bit Win
 GitHub-hosted runners provide modern x86 host CPU references, but they do not provide a physical Pentium 4 Northwood. The existing CI reference command therefore reports the physical Northwood reference as unavailable/not executed.
 
 A hardware contribution would involve running the relevant x87/FPU, SSE/SSE2, MMX, and unified x87/MMX/SSE/SSE2 extended verification tests on the actual Northwood system, then contributing the resulting reference data and verification support through a pull request. Clearly document the physical system and test provenance; emulator-generated results are not a substitute for a physical hardware reference.
-
