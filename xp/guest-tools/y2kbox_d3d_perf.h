@@ -14,5 +14,12 @@
 int y2kbox_d3d_perf_enabled(void);
 void y2kbox_d3d_perf_attach_d3d9(void *d3d9_obj);
 void y2kbox_d3d_perf_attach_d3d8(void *d3d8_obj);
+void y2kbox_d3d_perf_record_ddraw_init(
+    unsigned dd_ver, DWORD width, DWORD height, DWORD bpp,
+    DWORD caps, HRESULT hr);
+void y2kbox_d3d_perf_record_ddraw_present(
+    unsigned long long t0, unsigned long long dur);
+void y2kbox_d3d_perf_record_ddraw_blt(unsigned long long dur);
+void y2kbox_d3d_perf_record_ddraw_lock(unsigned long long dur);
 
 #endif /* Y2KBOX_D3D_PERF_H */

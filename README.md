@@ -18,9 +18,9 @@ can run most games from the Windows XP era with the kind of performance and
 experience you'd expect from the hardware of that time.
 
 Y2KBox also isn't intended to be a cycle-accurate, low-level hardware emulator.
-Projects such as 86Box already serve that cycle-accurate emulation purpose
-exceptionally well for earlier PC eras, thanks to the dedication and talent of
-their contributors.
+Projects such as 86Box do an excellent job emulating a wide range of earlier PC
+hardware, thanks to the dedication and talent of their contributors. MartyPC
+deserves recognition as well for its work on cycle-accurate emulation.
 
 <table>
   <tr>
@@ -69,88 +69,19 @@ their contributors.
 
 ## Contribution
 
-### Want to help your favorite game run better?
+### Want to help improve Y2KBox?
 
-You don't need to be an emulator developer to contribute to Y2KBox. If you have a favorite Direct3D 8 or Direct3D 9 game, you can use an AI coding agent to investigate graphics glitches, compatibility problems, and performance issues, make improvements, and submit your work as a pull request. Diagnostic logs and other evidence can help you and your coding agent understand and reproduce problems.
+If a game or application has graphics glitches, compatibility problems, or performance issues, you can use an AI coding agent to investigate the problem, work on an improvement, and submit a pull request. Clear reproduction steps and useful diagnostic evidence make that work much more effective.
 
-**The basic workflow is simple:**
+For the practical workflow—including Guest Tools setup, host and guest diagnostic captures, OBS frame-by-frame evidence for intermittent graphical issues, and testing proposed fixes—see the **[Y2KBox Diagnostics Guide](docs/DIAGNOSTICS.md#investigating-graphics-and-performance-issues)**.
 
-1. **Connect this repository to an AI coding agent** with your GitHub account linked.
-
-2. **Insert Guest Tools.** Use the Y2KBox UI to insert the Guest Tools disc into Windows XP. It's recommended to copy the entire Guest Tools folder to your Windows XP desktop, keeping the executable and its DLLs together. This way, you can use the D3D trace feature whenever needed without having to reinsert the disc.
-
-3. **Enable guest graphics diagnostics.** Open Guest Tools and enable its D3D telemetry checkbox. This enables guest-to-host D3D8/9 telemetry, the D3D9 startup/API trace, and sparse D3D8 API tracing. The D3D9 trace is saved inside Windows XP at `C:\y2kbox_d3d9_trace.txt`; D3D8 failure/slow-call records are written to `C:\y2kbox_d3d8_trace.txt` when generated.
-
-4. **Launch your game and reproduce the issue.** Once you reach the affected scene, press **Ctrl+Alt+L** to start a **5-second Detailed capture**. It stops automatically; you can also stop it early by pressing Ctrl+Alt+L again after releasing the keys. Y2KBox saves a compressed `.log.gz` file and one `.png` screenshot of the guest display surface.
-
-5. **Collect the diagnostic files.** After exiting the game, collect the guest-side D3D8 trace (if generated) from `C:\y2kbox_d3d8_trace.txt` and the D3D9 trace from `C:\y2kbox_d3d9_trace.txt`. If the game produces its own diagnostic logs or crash reports, collect those too; these are optional and depend on the game. Separately, collect the host-side `.log.gz` file and `.png` screenshot from the same directory as `y2kbox.exe`. Guest-side traces are separate files and are not automatically included in the host log. Once you've collected everything, disable the D3D telemetry checkbox in Guest Tools. This disables guest telemetry and removes the D3D9 trigger file; the D3D8 trace output remains available to collect.
-
-6. **Share the files with your AI coding agent.** Provide the host Detailed capture, its matching screenshot, and the guest-side diagnostic files. Describe the problem clearly, including what you expected to happen and what actually happened. The host log includes performance statistics and reports the diagnostic logger's own overhead, helping the agent account for the capture's impact when analyzing performance.
-
-7. **Provide a visual reference if possible.** A screenshot showing how the same scene is supposed to look can help the agent understand the difference. You can even use a screenshot taken from a YouTube video, but mention that it comes from YouTube. Video compression, color grading, and other processing may affect the colors and image quality, so it may not be an exact visual reference.
-
-8. **Mention VMware results if available.** If you know whether the same issue occurs in VMware, include that information. This can help identify a potential guest SVGA driver issue.
-
-9. **Test proposed fixes and improve diagnostics when the cause remains unknown.** When the coding agent proposes a fix in a pull request, build and test it in Y2KBox using the same game, scene, settings and reproduction steps that exposed the original issue. Capture the diagnostics again under comparable conditions and compare the new results with the original captures. Determine whether the fix actually resolves the issue, improves it, or leaves the underlying problem unchanged. Do not consider a fix verified simply because the code builds or the issue cannot be reproduced once.
-
-   **Capturing occasional, one-frame graphical issues with OBS**
-
-   If the graphical issue is a sudden, temporary event — for example, a flicker, a missing object, a missing water surface, or another visual anomaly that lasts only one frame before the next frame returns to normal — and it happens occasionally rather than remaining constantly visible, you can also record the game externally using **OBS Studio**.
-
-   While OBS is recording, use **Ctrl+Alt+L** to start a Y2KBox Detailed capture when the graphical issue occurs. This gives the coding agent two complementary sources of evidence:
-
-   - **OBS video:** An external recording that can be paused and examined frame by frame.
-   - **Y2KBox Detailed capture:** The host-side `.log.gz` diagnostic log and its accompanying `.png` screenshot.
-
-   Use the OBS recording to locate the exact frame where the graphical issue occurs. Extract and provide the screenshot of that affected frame, along with a screenshot of the **immediately following frame**, where the issue is no longer present. Give both images to the coding agent and clearly identify them as externally captured OBS video frames. Explain that the screenshots were extracted from the OBS recording, not generated by Y2KBox's own diagnostic logger.
-
-   This is particularly useful for intermittent one-frame anomalies because the affected frame and the immediately following normal frame provide a direct visual comparison. The OBS recording also gives the agent additional context about what happened immediately before and after the issue.
-
-   If the coding agent cannot identify the cause or find a reliable fix, that is not a failure. Explain what the available evidence establishes, what remains unknown, and what additional information would help narrow down the problem.
-
-   If the coding agent finds that the existing logging is insufficient to investigate or fix the issue, ask it to propose and implement targeted improvements to Y2KBox's diagnostic coverage. This includes both the host's detailed `.log.gz` capture and the guest-side logs and telemetry. Add the missing events, timings, identifiers, counters or cross-layer correlations needed to answer the unanswered questions. Keep the instrumentation bounded, efficient and appropriately scoped: diagnostic logging must not introduce significant performance overhead, disrupt gameplay, or change the behaviour being investigated.
-
-   Once the additional instrumentation is available, reproduce the issue again, collect the improved diagnostics and continue the investigation using the new evidence. Repeat this process as necessary. **The goal is to make every investigation more informative and every proposed fix verifiable, even when a fix cannot be found.**
-
-   [Full steps are explained here](docs/DIAGNOSTICS.md).
-
-   **Note — Windows TCG CPU verification and Pentium 4 Northwood reference testing**
-
-   If the investigation suggests that a graphical or compatibility issue originates from CPU emulation under **Windows TCG**, you can also ask the coding agent to improve Y2KBox's CPU verification system by adding new, targeted test cases strictly for CI verification. Relevant coverage includes:
-
-   - x87/FPU verification
-   - MMX verification
-   - SSE/SSE2 verification
-   - Unified x87/MMX/SSE/SSE2 extended verification
-   - **CPUBurn strict verification** (`cpuburn-test`), covering CPU-emulation stability under sustained workloads across supported execution modes.
-
-   Y2KBox also has a separate **SVGA FIFO, BQL, and SDL2 concurrency verification** stage, covering:
-
-   - **Layer A:** Unit and model verification
-   - **Layer B:** Stress testing
-   - **Layer C:** AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan)
-   - **Layer D:** ThreadSanitizer (TSan) and multi-seed verification
-
-   These tests strengthen automated verification of CPU emulation, graphics synchronization, and host-side concurrency, helping detect regressions before they reach users. They should be added to the CI verification system rather than introducing unnecessary runtime checks or changing the normal user's configuration.
-
-   **If you own or have access to a physical Pentium 4 Northwood system with a 32-bit Windows XP guest installation, you can help the project tremendously.**
-
-   Currently, our CPU verification system can use modern x86 CPUs provided by GitHub Actions runners as host-side references. We also have a Pentium 4 Northwood (`xp-p4`) reference-verification command in CI, but GitHub's hosted runners do not provide a physical Pentium 4 Northwood CPU. As a result, that verification currently reports:
-
-   ```text
-   Pentium 4 Northwood (xp-p4) Physical Reference Status
-   Status: UNAVAILABLE / NOT EXECUTED.
-   ```
-
-   If you have access to the actual hardware, you can work with a coding agent to establish a proper **physical Pentium 4 Northwood reference** for Y2KBox's CPU verification system. This involves running the relevant x87/FPU, SSE/SSE2, MMX, and unified x87/MMX/SSE/SSE2 extended verification tests on the real Northwood system and contributing the resulting reference data and verification support through a pull request.
-
-   This would allow Y2KBox to benefit from both sides of the verification process: modern x86 host CPU references from GitHub Actions and actual Pentium 4 Northwood reference results from physical hardware. It would give us a much stronger way to verify that our emulated Northwood-class guest CPU behaves as expected on real period hardware.
+Contributions that change CPU emulation or verification have additional CI requirements; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Contributors and coding agents
 
-Start with [AGENTS.md](AGENTS.md), the shared repository policy for Claude, Gemini, Codex, and other agents. For a fresh session, read only the onboarding sections of [docs/HANDOFF.md](docs/HANDOFF.md), the task overview and relevant entry in [docs/TASKS.md](docs/TASKS.md), [docs/WORKLOAD_ACTIVE_SESSION.md](docs/WORKLOAD_ACTIVE_SESSION.md), and [docs/WORKLOG_INDEX.md](docs/WORKLOG_INDEX.md). Consult only relevant sections of the append-only [docs/WORKLOG.md](docs/WORKLOG.md); never load the full archive by default. [CLAUDE.md](CLAUDE.md) and [GEMINI.md](GEMINI.md) are short tool-specific entrypoints.
+Start with [AGENTS.md](AGENTS.md), the shared repository policy for Claude, Gemini, Codex, and other agents. For a fresh session, read only the onboarding sections of [docs/HANDOFF.md](docs/HANDOFF.md), the [task overview](docs/TASKS_INDEX.md) and relevant individual task file under [docs/tasks/](docs/tasks/), [docs/WORKLOAD_ACTIVE_SESSION.md](docs/WORKLOAD_ACTIVE_SESSION.md), and [docs/WORKLOG_INDEX.md](docs/WORKLOG_INDEX.md). Consult only relevant sections of the append-only [docs/WORKLOG.md](docs/WORKLOG.md); never load the full archive by default. [CLAUDE.md](CLAUDE.md) and [GEMINI.md](GEMINI.md) are short tool-specific entrypoints.
 
-At handoff, append the detailed session record to `docs/WORKLOG.md` and update `docs/TASKS.md` when task status or resume instructions change. Refresh `docs/WORKLOAD_ACTIVE_SESSION.md` only when the next-session immediate focus or resume instructions materially change. The Claude Code Stop hook verifies that `docs/WORKLOG.md` contains session headings and that `docs/WORKLOAD_ACTIVE_SESSION.md` retains its required handoff structure. It does not enforce a rolling session summary.
+At handoff, append the detailed session record to `docs/WORKLOG.md` and update the relevant `docs/tasks/Txx.md` and its status row in `docs/TASKS_INDEX.md` when task status or resume instructions change. Refresh `docs/WORKLOAD_ACTIVE_SESSION.md` only when the next-session immediate focus or resume instructions materially change. The Claude Code Stop hook verifies that `docs/WORKLOG.md` contains session headings and that `docs/WORKLOAD_ACTIVE_SESSION.md` retains its required handoff structure. It does not enforce a rolling session summary.
 
 External contributions should follow [`CONTRIBUTING.md`](CONTRIBUTING.md): submit a pull request targeting `main` and wait for the required CI checks and maintainer review before merging. Direct pushes to `main` are reserved for maintainers and explicitly owner-authorized agents.
 
@@ -322,21 +253,21 @@ Ultimately, Y2KBox is about making the Windows XP and Y2K-era software experienc
 
 ### What about Windows Vista?
 
-Windows Vista — including the **Frutiger Aero** look and feel, and the early-to-mid Vista-era 32-bit gaming period — is within Y2KBox's broader historical interest. You can think of the project's wider era of interest as extending roughly through **2009**. For now, however, **our active development target remains Windows XP**; Vista is not a supported guest configuration or a promise of future support.
+Vista is also part of the era Y2KBox is interested in, especially the 32-bit gaming scene and the Frutiger Aero look that defined the period. Our interest in PC gaming broadly extends into the late 2000s, but **Windows XP remains the current development target**. Vista is not a supported guest configuration at this stage.
 
-The graphics requirements of the late-2000s PC game library are one reason this era remains interesting. Direct3D 10 and Shader Model 4.0 arrived with Vista, but they did not immediately replace Direct3D 9.0c. Many games offered a Direct3D 10 renderer or extra DX10-only visual effects while retaining a Direct3D 9 path. A Vista 32-bit system with a Direct3D 9.0c / Shader Model 3.0 graphics card could therefore run a very large share of games from the period, even if it missed some higher-end effects or settings.
+One reason the Vista era is interesting is that Direct3D 10 didn't make Direct3D 9.0c obsolete overnight. Many games from the late 2000s still supported DX9, even when they also offered a DX10 renderer or additional DX10 effects. This meant a Vista PC with a Shader Model 3.0 graphics card could still run a substantial part of that generation's game library.
 
-There were notable exceptions. **Stormrise** (2009) was explicitly designed as a Vista- and DirectX 10-only game, with no DirectX 9 fallback. **Shattered Horizon** (November 2009) was another Direct3D 10-exclusive release. By contrast, **Just Cause 2** arrived in March 2010 and required DirectX 10 hardware, marking a clearer shift beyond the period discussed here. These examples are a better way to describe the boundary than to claim that every late-2000s game supported Shader Model 3.0.
+There were exceptions. **Stormrise** (2009) and **Shattered Horizon** (2009) required Direct3D 10, with no DX9 fallback. **Just Cause 2** followed in 2010 with its own DirectX 10 hardware requirement. So, while DX9 support remained common, it certainly wasn't universal.
 
-Some early **Games for Windows – LIVE** releases, notably **Halo 2** and **Shadowrun** (2007), were advertised as Vista-exclusive. Their restrictions were tied to the operating system rather than a requirement for Direct3D 10-class graphics hardware; they used Direct3D 9-era rendering capabilities. In other words, a Vista-only label did not automatically mean a DX10 GPU was required.
+Some early **Games for Windows – LIVE (GFWL)** releases were also advertised as Vista-exclusive. **Halo 2** and **Shadowrun**, both released for Windows in 2007, are notable examples. Their Vista requirement was an operating-system restriction, not a requirement for Direct3D 10 graphics hardware. Both used Direct3D 9-era rendering capabilities.
 
-Vista's **Aero** desktop also did not require a Shader Model 4.0 card. Microsoft's Vista Premium graphics guidance called for DirectX 9 graphics, a WDDM driver, and hardware Pixel Shader 2.0 support. A suitable GeForce 6/7- or Radeon X1000-era card could therefore provide an Aero-capable desktop while remaining limited to Shader Model 3.0 for games. Actual driver availability and game compatibility still depended on the specific GPU and its Vista driver.
+Vista's Aero desktop also didn't require a DX10 GPU. A compatible DirectX 9 card with a WDDM driver and Pixel Shader 2.0 support could run Aero. This included some GeForce 6/7 and Radeon X1000 cards, although actual support depended on the model and available Vista drivers.
 
-The practical limitations were often **performance and memory**, not simply API support. Newer games could push older Shader Model 3.0 graphics cards hard, and demanding titles could also put pressure on the limited system memory available on 32-bit Vista systems.
+In practice, running newer games on these systems was often more about graphics performance and available memory than simply whether the card supported the required DirectX version. The limits of 32-bit Vista and older graphics hardware could become apparent pretty quickly.
 
-For now, Y2KBox is concentrating on making the **Windows XP experience** fast, compatible, and easy to preserve. The Vista-era context helps explain the wider period we care about, but it does not change the current guest OS or graphics target.
+**For now, Y2KBox is focused on Windows XP.** Vista is part of the wider period we're interested in, but expanding support for it is a separate matter.
 
-Further reading: [Stormrise's announced DX10-only requirement](https://www.shacknews.com/article/57505/stormrise-pc-to-require-directx), [the Direct3D 10-exclusive games list](https://www.pcgamingwiki.com/wiki/List_of_Direct3D_10_games).
+Further reading: [Stormrise's announced DX10-only requirement](https://www.shacknews.com/article/57505/stormrise-pc-to-require-directx), [Direct3D 10 games](https://www.pcgamingwiki.com/wiki/List_of_Direct3D_10_games).
 
 ## Credits & Acknowledgements
 

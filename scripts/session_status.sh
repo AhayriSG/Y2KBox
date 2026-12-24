@@ -106,7 +106,8 @@ except Exception:
   fi
 fi
 
-# Codacy (optional). Only possible where the network allows app.codacy.com (not from the Claude sandbox).
+# Codacy (optional). This is deliberately a main-branch baseline, not a result for the current HEAD or PR.
+# Only possible where the network allows app.codacy.com (not from the Claude sandbox).
 CODACY_OK=1
 if [ -z "${CODACY_API_TOKEN:-}" ]; then
   echo "Codacy: skipped (CODACY_API_TOKEN not set in the environment)"
@@ -118,7 +119,7 @@ else
     -d '{"branchName": "main", "levels": ["Error", "Warning"]}' | python3 -c "
 import sys, json
 data = json.load(sys.stdin).get('data', [])
-print('Codacy open issues (Error/Warning, first 15): %d' % len(data))
+print('Codacy main-branch open issues (Error/Warning, first 15): %d' % len(data))
 for i in data[:8]:
     p = i.get('patternInfo', {})
     print('  - %s:%s [%s] %s' % (i.get('filePath'), i.get('lineNumber'), p.get('level'), (i.get('message') or '')[:160]))

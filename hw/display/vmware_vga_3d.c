@@ -8853,6 +8853,9 @@ static bool vmsvga3d_present_surface_format_supported(
 {
     const struct svga3d_surface_desc *desc;
     bool typeless_bgr8;
+    bool palettized_p8;
+
+    QEMU_BUILD_BUG_ON(VMSVGA_SVGA3D_P8_FORMAT != SVGA3D_P8);
 
     if (surface == NULL || surface->mip_count == 0 ||
         surface->multisample_count > 1) {
@@ -8863,16 +8866,25 @@ static bool vmsvga3d_present_surface_format_supported(
     typeless_bgr8 =
         surface->format == SVGA3D_B8G8R8A8_TYPELESS ||
         surface->format == SVGA3D_B8G8R8X8_TYPELESS;
+    palettized_p8 = surface->format == SVGA3D_P8;
     if (desc->format != surface->format ||
-        (((desc->block_desc & SVGA3DBLOCKDESC_RGB_UNORM) !=
-              SVGA3DBLOCKDESC_RGB_UNORM) &&
-         !typeless_bgr8) ||
         desc->block_size.width != 1 || desc->block_size.height != 1 ||
         desc->block_size.depth != 1 || desc->bytes_per_block == 0 ||
         desc->bytes_per_block > sizeof(uint64_t) ||
         desc->pitch_bytes_per_block != desc->bytes_per_block ||
-        desc->bitDepth.blue == 0 || desc->bitDepth.green == 0 ||
-        desc->bitDepth.red == 0 || surface->mips[0].size.depth != 1) {
+        surface->mips[0].size.depth != 1) {
+        return false;
+    }
+
+    if (palettized_p8) {
+        if (desc->bytes_per_block != 1) {
+            return false;
+        }
+    } else if ((((desc->block_desc & SVGA3DBLOCKDESC_RGB_UNORM) !=
+                 SVGA3DBLOCKDESC_RGB_UNORM) &&
+                !typeless_bgr8) ||
+               desc->bitDepth.blue == 0 || desc->bitDepth.green == 0 ||
+               desc->bitDepth.red == 0) {
         return false;
     }
 
@@ -8985,7 +8997,7 @@ static void vmsvga3d_screen_rgb_trace_add(VMSVGA3DScreenRGBTrace *trace,
 static bool vmsvga3d_screen_rgb_trace_surface(
     VMSVGA3DSurface *surface, VMSVGA3DSurfaceImage *image,
     const struct svga3d_surface_desc *desc, const SVGA3dCopyRect *rect,
-    VMSVGA3DScreenRGBTrace *trace)
+    const uint32_t *palette_regs, VMSVGA3DScreenRGBTrace *trace)
 {
     SVGA3dCopyRect clipped;
     uint32_t step_x;
@@ -9031,14 +9043,22 @@ static bool vmsvga3d_screen_rgb_trace_surface(
                 return false;
             }
 
-            pixel = vmsvga3d_present_load_pixel(
-                image->data + pixel_offset, desc->bytes_per_block);
-            blue = vmsvga3d_present_channel(
-                pixel, desc->bitDepth.blue, desc->bitOffset.blue);
-            green = vmsvga3d_present_channel(
-                pixel, desc->bitDepth.green, desc->bitOffset.green);
-            red = vmsvga3d_present_channel(
-                pixel, desc->bitDepth.red, desc->bitOffset.red);
+            if (surface->format == SVGA3D_P8) {
+                if (palette_regs == NULL) {
+                    return false;
+                }
+                vmsvga_p8_sample_rgb(palette_regs, image->data[pixel_offset],
+                                     &red, &green, &blue);
+            } else {
+                pixel = vmsvga3d_present_load_pixel(
+                    image->data + pixel_offset, desc->bytes_per_block);
+                blue = vmsvga3d_present_channel(
+                    pixel, desc->bitDepth.blue, desc->bitOffset.blue);
+                green = vmsvga3d_present_channel(
+                    pixel, desc->bitDepth.green, desc->bitOffset.green);
+                red = vmsvga3d_present_channel(
+                    pixel, desc->bitDepth.red, desc->bitOffset.red);
+            }
             vmsvga3d_screen_rgb_trace_add(trace, red, green, blue);
         }
     }
@@ -9151,9 +9171,11 @@ static bool vmsvga3d_present_rect_to_buffer_internal(
     QemuPerfStat present_stat;
     bool convert_pixels;
 
-    if (dst_width == 0 || dst_height == 0 || dst_pitch == 0 ||
+    if (s == NULL || dst_width == 0 || dst_height == 0 || dst_pitch == 0 ||
         (dst_depth != 15 && dst_depth != 16 && dst_depth != 24 &&
-         dst_depth != 32) ||
+         dst_depth != 32 &&
+         !(dst_depth == 8 && surface != NULL &&
+           surface->format == SVGA3D_P8)) ||
         dst_bypp == 0 || dst_base == NULL || dst_size == 0 ||
         surface == NULL || image == NULL || desc == NULL || rect == NULL) {
         return false;
@@ -9191,14 +9213,25 @@ static bool vmsvga3d_present_rect_to_buffer_internal(
         !(dst_depth == 16 && surface->format == SVGA3D_R5G6B5) &&
         !(dst_depth == 15 &&
           (surface->format == SVGA3D_X1R5G5B5 ||
-           surface->format == SVGA3D_A1R5G5B5));
+           surface->format == SVGA3D_A1R5G5B5)) &&
+        !(dst_depth == 8 && surface->format == SVGA3D_P8);
     qemu_perf_stats_record_work(QEMU_PERF_VMVGA_PRESENT_SOURCE_FORMAT,
                                surface->format);
     present_stat = convert_pixels ? QEMU_PERF_VMVGA_PRESENT_CONVERT
                                   : QEMU_PERF_VMVGA_PRESENT_COPY;
     present_start_ns = qemu_perf_stats_begin(present_stat);
 
-    if (dst_depth == 32 &&
+    if (surface->format == SVGA3D_P8) {
+        if (!vmsvga_p8_present_rect_to_buffer(
+                image->data, image->data_size, image->pitch,
+                clipped.srcx, clipped.srcy,
+                dst_base, dst_size, dst_pitch,
+                clipped.x, clipped.y, dst_depth,
+                clipped.w, clipped.h, s->svgapalettebase)) {
+            qemu_perf_stats_end(present_stat, present_start_ns);
+            return false;
+        }
+    } else if (dst_depth == 32 &&
         vmsvga3d_present_bgr8_storage_compatible(surface->format)) {
         for (row = 0; row < clipped.h; row++) {
             const uint8_t *src = image->data + src_offset +
@@ -9927,34 +9960,46 @@ static bool vmsvga3d_present_scaled_screen_rect(
         return true;
     }
 
-    for (y = (uint32_t)local_top; y < (uint32_t)local_bottom; y++) {
-        uint32_t src_y = (uint32_t)((int64_t)source->top +
-            ((int64_t)y * src_height) / dst_height);
-        uint8_t *dst = screen_base +
-            (uint64_t)(destination->top + (int32_t)y) * dst_pitch +
-            (uint64_t)(destination->left + (int32_t)local_left) * dst_bypp;
-        uint32_t x;
-        for (x = (uint32_t)local_left; x < (uint32_t)local_right; x++) {
-            uint32_t src_x = (uint32_t)((int64_t)source->left +
-                ((int64_t)x * src_width) / dst_width);
-            uint64_t src_offset = (uint64_t)src_y * image->pitch +
-                                  (uint64_t)src_x * src_bypp;
-            uint64_t pixel;
-            uint8_t blue, green, red;
-            uint32_t scanout;
-            if (src_offset + src_bypp > image->data_size) {
-                return false;
+    if (surface->format == SVGA3D_P8) {
+        if (!vmsvga_p8_present_scaled_rect(
+                image->data, image->data_size, image->pitch,
+                source->left, source->top, src_width, src_height,
+                screen_base, screen_size, dst_pitch,
+                destination->left, destination->top, dst_width, dst_height,
+                local_left, local_top, local_right, local_bottom,
+                s->svgapalettebase)) {
+            return false;
+        }
+    } else {
+        for (y = (uint32_t)local_top; y < (uint32_t)local_bottom; y++) {
+            uint32_t src_y = (uint32_t)((int64_t)source->top +
+                ((int64_t)y * src_height) / dst_height);
+            uint8_t *dst = screen_base +
+                (uint64_t)(destination->top + (int32_t)y) * dst_pitch +
+                (uint64_t)(destination->left + (int32_t)local_left) * dst_bypp;
+            uint32_t x;
+            for (x = (uint32_t)local_left; x < (uint32_t)local_right; x++) {
+                uint32_t src_x = (uint32_t)((int64_t)source->left +
+                    ((int64_t)x * src_width) / dst_width);
+                uint64_t src_offset = (uint64_t)src_y * image->pitch +
+                                      (uint64_t)src_x * src_bypp;
+                uint64_t pixel;
+                uint8_t blue, green, red;
+                uint32_t scanout;
+                if (src_offset + src_bypp > image->data_size) {
+                    return false;
+                }
+                pixel = vmsvga3d_present_load_pixel(image->data + src_offset, src_bypp);
+                blue = vmsvga3d_present_channel(pixel, desc->bitDepth.blue,
+                                                desc->bitOffset.blue);
+                green = vmsvga3d_present_channel(pixel, desc->bitDepth.green,
+                                                 desc->bitOffset.green);
+                red = vmsvga3d_present_channel(pixel, desc->bitDepth.red,
+                                               desc->bitOffset.red);
+                scanout = vmsvga3d_present_scanout_pixel(red, green, blue, dst_depth);
+                vmsvga_store_pixel(dst, dst_bypp, scanout);
+                dst += dst_bypp;
             }
-            pixel = vmsvga3d_present_load_pixel(image->data + src_offset, src_bypp);
-            blue = vmsvga3d_present_channel(pixel, desc->bitDepth.blue,
-                                            desc->bitOffset.blue);
-            green = vmsvga3d_present_channel(pixel, desc->bitDepth.green,
-                                             desc->bitOffset.green);
-            red = vmsvga3d_present_channel(pixel, desc->bitDepth.red,
-                                           desc->bitOffset.red);
-            scanout = vmsvga3d_present_scanout_pixel(red, green, blue, dst_depth);
-            vmsvga_store_pixel(dst, dst_bypp, scanout);
-            dst += dst_bypp;
         }
     }
 
@@ -15440,7 +15485,7 @@ static bool vmsvga3d_screen_target_present_live(
         VMSVGA3DScreenRGBTrace trace;
 
         if (vmsvga3d_screen_rgb_trace_surface(
-                surface, image, desc, &copy, &trace)) {
+                surface, image, desc, &copy, s->svgapalettebase, &trace)) {
             vmsvga3d_screen_rgb_trace_log(
                 "shadow-ready", sid, surface->format, &copy, readback,
                 copy_to_screen, &trace);
@@ -16464,6 +16509,57 @@ retry_merge:
     return true;
 }
 
+static void vmsvga3d_screen_target_palette_changed(struct vmsvga_state_s *s)
+{
+    struct vmsvga3d_state_s *state;
+    uint32_t sid;
+    VMSVGA3DSurface *surface;
+    SVGA3dRect full_rect;
+
+    if (s == NULL || !s->screen_defined || s->svga3d == NULL) {
+        return;
+    }
+
+    state = s->svga3d;
+    sid = state->active_screen_target_sid;
+    if (sid == SVGA3D_INVALID_ID || sid >= SVGA3D_MAX_SURFACE_IDS) {
+        return;
+    }
+
+    surface = state->surfaces[sid];
+    if (surface == NULL || surface->mips == NULL || surface->mip_count == 0 ||
+        !vmsvga_screen_target_palette_needs_refresh(
+            s->screen_defined, sid, SVGA3D_INVALID_ID, true,
+            surface->screen_target_content_valid, (uint32_t)surface->format,
+            surface->mips[0].size.width, surface->mips[0].size.height)) {
+        return;
+    }
+
+    if (state->screen_target_dirty_count != 0 &&
+        state->screen_target_dirty_sid != sid) {
+        return;
+    }
+
+    full_rect.x = 0;
+    full_rect.y = 0;
+    full_rect.w = surface->mips[0].size.width;
+    full_rect.h = surface->mips[0].size.height;
+
+    /* Fast-return across the remaining 767 SVGA_REG_PALETTE_* register writes
+     * once a full-target re-presentation is already queued. */
+    if (state->screen_target_dirty_count == 1 &&
+        state->screen_target_dirty_sid == sid &&
+        !state->screen_target_full_present_pending &&
+        state->screen_target_dirty_rects[0].x == 0 &&
+        state->screen_target_dirty_rects[0].y == 0 &&
+        state->screen_target_dirty_rects[0].w == full_rect.w &&
+        state->screen_target_dirty_rects[0].h == full_rect.h) {
+        return;
+    }
+
+    (void)vmsvga3d_screen_target_mark_dirty_live(s, sid, 0, &full_rect, true);
+}
+
 static bool vmsvga3d_surface_changed_live(
     struct vmsvga_state_s *s, uint32_t sid, uint32_t subresource,
     const SVGA3dBox *box)
@@ -16886,7 +16982,35 @@ static bool vmsvga2d_screen_target_quiesce_live(struct vmsvga_state_s *s)
         return false;
     }
 
-    return vmsvga2d_screen_target_flush_live(s);
+    if (!vmsvga2d_screen_target_flush_live(s)) {
+        uint32_t sid = state->screen_target_dirty_sid;
+        VMSVGA3DSurface *surface =
+            sid < SVGA3D_MAX_SURFACE_IDS ? state->surfaces[sid] : NULL;
+        const struct svga3d_surface_desc *desc = NULL;
+        bool format_ok = surface != NULL &&
+                         vmsvga3d_present_format(surface, &desc);
+
+        if (vmsvga_screen_target_quiesce_can_drop_unpresentable(
+                false, surface != NULL, format_ok)) {
+            if (vmsvga_trace_flight_enabled()) {
+                y2kbox_diag_log_printf(
+                        "VMVGA-2D-SCREEN-TARGET phase=quiesce-drop-unpresentable "
+                        "sid=%u format=%u rects=%u\n",
+                        sid, surface != NULL ? (unsigned)surface->format : 0u,
+                        state->screen_target_dirty_count);
+            }
+            state->screen_target_dirty_sid = SVGA3D_INVALID_ID;
+            state->screen_target_dirty_count = 0;
+            memset(state->screen_target_dirty_rects, 0,
+                   sizeof(state->screen_target_dirty_rects));
+            state->screen_target_full_present_pending = false;
+            vmsvga3d_screen_target_write_tracking_reset_live(s, false);
+            return true;
+        }
+        return false;
+    }
+
+    return true;
 }
 
 static bool vmsvga2d_screen_target_bind_live(
@@ -18667,6 +18791,32 @@ static bool vmsvga3d_screen_target_quiesce_live(struct vmsvga_state_s *s)
 
     result = vmsvga3d_screen_target_flush_live_mode(
         s, false, false, false);
+    if (!result && state->screen_target_dirty_count != 0) {
+        uint32_t sid = state->screen_target_dirty_sid;
+        VMSVGA3DSurface *surface =
+            sid < SVGA3D_MAX_SURFACE_IDS ? state->surfaces[sid] : NULL;
+        const struct svga3d_surface_desc *desc = NULL;
+        bool format_ok = surface != NULL &&
+                         vmsvga3d_present_format(surface, &desc);
+
+        if (vmsvga_screen_target_quiesce_can_drop_unpresentable(
+                result, surface != NULL, format_ok)) {
+            if (vmsvga_trace_flight_enabled()) {
+                y2kbox_diag_log_printf(
+                        "VMVGA-SCREEN-TARGET phase=quiesce-drop-unpresentable "
+                        "sid=%u format=%u rects=%u\n",
+                        sid, surface != NULL ? (unsigned)surface->format : 0u,
+                        state->screen_target_dirty_count);
+            }
+            state->screen_target_dirty_sid = SVGA3D_INVALID_ID;
+            state->screen_target_dirty_count = 0;
+            memset(state->screen_target_dirty_rects, 0,
+                   sizeof(state->screen_target_dirty_rects));
+            state->screen_target_full_present_pending = false;
+            vmsvga3d_screen_target_write_tracking_reset_live(s, false);
+            result = true;
+        }
+    }
 
 out:
     return result;

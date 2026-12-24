@@ -1,6 +1,6 @@
 # Y2KBox handoff  -  READ THIS FIRST
 
-Files: `HANDOFF.md` (context, rules, design notes) - `TASKS.md` (claimable work queue) -
+Files: `HANDOFF.md` (context, rules, design notes) - `TASKS_INDEX.md` (task overview) and `tasks/` (individual task files) -
 `WORKLOAD_ACTIVE_SESSION.md` (concise current handoff) - `WORKLOG_INDEX.md` (historical navigation) -
 `WORKLOG.md` (append-only chronological archive) - `README.md` (user-facing project overview).
 Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it building).
@@ -9,8 +9,9 @@ Repo: https://github.com/AhayriSG/Y2KBox , branch `main` (always keep it buildin
 
 Keep each project record in its canonical document; do not duplicate detailed history across multiple Markdown files.
 
-- `TASKS.md` is the current work queue. Record each task's purpose, current status, important active constraints or blockers, and a concise **Resume here** instruction. When relevant, include direct links to the corresponding `WORKLOG.md` session anchors. Do not include per-session implementation narratives, detailed test results, benchmark tables, or PR-session summaries.
+- `TASKS_INDEX.md` is the task overview and coordination guide; each task's canonical details, status, constraints, blockers, and **Resume here** instructions live in its own file under `tasks/`. Keep the index's status overview synchronized with each task file. Link to relevant `WORKLOG.md` session anchors, and do not duplicate per-session narratives, detailed test results, benchmark tables, or PR-session summaries.
 - `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and supporting evidence there.
+- Diagnostic files themselves live in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), not in the Y2KBox source tree. Historical captures are under [`old/`](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old); organize new evidence by game/application and issue. Keep `WORKLOG.md` as the chronological record and link to the relevant evidence there.
 - `WORKLOG_INDEX.md` is topic-based navigation into `WORKLOG.md`. Provide concise topic descriptions, useful pointers, and direct links to relevant sessions or sections. Do not reproduce session narratives or become a second chronological worklog.
 - `WORKLOAD_ACTIVE_SESSION.md` is a concise, replaceable handoff containing the next session's immediate focus and resume instructions. It is not a session archive, task tracker, or second permanent worklog. Link to relevant worklog sessions when additional context is needed.
 
@@ -45,20 +46,20 @@ Before modifying TCG translation, native host-x87/SSE/SSE2 fast paths, SoftFloat
 - Compare the changed binary against the same binary with the relevant optimization disabled.
 - Check interactions with x87/MMX/SSE/SSE2 state, exceptions, rounding, and host-state restoration.
 
-**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`TASKS.md`](TASKS.md#t37-p0-pentium-4-northwood-non-ht-cpu-compatibility-verification-expansion---todo) within the same PR/commit series. This includes expanding the relevant automated CI suites, proving fast-path activation and architectural equivalence, and testing optimization isolation. Follow the shared README review/update rule under **During Implementation and Before Merging** below. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
+**Mandatory T37 verification policy:** Every TCG, CPU, x87/FPU, MMX, SSE/SSE2, lazy-flag, or execution-path optimization must satisfy the T37 verification requirements in [`tasks/T37.md`](tasks/T37.md) within the same PR/commit series. This includes expanding the relevant automated CI suites, proving fast-path activation and architectural equivalence, and testing optimization isolation. Follow the shared README review/update rule under **During Implementation and Before Merging** below. Local testing alone is never sufficient. Do not consider such work complete until all required CI verification stages have executed and passed.
 
 ### SVGA FIFO, BQL, and SDL2 Concurrency Verification Requirements
 
-Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, SDL2 display-thread/lifecycle behavior, or related performance paths:
+Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, Screen Target presentation/palette/handoff/quiesce, DXVK buffer-ring invariants, SDL2 display-thread/lifecycle behavior, or related performance paths:
 
 - Trace the current lock and ownership rules before changing them. Preserve the established **BQL -> `device_lock`** order, correct BQL release/reacquisition behavior, and teardown/in-flight-operation draining.
 - Understand the FIFO invariants affected by the change: ring wraparound, STOP publication, lost-wakeup prevention, BUSY state, callback/yield behavior, reset, and device teardown.
 - Preserve SDL2 main-thread affinity. Review deferred-state ordering, event/refresh scheduling, cursor/window/renderer lifetime, and cancellation/draining during shutdown.
-- Add or extend deterministic unit/state-machine regressions for each changed invariant, alongside adversarial multi-threaded stress with watchdogs. A stress test passing once is not a substitute for a deterministic regression where one can be constructed.
+- Add or extend deterministic unit/state-machine regressions for each changed invariant, alongside adversarial multi-threaded stress with watchdogs (exercising shared dependency-free production headers under `hw/display/include/` or `include/ui/`, such as `vmsvga_fifo_sync.h`, `vmsvga_bql_sync.h`, `vmsvga_screen_present.h`, and `sdl2-refresh.h`). A stress test passing once is not a substitute for a deterministic regression where one can be constructed.
 - For performance optimizations, prove the optimized path is actually exercised and compare equivalent workloads/configurations with the optimization enabled and disabled. Never trade lock safety, ordering, teardown correctness, or failure containment for throughput.
 - Identify and run the relevant Windows XP guest scenarios when changes affect display transitions, SDL lifecycle, or previously observed freeze/deadlock behavior. Record what was actually tested; hosted CI cannot replace this runtime validation.
 
-**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`TASKS.md`](TASKS.md#t33b-p0-svga-fifo-synchronization-bql-and-sdl2-concurrency-reliability--done) in the same PR/commit series.
+**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`tasks/T33b.md`](tasks/T33b.md) in the same PR/commit series.
 
 At minimum:
 - Run `bash xp/bench/run_concurrency_verify.sh --mode all` on Linux.
@@ -67,13 +68,16 @@ At minimum:
 - Preserve the dedicated concurrency verification step in `.github/workflows/build.yml`; a generic build or smoke test is not a substitute.
 - Report skipped, unavailable, or unexecuted stages accurately. Local testing alone does not satisfy the gate.
 
-**Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and T33b task entry in the same PR/commit series whenever verification commands, test inventory, invariants, seeds, sanitizer/platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record why. Keep chronological evidence in `WORKLOG.md`, not in HANDOFF or TASKS.
+**Verification documentation:** Review [`xp/bench/README.md`](../xp/bench/README.md), the runner, affected test sources, and the workflow together. Update the README and relevant test sources in the same PR/commit series whenever verification commands, test inventory, invariants, seeds, sanitizer/platform coverage, artifacts, or CI behavior change. If no README change is needed, explicitly record why. Keep chronological evidence in `WORKLOG.md`, not in HANDOFF or individual task files.
 
 ### During Implementation and Before Merging
 
 - Recheck CI whenever a change affects execution semantics, verification coverage, or the established baseline.
+- **User-facing documentation:** Whenever an implementation changes or adds user-visible behavior, configuration, diagnostics, telemetry, troubleshooting procedures, requirements, or workflows, review the relevant `README.md`, `docs/DIAGNOSTICS.md`, and affected `xp/**/README.md` files. Update documentation in the same PR/commit series so it accurately reflects the final implementation. Do not wait for the owner to request documentation updates. Do not edit unrelated documents; if no documentation update is warranted, explicitly record that the review found no required changes. Keep implementation history in `WORKLOG.md`, not in user-facing documentation.
 - For every CI verification change, review the corresponding `xp/**/README.md` files against the final scripts, source, and workflow. Update stale or incomplete documentation in the same PR/commit series; if no update is warranted, state that the README review found no required change.
 - Investigate new failures and newly classified gaps rather than silently accepting them.
+
+When investigating a problem, distinguish what the available evidence establishes from what remains unknown. If the cause or a reliable fix cannot be established, report the uncertainty and identify what additional evidence would help. If existing diagnostics cannot answer the relevant questions, propose and implement targeted improvements across the host `.log.gz` capture and guest-side logs or telemetry as appropriate. Add only the events, timings, identifiers, counters, or cross-layer correlations needed to close those gaps. Keep instrumentation bounded and efficient; it must not materially affect performance or gameplay, or change the behavior being investigated.
 - Never weaken tests, remove known-gap cases, or alter hardware-reference expectations merely to obtain green CI.
 - Record newly discovered discrepancies with reproducible evidence and explicit classifications.
 - Before merging, inspect the final head commit's actual workflow conclusions and verification summaries. A skipped, unavailable, or unexecuted stage must never be reported as a pass.
@@ -104,10 +108,6 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
   required access. There is no supported Linux TCG runtime fallback. Windows builds are
   TCG/MTTCG-only; WHPX and every other Windows hardware-accelerator path remain out of scope.
   TCG performance development is exclusively for Windows. The XP guest/device target is unchanged.
-  * **Current restoration status:** the Linux x86 KVM implementation and build wiring
-    have been restored on main. T17 remains in progress until KVM runtime validation on a KVM-capable host is
-    completed. Do not claim
-    Linux runtime success from compile-only CI.
   * TCG optimization work is exclusively Windows-focused. Internal TCG-only Linux CI/
     development builds may be used when useful, but they are not supported Linux product
     builds or a runtime fallback; Linux TCG timings are not a product performance target.
@@ -160,11 +160,11 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
 * Delete unrelated QEMU code freely as long as the Windows XP-32 guest continues to work
   under Windows TCG and Linux KVM product builds/runtime remain functional. Linux KVM is
   mandatory for the Linux product; Linux TCG is not a supported fallback.
-* Own SDL2 + Dear ImGui frontend (T12): implemented, with Dear ImGui as the chosen primary UI (see T12 in `TASKS.md`).
+* Own SDL2 + Dear ImGui frontend (T12): implemented, with Dear ImGui as the chosen primary UI (see [`tasks/T12.md`](tasks/T12.md)).
 
 ## 2. Current implementation status
 
-- **Current work:** Active tasks, blockers, outstanding validation, and resume instructions are maintained in [`TASKS.md`](TASKS.md).
+- **Current work:** Active tasks, blockers, outstanding validation, and resume instructions are maintained in [`TASKS_INDEX.md`](TASKS_INDEX.md).
 - **Historical evidence:** Implementation history, investigations, test results, and benchmark captures are maintained in [`WORKLOG.md`](WORKLOG.md).
 - **Verification baseline:** Always follow the mandatory CI Baseline Review in [Section 0](#0-if-you-are-a-new-aihuman-taking-over) before starting new work. Do not rely on status or test results copied into an old handoff.
 ## 3. Code map (where things live)
@@ -254,7 +254,7 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
 
 * **Project documentation**
   * Current queue, status, blockers, and resume instructions:
-    [`TASKS.md`](TASKS.md).
+    [`TASKS_INDEX.md`](TASKS_INDEX.md).
   * Chronological implementation history and supporting evidence:
     [`WORKLOG.md`](WORKLOG.md).
   * Benchmark methodology: [`xp/bench/README.md`](../xp/bench/README.md).
@@ -264,7 +264,7 @@ Use this as an entry-point map, not an exhaustive file inventory. Follow the rel
 
 Current product constraints and owner decisions are maintained in Section 1. Implementation status and subsystem locations are covered by Sections 2–3.
 
-Detailed implementation decisions, task-specific constraints, and their rationale belong in the corresponding `TASKS.md` entries. Historical experiments, superseded approaches, and the reasoning behind past changes belong in `WORKLOG.md`.
+Detailed implementation decisions, task-specific constraints, and their rationale belong in the corresponding individual task files under `tasks/`. Historical experiments, superseded approaches, and the reasoning behind past changes belong in `WORKLOG.md`.
 
 Do not treat old task descriptions, historical worklog entries, or archived design discussions as current requirements. When sources conflict, follow the latest explicit owner decision and verify it against the current implementation.
 
@@ -274,7 +274,7 @@ Do not treat old task descriptions, historical worklog entries, or archived desi
 
 - Detailed implementation history, profiling captures, experiments, benchmark results, and optimization decisions belong in [`WORKLOG.md`](WORKLOG.md).
 - Benchmark methodology and reproducible commands belong in [`xp/bench/README.md`](../xp/bench/README.md).
-- Current task status, outstanding validation, and resume instructions belong in [`TASKS.md`](TASKS.md).
+- Current task status, outstanding validation, and resume instructions belong in [`TASKS_INDEX.md`](TASKS_INDEX.md) and the relevant individual task file under [`tasks/`](tasks/).
 - Historical benchmark results are not directly comparable when the implementation, workload, configuration, or test environment has changed. Use controlled, comparable captures before claiming a performance improvement or regression.
 
 ### 5b. Config-driven pruning (done) and how to repeat it
@@ -327,17 +327,17 @@ Y2KBox's primary display and 3D path is [qemu-vmvga](https://github.com/qemus/qe
 - The VMware backdoor/VMport integration is required for the guest driver path. The XP driver and TCG behavior are covered by T09.
 - D3D9 is the practical XP-era target. Do not assume universal game compatibility or established DirectDraw/D3D7/D3D8 coverage without guest testing.
 
-T09 and T10 in [TASKS.md](TASKS.md) own the integration details, CI evidence, backend implementation, and runtime validation status. Keep this handoff focused on the architecture; update those task records and WORKLOG when implementation or validation evidence changes.
+[T09](tasks/T09.md) and [T10](tasks/T10.md) own the integration details, CI evidence, backend implementation, and runtime validation status. Keep this handoff focused on the architecture; update those task records and WORKLOG when implementation or validation evidence changes.
 
 ### 8b. Frozen alternative: VBoxVGA
 
-The VBoxVGA 5.2.x / Chromium-based 3D route is a **frozen fallback**, tracked by T16 in [TASKS.md](TASKS.md). It is not a prerequisite for Y2KBox and should not displace the working VMware SVGA II path.
+The VBoxVGA 5.2.x / Chromium-based 3D route is a **frozen fallback**, tracked by [T16](tasks/T16.md). It is not a prerequisite for Y2KBox and should not displace the working VMware SVGA II path.
 
 **Licensing constraint:** VirtualBox 7.x is GPL-3.0-only and must not be copied into this GPLv2 codebase. Older VirtualBox source components were found with GPLv2 headers, but any future port would require a fresh, file-by-file license audit. The historical research and feasibility caveats belong in T16, not here.
 
 ### 8c. Guest OpenGL investigation
 
-Guest-visible OpenGL is not currently implemented. T25 in [TASKS.md](TASKS.md#t25-p2-investigate-guest-opengl-support-through-vmware-svga3d) is paused; no implementation work is authorized while it remains paused. Its diagnosis, research evidence, feasibility questions, and decision gate are maintained there.
+Guest-visible OpenGL is not currently implemented. [T25](tasks/T25.md) is paused; no implementation work is authorized while it remains paused. Its diagnosis, research evidence, feasibility questions, and decision gate are maintained there.
 
 ## 9. References and resources for development
 
@@ -494,8 +494,8 @@ Guest-side 3D stacks for old Windows (alternatives / building blocks)
 
 CPU verification and CI references
 * `solskogen/cpuburn-test`: https://github.com/solskogen/cpuburn-test - pinned upstream CPU/system test suite used by Y2KBox's independent cpuburn verification stage (`xp/cpuburn/`). Y2KBox builds a reproducible bootable floppy and runs 90 selected accuracy workloads covering integer, x87, MMX, protected-mode exceptions, paging/memory, and CPU/system behavior. The strict required stage is part of `.github/workflows/build.yml` and must pass in Linux KVM, Linux TCG SoftFloat/Combined, and Windows TCG SoftFloat/Combined configurations. It complements, and does not replace, `xp/x87verify/`, `xp/sseverify/`, and `xp/fpuverify/`; cpuburn itself does not provide SSE/SSE2 architectural verification. See `xp/cpuburn/README.md` for workload selection, reporting, and host-provenance details.
-* [BinPrey/x86Tester](https://github.com/BinPrey/x86Tester) - physical x86 hardware instruction-vector generator that records architectural outputs (registers, flags, memory effects, and exceptions) with CPU provenance. T37a in `TASKS.md` tracks a bounded feasibility investigation for using a curated subset as an additional hardware-derived reference. The project is x86-64-oriented: vectors must not be assumed valid for 32-bit protected-mode execution without instruction- and mode-specific validation; keep this investigation additive to all existing CPU verification stages.
-* [SingleStepTests/80386](https://github.com/SingleStepTests/80386) - hardware-derived x86 instruction-state reference vectors for expanding CPU architectural verification as a **separate CI stage** alongside CPUBurn; it is additive and does not replace any existing verification stage. Its published vectors are primarily real-mode; see T39 in `TASKS.md` for the protected-mode availability gate and integration scope.
+* [BinPrey/x86Tester](https://github.com/BinPrey/x86Tester) - physical x86 hardware instruction-vector generator that records architectural outputs (registers, flags, memory effects, and exceptions) with CPU provenance. [T37a in `tasks/T37.md`](tasks/T37.md#t37a-x86tester-hardware-derived-reference-vector-feasibility-investigation) tracks a bounded feasibility investigation for using a curated subset as an additional hardware-derived reference. The project is x86-64-oriented: vectors must not be assumed valid for 32-bit protected-mode execution without instruction- and mode-specific validation; keep this investigation additive to all existing CPU verification stages.
+* [SingleStepTests/80386](https://github.com/SingleStepTests/80386) - hardware-derived x86 instruction-state reference vectors for expanding CPU architectural verification as a **separate CI stage** alongside CPUBurn; it is additive and does not replace any existing verification stage. Its published vectors are primarily real-mode; see [T39](tasks/T39.md) for the protected-mode availability gate and integration scope.
 * [SingleStepTests_80386_protected](https://github.com/nand2mario/SingleStepTests_80386_protected) - supplementary protected-mode instruction-state vectors covering protected-mode state, including segment-cache state. This corpus was generated with 86Box rather than captured from physical 80386 hardware, so treat it as an emulator-generated cross-check/prototype input, **not** as an independent hardware oracle and not as a replacement for the hardware-derived upstream corpus.
 
 EAX and legacy 3D-audio compatibility
@@ -560,7 +560,9 @@ Shader and post-processing integration
 
 ### 4. Diagnostic Logging
 
-Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in T19 in `TASKS.md`; detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
+Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in [`tasks/T19.md`](tasks/T19.md); detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
+
+Store diagnostic logs, guest traces, and shared screenshots in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), not in the Y2KBox source repository. Historical captures from the former `logs/captures/` directory are in [`old/`](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old); organize new investigation evidence by game/application and issue.
 
 Two easy-to-break rules:
 

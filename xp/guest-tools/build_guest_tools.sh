@@ -35,6 +35,7 @@ echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
     "$SCRIPT_DIR/y2kbox_gpu_patch.c" \
     "$SCRIPT_DIR/y2kbox_d3d9_trace.c" \
     "$SCRIPT_DIR/y2kbox_d3d9_dev_trace.c" \
+    "$SCRIPT_DIR/y2kbox_ddraw_trace.c" \
     "$OUT_DIR/y2kbox_d3d_perf.o" \
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
     -lkernel32 -luser32
@@ -115,8 +116,9 @@ To uninstall:
 Optional D3D diagnostics (off by default):
 - Tick "Enable D3D telemetry" in Y2KBoxTools.exe before launching the game. The
   checkbox sets guestinfo.y2kbox.telemetry_enabled=1 over VMPort and creates
-  C:\y2kbox_d3d9_trace.txt, enabling both D3D8/9 frame-time telemetry and the
-  D3D9 startup/API tracer. Launch the affected game after enabling it,
+  C:\y2kbox_d3d9_trace.txt, enabling D3D8/9 and DirectDraw 1-7 frame-time
+  telemetry plus API/startup tracing (including DirectDraw surface/palette/MCI
+  video calls and incremental user-mode module maps). Launch the affected game after enabling it,
   then get to the scene where the issue occurs. Start the host Detailed capture
   with Ctrl+Alt+L in that scene and reproduce the problem.
 - After exiting the game, collect the guest-side files inside Windows XP:

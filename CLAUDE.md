@@ -13,15 +13,15 @@ shared policy here; update `AGENTS.md` instead.
 Configured in `.claude/settings.json`:
 
 - `UserPromptSubmit`: `scripts/session_status.sh` reports GitHub Actions and
-  Codacy status for an unverified pushed HEAD. It is silent after that HEAD's
-  completed result has been reported.
+  the CI result for an unverified pushed HEAD plus a separate Codacy
+  main-branch issue baseline. Codacy is not queried for the current HEAD or PR.
+  It is silent after that HEAD's completed result has been reported.
 - `SessionStart` with matcher `compact`: runs the same status check after
   context compaction. Recover project context from
-  `docs/WORKLOAD_ACTIVE_SESSION.md` and the relevant `docs/HANDOFF.md`/`docs/TASKS.md`
+  `docs/WORKLOAD_ACTIVE_SESSION.md` and the relevant `docs/HANDOFF.md`/`docs/TASKS_INDEX.md`
   sections; do not restart full onboarding or reread the worklog.
 - `Stop`: runs `scripts/maintain_active_session.py`. The agent must append the
-  complete new session to `docs/WORKLOG.md`. Update `docs/TASKS.md` when task
-  status or resume instructions change, and refresh `docs/WORKLOAD_ACTIVE_SESSION.md`
+  complete new session to `docs/WORKLOG.md`. Update the relevant `docs/tasks/Txx.md` and its status row in `docs/TASKS_INDEX.md` when task status or resume instructions change, and refresh `docs/WORKLOAD_ACTIVE_SESSION.md`
   only when the next-session immediate focus or resume instructions materially
   change. The hook checks required handoff files and structure; it does not require
   numbered session entries, roll a ten-session window, or modify either document.
@@ -47,5 +47,5 @@ the status hook reports the result on a later prompt.
   pruning work; inspect their effects and relevant checks before committing.
 - Use `git revert` for reverting commits rather than whole-file restores.
   Before pushing, verify file identity carefully; in particular, check
-  `head -1 docs/TASKS.md docs/WORKLOG.md` if performing shell-based edits to avoid
+  `head -1 docs/TASKS_INDEX.md docs/WORKLOG.md` if performing shell-based edits to avoid
   accidentally swapping similarly named files.

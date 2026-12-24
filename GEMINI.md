@@ -12,5 +12,5 @@ here.
 
 Keep this file limited to Gemini-specific instructions. Make universal policy
 changes in `AGENTS.md`, durable project decisions in `docs/HANDOFF.md`,
-task-status changes in `docs/TASKS.md`, and historical records in
+task-status changes in `docs/TASKS_INDEX.md` and the relevant file under `docs/tasks/`, and historical records in
 `docs/WORKLOG.md`.
