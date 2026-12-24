@@ -1,0 +1,1198 @@
+/*
+ * Regression and randomized stress tests for legacy D3D8->D3D9 SVGA3D vgpu9
+ * compatibility paths in hw/display/vmware_vga_vgpu9.c:
+ *   1. Legacy vs_1_x / vs_2_0 matrix-op destination write-mask normalization
+ *      (m4x3/m3x3 .xyzw -> .xyz, m3x2 -> .xy, m4x4/m3x4 0 -> .xyzw), tested
+ *      against verbatim captured Pro Evolution Soccer 3 vertex shaders.
+ *   2. Windows XP guest driver (vmx_fb.dll) D3D8 UBYTE4 1-byte offset bug
+ *      repair in vmsvga3d_d3d9_vertex_layout(), ensuring DWORD-aligned,
+ *      non-overlapping, in-stride D3DVERTEXELEMENT9 layouts.
+ *
+ * Includes hw/display/vmware_vga_vgpu9.c directly (without
+ * VMSVGA3D_D3D9_RUNTIME_INTEGRATION) so the exact production functions are
+ * exercised under std, ASan+UBSan, TSan, multi-seed stress, and Windows CI.
+ */
+
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "hw/display/vmware_vga_vgpu9.c"
+
+static uint64_t g_seed = 0x1001ULL;
+static uint32_t g_failures = 0;
+
+#define CHECK(test_name, cond, fmt, ...)                                      \
+    do {                                                                      \
+        if (!(cond)) {                                                        \
+            fprintf(stderr, "FAIL [%s]: " fmt "\n", (test_name),              \
+                    ##__VA_ARGS__);                                           \
+            g_failures++;                                                     \
+        }                                                                     \
+    } while (0)
+
+static uint64_t xorshift64(uint64_t *state)
+{
+    uint64_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    return x;
+}
+
+/*
+ * Verbatim vertex shader bytecodes captured from Pro Evolution Soccer 3
+ * (Direct3D 8, vs_1_1) via VMVGA-D3D9-SHADER diagnostics:
+ *   - shid=34 (139 dwords): 3-decl stride=32 rigid geometry shader
+ *   - shid=9  (209 dwords): 5-decl stride=48 3-bone skinned player shader
+ *   - shid=11 (230 dwords): 5-decl stride=52 4-bone skinned player shader
+ *   - shid=17 ( 81 dwords): 5-decl stride=48 skinned player shadow shader
+ *   - shid=39 (227 dwords): 7-decl multi-stream morph-target player shader
+ */
+static const uint32_t k_pes3_vs_shid34[139] = {
+    0xfffe0101u, 0x0000001fu, 0x80000000u, 0x900f0000u, 0x0000001fu, 0x80000001u,
+    0x900f0001u, 0x0000001fu, 0x80000002u, 0x900f0002u, 0x00000014u, 0xc00f0000u,
+    0x90e40000u, 0xa0e40003u, 0x00000015u, 0x800f000bu, 0x90e40000u, 0xa0e40000u,
+    0x00000001u, 0x8008000bu, 0x90ff0000u, 0x00000017u, 0x800f000au, 0x90e40001u,
+    0xa0e40000u, 0x00000009u, 0x80040009u, 0x80e4000bu, 0xa0e40044u, 0x00000004u,
+    0xc00f0001u, 0x80aa0009u, 0xa0000045u, 0xa0550045u, 0x00000008u, 0x80010008u,
+    0x80e4000au, 0xa0e40053u, 0x0000000bu, 0x80010008u, 0x80000008u, 0xa0000039u,
+    0x00000005u, 0x800f0007u, 0x80000008u, 0xa0e40054u, 0x00000002u, 0x800f0005u,
+    0xa0e40042u, 0x81e4000bu, 0x00000008u, 0x80010008u, 0x80e40005u, 0x80e40005u,
+    0x00000007u, 0x80010008u, 0x80000008u, 0x00000004u, 0x80070006u, 0x80e40005u,
+    0x80000008u, 0xa0e40053u, 0x00000008u, 0x80010008u, 0x80e40006u, 0x80e40006u,
+    0x00000007u, 0x80010008u, 0x80000008u, 0x00000005u, 0x80070006u, 0x80a40006u,
+    0x80000008u, 0x00000008u, 0x80010008u, 0x80e4000au, 0xa0e40053u, 0x00000008u,
+    0x80020008u, 0x80e4000au, 0x80e40006u, 0x00000001u, 0x80080008u, 0xa0ff004bu,
+    0x00000010u, 0x800f0008u, 0x80e40008u, 0x00000001u, 0x80010004u, 0x80aa0008u,
+    0x00000008u, 0x80010008u, 0x80e4000au, 0xa0e40055u, 0x0000000bu, 0x80010008u,
+    0x80000008u, 0xa0000039u, 0x00000004u, 0x800f0007u, 0x80000008u, 0xa0e40056u,
+    0x80e40007u, 0x00000008u, 0x80010008u, 0x80e4000au, 0xa0e40057u, 0x0000000bu,
+    0x80010008u, 0x80000008u, 0xa0000039u, 0x00000004u, 0x800f0007u, 0x80000008u,
+    0xa0e40058u, 0x80e40007u, 0x00000001u, 0x800f0003u, 0xa0e40048u, 0x00000005u,
+    0x800f0003u, 0x80e40003u, 0xa0e40049u, 0x00000004u, 0xd0070000u, 0x80e40007u,
+    0xa0e4004au, 0x80e40003u, 0x00000001u, 0xd0080000u, 0xa0ff004au, 0x00000005u,
+    0xd00f0001u, 0x80000004u, 0xa0e4004bu, 0x00000001u, 0xe0030000u, 0x90e40002u,
+    0x0000ffffu,
+};
+
+static const uint32_t k_pes3_vs_shid9[209] = {
+    0xfffe0101u, 0x0000001fu, 0x80000000u, 0x900f0000u, 0x0000001fu, 0x80000001u,
+    0x900f0001u, 0x0000001fu, 0x80000002u, 0x900f0002u, 0x0000001fu, 0x80000003u,
+    0x900f0003u, 0x0000001fu, 0x80000004u, 0x900f0004u, 0x00000001u, 0xb0010000u,
+    0x90000002u, 0x00000015u, 0x800f000bu, 0x90e40000u, 0xa0e42000u, 0x00000005u,
+    0x8007000bu, 0x80a4000bu, 0x90000001u, 0x00000017u, 0x800f0009u, 0x90e40003u,
+    0xa0e42000u, 0x00000005u, 0x80070009u, 0x80a40009u, 0x90000001u, 0x00000001u,
+    0xb0010000u, 0x90550002u, 0x00000015u, 0x800f000au, 0x90e40000u, 0xa0e42000u,
+    0x00000004u, 0x8007000bu, 0x80a4000au, 0x90550001u, 0x80a4000bu, 0x00000017u,
+    0x800f000au, 0x90e40003u, 0xa0e42000u, 0x00000004u, 0x80070009u, 0x80a4000au,
+    0x90550001u, 0x80a40009u, 0x00000001u, 0xb0010000u, 0x90aa0002u, 0x00000015u,
+    0x800f000au, 0x90e40000u, 0xa0e42000u, 0x00000004u, 0x8007000bu, 0x80a4000au,
+    0x90aa0001u, 0x80a4000bu, 0x00000017u, 0x800f000au, 0x90e40003u, 0xa0e42000u,
+    0x00000004u, 0x80070009u, 0x80a4000au, 0x90aa0001u, 0x80a40009u, 0x00000001u,
+    0x8008000bu, 0x90ff0000u, 0x00000001u, 0x8008000bu, 0x90ff0000u, 0x00000014u,
+    0x800f0008u, 0x80e4000bu, 0xa0e4003au, 0x00000017u, 0x800f0007u, 0x80e40009u,
+    0xa0e4003au, 0x00000014u, 0xc00f0000u, 0x80e40008u, 0xa0e4003eu, 0x00000009u,
+    0x80040006u, 0x80e40008u, 0xa0e40044u, 0x00000004u, 0xc00f0001u, 0x80aa0006u,
+    0xa0000045u, 0xa0550045u, 0x00000008u, 0x80010005u, 0x80e40007u, 0xa0e40053u,
+    0x0000000bu, 0x80010005u, 0x80000005u, 0xa0000039u, 0x00000005u, 0x800f0004u,
+    0x80000005u, 0xa0e40054u, 0x00000002u, 0x800f0002u, 0xa0e40042u, 0x81e40008u,
+    0x00000008u, 0x80010005u, 0x80e40002u, 0x80e40002u, 0x00000007u, 0x80010005u,
+    0x80000005u, 0x00000004u, 0x80070003u, 0x80e40002u, 0x80000005u, 0xa0e40053u,
+    0x00000008u, 0x80010005u, 0x80e40003u, 0x80e40003u, 0x00000007u, 0x80010005u,
+    0x80000005u, 0x00000005u, 0x80070003u, 0x80a40003u, 0x80000005u, 0x00000008u,
+    0x80010005u, 0x80e40007u, 0xa0e40053u, 0x00000008u, 0x80020005u, 0x80e40007u,
+    0x80e40003u, 0x00000001u, 0x80080005u, 0xa0ff004bu, 0x00000010u, 0x800f0005u,
+    0x80e40005u, 0x00000001u, 0x80010001u, 0x80aa0005u, 0x00000008u, 0x80010005u,
+    0x80e40007u, 0xa0e40055u, 0x0000000bu, 0x80010005u, 0x80000005u, 0xa0000039u,
+    0x00000004u, 0x800f0004u, 0x80000005u, 0xa0e40056u, 0x80e40004u, 0x00000008u,
+    0x80010005u, 0x80e40007u, 0xa0e40057u, 0x0000000bu, 0x80010005u, 0x80000005u,
+    0xa0000039u, 0x00000004u, 0x800f0004u, 0x80000005u, 0xa0e40058u, 0x80e40004u,
+    0x00000001u, 0x800f0000u, 0xa0e40048u, 0x00000005u, 0x800f0000u, 0x80e40000u,
+    0xa0e40049u, 0x00000004u, 0xd0070000u, 0x80e40004u, 0xa0e4004au, 0x80e40000u,
+    0x00000001u, 0xd0080000u, 0xa0ff004au, 0x00000005u, 0xd00f0001u, 0x80000001u,
+    0xa0e4004bu, 0x00000001u, 0xe0030000u, 0x90e40004u, 0x0000ffffu,
+};
+
+static const uint32_t k_pes3_vs_shid11[230] = {
+    0xfffe0101u, 0x0000001fu, 0x80000000u, 0x900f0000u, 0x0000001fu, 0x80000001u,
+    0x900f0001u, 0x0000001fu, 0x80000002u, 0x900f0002u, 0x0000001fu, 0x80000003u,
+    0x900f0003u, 0x0000001fu, 0x80000004u, 0x900f0004u, 0x00000001u, 0xb0010000u,
+    0x90000002u, 0x00000015u, 0x800f000bu, 0x90e40000u, 0xa0e42000u, 0x00000005u,
+    0x8007000bu, 0x80a4000bu, 0x90000001u, 0x00000017u, 0x800f0009u, 0x90e40003u,
+    0xa0e42000u, 0x00000005u, 0x80070009u, 0x80a40009u, 0x90000001u, 0x00000001u,
+    0xb0010000u, 0x90550002u, 0x00000015u, 0x800f000au, 0x90e40000u, 0xa0e42000u,
+    0x00000004u, 0x8007000bu, 0x80a4000au, 0x90550001u, 0x80a4000bu, 0x00000017u,
+    0x800f000au, 0x90e40003u, 0xa0e42000u, 0x00000004u, 0x80070009u, 0x80a4000au,
+    0x90550001u, 0x80a40009u, 0x00000001u, 0xb0010000u, 0x90aa0002u, 0x00000015u,
+    0x800f000au, 0x90e40000u, 0xa0e42000u, 0x00000004u, 0x8007000bu, 0x80a4000au,
+    0x90aa0001u, 0x80a4000bu, 0x00000017u, 0x800f000au, 0x90e40003u, 0xa0e42000u,
+    0x00000004u, 0x80070009u, 0x80a4000au, 0x90aa0001u, 0x80a40009u, 0x00000001u,
+    0xb0010000u, 0x90ff0002u, 0x00000015u, 0x800f000au, 0x90e40000u, 0xa0e42000u,
+    0x00000004u, 0x8007000bu, 0x80a4000au, 0x90ff0001u, 0x80a4000bu, 0x00000017u,
+    0x800f000au, 0x90e40003u, 0xa0e42000u, 0x00000004u, 0x80070009u, 0x80a4000au,
+    0x90ff0001u, 0x80a40009u, 0x00000001u, 0x8008000bu, 0x90ff0000u, 0x00000001u,
+    0x8008000bu, 0x90ff0000u, 0x00000014u, 0x800f0008u, 0x80e4000bu, 0xa0e4003au,
+    0x00000017u, 0x800f0007u, 0x80e40009u, 0xa0e4003au, 0x00000014u, 0xc00f0000u,
+    0x80e40008u, 0xa0e4003eu, 0x00000009u, 0x80040006u, 0x80e40008u, 0xa0e40044u,
+    0x00000004u, 0xc00f0001u, 0x80aa0006u, 0xa0000045u, 0xa0550045u, 0x00000008u,
+    0x80010005u, 0x80e40007u, 0xa0e40053u, 0x0000000bu, 0x80010005u, 0x80000005u,
+    0xa0000039u, 0x00000005u, 0x800f0004u, 0x80000005u, 0xa0e40054u, 0x00000002u,
+    0x800f0002u, 0xa0e40042u, 0x81e40008u, 0x00000008u, 0x80010005u, 0x80e40002u,
+    0x80e40002u, 0x00000007u, 0x80010005u, 0x80000005u, 0x00000004u, 0x80070003u,
+    0x80e40002u, 0x80000005u, 0xa0e40053u, 0x00000008u, 0x80010005u, 0x80e40003u,
+    0x80e40003u, 0x00000007u, 0x80010005u, 0x80000005u, 0x00000005u, 0x80070003u,
+    0x80a40003u, 0x80000005u, 0x00000008u, 0x80010005u, 0x80e40007u, 0xa0e40053u,
+    0x00000008u, 0x80020005u, 0x80e40007u, 0x80e40003u, 0x00000001u, 0x80080005u,
+    0xa0ff004bu, 0x00000010u, 0x800f0005u, 0x80e40005u, 0x00000001u, 0x80010001u,
+    0x80aa0005u, 0x00000008u, 0x80010005u, 0x80e40007u, 0xa0e40055u, 0x0000000bu,
+    0x80010005u, 0x80000005u, 0xa0000039u, 0x00000004u, 0x800f0004u, 0x80000005u,
+    0xa0e40056u, 0x80e40004u, 0x00000008u, 0x80010005u, 0x80e40007u, 0xa0e40057u,
+    0x0000000bu, 0x80010005u, 0x80000005u, 0xa0000039u, 0x00000004u, 0x800f0004u,
+    0x80000005u, 0xa0e40058u, 0x80e40004u, 0x00000001u, 0x800f0000u, 0xa0e40048u,
+    0x00000005u, 0x800f0000u, 0x80e40000u, 0xa0e40049u, 0x00000004u, 0xd0070000u,
+    0x80e40004u, 0xa0e4004au, 0x80e40000u, 0x00000001u, 0xd0080000u, 0xa0ff004au,
+    0x00000005u, 0xd00f0001u, 0x80000001u, 0xa0e4004bu, 0x00000001u, 0xe0030000u,
+    0x90e40004u, 0x0000ffffu,
+};
+
+static const uint32_t k_pes3_vs_shid17[81] = {
+    0xfffe0101u, 0x0000001fu, 0x80000000u, 0x900f0000u, 0x0000001fu, 0x80000001u,
+    0x900f0001u, 0x0000001fu, 0x80000002u, 0x900f0002u, 0x0000001fu, 0x80000003u,
+    0x900f0003u, 0x0000001fu, 0x80000004u, 0x900f0004u, 0x00000001u, 0xb0010000u,
+    0x90000002u, 0x00000015u, 0x800f000bu, 0x90e40000u, 0xa0e42000u, 0x00000005u,
+    0x8007000bu, 0x80a4000bu, 0x90000001u, 0x00000001u, 0xb0010000u, 0x90550002u,
+    0x00000015u, 0x800f000au, 0x90e40000u, 0xa0e42000u, 0x00000004u, 0x8007000bu,
+    0x80a4000au, 0x90550001u, 0x80a4000bu, 0x00000001u, 0xb0010000u, 0x90aa0002u,
+    0x00000015u, 0x800f000au, 0x90e40000u, 0xa0e42000u, 0x00000004u, 0x8007000bu,
+    0x80a4000au, 0x90aa0001u, 0x80a4000bu, 0x00000001u, 0x8008000bu, 0x90ff0000u,
+    0x00000001u, 0x8008000bu, 0x90ff0000u, 0x00000014u, 0x800f0009u, 0x80e4000bu,
+    0xa0e4003au, 0x00000014u, 0xc00f0000u, 0x80e40009u, 0xa0e4003eu, 0x00000009u,
+    0x80040008u, 0x80e40009u, 0xa0e40044u, 0x00000004u, 0xc00f0001u, 0x80aa0008u,
+    0xa0000045u, 0xa0550045u, 0x00000001u, 0xd00f0000u, 0x90ff0000u, 0x00000001u,
+    0xe0030000u, 0x90e40004u, 0x0000ffffu,
+};
+
+static const uint32_t k_pes3_vs_shid39[227] = {
+    0xfffe0101u, 0x0000001fu, 0x80000000u, 0x900f0000u, 0x0000001fu, 0x80000001u,
+    0x900f0001u, 0x0000001fu, 0x80000002u, 0x900f0002u, 0x0000001fu, 0x80000003u,
+    0x900f0003u, 0x0000001fu, 0x80000004u, 0x900f0004u, 0x0000001fu, 0x8000000au,
+    0x900f0005u, 0x0000001fu, 0x8001000au, 0x900f0006u, 0x00000001u, 0x800f000bu,
+    0x90e40000u, 0x00000004u, 0x8007000bu, 0x90e40005u, 0xa0000051u, 0x80e4000bu,
+    0x00000004u, 0x8007000bu, 0x90e40006u, 0xa0550051u, 0x80e4000bu, 0x00000001u,
+    0xb0010000u, 0x90000002u, 0x00000015u, 0x800f000au, 0x80e4000bu, 0xa0e42000u,
+    0x00000005u, 0x8007000au, 0x80a4000au, 0x90000001u, 0x00000017u, 0x800f0008u,
+    0x90e40003u, 0xa0e42000u, 0x00000005u, 0x80070008u, 0x80a40008u, 0x90000001u,
+    0x00000001u, 0xb0010000u, 0x90550002u, 0x00000015u, 0x800f0009u, 0x80e4000bu,
+    0xa0e42000u, 0x00000004u, 0x8007000au, 0x80a40009u, 0x90550001u, 0x80a4000au,
+    0x00000017u, 0x800f0009u, 0x90e40003u, 0xa0e42000u, 0x00000004u, 0x80070008u,
+    0x80a40009u, 0x90550001u, 0x80a40008u, 0x00000001u, 0xb0010000u, 0x90aa0002u,
+    0x00000015u, 0x800f0009u, 0x80e4000bu, 0xa0e42000u, 0x00000004u, 0x8007000au,
+    0x80a40009u, 0x90aa0001u, 0x80a4000au, 0x00000017u, 0x800f0009u, 0x90e40003u,
+    0xa0e42000u, 0x00000004u, 0x80070008u, 0x80a40009u, 0x90aa0001u, 0x80a40008u,
+    0x00000001u, 0x8008000au, 0x90ff0000u, 0x00000001u, 0x8008000au, 0x90ff0000u,
+    0x00000014u, 0x800f0007u, 0x80e4000au, 0xa0e4003au, 0x00000017u, 0x800f0006u,
+    0x80e40008u, 0xa0e4003au, 0x00000014u, 0xc00f0000u, 0x80e40007u, 0xa0e4003eu,
+    0x00000009u, 0x80040005u, 0x80e40007u, 0xa0e40044u, 0x00000004u, 0xc00f0001u,
+    0x80aa0005u, 0xa0000045u, 0xa0550045u, 0x00000008u, 0x80010004u, 0x80e40006u,
+    0xa0e40053u, 0x0000000bu, 0x80010004u, 0x80000004u, 0xa0000039u, 0x00000005u,
+    0x800f0003u, 0x80000004u, 0xa0e40054u, 0x00000002u, 0x800f0001u, 0xa0e40042u,
+    0x81e40007u, 0x00000008u, 0x80010004u, 0x80e40001u, 0x80e40001u, 0x00000007u,
+    0x80010004u, 0x80000004u, 0x00000004u, 0x80070002u, 0x80e40001u, 0x80000004u,
+    0xa0e40053u, 0x00000008u, 0x80010004u, 0x80e40002u, 0x80e40002u, 0x00000007u,
+    0x80010004u, 0x80000004u, 0x00000005u, 0x80070002u, 0x80a40002u, 0x80000004u,
+    0x00000008u, 0x80010004u, 0x80e40006u, 0xa0e40053u, 0x00000008u, 0x80020004u,
+    0x80e40006u, 0x80e40002u, 0x00000001u, 0x80080004u, 0xa0ff004bu, 0x00000010u,
+    0x800f0004u, 0x80e40004u, 0x00000001u, 0x80010000u, 0x80aa0004u, 0x00000008u,
+    0x80010004u, 0x80e40006u, 0xa0e40055u, 0x0000000bu, 0x80010004u, 0x80000004u,
+    0xa0000039u, 0x00000004u, 0x800f0003u, 0x80000004u, 0xa0e40056u, 0x80e40003u,
+    0x00000008u, 0x80010004u, 0x80e40006u, 0xa0e40057u, 0x0000000bu, 0x80010004u,
+    0x80000004u, 0xa0000039u, 0x00000004u, 0x800f0003u, 0x80000004u, 0xa0e40058u,
+    0x80e40003u, 0x00000001u, 0x800f0009u, 0xa0e40048u, 0x00000005u, 0x800f0009u,
+    0x80e40009u, 0xa0e40049u, 0x00000004u, 0xd0070000u, 0x80e40003u, 0xa0e4004au,
+    0x80e40009u, 0x00000001u, 0xd0080000u, 0xa0ff004au, 0x00000001u, 0xd00f0001u,
+    0xa0000039u, 0x00000001u, 0xe0030000u, 0x90e40004u, 0x0000ffffu,
+};
+
+/*
+ * Independent strict D3D9 vs_1_x / vs_2_0 bytecode validator modeled on
+ * Microsoft d3d9.dll CVShaderValidator10 rules relevant to legacy D3D8
+ * shaders (version header, dcl presence, address/rastout/matrix write masks,
+ * scalar-source replicate swizzles, and clean END termination).
+ */
+static bool validate_d3d9_vs_bytecode(const uint32_t *code, uint32_t dwords,
+                                      const char **reason_out)
+{
+    uint32_t pos = 1u;
+    uint32_t major;
+    uint32_t dcl_mask = 0u;
+    bool saw_non_dcl = false;
+    bool saw_end = false;
+
+    if (reason_out != NULL) {
+        *reason_out = "ok";
+    }
+    if (code == NULL || dwords < 2u) {
+        if (reason_out != NULL) {
+            *reason_out = "too-short";
+        }
+        return false;
+    }
+    if ((code[0] >> 16) != D3D9_SHADER_VS_TYPE) {
+        if (reason_out != NULL) {
+            *reason_out = "not-vs";
+        }
+        return false;
+    }
+    major = (code[0] >> 8) & 0xFFu;
+    if (major < 1u || major > 2u) {
+        if (reason_out != NULL) {
+            *reason_out = "unexpected-major";
+        }
+        return false;
+    }
+
+    while (pos < dwords) {
+        uint32_t inst = code[pos];
+        uint32_t op = inst & 0xFFFFu;
+        uint32_t param_count;
+        uint32_t k;
+
+        if (op == D3D9_SHADER_OP_END) {
+            saw_end = true;
+            pos++;
+            break;
+        }
+        if (op == D3D9_SHADER_OP_COMMENT) {
+            uint32_t len = (inst >> 16) & 0x7FFFu;
+            if (pos + 1u + len > dwords) {
+                if (reason_out != NULL) {
+                    *reason_out = "comment-overflow";
+                }
+                return false;
+            }
+            pos += 1u + len;
+            continue;
+        }
+
+        if (major >= 2u) {
+            param_count = (inst & D3D9_SHADER_INST_SIZE_MASK) >> 24;
+            if (pos + 1u + param_count > dwords) {
+                if (reason_out != NULL) {
+                    *reason_out = "sm2-param-overflow";
+                }
+                return false;
+            }
+        } else {
+            param_count = 0u;
+            while (pos + 1u + param_count < dwords &&
+                   (code[pos + 1u + param_count] & D3D9_SHADER_PARAM_BIT) != 0u) {
+                param_count++;
+            }
+        }
+
+        if (op == D3D9_SHADER_OP_DEF || op == D3D9_SHADER_OP_DEFI ||
+            op == D3D9_SHADER_OP_DEFB) {
+            pos += 1u + param_count;
+            continue;
+        }
+
+        if (op == D3D9_SHADER_OP_DCL) {
+            uint32_t dest;
+            if (saw_non_dcl || param_count < 2u) {
+                if (reason_out != NULL) {
+                    *reason_out = "bad-dcl";
+                }
+                return false;
+            }
+            dest = code[pos + 2u];
+            if (vmsvga3d_d3d9_shader_reg_type(dest) == D3D9_SHADER_REG_INPUT) {
+                uint32_t reg = dest & 0x7FFu;
+                if (reg >= D3D9_SHADER_MAX_VS_INPUTS ||
+                    (dest & D3D9_SHADER_WRITEMASK_MASK) == 0u) {
+                    if (reason_out != NULL) {
+                        *reason_out = "bad-dcl-input";
+                    }
+                    return false;
+                }
+                dcl_mask |= 1u << reg;
+            }
+            pos += 1u + param_count;
+            continue;
+        }
+
+        saw_non_dcl = true;
+
+        for (k = 0; k < param_count; k++) {
+            uint32_t tok = code[pos + 1u + k];
+            uint32_t reg_type = vmsvga3d_d3d9_shader_reg_type(tok);
+            uint32_t reg_num = tok & 0x7FFu;
+
+            if (k == 0u) {
+                uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+
+                if (major == 1u && reg_type == D3D9_SHADER_REG_ADDR &&
+                    mask != D3D9_SHADER_WRITEMASK_X) {
+                    if (reason_out != NULL) {
+                        *reason_out = "addr-writemask";
+                    }
+                    return false;
+                }
+                if (reg_type == D3D9_SHADER_REG_RASTOUT &&
+                    (reg_num == D3D9_SHADER_RASTOUT_FOG ||
+                     reg_num == D3D9_SHADER_RASTOUT_PTS) &&
+                    mask != D3D9_SHADER_WRITEMASK_ALL) {
+                    if (reason_out != NULL) {
+                        *reason_out = "rastout-writemask";
+                    }
+                    return false;
+                }
+                if ((op == D3D9_SHADER_OP_M4X3 || op == D3D9_SHADER_OP_M3X3) &&
+                    mask != D3D9_SHADER_WRITEMASK_XYZ) {
+                    if (reason_out != NULL) {
+                        *reason_out = "m4x3-m3x3-writemask";
+                    }
+                    return false;
+                }
+                if (op == D3D9_SHADER_OP_M3X2 &&
+                    mask != D3D9_SHADER_WRITEMASK_XY) {
+                    if (reason_out != NULL) {
+                        *reason_out = "m3x2-writemask";
+                    }
+                    return false;
+                }
+                if ((op == D3D9_SHADER_OP_M4X4 || op == D3D9_SHADER_OP_M3X4) &&
+                    mask != D3D9_SHADER_WRITEMASK_ALL) {
+                    if (reason_out != NULL) {
+                        *reason_out = "m4x4-m3x4-writemask";
+                    }
+                    return false;
+                }
+            } else if (reg_type != D3D9_SHADER_REG_ADDR) {
+                uint32_t swiz = (tok & D3D9_SHADER_SWIZZLE_MASK) >>
+                                D3D9_SHADER_SWIZZLE_SHIFT;
+
+                if (reg_type == D3D9_SHADER_REG_INPUT &&
+                    (reg_num >= D3D9_SHADER_MAX_VS_INPUTS ||
+                     (dcl_mask & (1u << reg_num)) == 0u)) {
+                    if (reason_out != NULL) {
+                        *reason_out = "undeclared-input";
+                    }
+                    return false;
+                }
+                if (major == 1u && k == 1u &&
+                    vmsvga3d_d3d9_shader_op_is_scalar_src(op) &&
+                    !vmsvga3d_d3d9_shader_swizzle_is_replicate(swiz)) {
+                    if (reason_out != NULL) {
+                        *reason_out = "scalar-src-swizzle";
+                    }
+                    return false;
+                }
+            }
+        }
+
+        pos += 1u + param_count;
+    }
+
+    if (!saw_end || pos != dwords) {
+        if (reason_out != NULL) {
+            *reason_out = "missing-or-trailing-end";
+        }
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Independent strict D3D9 CreateVertexDeclaration validator:
+ * enforces DWORD alignment ((Offset & 3) == 0), valid element sizes,
+ * stream stride bounds, non-overlapping distinct offset groups, and D3DDECL_END.
+ */
+static bool validate_d3d9_vertex_layout(
+    const VMSVGA3DD3D9VertexElement *elements, uint32_t decl_count,
+    const VMSVGA3DD3D9VertexStream *streams, uint32_t stream_count,
+    const char **reason_out)
+{
+    uint32_t s;
+
+    if (reason_out != NULL) {
+        *reason_out = "ok";
+    }
+    if (elements[decl_count].stream != VMSVGA3D_D3D9_DECL_END_STREAM ||
+        elements[decl_count].type != 17u) {
+        if (reason_out != NULL) {
+            *reason_out = "missing-end";
+        }
+        return false;
+    }
+
+    for (s = 0; s < stream_count; s++) {
+        uint32_t first = streams[s].first_decl;
+        uint32_t count = streams[s].decl_count;
+        uint32_t stride = streams[s].stride;
+        uint32_t order[SVGA3D_MAX_VERTEX_ARRAYS];
+        uint32_t i;
+        uint32_t prev_off = 0;
+        uint32_t prev_end = 0;
+
+        if (count == 0u || count > SVGA3D_MAX_VERTEX_ARRAYS ||
+            first + count > decl_count) {
+            if (reason_out != NULL) {
+                *reason_out = "bad-stream-range";
+            }
+            return false;
+        }
+
+        for (i = 0; i < count; i++) {
+            uint32_t j = i;
+            if (elements[first + i].stream != s) {
+                if (reason_out != NULL) {
+                    *reason_out = "stream-id-mismatch";
+                }
+                return false;
+            }
+            while (j > 0u &&
+                   elements[first + order[j - 1u]].offset >
+                       elements[first + i].offset) {
+                order[j] = order[j - 1u];
+                j--;
+            }
+            order[j] = i;
+        }
+
+        for (i = 0; i < count; i++) {
+            const VMSVGA3DD3D9VertexElement *el = &elements[first + order[i]];
+            uint32_t sz = vmsvga3d_d3d9_decl_type_size(el->type);
+
+            if (sz == 0u) {
+                if (reason_out != NULL) {
+                    *reason_out = "unknown-type";
+                }
+                return false;
+            }
+            if ((el->offset & 3u) != 0u) {
+                if (reason_out != NULL) {
+                    *reason_out = "unaligned-offset";
+                }
+                return false;
+            }
+            if (stride != 0u && (uint32_t)el->offset + sz > stride) {
+                if (reason_out != NULL) {
+                    *reason_out = "exceeds-stride";
+                }
+                return false;
+            }
+            if (i > 0u) {
+                if (el->offset == prev_off) {
+                    if ((uint32_t)el->offset + sz > prev_end) {
+                        prev_end = (uint32_t)el->offset + sz;
+                    }
+                } else {
+                    if (el->offset < prev_end) {
+                        if (reason_out != NULL) {
+                            *reason_out = "overlapping-elements";
+                        }
+                        return false;
+                    }
+                    prev_off = el->offset;
+                    prev_end = (uint32_t)el->offset + sz;
+                }
+            } else {
+                prev_off = el->offset;
+                prev_end = (uint32_t)el->offset + sz;
+            }
+        }
+    }
+
+    return true;
+}
+
+static SVGA3dVertexDecl make_decl(uint32_t sid, uint32_t stride,
+                                  uint32_t offset, uint32_t type,
+                                  uint32_t usage, uint32_t usage_index)
+{
+    SVGA3dVertexDecl d;
+    memset(&d, 0, sizeof(d));
+    d.identity.type = type;
+    d.identity.method = SVGA3D_DECLMETHOD_DEFAULT;
+    d.identity.usage = usage;
+    d.identity.usageIndex = usage_index;
+    d.array.surfaceId = sid;
+    d.array.stride = stride;
+    d.array.offset = offset;
+    return d;
+}
+
+static void check_pes3_shader(const char *name, const uint32_t *raw,
+                              uint32_t dwords, uint32_t expected_fixed_ops)
+{
+    uint32_t norm[512];
+    uint32_t norm2[512];
+    uint32_t norm_dwords = 0;
+    uint32_t norm2_dwords = 0;
+    const char *reason = NULL;
+    bool changed;
+    uint32_t diffs = 0;
+    uint32_t i;
+
+    CHECK(name, !validate_d3d9_vs_bytecode(raw, dwords, &reason),
+          "raw PES 3 shader unexpectedly passed strict validation");
+    CHECK(name, strcmp(reason, "m4x3-m3x3-writemask") == 0,
+          "expected raw failure reason m4x3-m3x3-writemask, got %s", reason);
+
+    changed = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+        VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, raw, dwords, NULL, 0,
+        norm, (uint32_t)(sizeof(norm) / sizeof(norm[0])), &norm_dwords);
+    CHECK(name, changed, "normalizer returned false for failing PES 3 shader");
+    CHECK(name, norm_dwords == dwords,
+          "expected same dword count %u, got %u", dwords, norm_dwords);
+    CHECK(name, validate_d3d9_vs_bytecode(norm, norm_dwords, &reason),
+          "normalized PES 3 shader failed strict validation: %s", reason);
+
+    for (i = 0; i < dwords; i++) {
+        if (raw[i] != norm[i]) {
+            diffs++;
+            CHECK(name,
+                  (raw[i] & ~D3D9_SHADER_WRITEMASK_MASK) ==
+                      (norm[i] & ~D3D9_SHADER_WRITEMASK_MASK) &&
+                      (raw[i] & D3D9_SHADER_WRITEMASK_MASK) ==
+                          D3D9_SHADER_WRITEMASK_ALL &&
+                      (norm[i] & D3D9_SHADER_WRITEMASK_MASK) ==
+                          D3D9_SHADER_WRITEMASK_XYZ,
+                  "unexpected token diff at [%u]: raw=0x%08x norm=0x%08x",
+                  i, raw[i], norm[i]);
+        }
+    }
+    CHECK(name, diffs == expected_fixed_ops,
+          "expected %u matrix-op mask fixes, got %u", expected_fixed_ops, diffs);
+
+    /* Idempotence: already-normalized bytecode must return false. */
+    CHECK(name,
+          !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+              VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, norm, norm_dwords, NULL, 0,
+              norm2, (uint32_t)(sizeof(norm2) / sizeof(norm2[0])),
+              &norm2_dwords),
+          "normalizer must be idempotent on normalized PES 3 shader");
+}
+
+static void test_pes3_captured_shaders_and_layouts(void)
+{
+    const char *T = "pes3_captured_shaders_and_layouts";
+
+    check_pes3_shader("pes3_shid34", k_pes3_vs_shid34,
+                      (uint32_t)(sizeof(k_pes3_vs_shid34) / sizeof(uint32_t)),
+                      2u);
+    check_pes3_shader("pes3_shid9", k_pes3_vs_shid9,
+                      (uint32_t)(sizeof(k_pes3_vs_shid9) / sizeof(uint32_t)),
+                      7u);
+    check_pes3_shader("pes3_shid11", k_pes3_vs_shid11,
+                      (uint32_t)(sizeof(k_pes3_vs_shid11) / sizeof(uint32_t)),
+                      9u);
+    check_pes3_shader("pes3_shid17_shadow", k_pes3_vs_shid17,
+                      (uint32_t)(sizeof(k_pes3_vs_shid17) / sizeof(uint32_t)),
+                      3u);
+    check_pes3_shader("pes3_shid39_morph", k_pes3_vs_shid39,
+                      (uint32_t)(sizeof(k_pes3_vs_shid39) / sizeof(uint32_t)),
+                      7u);
+
+    /* PES 3 shid=9/10/17: 3-bone skinned player / shadow (stride=48). */
+    {
+        SVGA3dVertexDecl decls[5] = {
+            make_decl(100, 48, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(100, 48, 12, SVGA3D_DECLTYPE_FLOAT3, 1, 0),
+            make_decl(100, 48, 24, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(100, 48, 25, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+            make_decl(100, 48, 37, SVGA3D_DECLTYPE_FLOAT2, 4, 0),
+        };
+        VMSVGA3DD3D9VertexElement els[8];
+        VMSVGA3DD3D9VertexStream streams[4];
+        uint32_t stream_count = 0;
+        const char *reason = NULL;
+
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 5, NULL, 0, els, 8,
+                                             streams, 4, &stream_count),
+              "shid=9 layout failed");
+        CHECK(T, stream_count == 1u, "shid=9 stream_count=%u", stream_count);
+        CHECK(T,
+              els[0].offset == 0u && els[1].offset == 12u &&
+                  els[2].offset == 24u && els[3].offset == 28u &&
+                  els[4].offset == 40u,
+              "shid=9 repaired offsets mismatch: %u,%u,%u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset, els[3].offset,
+              els[4].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 5, streams, stream_count,
+                                             &reason),
+              "shid=9 layout invalid: %s", reason);
+    }
+
+    /* PES 3 shid=11: 4-bone skinned player (stride=52). */
+    {
+        SVGA3dVertexDecl decls[5] = {
+            make_decl(101, 52, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(101, 52, 12, SVGA3D_DECLTYPE_FLOAT4, 1, 0),
+            make_decl(101, 52, 28, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(101, 52, 29, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+            make_decl(101, 52, 41, SVGA3D_DECLTYPE_FLOAT2, 4, 0),
+        };
+        VMSVGA3DD3D9VertexElement els[8];
+        VMSVGA3DD3D9VertexStream streams[4];
+        uint32_t stream_count = 0;
+        const char *reason = NULL;
+
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 5, NULL, 0, els, 8,
+                                             streams, 4, &stream_count),
+              "shid=11 layout failed");
+        CHECK(T, stream_count == 1u, "shid=11 stream_count=%u", stream_count);
+        CHECK(T,
+              els[0].offset == 0u && els[1].offset == 12u &&
+                  els[2].offset == 28u && els[3].offset == 32u &&
+                  els[4].offset == 44u,
+              "shid=11 repaired offsets mismatch: %u,%u,%u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset, els[3].offset,
+              els[4].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 5, streams, stream_count,
+                                             &reason),
+              "shid=11 layout invalid: %s", reason);
+    }
+
+    /* PES 3 shid=39: 3-stream facial/morph skinned player (48 + 12 + 12). */
+    {
+        SVGA3dVertexDecl decls[7] = {
+            make_decl(102, 48, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(102, 48, 12, SVGA3D_DECLTYPE_FLOAT3, 1, 0),
+            make_decl(102, 48, 24, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(102, 48, 25, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+            make_decl(102, 48, 37, SVGA3D_DECLTYPE_FLOAT2, 4, 0),
+            make_decl(103, 12, 0,  SVGA3D_DECLTYPE_FLOAT3, 10, 0),
+            make_decl(104, 12, 0,  SVGA3D_DECLTYPE_FLOAT3, 10, 1),
+        };
+        VMSVGA3DD3D9VertexElement els[10];
+        VMSVGA3DD3D9VertexStream streams[4];
+        uint32_t stream_count = 0;
+        const char *reason = NULL;
+
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 7, NULL, 0, els, 10,
+                                             streams, 4, &stream_count),
+              "shid=39 layout failed");
+        CHECK(T, stream_count == 3u, "shid=39 stream_count=%u", stream_count);
+        CHECK(T,
+              els[0].offset == 0u && els[1].offset == 12u &&
+                  els[2].offset == 24u && els[3].offset == 28u &&
+                  els[4].offset == 40u && els[5].offset == 0u &&
+                  els[6].offset == 0u,
+              "shid=39 repaired offsets mismatch");
+        CHECK(T, validate_d3d9_vertex_layout(els, 7, streams, stream_count,
+                                             &reason),
+              "shid=39 layout invalid: %s", reason);
+    }
+}
+
+static void test_matrix_op_writemask_variants(void)
+{
+    const char *T = "matrix_op_writemask_variants";
+    uint32_t norm[128];
+    uint32_t norm_dwords = 0;
+    const char *reason = NULL;
+
+    /* Combined legacy D3D8 vs_1_1: missing dcl + a0.xyzw + m4x3.xyzw +
+     * m3x3.0 + m3x2.xyzw + m3x2.xyz + m4x4.0 + m3x4.0 + rcp unswizzled +
+     * oFog.x -> must normalize cleanly in one pass. */
+    static const uint32_t combined_vs11[] = {
+        0xfffe0101u,
+        /* mov a0.xyzw, v0.xxxx */
+        0x00000001u, 0xb00f0000u, 0x90000000u,
+        /* m4x3 r0.xyzw, v0, c0[a0.x] */
+        0x00000015u, 0x800f0000u, 0x90e40000u, 0xa0e42000u,
+        /* m3x3 r1 (mask=0), v1, c4 */
+        0x00000017u, 0x80000001u, 0x90e40001u, 0xa0e40004u,
+        /* m3x2 r2.xyzw, v1, c8 */
+        0x00000018u, 0x800f0002u, 0x90e40001u, 0xa0e40008u,
+        /* m3x2 r3.xyz, v1, c10 */
+        0x00000018u, 0x80070003u, 0x90e40001u, 0xa0e4000au,
+        /* m4x4 oPos (mask=0), v0, c12 */
+        0x00000014u, 0xc0000000u, 0x90e40000u, 0xa0e4000cu,
+        /* m3x4 r4 (mask=0), v0, c16 */
+        0x00000016u, 0x80000004u, 0x90e40000u, 0xa0e40010u,
+        /* rcp r5.x, r4 (unswizzled 0xE4) */
+        0x00000006u, 0x80010005u, 0x80e40004u,
+        /* mov oFog.x, r5.xxxx */
+        0x00000001u, 0xc0010001u, 0x80000005u,
+        0x0000ffffu,
+    };
+    SVGA3dVertexDecl decls[2] = {
+        make_decl(1, 24, 0, SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+        make_decl(1, 24, 12, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+    };
+
+    CHECK(T,
+          vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+              VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, combined_vs11,
+              (uint32_t)(sizeof(combined_vs11) / sizeof(uint32_t)),
+              decls, 2, norm, 128, &norm_dwords),
+          "combined legacy vs_1_1 was not normalized");
+    CHECK(T, validate_d3d9_vs_bytecode(norm, norm_dwords, &reason),
+          "normalized combined vs_1_1 invalid: %s", reason);
+
+    /* vs_2_0 with m4x3.xyzw and m3x2.xyzw (inst length encoded in bits 24..27). */
+    {
+        static const uint32_t vs20[] = {
+            0xfffe0200u,
+            0x0200001fu, 0x80000000u, 0x900f0000u,
+            0x03000015u, 0x800f0000u, 0x90e40000u, 0xa0e40000u,
+            0x03000018u, 0x800f0001u, 0x90e40000u, 0xa0e40004u,
+            0x03000014u, 0xc00f0000u, 0x90e40000u, 0xa0e40008u,
+            0x0000ffffu,
+        };
+        CHECK(T,
+              vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+                  VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, vs20,
+                  (uint32_t)(sizeof(vs20) / sizeof(uint32_t)),
+                  NULL, 0, norm, 128, &norm_dwords),
+              "vs_2_0 matrix op masks were not normalized");
+        CHECK(T, validate_d3d9_vs_bytecode(norm, norm_dwords, &reason),
+              "normalized vs_2_0 invalid: %s", reason);
+    }
+
+    /* Already-valid vs_1_1 shader must return false (untouched). */
+    {
+        static const uint32_t valid_vs11[] = {
+            0xfffe0101u,
+            0x0000001fu, 0x80000000u, 0x900f0000u,
+            0x00000015u, 0x80070000u, 0x90e40000u, 0xa0e40000u,
+            0x00000018u, 0x80030001u, 0x90e40000u, 0xa0e40004u,
+            0x00000014u, 0xc00f0000u, 0x90e40000u, 0xa0e40008u,
+            0x0000ffffu,
+        };
+        CHECK(T, validate_d3d9_vs_bytecode(valid_vs11,
+                                           (uint32_t)(sizeof(valid_vs11) /
+                                                      sizeof(uint32_t)),
+                                           &reason),
+              "valid_vs11 unexpectedly failed validator: %s", reason);
+        CHECK(T,
+              !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+                  VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, valid_vs11,
+                  (uint32_t)(sizeof(valid_vs11) / sizeof(uint32_t)),
+                  NULL, 0, norm, 128, &norm_dwords),
+              "already-valid vs_1_1 should not be rewritten");
+    }
+
+    /* vs_3_0 must not be rewritten by legacy normalizer. */
+    {
+        static const uint32_t vs30[] = {
+            0xfffe0300u,
+            0x0200001fu, 0x80000000u, 0x900f0000u,
+            0x03000015u, 0x800f0000u, 0x90e40000u, 0xa0e40000u,
+            0x0000ffffu,
+        };
+        CHECK(T,
+              !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+                  VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, vs30,
+                  (uint32_t)(sizeof(vs30) / sizeof(uint32_t)),
+                  NULL, 0, norm, 128, &norm_dwords),
+              "vs_3_0 must not be modified by legacy normalizer");
+    }
+}
+
+static void test_ubyte4_offset_edge_cases_and_safety(void)
+{
+    const char *T = "ubyte4_offset_edge_cases_and_safety";
+    VMSVGA3DD3D9VertexElement els[16];
+    VMSVGA3DD3D9VertexStream streams[4];
+    uint32_t stream_count = 0;
+    const char *reason = NULL;
+
+    /* 1. UBYTE4 at offset 0. */
+    {
+        SVGA3dVertexDecl decls[2] = {
+            make_decl(1, 16, 0, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(1, 16, 1, SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 2, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "ubyte4 at 0 failed");
+        CHECK(T, els[0].offset == 0u && els[1].offset == 4u,
+              "ubyte4 at 0 got %u,%u", els[0].offset, els[1].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 2, streams, stream_count,
+                                             &reason),
+              "ubyte4 at 0 invalid: %s", reason);
+    }
+
+    /* 2. Two UBYTE4 elements in one stream (cumulative +6 shift). */
+    {
+        SVGA3dVertexDecl decls[5] = {
+            make_decl(2, 40, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(2, 40, 12, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(2, 40, 13, SVGA3D_DECLTYPE_FLOAT2, 5, 0),
+            make_decl(2, 40, 21, SVGA3D_DECLTYPE_UBYTE4, 2, 1),
+            make_decl(2, 40, 22, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 5, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "two ubyte4 failed");
+        CHECK(T,
+              els[0].offset == 0u && els[1].offset == 12u &&
+                  els[2].offset == 16u && els[3].offset == 24u &&
+                  els[4].offset == 28u,
+              "two ubyte4 got %u,%u,%u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset, els[3].offset,
+              els[4].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 5, streams, stream_count,
+                                             &reason),
+              "two ubyte4 invalid: %s", reason);
+    }
+
+    /* 3. UBYTE4 followed by D3DVSD_SKIP(1) (4-byte skip -> raw delta = 5). */
+    {
+        SVGA3dVertexDecl decls[3] = {
+            make_decl(3, 32, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(3, 32, 12, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(3, 32, 17, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 3, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "ubyte4+skip failed");
+        CHECK(T, els[0].offset == 0u && els[1].offset == 12u &&
+                     els[2].offset == 20u,
+              "ubyte4+skip got %u,%u,%u", els[0].offset, els[1].offset,
+              els[2].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 3, streams, stream_count,
+                                             &reason),
+              "ubyte4+skip invalid: %s", reason);
+    }
+
+    /* 4. Out-of-order decls + non-zero base offset. */
+    {
+        SVGA3dVertexDecl decls[5] = {
+            make_decl(4, 48, 1037, SVGA3D_DECLTYPE_FLOAT2, 4, 0),
+            make_decl(4, 48, 1000, SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(4, 48, 1025, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+            make_decl(4, 48, 1024, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(4, 48, 1012, SVGA3D_DECLTYPE_FLOAT3, 1, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 5, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "shuffled+base failed");
+        CHECK(T, streams[0].source_offset == 1000u,
+              "expected source_offset 1000, got %u", streams[0].source_offset);
+        CHECK(T,
+              els[0].offset == 40u && els[1].offset == 0u &&
+                  els[2].offset == 28u && els[3].offset == 24u &&
+                  els[4].offset == 12u,
+              "shuffled+base got %u,%u,%u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset, els[3].offset,
+              els[4].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 5, streams, stream_count,
+                                             &reason),
+              "shuffled+base invalid: %s", reason);
+    }
+
+    /* 5. Same-offset aliasing with UBYTE4 + D3DCOLOR. */
+    {
+        SVGA3dVertexDecl decls[4] = {
+            make_decl(5, 24, 0,  SVGA3D_DECLTYPE_FLOAT3,   0, 0),
+            make_decl(5, 24, 12, SVGA3D_DECLTYPE_UBYTE4,   2, 0),
+            make_decl(5, 24, 12, SVGA3D_DECLTYPE_D3DCOLOR, 10, 0),
+            make_decl(5, 24, 13, SVGA3D_DECLTYPE_FLOAT2,   5, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 4, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "aliased ubyte4 failed");
+        CHECK(T,
+              els[0].offset == 0u && els[1].offset == 12u &&
+                  els[2].offset == 12u && els[3].offset == 16u,
+              "aliased ubyte4 got %u,%u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset, els[3].offset);
+        CHECK(T, validate_d3d9_vertex_layout(els, 4, streams, stream_count,
+                                             &reason),
+              "aliased ubyte4 invalid: %s", reason);
+    }
+
+    /* 6. Already-aligned UBYTE4 stream -> untouched. */
+    {
+        SVGA3dVertexDecl decls[3] = {
+            make_decl(6, 28, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(6, 28, 12, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(6, 28, 16, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 3, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "aligned ubyte4 failed");
+        CHECK(T, els[0].offset == 0u && els[1].offset == 12u &&
+                     els[2].offset == 16u,
+              "aligned ubyte4 modified: %u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset);
+    }
+
+    /* 7. Negative safety: unaligned stream WITHOUT UBYTE4 -> untouched. */
+    {
+        SVGA3dVertexDecl decls[3] = {
+            make_decl(7, 32, 0,  SVGA3D_DECLTYPE_FLOAT3,   0, 0),
+            make_decl(7, 32, 12, SVGA3D_DECLTYPE_D3DCOLOR, 10, 0),
+            make_decl(7, 32, 13, SVGA3D_DECLTYPE_FLOAT3,   3, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 3, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "non-ubyte4 layout failed");
+        CHECK(T, els[0].offset == 0u && els[1].offset == 12u &&
+                     els[2].offset == 13u,
+              "non-ubyte4 stream must stay untouched, got %u,%u,%u",
+              els[0].offset, els[1].offset, els[2].offset);
+    }
+
+    /* 8. Negative safety: repair would overflow stride -> untouched. */
+    {
+        SVGA3dVertexDecl decls[5] = {
+            make_decl(8, 45, 0,  SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(8, 45, 12, SVGA3D_DECLTYPE_FLOAT3, 1, 0),
+            make_decl(8, 45, 24, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(8, 45, 25, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+            make_decl(8, 45, 37, SVGA3D_DECLTYPE_FLOAT2, 4, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 5, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "stride-overflow layout failed");
+        CHECK(T, els[3].offset == 25u && els[4].offset == 37u,
+              "stride-overflow stream must stay untouched, got %u,%u",
+              els[3].offset, els[4].offset);
+    }
+
+    /* 9. Negative safety: UBYTE4 with delta == 2 (not 1 mod 4) -> untouched. */
+    {
+        SVGA3dVertexDecl decls[2] = {
+            make_decl(9, 20, 0, SVGA3D_DECLTYPE_UBYTE4, 2, 0),
+            make_decl(9, 20, 2, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+        };
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(decls, 2, NULL, 0, els, 16,
+                                             streams, 4, &stream_count),
+              "delta-2 layout failed");
+        CHECK(T, els[1].offset == 2u,
+              "delta-2 stream must stay untouched, got %u", els[1].offset);
+    }
+}
+
+static void test_randomized_vgpu9_stress(void)
+{
+    const char *T = "randomized_vgpu9_stress";
+    uint64_t rng = g_seed ^ 0x9E3779B97F4A7C15ULL;
+    static const uint8_t k_types[] = {
+        SVGA3D_DECLTYPE_FLOAT1,
+        SVGA3D_DECLTYPE_FLOAT2,
+        SVGA3D_DECLTYPE_FLOAT3,
+        SVGA3D_DECLTYPE_FLOAT4,
+        SVGA3D_DECLTYPE_D3DCOLOR,
+        SVGA3D_DECLTYPE_UBYTE4,
+        SVGA3D_DECLTYPE_SHORT2,
+        SVGA3D_DECLTYPE_SHORT4,
+    };
+    uint32_t iter;
+
+    /* A. Randomized UBYTE4 vertex-layout round-trip recovery. */
+    for (iter = 0; iter < 512u; iter++) {
+        uint32_t n = 2u + (uint32_t)(xorshift64(&rng) % 7u);
+        uint32_t base_off = (uint32_t)(xorshift64(&rng) % 64u) * 4u;
+        bool inject_bug = (xorshift64(&rng) & 1u) != 0u;
+        SVGA3dVertexDecl decls[8];
+        uint32_t true_rel[8];
+        uint32_t perm[8];
+        SVGA3dVertexDecl shuffled[8];
+        uint32_t true_off = 0;
+        uint32_t bug_off = 0;
+        uint32_t ubyte4_pos = (uint32_t)(xorshift64(&rng) % (n - 1u));
+        uint32_t i;
+        uint32_t stride;
+        VMSVGA3DD3D9VertexElement els[10];
+        VMSVGA3DD3D9VertexStream streams[4];
+        uint32_t stream_count = 0;
+        const char *reason = NULL;
+
+        for (i = 0; i < n; i++) {
+            uint8_t t = (i == ubyte4_pos)
+                            ? SVGA3D_DECLTYPE_UBYTE4
+                            : k_types[xorshift64(&rng) %
+                                      (sizeof(k_types) / sizeof(k_types[0]))];
+            uint32_t sz = vmsvga3d_d3d9_decl_type_size(t);
+            uint32_t skip = (i > 0u && (xorshift64(&rng) % 4u) == 0u) ? 4u : 0u;
+
+            true_off += skip;
+            bug_off += skip;
+            true_rel[i] = true_off;
+            decls[i] = make_decl(500u + (iter & 31u), 0,
+                                 base_off + (inject_bug ? bug_off : true_off),
+                                 t, i, 0);
+            true_off += sz;
+            bug_off += (t == SVGA3D_DECLTYPE_UBYTE4) ? 1u : sz;
+            perm[i] = i;
+        }
+        stride = true_off + (uint32_t)(xorshift64(&rng) % 3u) * 4u;
+        for (i = 0; i < n; i++) {
+            decls[i].array.stride = stride;
+        }
+
+        /* Fisher-Yates shuffle to stress out-of-order decl arrays. */
+        for (i = n - 1u; i > 0u; i--) {
+            uint32_t j = (uint32_t)(xorshift64(&rng) % (i + 1u));
+            uint32_t tmp = perm[i];
+            perm[i] = perm[j];
+            perm[j] = tmp;
+        }
+        for (i = 0; i < n; i++) {
+            shuffled[i] = decls[perm[i]];
+        }
+
+        CHECK(T, vmsvga3d_d3d9_vertex_layout(shuffled, n, NULL, 0, els, 10,
+                                             streams, 4, &stream_count),
+              "rand layout iter=%u failed", iter);
+        CHECK(T, stream_count == 1u && streams[0].source_offset == base_off,
+              "rand layout iter=%u stream=%u base=%u (exp %u)",
+              iter, stream_count, streams[0].source_offset, base_off);
+        for (i = 0; i < n; i++) {
+            CHECK(T, els[i].offset == true_rel[perm[i]],
+                  "rand layout iter=%u elem=%u got off=%u exp=%u (bug=%u)",
+                  iter, i, els[i].offset, true_rel[perm[i]],
+                  (uint32_t)inject_bug);
+        }
+        CHECK(T, validate_d3d9_vertex_layout(els, n, streams, stream_count,
+                                             &reason),
+              "rand layout iter=%u invalid: %s", iter, reason);
+    }
+
+    /* B. Randomized legacy vs_1_1 / vs_2_0 matrix-op shader normalization. */
+    for (iter = 0; iter < 512u; iter++) {
+        uint32_t src[128];
+        uint32_t dst[192];
+        uint32_t dst2[192];
+        uint32_t len = 0;
+        uint32_t dst_len = 0;
+        uint32_t dst2_len = 0;
+        bool sm2 = (xorshift64(&rng) & 1u) != 0u;
+        bool include_dcl = sm2 || ((xorshift64(&rng) & 1u) != 0u);
+        uint32_t op_count = 1u + (uint32_t)(xorshift64(&rng) % 10u);
+        bool expect_change = !include_dcl;
+        SVGA3dVertexDecl decls[2] = {
+            make_decl(1, 24, 0, SVGA3D_DECLTYPE_FLOAT3, 0, 0),
+            make_decl(1, 24, 12, SVGA3D_DECLTYPE_FLOAT3, 3, 0),
+        };
+        uint32_t k;
+        const char *reason = NULL;
+        bool changed;
+
+        src[len++] = sm2 ? 0xfffe0200u : 0xfffe0101u;
+        if (include_dcl) {
+            uint32_t dcl_op = sm2 ? 0x0200001fu : 0x0000001fu;
+            src[len++] = dcl_op;
+            src[len++] = 0x80000000u;
+            src[len++] = 0x900f0000u;
+            src[len++] = dcl_op;
+            src[len++] = 0x80000003u;
+            src[len++] = 0x900f0001u;
+        }
+
+        for (k = 0; k < op_count; k++) {
+            uint32_t kind = (uint32_t)(xorshift64(&rng) % 6u);
+            uint32_t reg = (uint32_t)(xorshift64(&rng) % 8u);
+            uint32_t in_reg = (uint32_t)(xorshift64(&rng) & 1u);
+            uint32_t c_reg = (uint32_t)(xorshift64(&rng) % 32u);
+            uint32_t sz_bits = sm2 ? (3u << 24) : 0u;
+            uint32_t op;
+            uint32_t mask;
+
+            if (kind == 0u || kind == 1u) {
+                op = (kind == 0u) ? D3D9_SHADER_OP_M4X3 : D3D9_SHADER_OP_M3X3;
+                mask = ((xorshift64(&rng) & 1u) != 0u)
+                           ? D3D9_SHADER_WRITEMASK_ALL
+                           : D3D9_SHADER_WRITEMASK_XYZ;
+                if (mask != D3D9_SHADER_WRITEMASK_XYZ) {
+                    expect_change = true;
+                }
+            } else if (kind == 2u) {
+                uint32_t pick = (uint32_t)(xorshift64(&rng) % 4u);
+                op = D3D9_SHADER_OP_M3X2;
+                mask = (pick == 0u) ? 0u
+                       : (pick == 1u) ? D3D9_SHADER_WRITEMASK_ALL
+                       : (pick == 2u) ? D3D9_SHADER_WRITEMASK_XYZ
+                                      : D3D9_SHADER_WRITEMASK_XY;
+                if (mask != D3D9_SHADER_WRITEMASK_XY) {
+                    expect_change = true;
+                }
+            } else if (kind == 3u || kind == 4u) {
+                op = (kind == 3u) ? D3D9_SHADER_OP_M4X4 : D3D9_SHADER_OP_M3X4;
+                mask = ((xorshift64(&rng) & 1u) != 0u)
+                           ? 0u
+                           : D3D9_SHADER_WRITEMASK_ALL;
+                if (mask != D3D9_SHADER_WRITEMASK_ALL) {
+                    expect_change = true;
+                }
+            } else {
+                /* oFog write with .x or .xyzw */
+                uint32_t mov_sz = sm2 ? (2u << 24) : 0u;
+                mask = ((xorshift64(&rng) & 1u) != 0u)
+                           ? D3D9_SHADER_WRITEMASK_X
+                           : D3D9_SHADER_WRITEMASK_ALL;
+                if (mask != D3D9_SHADER_WRITEMASK_ALL) {
+                    expect_change = true;
+                }
+                src[len++] = mov_sz | D3D9_SHADER_OP_MOV;
+                src[len++] = 0xc0000001u | mask;
+                src[len++] = 0x90000000u | in_reg;
+                continue;
+            }
+
+            src[len++] = sz_bits | op;
+            src[len++] = 0x80000000u | mask | reg;
+            src[len++] = 0x90e40000u | in_reg;
+            src[len++] = 0xa0e40000u | c_reg;
+        }
+        src[len++] = D3D9_SHADER_OP_END;
+
+        changed = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, src, len, decls, 2,
+            dst, 192, &dst_len);
+        CHECK(T, changed == expect_change,
+              "rand shader iter=%u sm2=%u changed=%u exp=%u",
+              iter, (uint32_t)sm2, (uint32_t)changed, (uint32_t)expect_change);
+
+        if (changed) {
+            CHECK(T, validate_d3d9_vs_bytecode(dst, dst_len, &reason),
+                  "rand shader iter=%u normalized invalid: %s", iter, reason);
+            CHECK(T,
+                  !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+                      VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, dst, dst_len, decls, 2,
+                      dst2, 192, &dst2_len),
+                  "rand shader iter=%u normalizer not idempotent", iter);
+        } else {
+            CHECK(T, validate_d3d9_vs_bytecode(src, len, &reason),
+                  "rand shader iter=%u unchanged shader invalid: %s",
+                  iter, reason);
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    int i;
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+            g_seed = strtoull(argv[++i], NULL, 0);
+        }
+    }
+
+    test_pes3_captured_shaders_and_layouts();
+    test_matrix_op_writemask_variants();
+    test_ubyte4_offset_edge_cases_and_safety();
+    test_randomized_vgpu9_stress();
+
+    if (g_failures != 0u) {
+        fprintf(stderr, "test_vmsvga_vgpu9_legacy: %u failure(s) (seed=0x%"
+                PRIx64 ")\n", g_failures, g_seed);
+        return 1;
+    }
+
+    printf("test_vmsvga_vgpu9_legacy: ALL PASSED (seed=0x%" PRIx64 ")\n",
+           g_seed);
+    return 0;
+}

@@ -19489,10 +19489,14 @@ static void vmsvga3d_dxvk_vertex_declaration_cache_value_destroy(
     vmsvga3d_dxvk_vertex_declaration_destroy(declaration);
 }
 
-void *vmsvga3d_dxvk_vertex_declaration_create(
+void *vmsvga3d_dxvk_vertex_declaration_create_with_hr(
     VMSVGA3DDxvk *dxvk,
-    const struct vmsvga3d_d3d9_vertex_element_s *elements)
+    const struct vmsvga3d_d3d9_vertex_element_s *elements,
+    int32_t *out_hr)
 {
+    if (out_hr != NULL) {
+        *out_hr = 0;
+    }
 #if VMSVGA3D_DXVK_BACKEND_SUPPORTED
     VMSVGA3DDxvkCreateVertexDeclaration create_declaration = NULL;
     void *declaration = NULL;
@@ -19508,6 +19512,9 @@ void *vmsvga3d_dxvk_vertex_declaration_create(
     }
 
     result = create_declaration(dxvk->d3d9_device, elements, &declaration);
+    if (out_hr != NULL) {
+        *out_hr = result;
+    }
 
     return vmsvga3d_dxvk_succeeded(result) ? declaration : NULL;
 #else
@@ -19517,13 +19524,26 @@ void *vmsvga3d_dxvk_vertex_declaration_create(
 #endif
 }
 
-void *vmsvga3d_dxvk_vertex_declaration_get_cached(
+void *vmsvga3d_dxvk_vertex_declaration_create(
     VMSVGA3DDxvk *dxvk,
     const struct vmsvga3d_d3d9_vertex_element_s *elements)
+{
+    return vmsvga3d_dxvk_vertex_declaration_create_with_hr(dxvk, elements,
+                                                           NULL);
+}
+
+void *vmsvga3d_dxvk_vertex_declaration_get_cached_with_hr(
+    VMSVGA3DDxvk *dxvk,
+    const struct vmsvga3d_d3d9_vertex_element_s *elements,
+    int32_t *out_hr)
 {
     VMSVGA3DDxvkD3D9VertexDeclarationKey lookup_key;
     VMSVGA3DDxvkD3D9VertexDeclarationKey *stored_key;
     void *declaration;
+
+    if (out_hr != NULL) {
+        *out_hr = 0;
+    }
 
     if (!vmsvga3d_dxvk_ready(dxvk) || elements == NULL) {
         return NULL;
@@ -19573,7 +19593,9 @@ void *vmsvga3d_dxvk_vertex_declaration_get_cached(
         dxvk->d3d9_last_vertex_decl = NULL;
     }
 
-    declaration = vmsvga3d_dxvk_vertex_declaration_create(dxvk, elements);
+    declaration = vmsvga3d_dxvk_vertex_declaration_create_with_hr(dxvk,
+                                                                  elements,
+                                                                  out_hr);
     if (declaration == NULL) {
         return NULL;
     }
@@ -19589,6 +19611,14 @@ void *vmsvga3d_dxvk_vertex_declaration_get_cached(
     dxvk->d3d9_last_vertex_decl = declaration;
 
     return declaration;
+}
+
+void *vmsvga3d_dxvk_vertex_declaration_get_cached(
+    VMSVGA3DDxvk *dxvk,
+    const struct vmsvga3d_d3d9_vertex_element_s *elements)
+{
+    return vmsvga3d_dxvk_vertex_declaration_get_cached_with_hr(dxvk, elements,
+                                                               NULL);
 }
 
 void vmsvga3d_dxvk_vertex_declaration_destroy(void *declaration)

@@ -26,10 +26,12 @@
 
 #include "include/vmware_vga_vgpu9.h"
 #include "include/vmware_vga_video.h"
+#ifdef VMSVGA3D_D3D9_RUNTIME_INTEGRATION
 #include "qemu/perf-stats.h"
 #include "qemu/y2kbox-diag-log.h"
 #if defined(__SSE2__) && defined(__x86_64__)
 #include <emmintrin.h>
+#endif
 #endif
 
 #include <math.h>
@@ -1728,6 +1730,149 @@ bool vmsvga3d_d3d9_vertex_element(const SVGA3dVertexArrayIdentity *identity,
     return true;
 }
 
+static uint32_t vmsvga3d_d3d9_decl_type_size(uint8_t decl_type)
+{
+    switch (decl_type) {
+    case 0:  /* D3DDECLTYPE_FLOAT1 */
+    case 4:  /* D3DDECLTYPE_D3DCOLOR */
+    case 5:  /* D3DDECLTYPE_UBYTE4 */
+    case 6:  /* D3DDECLTYPE_SHORT2 */
+    case 8:  /* D3DDECLTYPE_UBYTE4N */
+    case 9:  /* D3DDECLTYPE_SHORT2N */
+    case 11: /* D3DDECLTYPE_USHORT2N */
+    case 13: /* D3DDECLTYPE_UDEC3 */
+    case 14: /* D3DDECLTYPE_DEC3N */
+    case 15: /* D3DDECLTYPE_FLOAT16_2 */
+        return 4u;
+    case 1:  /* D3DDECLTYPE_FLOAT2 */
+    case 7:  /* D3DDECLTYPE_SHORT4 */
+    case 10: /* D3DDECLTYPE_SHORT4N */
+    case 12: /* D3DDECLTYPE_USHORT4N */
+    case 16: /* D3DDECLTYPE_FLOAT16_4 */
+        return 8u;
+    case 2:  /* D3DDECLTYPE_FLOAT3 */
+        return 12u;
+    case 3:  /* D3DDECLTYPE_FLOAT4 */
+        return 16u;
+    default:
+        return 0u;
+    }
+}
+
+/*
+ * VMware's Windows XP guest display driver (vmx_fb.dll) computes SVGA3D
+ * vertex element offsets when translating D3D8 D3DVSD_REG declarations using
+ * a 1-byte size for D3DVSDT_UBYTE4 (5) instead of 4 bytes.  Subsequent
+ * elements in the same stream therefore arrive shifted by -3 bytes per UBYTE4
+ * element (e.g. off=24 [UBYTE4], off=25 [FLOAT3], off=37 [FLOAT2] in a
+ * 48-byte stride instead of 24, 28, 40).  Native Windows d3d9.dll
+ * CreateVertexDeclaration() strictly requires DWORD-aligned element offsets
+ * ((Offset & 3) == 0) and fails with E_FAIL, and any backend that accepted
+ * those offsets would read misaligned attributes overlapping the UBYTE4 field.
+ *
+ * Detect and repair that exact 1-byte UBYTE4 stride bug per stream only when:
+ *   1. The stream contains at least one unaligned element offset,
+ *   2. Every (+3) shift is directly preceded by an offset group containing
+ *      SVGA3D_DECLTYPE_UBYTE4 with raw delta == 1 (mod 4) (covering both
+ *      adjacent fields and D3DVSD_SKIP(n) DWORD skips after UBYTE4), and
+ *   3. Every repaired element offset is DWORD-aligned, non-overlapping with
+ *      earlier offset groups, and fits within the stream stride.
+ * Otherwise leave the stream untouched.
+ */
+static void vmsvga3d_d3d9_repair_ubyte4_stream_offsets(
+    VMSVGA3DD3D9VertexElement *elements, uint32_t count, uint32_t stride)
+{
+    uint32_t order[SVGA3D_MAX_VERTEX_ARRAYS];
+    uint32_t repaired[SVGA3D_MAX_VERTEX_ARRAYS];
+    bool has_unaligned = false;
+    uint32_t i;
+    uint32_t shift = 0;
+    uint32_t prev_raw = 0;
+    uint32_t prev_group_end = 0;
+    bool prev_group_has_ubyte4 = false;
+
+    if (elements == NULL || count < 2u || count > SVGA3D_MAX_VERTEX_ARRAYS) {
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        if ((elements[i].offset & 3u) != 0u) {
+            has_unaligned = true;
+            break;
+        }
+    }
+    if (!has_unaligned) {
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        uint32_t j = i;
+        while (j > 0u &&
+               elements[order[j - 1u]].offset > elements[i].offset) {
+            order[j] = order[j - 1u];
+            j--;
+        }
+        order[j] = i;
+    }
+
+    for (i = 0; i < count; i++) {
+        const VMSVGA3DD3D9VertexElement *el = &elements[order[i]];
+        uint32_t raw = el->offset;
+        uint32_t elem_size = vmsvga3d_d3d9_decl_type_size(el->type);
+        uint32_t adj;
+
+        if (elem_size == 0u) {
+            return;
+        }
+
+        if (i == 0u) {
+            adj = raw;
+            if ((adj & 3u) != 0u ||
+                (stride != 0u && adj + elem_size > stride)) {
+                return;
+            }
+            prev_raw = raw;
+            prev_group_end = adj + elem_size;
+            prev_group_has_ubyte4 = (el->type == SVGA3D_DECLTYPE_UBYTE4);
+        } else if (raw == prev_raw) {
+            adj = raw + shift;
+            if (adj > UINT16_MAX || (adj & 3u) != 0u ||
+                (stride != 0u && adj + elem_size > stride)) {
+                return;
+            }
+            if (adj + elem_size > prev_group_end) {
+                prev_group_end = adj + elem_size;
+            }
+            if (el->type == SVGA3D_DECLTYPE_UBYTE4) {
+                prev_group_has_ubyte4 = true;
+            }
+        } else {
+            if (prev_group_has_ubyte4 && ((raw - prev_raw) & 3u) == 1u) {
+                shift += 3u;
+            }
+            adj = raw + shift;
+            if (adj > UINT16_MAX || (adj & 3u) != 0u ||
+                adj < prev_group_end ||
+                (stride != 0u && adj + elem_size > stride)) {
+                return;
+            }
+            prev_raw = raw;
+            prev_group_end = adj + elem_size;
+            prev_group_has_ubyte4 = (el->type == SVGA3D_DECLTYPE_UBYTE4);
+        }
+
+        repaired[i] = adj;
+    }
+
+    if (shift == 0u) {
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        elements[order[i]].offset = (uint16_t)repaired[i];
+    }
+}
+
 bool vmsvga3d_d3d9_vertex_layout(
     const SVGA3dVertexDecl *decls, uint32_t decl_count,
     const SVGA3dVertexDivisor *divisors, uint32_t divisor_count,
@@ -1796,6 +1941,8 @@ bool vmsvga3d_d3d9_vertex_layout(
                 return false;
             }
         }
+        vmsvga3d_d3d9_repair_ubyte4_stream_offsets(&elements[current],
+                                                   end - current, stride);
 
         current = end;
         stream_id++;
@@ -2511,6 +2658,11 @@ enum {
     D3D9_SHADER_OP_LOG = 0x000Fu,
     D3D9_SHADER_OP_LRP = 0x0012u,
     D3D9_SHADER_OP_FRC = 0x0013u,
+    D3D9_SHADER_OP_M4X4 = 0x0014u,
+    D3D9_SHADER_OP_M4X3 = 0x0015u,
+    D3D9_SHADER_OP_M3X4 = 0x0016u,
+    D3D9_SHADER_OP_M3X3 = 0x0017u,
+    D3D9_SHADER_OP_M3X2 = 0x0018u,
     D3D9_SHADER_OP_DCL = 0x001Fu,
     D3D9_SHADER_OP_DEFB = 0x002Fu,
     D3D9_SHADER_OP_DEFI = 0x0030u,
@@ -2532,6 +2684,8 @@ enum {
     D3D9_SHADER_INST_SIZE_MASK = 0x0F000000u,
     D3D9_SHADER_WRITEMASK_MASK = 0x000F0000u,
     D3D9_SHADER_WRITEMASK_X = 0x00010000u,
+    D3D9_SHADER_WRITEMASK_XY = 0x00030000u,
+    D3D9_SHADER_WRITEMASK_XYZ = 0x00070000u,
     D3D9_SHADER_WRITEMASK_ALL = 0x000F0000u,
     D3D9_SHADER_SWIZZLE_SHIFT = 16u,
     D3D9_SHADER_SWIZZLE_MASK = 0x00FF0000u,
@@ -3002,6 +3156,37 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                         dst_is_scalar_rastout = true;
                         if ((tok & D3D9_SHADER_WRITEMASK_MASK) !=
                             D3D9_SHADER_WRITEMASK_ALL) {
+                            tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
+                                  D3D9_SHADER_WRITEMASK_ALL;
+                        }
+                    } else if (op == D3D9_SHADER_OP_M4X3 ||
+                               op == D3D9_SHADER_OP_M3X3) {
+                        /*
+                         * D3D8 vs_1_x assemblers commonly emitted matrix ops
+                         * m4x3 / m3x3 with the default WRITEMASK_ALL (.xyzw),
+                         * whereas D3D9's validator requires exact .xyz (0x7).
+                         * Neither op writes .w, so narrowing .xyzw -> .xyz is
+                         * semantically lossless.
+                         */
+                        uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (mask == 0u || mask == D3D9_SHADER_WRITEMASK_ALL) {
+                            tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
+                                  D3D9_SHADER_WRITEMASK_XYZ;
+                        }
+                    } else if (op == D3D9_SHADER_OP_M3X2) {
+                        /*
+                         * Similarly, D3D9 requires exact .xy (0x3) for m3x2.
+                         */
+                        uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (mask == 0u || mask == D3D9_SHADER_WRITEMASK_ALL ||
+                            mask == D3D9_SHADER_WRITEMASK_XYZ) {
+                            tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
+                                  D3D9_SHADER_WRITEMASK_XY;
+                        }
+                    } else if (op == D3D9_SHADER_OP_M4X4 ||
+                               op == D3D9_SHADER_OP_M3X4) {
+                        uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (mask == 0u) {
                             tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
                                   D3D9_SHADER_WRITEMASK_ALL;
                         }
@@ -5059,35 +5244,6 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
     return true;
 }
 
-static uint32_t vmsvga3d_d3d9_decl_type_size(uint8_t decl_type)
-{
-    switch (decl_type) {
-    case 0:  /* D3DDECLTYPE_FLOAT1 */
-    case 4:  /* D3DDECLTYPE_D3DCOLOR */
-    case 5:  /* D3DDECLTYPE_UBYTE4 */
-    case 6:  /* D3DDECLTYPE_SHORT2 */
-    case 8:  /* D3DDECLTYPE_UBYTE4N */
-    case 9:  /* D3DDECLTYPE_SHORT2N */
-    case 11: /* D3DDECLTYPE_USHORT2N */
-    case 13: /* D3DDECLTYPE_UDEC3 */
-    case 14: /* D3DDECLTYPE_DEC3N */
-    case 15: /* D3DDECLTYPE_FLOAT16_2 */
-        return 4u;
-    case 1:  /* D3DDECLTYPE_FLOAT2 */
-    case 7:  /* D3DDECLTYPE_SHORT4 */
-    case 10: /* D3DDECLTYPE_SHORT4N */
-    case 12: /* D3DDECLTYPE_USHORT4N */
-    case 16: /* D3DDECLTYPE_FLOAT16_4 */
-        return 8u;
-    case 2:  /* D3DDECLTYPE_FLOAT3 */
-        return 12u;
-    case 3:  /* D3DDECLTYPE_FLOAT4 */
-        return 16u;
-    default:
-        return 0u;
-    }
-}
-
 static uint32_t vmsvga3d_d3d9_primitive_vertex_count(uint32_t d3d_primitive,
                                                      uint32_t primitive_count)
 {
@@ -6058,11 +6214,44 @@ VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
         goto out;
     }
 
-    declaration = vmsvga3d_dxvk_vertex_declaration_get_cached(s->dxvk,
-                                                               elements);
-    if (declaration == NULL) {
-        failure_stage = "get-vertex-declaration";
-        goto out;
+    {
+        static uint32_t vdecl_fail_trace_count;
+        int32_t vdecl_hr = 0;
+
+        if (!trace) {
+            vdecl_fail_trace_count = 0;
+        }
+        declaration = vmsvga3d_dxvk_vertex_declaration_get_cached_with_hr(
+            s->dxvk, elements, &vdecl_hr);
+        if (declaration == NULL) {
+            if (trace && vdecl_fail_trace_count < 16u) {
+                char el_buf[1024];
+                Y2KBoxLogBuf lb;
+
+                vdecl_fail_trace_count++;
+                y2k_lb_init(&lb, el_buf, sizeof(el_buf), true);
+                y2k_lb_printf(&lb,
+                              "VMVGA-D3D9-VDECL create-fail cid=%u hr=0x%08x "
+                              "decls=%u el=",
+                              cid, (uint32_t)vdecl_hr, vertex_decl_count);
+                for (i = 0; i < vertex_decl_count; i++) {
+                    if (i != 0u) {
+                        y2k_lb_ch(&lb, ' ');
+                    }
+                    y2k_lb_printf(&lb, "[%u:s=%u off=%u t=%u m=%u u=%u.%u]",
+                                  i, (uint32_t)elements[i].stream,
+                                  (uint32_t)elements[i].offset,
+                                  (uint32_t)elements[i].type,
+                                  (uint32_t)elements[i].method,
+                                  (uint32_t)elements[i].usage,
+                                  (uint32_t)elements[i].usage_index);
+                }
+                y2k_lb_ch(&lb, '\n');
+                y2k_lb_flush(&lb);
+            }
+            failure_stage = "get-vertex-declaration";
+            goto out;
+        }
     }
     if (!vmsvga3d_dxvk_vertex_declaration_bind(s->dxvk, declaration)) {
         failure_stage = "bind-vertex-declaration";
