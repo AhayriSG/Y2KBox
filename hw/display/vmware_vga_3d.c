@@ -120,6 +120,11 @@ typedef struct vmsvga3d_shader_s {
     uint32_t *bytecode;
     void *d3d9_native_shader;
     bool d3d9_failure_traced;
+    bool d3d9_created_normalized;
+    int32_t d3d9_raw_hr;
+    int32_t d3d9_norm_hr;
+    uint32_t d3d9_norm_dwords;
+    uint64_t trace_diag_capture_gen;
 } VMSVGA3DShader;
 
 typedef struct vmsvga3d_shader_constant_s {
@@ -211,6 +216,11 @@ typedef struct vmsvga3d_context_s {
     bool trace_snap_viewport_dirty;
     bool trace_snap_scissor_dirty;
     bool trace_snap_full;
+    uint32_t trace_last_vs_const_reg;
+    uint32_t trace_last_vs_const_count;
+    uint64_t trace_diag_capture_gen;
+    uint32_t trace_diag_shader_budget;
+    uint32_t trace_diag_texture_budget;
     bool viewport_valid;
     bool scissor_valid;
     bool z_range_valid;
@@ -448,6 +458,7 @@ typedef struct vmsvga3d_surface_s {
     uint64_t trace_vgpu9_last_present_3d_cmd;
     uint32_t trace_vgpu9_last_write_kind;
     uint32_t trace_vgpu9_last_write_cid;
+    uint64_t trace_tex_stats_capture_gen;
 } VMSVGA3DSurface;
 
 /* vmware_vga_vgpu10.c is included below after the legacy command handlers.
@@ -707,6 +718,10 @@ static void vmsvga3d_shader_native_reset_all(struct vmsvga_state_s *s)
 
                 vmsvga3d_dxvk_shader_destroy(shader->d3d9_native_shader);
                 shader->d3d9_native_shader = NULL;
+                shader->d3d9_created_normalized = false;
+                shader->d3d9_raw_hr = 0;
+                shader->d3d9_norm_hr = 0;
+                shader->d3d9_norm_dwords = 0;
             }
         }
     }

@@ -1171,6 +1171,247 @@ static void test_randomized_vgpu9_stress(void)
     }
 }
 
+static void test_diag_texture_mip0_stats(void)
+{
+    const char *T = "diag_texture_mip0_stats";
+    VMSVGA3DD3D9TextureMip0Stats stats;
+
+    /* A8R8G8B8 with all-zero alpha vs opaque RGB: must expose nz_alpha=0. */
+    {
+        uint32_t px[16];
+        uint32_t i;
+        for (i = 0u; i < 16u; i++) {
+            px[i] = 0x00112233u + i;
+        }
+        CHECK(T,
+              vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_A8R8G8B8, 4u, 4u, 16u,
+                                                 (const uint8_t *)px,
+                                                 sizeof(px), &stats),
+              "A8R8G8B8 zero-alpha inspect failed");
+        CHECK(T, stats.sampled_pixels == 16u && stats.nonzero_rgb_pixels == 16u,
+              "A8R8G8B8 zero-alpha rgb count mismatch");
+        CHECK(T,
+              stats.nonzero_alpha_pixels == 0u && stats.min_alpha == 0u &&
+                  stats.max_alpha == 0u && stats.sample_first == 0x00112233u &&
+                  stats.sample_last == 0x00112242u,
+              "A8R8G8B8 zero-alpha stats mismatch");
+    }
+
+    /* A8R8G8B8 mixed alpha with padded pitch. */
+    {
+        uint8_t buf[4 * 24];
+        uint32_t y;
+        memset(buf, 0, sizeof(buf));
+        for (y = 0u; y < 4u; y++) {
+            uint32_t row_px[4] = {
+                0x00000000u,
+                0x80203040u,
+                0xFF556677u,
+                0xFF000000u,
+            };
+            memcpy(buf + (size_t)y * 24u, row_px, sizeof(row_px));
+        }
+        CHECK(T,
+              vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_A8R8G8B8, 4u, 4u, 24u,
+                                                 buf, sizeof(buf), &stats),
+              "A8R8G8B8 padded inspect failed");
+        CHECK(T,
+              stats.sampled_pixels == 16u && stats.nonzero_rgb_pixels == 8u &&
+                  stats.nonzero_alpha_pixels == 12u &&
+                  stats.full_alpha_pixels == 8u && stats.min_alpha == 0u &&
+                  stats.max_alpha == 255u && stats.sample_mid == 0xFF556677u,
+              "A8R8G8B8 padded stats mismatch");
+    }
+
+    /* X8R8G8B8 treats alpha as implicit 255 even when top byte is 0. */
+    {
+        uint32_t px[4] = { 0x00010203u, 0x00000000u, 0x00ABCDEFu, 0x00102030u };
+        CHECK(T,
+              vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_X8R8G8B8, 2u, 2u, 8u,
+                                                 (const uint8_t *)px,
+                                                 sizeof(px), &stats),
+              "X8R8G8B8 inspect failed");
+        CHECK(T,
+              stats.nonzero_rgb_pixels == 3u &&
+                  stats.nonzero_alpha_pixels == 4u &&
+                  stats.full_alpha_pixels == 4u && stats.min_alpha == 255u,
+              "X8R8G8B8 alpha mismatch");
+    }
+
+    /* 16-bit A1R5G5B5 and A4R4G4B4 formats. */
+    {
+        uint16_t px1555[4] = { 0x001Fu, 0x801Fu, 0x0000u, 0x8000u };
+        uint16_t px4444[4] = { 0x0123u, 0xF123u, 0x8000u, 0x0000u };
+        CHECK(T,
+              vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_A1R5G5B5, 2u, 2u, 4u,
+                                                 (const uint8_t *)px1555,
+                                                 sizeof(px1555), &stats),
+              "A1R5G5B5 inspect failed");
+        CHECK(T,
+              stats.nonzero_rgb_pixels == 2u &&
+                  stats.nonzero_alpha_pixels == 2u && stats.min_alpha == 0u &&
+                  stats.max_alpha == 255u,
+              "A1R5G5B5 stats mismatch");
+        CHECK(T,
+              vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_A4R4G4B4, 2u, 2u, 4u,
+                                                 (const uint8_t *)px4444,
+                                                 sizeof(px4444), &stats),
+              "A4R4G4B4 inspect failed");
+        CHECK(T,
+              stats.nonzero_rgb_pixels == 2u &&
+                  stats.nonzero_alpha_pixels == 2u &&
+                  stats.full_alpha_pixels == 1u && stats.min_alpha == 0u &&
+                  stats.max_alpha == 255u,
+              "A4R4G4B4 stats mismatch");
+    }
+
+    /* Truncated/unsupported/invalid inputs fail safely without OOB reads. */
+    {
+        uint8_t tiny[4] = { 0 };
+        CHECK(T,
+              !vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_A8R8G8B8, 4u, 4u, 16u,
+                                                  tiny, sizeof(tiny), &stats),
+              "truncated A8R8G8B8 should fail");
+        CHECK(T,
+              !vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_DXT1, 4u, 4u, 8u,
+                                                  tiny, sizeof(tiny), &stats),
+              "unsupported DXT1 should fail");
+        CHECK(T,
+              !vmsvga3d_d3d9_inspect_texture_mip0(SVGA3D_A8R8G8B8, 0u, 4u, 16u,
+                                                  tiny, sizeof(tiny), &stats),
+              "zero width should fail");
+    }
+}
+
+static void test_diag_vertex_sampling(void)
+{
+    const char *T = "diag_vertex_sampling";
+
+    /* PES 3 3-bone stride=48 indexed draw with indices well above 0 (ignores
+     * rangeHint mismatch and decodes exact UBYTE4 bone indices + floats). */
+    {
+        SVGA3dVertexDecl decls[5] = {
+            make_decl(19u, 48u, 0u, SVGA3D_DECLTYPE_FLOAT3,
+                      SVGA3D_DECLUSAGE_POSITION, 0u),
+            make_decl(19u, 48u, 12u, SVGA3D_DECLTYPE_FLOAT3,
+                      SVGA3D_DECLUSAGE_BLENDWEIGHT, 0u),
+            make_decl(19u, 48u, 24u, SVGA3D_DECLTYPE_UBYTE4,
+                      SVGA3D_DECLUSAGE_BLENDINDICES, 0u),
+            make_decl(19u, 48u, 25u, SVGA3D_DECLTYPE_FLOAT3,
+                      SVGA3D_DECLUSAGE_NORMAL, 0u),
+            make_decl(19u, 48u, 37u, SVGA3D_DECLTYPE_FLOAT2,
+                      SVGA3D_DECLUSAGE_PSIZE, 0u),
+        };
+        VMSVGA3DD3D9VertexElement elements[6];
+        VMSVGA3DD3D9VertexStream streams[5];
+        uint32_t stream_count = 0u;
+        uint8_t vb[16 * 48];
+        uint16_t ib[6] = { 12u, 10u, 15u, 11u, 13u, 14u };
+        const uint8_t *sdata[1] = { vb };
+        size_t ssizes[1] = { sizeof(vb) };
+        VMSVGA3DD3D9VertexSample sample;
+        float pos[3] = { 12.5f, 340.25f, -18.75f };
+        float wt[3] = { 0.6f, 0.3f, 0.1f };
+        uint8_t bones[4] = { 3u, 9u, 15u, 0u };
+        float nrm[3] = { 0.0f, 1.0f, 0.0f };
+        float uv[2] = { 0.25f, 0.75f };
+
+        memset(vb, 0, sizeof(vb));
+        memcpy(vb + 12u * 48u + 0u, pos, sizeof(pos));
+        memcpy(vb + 12u * 48u + 12u, wt, sizeof(wt));
+        memcpy(vb + 12u * 48u + 24u, bones, sizeof(bones));
+        memcpy(vb + 12u * 48u + 28u, nrm, sizeof(nrm));
+        memcpy(vb + 12u * 48u + 40u, uv, sizeof(uv));
+
+        CHECK(T,
+              vmsvga3d_d3d9_vertex_layout(decls, 5u, NULL, 0u, elements, 6u,
+                                          streams, 5u, &stream_count) &&
+                  stream_count == 1u,
+              "layout failed (stream_count=%u)", stream_count);
+        CHECK(T,
+              vmsvga3d_d3d9_sample_draw_vertex(
+                  elements, 5u, streams, stream_count, sdata, ssizes, true,
+                  (const uint8_t *)ib, sizeof(ib), sizeof(uint16_t), 0u, 6u,
+                  0, 0u, &sample),
+              "indexed sample failed");
+        CHECK(T,
+              sample.valid && sample.indexed && sample.index_bounds_valid &&
+                  sample.raw_index == 12u && sample.vertex_index == 12 &&
+                  sample.scanned_min_idx == 10u &&
+                  sample.scanned_max_idx == 15u && sample.elem_count == 5u,
+              "indexed sample header mismatch");
+        CHECK(T,
+              sample.elem_ok[0] && sample.elem_f[0][0] == 12.5f &&
+                  sample.elem_f[0][1] == 340.25f &&
+                  sample.elem_f[0][2] == -18.75f,
+              "sample position mismatch");
+        CHECK(T,
+              sample.elem_ok[2] && (sample.elem_u32[2] & 0xFFu) == 3u &&
+                  ((sample.elem_u32[2] >> 8) & 0xFFu) == 9u &&
+                  ((sample.elem_u32[2] >> 16) & 0xFFu) == 15u,
+              "sample UBYTE4 mismatch");
+        CHECK(T,
+              sample.elem_ok[4] && sample.elem_f[4][0] == 0.25f &&
+                  sample.elem_f[4][1] == 0.75f,
+              "sample UV mismatch");
+
+        /* Negative base_vertex_index producing vidx < 0 stays safe (elem_ok=0). */
+        CHECK(T,
+              vmsvga3d_d3d9_sample_draw_vertex(
+                  elements, 5u, streams, stream_count, sdata, ssizes, true,
+                  (const uint8_t *)ib, sizeof(ib), sizeof(uint16_t), 0u, 6u,
+                  -20, 0u, &sample),
+              "negative base_vertex_index should return valid header");
+        CHECK(T, sample.vertex_index == -8 && !sample.elem_ok[0],
+              "negative vidx must mark elem_ok false");
+
+        /* OOB start_index fails cleanly without reading past index buffer. */
+        CHECK(T,
+              !vmsvga3d_d3d9_sample_draw_vertex(
+                  elements, 5u, streams, stream_count, sdata, ssizes, true,
+                  (const uint8_t *)ib, sizeof(ib), sizeof(uint16_t), 100u, 6u,
+                  0, 0u, &sample),
+              "OOB start_index should fail");
+    }
+
+    /* Randomized bounds/fuzz stress for both diagnostic helpers. */
+    {
+        uint64_t rng = g_seed ^ 0x51A75D1A9ULL;
+        uint8_t buf[256];
+        uint32_t iter;
+
+        for (iter = 0u; iter < sizeof(buf); iter++) {
+            buf[iter] = (uint8_t)(xorshift64(&rng) & 0xFFu);
+        }
+        for (iter = 0u; iter < 500u; iter++) {
+            SVGA3dSurfaceFormat fmts[] = {
+                SVGA3D_A8R8G8B8, SVGA3D_X8R8G8B8, SVGA3D_A1R5G5B5,
+                SVGA3D_A4R4G4B4, SVGA3D_R5G6B5,   SVGA3D_LUMINANCE8_ALPHA8,
+                SVGA3D_LUMINANCE8, SVGA3D_P8,     SVGA3D_DXT1,
+            };
+            VMSVGA3DD3D9TextureMip0Stats st;
+            SVGA3dSurfaceFormat fmt =
+                fmts[(uint32_t)(xorshift64(&rng) %
+                                (sizeof(fmts) / sizeof(fmts[0])))];
+            uint32_t w = (uint32_t)(xorshift64(&rng) % 17u);
+            uint32_t h = (uint32_t)(xorshift64(&rng) % 17u);
+            uint32_t pitch = (uint32_t)(xorshift64(&rng) % 128u);
+            size_t dsz = (size_t)(xorshift64(&rng) % (sizeof(buf) + 1u));
+            bool ok = vmsvga3d_d3d9_inspect_texture_mip0(fmt, w, h, pitch, buf,
+                                                         dsz, &st);
+            if (ok) {
+                CHECK(T,
+                      st.sampled_pixels > 0u &&
+                          st.nonzero_rgb_pixels <= st.sampled_pixels &&
+                          st.nonzero_alpha_pixels <= st.sampled_pixels &&
+                          st.full_alpha_pixels <= st.nonzero_alpha_pixels &&
+                          st.min_alpha <= st.max_alpha,
+                      "rand tex stats invariant failed iter=%u", iter);
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1185,6 +1426,8 @@ int main(int argc, char **argv)
     test_matrix_op_writemask_variants();
     test_ubyte4_offset_edge_cases_and_safety();
     test_randomized_vgpu9_stress();
+    test_diag_texture_mip0_stats();
+    test_diag_vertex_sampling();
 
     if (g_failures != 0u) {
         fprintf(stderr, "test_vmsvga_vgpu9_legacy: %u failure(s) (seed=0x%"

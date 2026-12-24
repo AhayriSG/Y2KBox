@@ -602,6 +602,55 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     const SVGA3dVertexDecl *vertex_decls, uint32_t vertex_decl_count,
     uint32_t *dst, uint32_t dst_capacity, uint32_t *out_dwords);
 
+typedef struct vmsvga3d_d3d9_texture_mip0_stats_s {
+    bool supported;
+    uint32_t width;
+    uint32_t height;
+    uint32_t sampled_pixels;
+    uint32_t nonzero_rgb_pixels;
+    uint32_t nonzero_alpha_pixels;
+    uint32_t full_alpha_pixels;
+    uint8_t min_alpha;
+    uint8_t max_alpha;
+    uint32_t sample_first;
+    uint32_t sample_mid;
+    uint32_t sample_last;
+} VMSVGA3DD3D9TextureMip0Stats;
+
+bool vmsvga3d_d3d9_inspect_texture_mip0(SVGA3dSurfaceFormat format,
+                                        uint32_t width, uint32_t height,
+                                        uint32_t pitch, const uint8_t *data,
+                                        size_t data_size,
+                                        VMSVGA3DD3D9TextureMip0Stats *out);
+
+#define VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS 8u
+
+typedef struct vmsvga3d_d3d9_vertex_sample_s {
+    bool valid;
+    bool indexed;
+    bool index_bounds_valid;
+    uint32_t raw_index;
+    int64_t vertex_index;
+    uint32_t scanned_min_idx;
+    uint32_t scanned_max_idx;
+    uint32_t elem_count;
+    uint8_t elem_type[VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS];
+    uint8_t elem_usage[VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS];
+    uint8_t elem_usage_index[VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS];
+    float elem_f[VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS][4];
+    uint32_t elem_u32[VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS];
+    bool elem_ok[VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS];
+} VMSVGA3DD3D9VertexSample;
+
+bool vmsvga3d_d3d9_sample_draw_vertex(
+    const VMSVGA3DD3D9VertexElement *elements, uint32_t element_count,
+    const VMSVGA3DD3D9VertexStream *streams, uint32_t stream_count,
+    const uint8_t *const *stream_data, const size_t *stream_sizes,
+    bool indexed, const uint8_t *index_data, size_t index_size,
+    uint32_t index_width, uint32_t start_index, uint32_t index_count,
+    int32_t base_vertex_index, uint32_t nonindexed_start_vertex,
+    VMSVGA3DD3D9VertexSample *out);
+
 
 /* VGPU9 execution boundary used by the generic SVGA3D command layer. */
 bool vmsvga3d_d3d9_runtime_surface_info(

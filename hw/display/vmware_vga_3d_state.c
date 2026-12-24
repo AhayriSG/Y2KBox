@@ -2496,6 +2496,11 @@ static bool vmsvga3d_state_set_shader_const(
         return false;
     }
 
+    if (type == SVGA3D_SHADERTYPE_VS && ctype == SVGA3D_CONST_TYPE_FLOAT) {
+        context->trace_last_vs_const_reg = reg;
+        context->trace_last_vs_const_count = count;
+    }
+
     for (i = 0; i < count; i++) {
         uint32_t slot = reg + i;
 
