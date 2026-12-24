@@ -1,6 +1,6 @@
 # Y2KBox work log (newest entries at the bottom; append, never rewrite history)
 
-**Diagnostic evidence archive:** Historical files formerly stored under `logs/captures/` were moved to the [Y2KBox-logs historical archive](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old), retaining their filenames. Older entries below may still mention the former source-repository paths; use the filename to locate the corresponding archived file. New investigation evidence belongs in the [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox), organized by game/application and issue. Keep this worklog as the chronological record; do not add capture files to the Y2KBox source repository.
+**Diagnostic evidence archive:** Historical files formerly stored under `logs/captures/` were moved to the [Y2KBox-logs historical archive](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old), retaining their filenames. Older entries below may still mention the former source-repository paths; use the filename to locate the corresponding archived file. New investigation evidence belongs in the [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), organized by game/application and issue. Keep this worklog as the chronological record; do not add capture files to the Y2KBox source repository.
 
 Format: `date | who | commit | what / result / evidence`.
 Every session MUST append here before stopping (see [HANDOFF.md — Session Handoff Protocol](HANDOFF.md#1-session-handoff-protocol-before-budget-ends)).
