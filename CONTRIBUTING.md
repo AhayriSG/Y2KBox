@@ -20,6 +20,11 @@ The owner reviews and merges agent pull requests.
 3. **Open a pull request against `main`.** Explain the problem, the approach,
    relevant task or issue, compatibility impact, and the tests performed.
    Include screenshots or logs when they materially help review.
+   Keep diagnostic evidence separate from source changes. If logs, guest traces,
+   or screenshots are needed for review, add the relevant files to the separate
+   [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), organized by
+   game/application and issue, and link them from the pull request. Historical
+   captures from the former `logs/captures/` directory are in its [`old/` archive](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old).
 4. **Let GitHub Actions validate the proposed change.** Required PR checks must
    pass before merging. If a check fails, investigate and fix it rather than
    treating unrelated or pre-existing failures as approval.
