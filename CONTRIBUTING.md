@@ -64,3 +64,33 @@ files, credentials, or sensitive host resources to an untrusted build.
 Maintainers may merge a contribution only after reviewing the diff, required CI
 checks, relevant build artifacts, and any additional runtime evidence warranted
 by the risk and scope of the change.
+
+## Specialized CPU verification contributions
+
+Most compatibility investigations do not require changes to CPU emulation or the CI verification system. If evidence points to a CPU-emulation issue—particularly under **Windows TCG**—a contributor can work with a coding agent on targeted CI-only test coverage.
+
+Relevant verification areas include:
+
+- x87/FPU verification
+- MMX verification
+- SSE/SSE2 verification
+- Unified x87/MMX/SSE/SSE2 extended verification
+- **CPUBurn strict verification** (cpuburn-test), covering CPU-emulation stability under sustained workloads across supported execution modes
+
+Y2KBox also has a separate **SVGA FIFO, BQL, and SDL2 concurrency verification** stage:
+
+- **Layer A:** Unit and model verification
+- **Layer B:** Stress testing
+- **Layer C:** AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan)
+- **Layer D:** ThreadSanitizer (TSan) and multi-seed verification
+
+These tests belong in the CI verification system. Do not add unnecessary runtime checks or change the normal user's configuration just to expand verification coverage. CPU and concurrency changes must follow the mandatory requirements in the repository's agent/developer guidance and pass the required CI stages.
+
+### Physical Pentium 4 Northwood reference testing
+
+If you own or can access a physical Pentium 4 Northwood system with a 32-bit Windows XP installation, you may be able to help establish a hardware reference for Y2KBox's xp-p4 CPU target.
+
+GitHub-hosted runners provide modern x86 host CPU references, but they do not provide a physical Pentium 4 Northwood. The existing CI reference command therefore reports the physical Northwood reference as unavailable/not executed.
+
+A hardware contribution would involve running the relevant x87/FPU, SSE/SSE2, MMX, and unified x87/MMX/SSE/SSE2 extended verification tests on the actual Northwood system, then contributing the resulting reference data and verification support through a pull request. Clearly document the physical system and test provenance; emulator-generated results are not a substitute for a physical hardware reference.
+
