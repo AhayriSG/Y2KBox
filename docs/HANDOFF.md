@@ -11,6 +11,7 @@ Keep each project record in its canonical document; do not duplicate detailed hi
 
 - `TASKS.md` is the current work queue. Record each task's purpose, current status, important active constraints or blockers, and a concise **Resume here** instruction. When relevant, include direct links to the corresponding `WORKLOG.md` session anchors. Do not include per-session implementation narratives, detailed test results, benchmark tables, or PR-session summaries.
 - `WORKLOG.md` is the canonical, append-only record of implementation sessions, investigations, decisions, captures, benchmark results, verification, and PR work. Put detailed chronology and supporting evidence there.
+- Diagnostic files themselves live in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), not in the Y2KBox source tree. Historical captures are under [`old/`](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old); organize new evidence by game/application and issue. Keep `WORKLOG.md` as the chronological record and link to the relevant evidence there.
 - `WORKLOG_INDEX.md` is topic-based navigation into `WORKLOG.md`. Provide concise topic descriptions, useful pointers, and direct links to relevant sessions or sections. Do not reproduce session narratives or become a second chronological worklog.
 - `WORKLOAD_ACTIVE_SESSION.md` is a concise, replaceable handoff containing the next session's immediate focus and resume instructions. It is not a session archive, task tracker, or second permanent worklog. Link to relevant worklog sessions when additional context is needed.
 
@@ -564,6 +565,8 @@ Shader and post-processing integration
 ### 4. Diagnostic Logging
 
 Current user-facing capture instructions are in the README FAQ ("How do I capture diagnostic logs and performance information?"). Current implementation scope and acceptance status belong in T19 in `TASKS.md`; detailed implementation and capture history belongs in `WORKLOG.md` (including Sessions 119 and 124–128 and Session 174).
+
+Store diagnostic logs, guest traces, and shared screenshots in the separate [Y2KBox-logs repository](https://github.com/AhayriSG/Y2KBox-logs), not in the Y2KBox source repository. Historical captures from the former `logs/captures/` directory are in [`old/`](https://github.com/AhayriSG/Y2KBox-logs/tree/main/old); organize new investigation evidence by game/application and issue.
 
 Two easy-to-break rules:
 
