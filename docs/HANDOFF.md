@@ -59,7 +59,7 @@ Before modifying SVGA FIFO synchronization, VMVGA BQL/device-lock handling, Scre
 - For performance optimizations, prove the optimized path is actually exercised and compare equivalent workloads/configurations with the optimization enabled and disabled. Never trade lock safety, ordering, teardown correctness, or failure containment for throughput.
 - Identify and run the relevant Windows XP guest scenarios when changes affect display transitions, SDL lifecycle, or previously observed freeze/deadlock behavior. Record what was actually tested; hosted CI cannot replace this runtime validation.
 
-**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`xp/bench/README.md`](../xp/bench/README.md); the completed T33b verification work is recorded in [WORKLOG Session 218](WORKLOG.md#session-218--fix-directdraw-3661-8-bit-svga3d_p8-screen-freeze-palette-invalidation-directdrawcreate-guest-hook--t33b-screen-target-ci-suite) in the same PR/commit series.
+**Mandatory T33b verification policy:** Every code change or optimization affecting these subsystems must satisfy the T33b verification gate in [`xp/bench/README.md`](../xp/bench/README.md); the completed T33b verification work is recorded in [WORKLOG Session 218](WORKLOG.md#session-218--fix-directdraw-3661-8-bit-svga3d_p8-screen-freeze-palette-invalidation-directdrawcreate-guest-hook--t33b-screen-target-ci-suite).
 
 At minimum:
 - Run `bash xp/bench/run_concurrency_verify.sh --mode all` on Linux.
