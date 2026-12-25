@@ -6512,6 +6512,75 @@ static void vmsvga3d_dxvk_trace_vs_draw_diag(
         (uint32_t)shader->d3d9_raw_hr, (uint32_t)shader->d3d9_norm_hr,
         shader->d3d9_norm_dwords, context->trace_last_vs_const_reg,
         context->trace_last_vs_const_count);
+    {
+        uint32_t face;
+        uint32_t valid_mats = 0u;
+        uint32_t light;
+        uint32_t enabled_lights = 0u;
+
+        for (face = 0u; face < SVGA3D_FACE_MAX; face++) {
+            if (context->material[face].valid) {
+                valid_mats++;
+            }
+        }
+        if (valid_mats == 0u) {
+            y2kbox_diag_log_printf_guaranteed(
+                "VMVGA-D3D9-MATERIAL-STATE seq=%llu cid=%u shid=%u valid=0\n",
+                (unsigned long long)seq, cid, shader->shid);
+        } else {
+            for (face = 0u; face < SVGA3D_FACE_MAX; face++) {
+                const SVGA3dMaterial *mat = &context->material[face].material;
+                if (!context->material[face].valid) {
+                    continue;
+                }
+                y2kbox_diag_log_printf_guaranteed(
+                    "VMVGA-D3D9-MATERIAL-STATE seq=%llu cid=%u shid=%u "
+                    "valid=%u face=%u d=(%.5g,%.5g,%.5g,%.5g) "
+                    "a=(%.5g,%.5g,%.5g,%.5g) s=(%.5g,%.5g,%.5g,%.5g) "
+                    "e=(%.5g,%.5g,%.5g,%.5g) p=%.5g\n",
+                    (unsigned long long)seq, cid, shader->shid, valid_mats,
+                    face, (double)mat->diffuse[0], (double)mat->diffuse[1],
+                    (double)mat->diffuse[2], (double)mat->diffuse[3],
+                    (double)mat->ambient[0], (double)mat->ambient[1],
+                    (double)mat->ambient[2], (double)mat->ambient[3],
+                    (double)mat->specular[0], (double)mat->specular[1],
+                    (double)mat->specular[2], (double)mat->specular[3],
+                    (double)mat->emissive[0], (double)mat->emissive[1],
+                    (double)mat->emissive[2], (double)mat->emissive[3],
+                    (double)mat->shininess);
+            }
+        }
+        for (light = 0u; light < SVGA3D_NUM_LIGHTS; light++) {
+            const VMSVGA3DLightState *ls = &context->light[light];
+            if (!ls->enabled_valid || ls->enabled == 0u) {
+                continue;
+            }
+            enabled_lights++;
+            if (enabled_lights <= 4u) {
+                const SVGA3dLightData *ld = &ls->data;
+                y2kbox_diag_log_printf_guaranteed(
+                    "VMVGA-D3D9-LIGHT-STATE seq=%llu cid=%u shid=%u idx=%u "
+                    "data_valid=%u type=%u dir=(%.5g,%.5g,%.5g) "
+                    "d=(%.5g,%.5g,%.5g,%.5g) a=(%.5g,%.5g,%.5g,%.5g) "
+                    "s=(%.5g,%.5g,%.5g,%.5g)\n",
+                    (unsigned long long)seq, cid, shader->shid, light,
+                    ls->data_valid ? 1u : 0u, (unsigned)ld->type,
+                    (double)ld->direction[0], (double)ld->direction[1],
+                    (double)ld->direction[2], (double)ld->diffuse[0],
+                    (double)ld->diffuse[1], (double)ld->diffuse[2],
+                    (double)ld->diffuse[3], (double)ld->ambient[0],
+                    (double)ld->ambient[1], (double)ld->ambient[2],
+                    (double)ld->ambient[3], (double)ld->specular[0],
+                    (double)ld->specular[1], (double)ld->specular[2],
+                    (double)ld->specular[3]);
+            }
+        }
+        if (enabled_lights == 0u) {
+            y2kbox_diag_log_printf_guaranteed(
+                "VMVGA-D3D9-LIGHT-STATE seq=%llu cid=%u shid=%u enabled=0\n",
+                (unsigned long long)seq, cid, shader->shid);
+        }
+    }
 
     if (shader->bytecode != NULL && src_dwords != 0u) {
         char label[32];

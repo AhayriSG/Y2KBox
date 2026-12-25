@@ -275,6 +275,36 @@ static DWORD WINAPI fake_mci_send_str(LPCSTR cmd, LPSTR ret_buf, UINT ret_len, H
     return fake_mci_err;
 }
 
+static HRESULT WINAPI fake_d3d8_set_material(void *self, const Y2KD3DMaterial8 *mat)
+{
+    (void)self;
+    return mat ? S_OK : E_INVALIDARG;
+}
+
+static HRESULT WINAPI fake_d3d8_create_vs(void *self, const DWORD *decl,
+                                          const DWORD *func, DWORD *handle,
+                                          DWORD usage)
+{
+    (void)self; (void)decl; (void)func; (void)usage;
+    if (handle) {
+        *handle = 0x101u;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI fake_d3d8_set_vs(void *self, DWORD handle)
+{
+    (void)self; (void)handle;
+    return S_OK;
+}
+
+static HRESULT WINAPI fake_d3d8_set_vs_const(void *self, DWORD reg,
+                                             const void *data, DWORD count)
+{
+    (void)self; (void)reg; (void)data; (void)count;
+    return S_OK;
+}
+
 int main(void)
 {
     char objects[8193];
@@ -284,7 +314,7 @@ int main(void)
     Y2KLockBucket max[2][Y2K_LOCK_TYPES][Y2K_LOCK_FLAGS] = {{{{0}}}};
     Y2KLockBucket submit[2][Y2K_SUB_TYPES] = {{{0}}};
     unsigned long long vp[Y2K_VP_SOURCES][Y2K_VP_VALUES] = {{0}};
-    void *device_slots[52] = {0};
+    void *device_slots[84] = {0};
     void **device = device_slots;
     unsigned i;
     DWORD wait;
@@ -986,6 +1016,96 @@ int main(void)
         g_flusher_started = saved_flusher;
         g_d3d_device_created = saved_d3d_created;
         g_api = saved_api;
+    }
+
+    /* D3D8 shader/material/caps diagnostic hook & declaration parser tests. */
+    {
+        Y2KD3D8DeclSummary ds;
+        DWORD decl_with_const[12];
+        float zero_v[4] = { 0.0f, -0.0f, 0.0f, 0.0f };
+        float nz_v[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        float const_block[8 * 4];
+        Y2KD3DMaterial8 mat;
+        DWORD vs_handle = 0;
+        DWORD func_tok = 0xFFFE0101u;
+        LONG saved_trace_state = g_d3d8_trace_state;
+        unsigned before_patches;
+
+        parse_d3d8_vs_decl(NULL, &ds);
+        if (ds.decl_dwords != 0 || ds.const_ops != 0) {
+            return 54;
+        }
+        if (d3d8_vec4_nonzero(zero_v) != 0 || d3d8_vec4_nonzero(nz_v) != 1) {
+            return 54;
+        }
+        /* D3DVSD_STREAM(0), D3DVSD_CONST(73, 1) + 4 floats, D3DVSD_END() */
+        decl_with_const[0] = (1u << 29) | 0u;
+        decl_with_const[1] = (4u << 29) | (1u << 25) | 73u;
+        {
+            float c73[4] = { 0.5f, 0.6f, 0.7f, 1.0f };
+            memcpy(&decl_with_const[2], c73, sizeof(c73));
+        }
+        decl_with_const[6] = 0xFFFFFFFFu;
+        parse_d3d8_vs_decl(decl_with_const, &ds);
+        if (ds.decl_dwords != 7u || ds.const_ops != 1u ||
+            !ds.has_first_const || ds.first_const_addr != 73u ||
+            ds.first_const_cnt != 1u || ds.first_const_vec[0] < 0.49f ||
+            ds.first_const_vec[3] < 0.99f) {
+            return 55;
+        }
+
+        /* Keep trace file disabled during unit test so no C:\ file is written. */
+        g_d3d8_trace_state = 1;
+        before_patches = patch_calls;
+        on_d3d8_device_created(device);
+        if (patch_calls != before_patches) {
+            return 56;
+        }
+
+        g_orig_hook_D8SetMaterial = (void *)fake_d3d8_set_material;
+        g_orig_hook_D8CreateVertexShader = (void *)fake_d3d8_create_vs;
+        g_orig_hook_D8SetVertexShader = (void *)fake_d3d8_set_vs;
+        g_orig_hook_D8SetVertexShaderConstant = (void *)fake_d3d8_set_vs_const;
+
+        memset(&mat, 0, sizeof(mat));
+        mat.diffuse[0] = 0.8f;
+        mat.diffuse[3] = 1.0f;
+        if (hook_D8SetMaterial(device, &mat) != S_OK ||
+            g_d3d8_setmat_calls != 1 || g_d3d8_setmat_nz != 1 ||
+            g_d3d8_setmat_fail != 0) {
+            return 57;
+        }
+        if (hook_D8CreateVertexShader(device, decl_with_const, &func_tok,
+                                      &vs_handle, 0) != S_OK ||
+            vs_handle != 0x101u || g_d3d8_createvs_calls != 1) {
+            return 58;
+        }
+        if (hook_D8SetVertexShader(device, vs_handle) != S_OK ||
+            (DWORD)g_d3d8_last_vs_handle != 0x101u) {
+            return 59;
+        }
+        memset(const_block, 0, sizeof(const_block));
+        /* c72..c75 all zero */
+        if (hook_D8SetVertexShaderConstant(device, 72u, const_block, 4u) != S_OK ||
+            g_d3d8_vsconst_mat_calls != 1 || g_d3d8_vsconst_mat_nz != 0) {
+            return 60;
+        }
+        /* c74 non-zero inside c72..c75 */
+        const_block[2 * 4 + 3] = 1.0f;
+        if (hook_D8SetVertexShaderConstant(device, 72u, const_block, 4u) != S_OK ||
+            g_d3d8_vsconst_mat_calls != 2 || g_d3d8_vsconst_mat_nz != 1) {
+            return 61;
+        }
+        /* Non-overlapping range c0..c1 does not increment mat_calls; deduplicates range. */
+        if (hook_D8SetVertexShaderConstant(device, 0u, const_block, 2u) != S_OK ||
+            hook_D8SetVertexShaderConstant(device, 0u, const_block, 2u) != S_OK ||
+            g_d3d8_vsconst_mat_calls != 2 ||
+            g_d3d8_vsconst_ranges[0] != (LONG)((72u << 16) | 4u) ||
+            g_d3d8_vsconst_ranges[1] != (LONG)((0u << 16) | 2u) ||
+            g_d3d8_vsconst_ranges[2] != 0) {
+            return 62;
+        }
+        g_d3d8_trace_state = saved_trace_state;
     }
 
     puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing and bounded trace accounting OK");
