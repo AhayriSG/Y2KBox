@@ -1751,7 +1751,10 @@ static void trace_d3d8_caps(void *device)
         return;
     }
     saved_error = GetLastError();
-    get_caps = (GetDeviceCapsFn)(*(void ***)device)[7];
+    {
+        void **vtbl = *(void ***)device;
+        get_caps = vtbl ? (GetDeviceCapsFn)vtbl[7] : NULL;
+    }
     memset(&caps, 0, sizeof(caps));
     hr = get_caps ? get_caps(device, &caps) : E_FAIL;
     trace_d3d8_kernel_module_map();
@@ -1804,8 +1807,11 @@ static void trace_d3d8_present_snapshot(void *device)
     saved_error = GetLastError();
     memset(&mat, 0, sizeof(mat));
     memset(c72_75, 0, sizeof(c72_75));
-    get_mat = (GetMaterialFn)(*(void ***)device)[43];
-    get_vc = (GetVSConstFn)(*(void ***)device)[80];
+    {
+        void **vtbl = *(void ***)device;
+        get_mat = vtbl ? (GetMaterialFn)vtbl[43] : NULL;
+        get_vc = vtbl ? (GetVSConstFn)vtbl[80] : NULL;
+    }
     if (get_mat) {
         hr_mat = get_mat(device, &mat);
     }

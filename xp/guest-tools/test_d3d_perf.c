@@ -1039,7 +1039,7 @@ int main(void)
             return 54;
         }
         /* D3DVSD_STREAM(0), D3DVSD_CONST(73, 1) + 4 floats, D3DVSD_END() */
-        decl_with_const[0] = (1u << 29) | 0u;
+        decl_with_const[0] = (1u << 29);
         decl_with_const[1] = (4u << 29) | (1u << 25) | 73u;
         {
             float c73[4] = { 0.5f, 0.6f, 0.7f, 1.0f };
@@ -1057,7 +1057,7 @@ int main(void)
         /* Keep trace file disabled during unit test so no C:\ file is written. */
         g_d3d8_trace_state = 1;
         before_patches = patch_calls;
-        on_d3d8_device_created(device);
+        on_d3d8_device_created(&device);
         if (patch_calls != before_patches) {
             return 56;
         }
@@ -1070,38 +1070,38 @@ int main(void)
         memset(&mat, 0, sizeof(mat));
         mat.diffuse[0] = 0.8f;
         mat.diffuse[3] = 1.0f;
-        if (hook_D8SetMaterial(device, &mat) != S_OK ||
+        if (hook_D8SetMaterial(&device, &mat) != S_OK ||
             g_d3d8_setmat_calls != 1 || g_d3d8_setmat_nz != 1 ||
             g_d3d8_setmat_fail != 0) {
             return 57;
         }
-        if (hook_D8CreateVertexShader(device, decl_with_const, &func_tok,
+        if (hook_D8CreateVertexShader(&device, decl_with_const, &func_tok,
                                       &vs_handle, 0) != S_OK ||
             vs_handle != 0x101u || g_d3d8_createvs_calls != 1) {
             return 58;
         }
-        if (hook_D8SetVertexShader(device, vs_handle) != S_OK ||
+        if (hook_D8SetVertexShader(&device, vs_handle) != S_OK ||
             (DWORD)g_d3d8_last_vs_handle != 0x101u) {
             return 59;
         }
         memset(const_block, 0, sizeof(const_block));
         /* c72..c75 all zero */
-        if (hook_D8SetVertexShaderConstant(device, 72u, const_block, 4u) != S_OK ||
+        if (hook_D8SetVertexShaderConstant(&device, 72u, const_block, 4u) != S_OK ||
             g_d3d8_vsconst_mat_calls != 1 || g_d3d8_vsconst_mat_nz != 0) {
             return 60;
         }
         /* c74 non-zero inside c72..c75 */
         const_block[2 * 4 + 3] = 1.0f;
-        if (hook_D8SetVertexShaderConstant(device, 72u, const_block, 4u) != S_OK ||
+        if (hook_D8SetVertexShaderConstant(&device, 72u, const_block, 4u) != S_OK ||
             g_d3d8_vsconst_mat_calls != 2 || g_d3d8_vsconst_mat_nz != 1) {
             return 61;
         }
         /* Non-overlapping range c0..c1 does not increment mat_calls; deduplicates range. */
-        if (hook_D8SetVertexShaderConstant(device, 0u, const_block, 2u) != S_OK ||
-            hook_D8SetVertexShaderConstant(device, 0u, const_block, 2u) != S_OK ||
+        if (hook_D8SetVertexShaderConstant(&device, 0u, const_block, 2u) != S_OK ||
+            hook_D8SetVertexShaderConstant(&device, 0u, const_block, 2u) != S_OK ||
             g_d3d8_vsconst_mat_calls != 2 ||
             g_d3d8_vsconst_ranges[0] != (LONG)((72u << 16) | 4u) ||
-            g_d3d8_vsconst_ranges[1] != (LONG)((0u << 16) | 2u) ||
+            g_d3d8_vsconst_ranges[1] != (LONG)2u ||
             g_d3d8_vsconst_ranges[2] != 0) {
             return 62;
         }
