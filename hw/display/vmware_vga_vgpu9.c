@@ -2671,6 +2671,7 @@ enum {
     D3D9_SHADER_OP_DEF = 0x0051u,
     D3D9_SHADER_OP_COMMENT = 0xFFFEu,
     D3D9_SHADER_OP_END = 0xFFFFu,
+    D3D9_SHADER_REG_TEMP = 0u,
     D3D9_SHADER_REG_INPUT = 1u,
     D3D9_SHADER_REG_ADDR = 3u,
     D3D9_SHADER_REG_RASTOUT = 4u,
@@ -2692,6 +2693,7 @@ enum {
     D3D9_SHADER_SWIZZLE_NONE = 0xE4u,
     D3D9_SHADER_SWIZZLE_WWWW = 0xFFu,
     D3D9_SHADER_MAX_VS_INPUTS = 16u,
+    D3D9_SHADER_MAX_VS_TEMPS = 12u,
 };
 
 static uint32_t vmsvga3d_d3d9_shader_reg_type(uint32_t token)
@@ -2719,6 +2721,29 @@ static bool vmsvga3d_d3d9_shader_op_is_componentwise(uint32_t op)
            op == D3D9_SHADER_OP_MAX || op == D3D9_SHADER_OP_SLT ||
            op == D3D9_SHADER_OP_SGE || op == D3D9_SHADER_OP_LRP ||
            op == D3D9_SHADER_OP_FRC;
+}
+
+static bool vmsvga3d_d3d9_shader_op_is_matrix(uint32_t op)
+{
+    return op == D3D9_SHADER_OP_M4X4 || op == D3D9_SHADER_OP_M4X3 ||
+           op == D3D9_SHADER_OP_M3X4 || op == D3D9_SHADER_OP_M3X3 ||
+           op == D3D9_SHADER_OP_M3X2;
+}
+
+static uint32_t vmsvga3d_d3d9_shader_matrix_rows(uint32_t op)
+{
+    switch (op) {
+    case D3D9_SHADER_OP_M4X4:
+    case D3D9_SHADER_OP_M3X4:
+        return 4u;
+    case D3D9_SHADER_OP_M4X3:
+    case D3D9_SHADER_OP_M3X3:
+        return 3u;
+    case D3D9_SHADER_OP_M3X2:
+        return 2u;
+    default:
+        return 0u;
+    }
 }
 
 static void vmsvga3d_d3d8_reg_semantic(uint32_t reg, uint32_t *usage,
@@ -2801,6 +2826,128 @@ static uint32_t vmsvga3d_d3d9_shader_inst_params(const uint32_t *src,
     return count;
 }
 
+/*
+ * Pick a scratch temporary register rT (0..11) to break a D3D8-legal
+ * matrix macro destination/source0 alias (e.g. `m3x3 r3, r3, c5`), which
+ * D3D9 CreateVertexShader() rejects with D3DERR_INVALIDCALL.
+ * Prefers a globally unused r#; for straight-line vs_1_x shaders (no
+ * control flow), falls back to a temp that is provably dead after the op.
+ */
+static uint32_t vmsvga3d_d3d9_shader_pick_matrix_scratch(
+    const uint32_t *src, uint32_t end_pos, uint32_t after_pos, uint32_t major,
+    uint32_t used_temps_mask, uint32_t dst_num, uint32_t src1_tok, uint32_t op)
+{
+    const uint32_t all_temps_mask = (UINT32_C(1) << D3D9_SHADER_MAX_VS_TEMPS) - 1u;
+    uint32_t forbidden_mask = 0u;
+    uint32_t candidate_mask;
+    uint32_t reg;
+
+    if (dst_num < D3D9_SHADER_MAX_VS_TEMPS) {
+        forbidden_mask |= UINT32_C(1) << dst_num;
+    }
+    if (vmsvga3d_d3d9_shader_reg_type(src1_tok) == D3D9_SHADER_REG_TEMP) {
+        uint32_t src1_num = src1_tok & 0x7FFu;
+        uint32_t rows = vmsvga3d_d3d9_shader_matrix_rows(op);
+        uint32_t r;
+
+        for (r = 0; r < rows; r++) {
+            if (src1_num + r < D3D9_SHADER_MAX_VS_TEMPS) {
+                forbidden_mask |= UINT32_C(1) << (src1_num + r);
+            }
+        }
+    }
+
+    candidate_mask = (~used_temps_mask) & (~forbidden_mask) & all_temps_mask;
+    if (candidate_mask != 0u) {
+        for (reg = 0; reg < D3D9_SHADER_MAX_VS_TEMPS; reg++) {
+            if ((candidate_mask & (UINT32_C(1) << reg)) != 0u) {
+                return reg;
+            }
+        }
+    }
+
+    /* Straight-line vs_1_x liveness fallback when all 12 temps are referenced. */
+    if (major == 1u) {
+        uint32_t live_mask = 0u;
+        uint32_t killed_mask = 0u;
+        uint32_t scan = after_pos;
+
+        while (scan < end_pos) {
+            uint32_t s_inst = src[scan];
+            uint32_t s_op = s_inst & 0xFFFFu;
+            uint32_t s_params;
+            uint32_t k;
+
+            if (s_op == D3D9_SHADER_OP_END) {
+                break;
+            }
+            if (s_op == D3D9_SHADER_OP_COMMENT) {
+                uint32_t comment_dwords = (s_inst >> 16) & 0x7FFFu;
+                if (comment_dwords > end_pos - scan - 1u) {
+                    return D3D9_SHADER_MAX_VS_TEMPS;
+                }
+                scan += 1u + comment_dwords;
+                continue;
+            }
+
+            s_params = vmsvga3d_d3d9_shader_inst_params(src, end_pos, scan,
+                                                         major, s_inst);
+            if (s_params > end_pos - scan - 1u) {
+                return D3D9_SHADER_MAX_VS_TEMPS;
+            }
+
+            if (s_op != D3D9_SHADER_OP_DCL && s_op != D3D9_SHADER_OP_DEF &&
+                s_op != D3D9_SHADER_OP_DEFI && s_op != D3D9_SHADER_OP_DEFB &&
+                s_params >= 1u) {
+                /* Inspect source reads before destination writes. */
+                for (k = 1u; k < s_params; k++) {
+                    uint32_t tok = src[scan + 1u + k];
+                    if (vmsvga3d_d3d9_shader_reg_type(tok) ==
+                        D3D9_SHADER_REG_TEMP) {
+                        uint32_t rn = tok & 0x7FFu;
+                        uint32_t rows = (k == 2u &&
+                                         vmsvga3d_d3d9_shader_op_is_matrix(s_op))
+                                            ? vmsvga3d_d3d9_shader_matrix_rows(s_op)
+                                            : 1u;
+                        uint32_t r;
+
+                        for (r = 0; r < rows; r++) {
+                            if (rn + r < D3D9_SHADER_MAX_VS_TEMPS) {
+                                uint32_t bit = UINT32_C(1) << (rn + r);
+                                if ((killed_mask & bit) == 0u) {
+                                    live_mask |= bit;
+                                }
+                            }
+                        }
+                    }
+                }
+                {
+                    uint32_t dtok = src[scan + 1u];
+                    if (vmsvga3d_d3d9_shader_reg_type(dtok) ==
+                        D3D9_SHADER_REG_TEMP) {
+                        uint32_t rn = dtok & 0x7FFu;
+                        uint32_t wm = dtok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (rn < D3D9_SHADER_MAX_VS_TEMPS &&
+                            (wm == 0u || wm == D3D9_SHADER_WRITEMASK_ALL)) {
+                            killed_mask |= UINT32_C(1) << rn;
+                        }
+                    }
+                }
+            }
+            scan += 1u + s_params;
+        }
+
+        candidate_mask = (~(live_mask | forbidden_mask)) & all_temps_mask;
+        for (reg = 0; reg < D3D9_SHADER_MAX_VS_TEMPS; reg++) {
+            if ((candidate_mask & (UINT32_C(1) << reg)) != 0u) {
+                return reg;
+            }
+        }
+    }
+
+    return D3D9_SHADER_MAX_VS_TEMPS;
+}
+
 bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     VMSVGA3DD3D9ShaderStage stage, const uint32_t *src, uint32_t src_dwords,
     const SVGA3dVertexDecl *vertex_decls, uint32_t vertex_decl_count,
@@ -2815,6 +2962,7 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     uint32_t out_len = 0;
     uint32_t used_inputs_mask = 0;
     uint32_t declared_inputs_mask = 0;
+    uint32_t used_temps_mask = 0;
     uint32_t missing_inputs;
     uint16_t used_semantics[16];
     uint8_t synth_usage[D3D9_SHADER_MAX_VS_INPUTS];
@@ -2912,6 +3060,19 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                 if (reg_type == D3D9_SHADER_REG_INPUT &&
                     reg_num < D3D9_SHADER_MAX_VS_INPUTS) {
                     used_inputs_mask |= UINT32_C(1) << reg_num;
+                } else if (reg_type == D3D9_SHADER_REG_TEMP &&
+                           reg_num < D3D9_SHADER_MAX_VS_TEMPS) {
+                    uint32_t rows = (k == 2u &&
+                                     vmsvga3d_d3d9_shader_op_is_matrix(op))
+                                        ? vmsvga3d_d3d9_shader_matrix_rows(op)
+                                        : 1u;
+                    uint32_t r;
+
+                    for (r = 0; r < rows; r++) {
+                        if (reg_num + r < D3D9_SHADER_MAX_VS_TEMPS) {
+                            used_temps_mask |= UINT32_C(1) << (reg_num + r);
+                        }
+                    }
                 }
             }
         }
@@ -3089,6 +3250,58 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             return false;
         }
 
+        bool rewrite_matrix_src0 = false;
+        uint32_t matrix_scratch_reg = D3D9_SHADER_MAX_VS_TEMPS;
+
+        /*
+         * Direct3D 8 vs_1_x accepted matrix macros (`m4x4`, `m4x3`, `m3x4`,
+         * `m3x3`, `m3x2`) where destination and source0 alias the same temp
+         * register (e.g. `m3x3 r3, r3, c5`). Direct3D 9 CreateVertexShader()
+         * strictly rejects dst == src0 on matrix macros with D3DERR_INVALIDCALL
+         * because the macro expands into sequential dp3/dp4 instructions.
+         * Break the alias by copying src0 into a free scratch temp register.
+         */
+        if (stage == VMSVGA3D_D3D9_SHADER_STAGE_VERTEX && major <= 2u &&
+            vmsvga3d_d3d9_shader_op_is_matrix(op) && param_count >= 3u) {
+            uint32_t dtok = src[pos + 1u];
+            uint32_t s0tok = src[pos + 2u];
+            uint32_t s1tok = src[pos + 3u];
+            uint32_t dtype = vmsvga3d_d3d9_shader_reg_type(dtok);
+            uint32_t s0type = vmsvga3d_d3d9_shader_reg_type(s0tok);
+            uint32_t dnum = dtok & 0x7FFu;
+            uint32_t s0num = s0tok & 0x7FFu;
+
+            if (dtype == D3D9_SHADER_REG_TEMP &&
+                s0type == D3D9_SHADER_REG_TEMP &&
+                dnum == s0num && dnum < D3D9_SHADER_MAX_VS_TEMPS) {
+                matrix_scratch_reg = vmsvga3d_d3d9_shader_pick_matrix_scratch(
+                    src, end_pos, pos + 1u + param_count, major,
+                    used_temps_mask, dnum, s1tok, op);
+                if (matrix_scratch_reg < D3D9_SHADER_MAX_VS_TEMPS) {
+                    uint32_t copy_mask = (op == D3D9_SHADER_OP_M4X4 ||
+                                          op == D3D9_SHADER_OP_M4X3)
+                                             ? D3D9_SHADER_WRITEMASK_ALL
+                                             : D3D9_SHADER_WRITEMASK_XYZ;
+                    if (out_len + 3u + 1u + param_count >= dst_capacity) {
+                        return false;
+                    }
+                    dst[out_len++] = (major >= 2u)
+                                         ? (D3D9_SHADER_OP_MOV | (2u << 24))
+                                         : D3D9_SHADER_OP_MOV;
+                    uint32_t s0_copy = s0tok;
+                    if ((s0_copy & D3D9_SHADER_SWIZZLE_MASK) == 0u) {
+                        s0_copy |= D3D9_SHADER_SWIZZLE_NONE <<
+                                   D3D9_SHADER_SWIZZLE_SHIFT;
+                    }
+                    dst[out_len++] = D3D9_SHADER_PARAM_BIT |
+                                     (D3D9_SHADER_REG_TEMP << 28) |
+                                     copy_mask | matrix_scratch_reg;
+                    dst[out_len++] = s0_copy;
+                    rewrite_matrix_src0 = true;
+                }
+            }
+        }
+
         /* D3D9 SM 1.x requires instruction length bits [27:24] to be zero. */
         if (major == 1u) {
             inst &= ~D3D9_SHADER_INST_SIZE_MASK;
@@ -3191,6 +3404,12 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                                   D3D9_SHADER_WRITEMASK_ALL;
                         }
                     }
+                } else if (k == 1u && rewrite_matrix_src0) {
+                    tok = D3D9_SHADER_PARAM_BIT |
+                          (D3D9_SHADER_REG_TEMP << 28) |
+                          (D3D9_SHADER_SWIZZLE_NONE <<
+                           D3D9_SHADER_SWIZZLE_SHIFT) |
+                          matrix_scratch_reg;
                 } else if (reg_type != D3D9_SHADER_REG_ADDR) {
                     uint32_t swiz = (tok & D3D9_SHADER_SWIZZLE_MASK) >>
                                     D3D9_SHADER_SWIZZLE_SHIFT;
@@ -5421,7 +5640,7 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
 
                     if (shader->d3d9_native_shader == NULL &&
                         src_dwords >= 2u) {
-                        uint32_t norm_cap = src_dwords + 64u;
+                        uint32_t norm_cap = src_dwords + 128u;
 
                         normalized = g_try_malloc((size_t)norm_cap *
                                                   sizeof(uint32_t));
@@ -6588,7 +6807,7 @@ static void vmsvga3d_dxvk_trace_vs_draw_diag(
         vmsvga3d_dxvk_trace_shader_bytecode(label, shader->bytecode, src_dwords,
                                             256u);
         if (shader->d3d9_created_normalized && src_dwords >= 2u) {
-            uint32_t norm_cap = src_dwords + 64u;
+            uint32_t norm_cap = src_dwords + 128u;
             uint32_t *normalized =
                 g_try_malloc((size_t)norm_cap * sizeof(uint32_t));
             uint32_t norm_dwords = 0u;

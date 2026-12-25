@@ -218,6 +218,42 @@ static const uint32_t k_pes3_vs_shid39[227] = {
     0xa0000039u, 0x00000001u, 0xe0030000u, 0x90e40004u, 0x0000ffffu,
 };
 
+/* Verbatim NFSHP2 car-body vs_1_1 shader shid=108 (m3x3 r3, r3, c5 alias). */
+static const uint32_t k_nfshp2_vs_shid108[189] = {
+    0xfffe0101u, 0x0000001fu, 0x80000000u, 0x900f0000u, 0x0000001fu, 0x80000001u,
+    0x900f0001u, 0x0000001fu, 0x80000002u, 0x900f0002u, 0x0000001fu, 0x80000003u,
+    0x900f0003u, 0x0000001fu, 0x80000004u, 0x900f0004u, 0x00000014u, 0x800f0000u,
+    0x90e40000u, 0xa0e40001u, 0x00000001u, 0xc00f0000u, 0x80e40000u, 0x00000005u,
+    0x80080001u, 0xa0ff0000u, 0x80ff0000u, 0x0000000eu, 0xc0010001u, 0x81e40001u,
+    0x00000001u, 0x800f000au, 0x90e40000u, 0x00000001u, 0x8008000au, 0xa000000du,
+    0x00000001u, 0xe00f0000u, 0x90e40004u, 0x00000001u, 0xe00f0002u, 0x90e40004u,
+    0x00000001u, 0x800f0003u, 0x90e40002u, 0x00000001u, 0x80080003u, 0xa000000du,
+    0x00000001u, 0x800f000bu, 0x80e40003u, 0x00000002u, 0x800f0000u, 0x80e4000au,
+    0xa1e40022u, 0x00000005u, 0x800f0000u, 0x80e40000u, 0xa0ff001eu, 0x00000002u,
+    0x800f0003u, 0x80e40003u, 0x80e40000u, 0x00000008u, 0x80080003u, 0x80e40003u,
+    0x80e40003u, 0x00000007u, 0x80080003u, 0x80ff0003u, 0x00000005u, 0x800f0003u,
+    0x80e40003u, 0x80ff0003u, 0x00000017u, 0x800f0003u, 0x80e40003u, 0xa0e40005u,
+    0x00000005u, 0x800f0003u, 0x80e40003u, 0xa0e40021u, 0x00000004u, 0x80030000u,
+    0x80540003u, 0xa0540020u, 0xa0fe0020u, 0x00000002u, 0x80030000u, 0xa0aa001eu,
+    0x81540000u, 0x00000001u, 0xe0030001u, 0x80540000u, 0x00000014u, 0x800f0009u,
+    0x80e4000au, 0xa0e40009u, 0x00000017u, 0x800f0008u, 0x80e4000bu, 0xa0e40009u,
+    0x00000002u, 0x800f0003u, 0xa0e40023u, 0x81e40009u, 0x00000002u, 0x800f0004u,
+    0xa0e40024u, 0x81e40009u, 0x00000008u, 0x80080003u, 0x80e40003u, 0x80e40003u,
+    0x00000007u, 0x80080003u, 0x80ff0003u, 0x00000005u, 0x800f0003u, 0x80e40003u,
+    0x80ff0003u, 0x00000008u, 0x80080004u, 0x80e40004u, 0x80e40004u, 0x00000007u,
+    0x80080004u, 0x80ff0004u, 0x00000005u, 0x800f0004u, 0x80e40004u, 0x80ff0004u,
+    0x00000002u, 0x800f0005u, 0x80e40003u, 0x80e40004u, 0x00000008u, 0x80080005u,
+    0x80e40005u, 0x80e40005u, 0x00000007u, 0x80080005u, 0x80ff0005u, 0x00000005u,
+    0x800f0005u, 0x80e40005u, 0x80ff0005u, 0x00000008u, 0x80080008u, 0x80e40008u,
+    0x80e40008u, 0x00000007u, 0x80080008u, 0x80ff0008u, 0x00000005u, 0x800f0008u,
+    0x80e40008u, 0x80ff0008u, 0x00000008u, 0x800f0007u, 0x80e40008u, 0x80e40005u,
+    0x00000001u, 0x80010008u, 0xa0aa001eu, 0x00000001u, 0x80020008u, 0x80550007u,
+    0x00000001u, 0x80080008u, 0xa055001fu, 0x00000010u, 0x800f0008u, 0x80e40008u,
+    0x0000000bu, 0x800f0007u, 0xa000001eu, 0x80aa0008u, 0x00000005u, 0xd0070001u,
+    0x80e40007u, 0xa0e40027u, 0x00000001u, 0xd0080001u, 0xa000001fu, 0x00000001u,
+    0xd00f0000u, 0x90e40003u, 0x0000ffffu,
+};
+
 /*
  * Independent strict D3D9 vs_1_x / vs_2_0 bytecode validator modeled on
  * Microsoft d3d9.dll CVShaderValidator10 rules relevant to legacy D3D8
@@ -391,6 +427,18 @@ static bool validate_d3d9_vs_bytecode(const uint32_t *code, uint32_t dwords,
                         *reason_out = "scalar-src-swizzle";
                     }
                     return false;
+                }
+                if (k == 1u && vmsvga3d_d3d9_shader_op_is_matrix(op) &&
+                    reg_type == D3D9_SHADER_REG_TEMP) {
+                    uint32_t dtok = code[pos + 1u];
+                    if (vmsvga3d_d3d9_shader_reg_type(dtok) ==
+                            D3D9_SHADER_REG_TEMP &&
+                        (dtok & 0x7FFu) == reg_num) {
+                        if (reason_out != NULL) {
+                            *reason_out = "matrix-dst-src0-alias";
+                        }
+                        return false;
+                    }
                 }
             }
         }
@@ -1412,6 +1460,230 @@ static void test_diag_vertex_sampling(void)
     }
 }
 
+
+static void test_matrix_op_dst_src0_alias(void)
+{
+    const char *T = "matrix_op_dst_src0_alias";
+    const char *reason = NULL;
+    uint32_t out[512];
+    uint32_t out_len = 0u;
+
+    /* 1. Verbatim NFSHP2 car-body shader shid=108: raw fails, normalized passes. */
+    {
+        bool ok;
+        uint32_t i;
+        bool saw_mov_r2 = false;
+        bool saw_m3x3_r3_r2 = false;
+
+        CHECK(T,
+              !validate_d3d9_vs_bytecode(k_nfshp2_vs_shid108, 189u, &reason),
+              "NFSHP2 shid=108 raw bytecode should fail strict D3D9 validation");
+
+        memset(out, 0, sizeof(out));
+        ok = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, k_nfshp2_vs_shid108, 189u,
+            NULL, 0u, out, 512u, &out_len);
+        CHECK(T, ok && out_len == 192u,
+              "NFSHP2 shid=108 normalize failed (ok=%d out_len=%u)", ok, out_len);
+        CHECK(T, validate_d3d9_vs_bytecode(out, out_len, &reason),
+              "NFSHP2 shid=108 normalized bytecode failed validation: %s", reason);
+
+        /* r2 is the lowest unused temp in shid=108; expect mov r2.xyz, r3 + m3x3 r3.xyz, r2, c5. */
+        for (i = 1u; i + 6u < out_len; i++) {
+            if (out[i] == D3D9_SHADER_OP_MOV &&
+                out[i + 1u] == (D3D9_SHADER_PARAM_BIT |
+                                (D3D9_SHADER_REG_TEMP << 28) |
+                                D3D9_SHADER_WRITEMASK_XYZ | 2u) &&
+                out[i + 2u] == 0x80e40003u &&
+                out[i + 3u] == D3D9_SHADER_OP_M3X3 &&
+                out[i + 4u] == (D3D9_SHADER_PARAM_BIT |
+                                (D3D9_SHADER_REG_TEMP << 28) |
+                                D3D9_SHADER_WRITEMASK_XYZ | 3u) &&
+                out[i + 5u] == (D3D9_SHADER_PARAM_BIT |
+                                (D3D9_SHADER_REG_TEMP << 28) |
+                                (D3D9_SHADER_SWIZZLE_NONE <<
+                                 D3D9_SHADER_SWIZZLE_SHIFT) | 2u) &&
+                out[i + 6u] == 0xa0e40005u) {
+                saw_mov_r2 = true;
+                saw_m3x3_r3_r2 = true;
+                break;
+            }
+        }
+        CHECK(T, saw_mov_r2 && saw_m3x3_r3_r2,
+              "NFSHP2 shid=108 expected mov r2.xyz, r3 + m3x3 r3.xyz, r2, c5");
+
+        /* Capacity overflow returns false cleanly without writing past cap. */
+        ok = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, k_nfshp2_vs_shid108, 189u,
+            NULL, 0u, out, 191u, &out_len);
+        CHECK(T, !ok, "tight dst_capacity=191 must fail cleanly");
+    }
+
+    /* 2. All 5 matrix ops with dst == src0 (including zero swizzle on src0). */
+    {
+        const struct {
+            uint32_t op;
+            uint32_t dst_mask;
+            uint32_t copy_mask;
+            const char *name;
+        } cases[] = {
+            { D3D9_SHADER_OP_M4X4, D3D9_SHADER_WRITEMASK_ALL,
+              D3D9_SHADER_WRITEMASK_ALL, "m4x4" },
+            { D3D9_SHADER_OP_M4X3, D3D9_SHADER_WRITEMASK_XYZ,
+              D3D9_SHADER_WRITEMASK_ALL, "m4x3" },
+            { D3D9_SHADER_OP_M3X4, D3D9_SHADER_WRITEMASK_ALL,
+              D3D9_SHADER_WRITEMASK_XYZ, "m3x4" },
+            { D3D9_SHADER_OP_M3X3, D3D9_SHADER_WRITEMASK_XYZ,
+              D3D9_SHADER_WRITEMASK_XYZ, "m3x3" },
+            { D3D9_SHADER_OP_M3X2, D3D9_SHADER_WRITEMASK_XY,
+              D3D9_SHADER_WRITEMASK_XYZ, "m3x2" },
+        };
+        size_t idx;
+
+        for (idx = 0; idx < sizeof(cases) / sizeof(cases[0]); idx++) {
+            /*
+             * vs_1_1
+             * dcl_position v0
+             * mov r3, v0
+             * <matop> r3.<mask>, r3 (zero swizzle), c4
+             * mov oPos, r3
+             */
+            uint32_t raw[] = {
+                0xfffe0101u,
+                0x0000001fu, 0x80000000u, 0x900f0000u,
+                D3D9_SHADER_OP_MOV, 0x800f0003u, 0x90e40000u,
+                cases[idx].op,
+                D3D9_SHADER_PARAM_BIT | (D3D9_SHADER_REG_TEMP << 28) |
+                    cases[idx].dst_mask | 3u,
+                D3D9_SHADER_PARAM_BIT | (D3D9_SHADER_REG_TEMP << 28) | 3u,
+                0xa0e40004u,
+                D3D9_SHADER_OP_MOV, 0xc00f0000u, 0x80e40003u,
+                D3D9_SHADER_OP_END,
+            };
+            bool ok;
+
+            CHECK(T,
+                  !validate_d3d9_vs_bytecode(raw, sizeof(raw) / sizeof(raw[0]),
+                                             &reason) &&
+                      strcmp(reason, "matrix-dst-src0-alias") == 0,
+                  "%s raw should fail with matrix-dst-src0-alias (got %s)",
+                  cases[idx].name, reason);
+
+            memset(out, 0, sizeof(out));
+            ok = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+                VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, raw,
+                (uint32_t)(sizeof(raw) / sizeof(raw[0])), NULL, 0u,
+                out, 512u, &out_len);
+            CHECK(T, ok && out_len == (uint32_t)(sizeof(raw) / sizeof(raw[0])) + 3u,
+                  "%s normalize failed (ok=%d out_len=%u)", cases[idx].name,
+                  ok, out_len);
+            CHECK(T, validate_d3d9_vs_bytecode(out, out_len, &reason),
+                  "%s normalized failed validation: %s", cases[idx].name,
+                  reason);
+            /* Expect mov r0.<copy_mask>, r3.xyzw right at index 7. */
+            CHECK(T,
+                  out[7] == D3D9_SHADER_OP_MOV &&
+                      out[8] == (D3D9_SHADER_PARAM_BIT |
+                                 (D3D9_SHADER_REG_TEMP << 28) |
+                                 cases[idx].copy_mask | 0u) &&
+                      out[9] == (D3D9_SHADER_PARAM_BIT |
+                                 (D3D9_SHADER_REG_TEMP << 28) |
+                                 (D3D9_SHADER_SWIZZLE_NONE <<
+                                  D3D9_SHADER_SWIZZLE_SHIFT) | 3u),
+                  "%s emitted mov mismatch (op=0x%x dst=0x%x src=0x%x)",
+                  cases[idx].name, out[7], out[8], out[9]);
+        }
+    }
+
+    /*
+     * 3. Register-pressure liveness fallback: all 12 temps r0..r11 referenced;
+     *    after `m3x3 r3, r3, c5`, r7 is fully killed before any read while all
+     *    other temps are read live. Must pick r7.
+     */
+    {
+        uint32_t raw[128];
+        uint32_t n = 0u;
+        uint32_t r;
+        bool ok;
+
+        raw[n++] = 0xfffe0101u;
+        raw[n++] = 0x0000001fu;
+        raw[n++] = 0x80000000u;
+        raw[n++] = 0x900f0000u;
+        /* Initialize all 12 temps r0..r11 from v0. */
+        for (r = 0u; r < 12u; r++) {
+            raw[n++] = D3D9_SHADER_OP_MOV;
+            raw[n++] = 0x800f0000u | r;
+            raw[n++] = 0x90e40000u;
+        }
+        /* Aliasing m3x3 r3.xyz, r3.xyzw, c5.xyzw */
+        raw[n++] = D3D9_SHADER_OP_M3X3;
+        raw[n++] = 0x80070003u;
+        raw[n++] = 0x80e40003u;
+        raw[n++] = 0xa0e40005u;
+        /* Kill r7 completely before any read of r7. */
+        raw[n++] = D3D9_SHADER_OP_MOV;
+        raw[n++] = 0x800f0007u;
+        raw[n++] = 0x90e40000u;
+        /* Read every other temp (0..6, 8..11) into oPos so only r7 is dead. */
+        for (r = 0u; r < 12u; r++) {
+            if (r == 7u) {
+                continue;
+            }
+            raw[n++] = D3D9_SHADER_OP_ADD;
+            raw[n++] = 0x800f0007u;
+            raw[n++] = 0x80e40007u;
+            raw[n++] = 0x80e40000u | r;
+        }
+        raw[n++] = D3D9_SHADER_OP_MOV;
+        raw[n++] = 0xc00f0000u;
+        raw[n++] = 0x80e40007u;
+        raw[n++] = D3D9_SHADER_OP_END;
+
+        memset(out, 0, sizeof(out));
+        ok = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, raw, n, NULL, 0u,
+            out, 512u, &out_len);
+        CHECK(T, ok && out_len == n + 3u,
+              "liveness fallback normalize failed (ok=%d out_len=%u exp=%u)",
+              ok, out_len, n + 3u);
+        CHECK(T, validate_d3d9_vs_bytecode(out, out_len, &reason),
+              "liveness fallback normalized failed validation: %s", reason);
+        /* mov r7.xyz, r3.xyzw right after the 12 init movs (4 + 36 = 40). */
+        CHECK(T,
+              out[40] == D3D9_SHADER_OP_MOV &&
+                  out[41] == (D3D9_SHADER_PARAM_BIT |
+                              (D3D9_SHADER_REG_TEMP << 28) |
+                              D3D9_SHADER_WRITEMASK_XYZ | 7u),
+              "expected dead temp r7 (got op=0x%x dst=0x%x)", out[40], out[41]);
+    }
+
+    /* 4. vs_2_0 matrix alias emits SM2 mov with instruction length bits (2<<24). */
+    {
+        uint32_t raw[] = {
+            0xfffe0200u,
+            0x0200001fu, 0x80000000u, 0x900f0000u,
+            D3D9_SHADER_OP_MOV | (2u << 24), 0x800f0003u, 0x90e40000u,
+            D3D9_SHADER_OP_M3X3 | (3u << 24), 0x80070003u, 0x80e40003u, 0xa0e40005u,
+            D3D9_SHADER_OP_MOV | (2u << 24), 0xc00f0000u, 0x80e40003u,
+            D3D9_SHADER_OP_END,
+        };
+        bool ok;
+
+        memset(out, 0, sizeof(out));
+        ok = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, raw,
+            (uint32_t)(sizeof(raw) / sizeof(raw[0])), NULL, 0u,
+            out, 512u, &out_len);
+        CHECK(T, ok && out_len == (uint32_t)(sizeof(raw) / sizeof(raw[0])) + 3u,
+              "vs_2_0 matrix alias normalize failed");
+        CHECK(T, validate_d3d9_vs_bytecode(out, out_len, &reason),
+              "vs_2_0 matrix alias failed validation: %s", reason);
+        CHECK(T, out[7] == (D3D9_SHADER_OP_MOV | (2u << 24)),
+              "vs_2_0 emitted mov missing length bits: 0x%08x", out[7]);
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1424,6 +1696,7 @@ int main(int argc, char **argv)
 
     test_pes3_captured_shaders_and_layouts();
     test_matrix_op_writemask_variants();
+    test_matrix_op_dst_src0_alias();
     test_ubyte4_offset_edge_cases_and_safety();
     test_randomized_vgpu9_stress();
     test_diag_texture_mip0_stats();

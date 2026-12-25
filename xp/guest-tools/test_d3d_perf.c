@@ -1105,6 +1105,48 @@ int main(void)
             g_d3d8_vsconst_ranges[2] != 0) {
             return 62;
         }
+        /* Hook mask + snapshot cadence + trace-disabled no-op checks. */
+        {
+            void *snap_slots[84];
+            void **snap_dev = snap_slots;
+            unsigned before_rpc = rpc_calls;
+            LONG saved_seq = g_present_sequence[0];
+
+            memset(snap_slots, 0, sizeof(snap_slots));
+            if (d3d8_compute_hook_mask(NULL) != 0u ||
+                d3d8_compute_hook_mask(&snap_dev) != 0u) {
+                return 63;
+            }
+            snap_slots[15] = (void *)hook_D8Present;
+            snap_slots[42] = (void *)hook_D8SetMaterial;
+            snap_slots[50] = (void *)hook_D8SetRenderState;
+            snap_slots[54] = (void *)hook_D8ApplyStateBlock;
+            snap_slots[61] = (void *)hook_D8SetTexture;
+            snap_slots[71] = (void *)hook_D8DrawIndexedPrimitive;
+            snap_slots[75] = (void *)hook_D8CreateVertexShader;
+            snap_slots[76] = (void *)hook_D8SetVertexShader;
+            snap_slots[79] = (void *)hook_D8SetVertexShaderConstant;
+            if (d3d8_compute_hook_mask(&snap_dev) != 0x1ffu) {
+                return 64;
+            }
+            /* Reverted slot 79 drops only bit 8 (0x100). */
+            snap_slots[79] = (void *)fake_d3d8_set_vs_const;
+            if (d3d8_compute_hook_mask(&snap_dev) != 0x0ffu) {
+                return 65;
+            }
+            if (!d3d8_snapshot_frame_due(2) || !d3d8_snapshot_frame_due(1800) ||
+                !d3d8_snapshot_frame_due(3000) || !d3d8_snapshot_frame_due(15000) ||
+                d3d8_snapshot_frame_due(1) || d3d8_snapshot_frame_due(1799)) {
+                return 66;
+            }
+            /* With trace disabled (state=1), present snapshot does nothing. */
+            g_present_sequence[0] = 2;
+            trace_d3d8_present_snapshot(&snap_dev);
+            g_present_sequence[0] = saved_seq;
+            if (rpc_calls != before_rpc) {
+                return 67;
+            }
+        }
         g_d3d8_trace_state = saved_trace_state;
     }
 
