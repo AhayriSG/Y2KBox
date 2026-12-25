@@ -75,7 +75,7 @@ If a game or application has graphics glitches, compatibility problems, or perfo
 
 For the practical workflow—including Guest Tools setup, host and guest diagnostic captures, OBS frame-by-frame evidence for intermittent graphical issues, and testing proposed fixes—see the **[Y2KBox Diagnostics Guide](docs/DIAGNOSTICS.md#investigating-graphics-and-performance-issues)**.
 
-For compatibility reports and known game or application issues, see the [Y2KBox Compatibility issue tracker](https://github.com/AhayriSG/Y2KBox-Compatibility/issues).
+For compatibility reports and known game or application issues, see the [Y2KBox Compatibility issue tracker](https://github.com/AhayriSG/Y2KBox-Compatibility).
 
 Contributions that change CPU emulation or verification have additional CI requirements; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
