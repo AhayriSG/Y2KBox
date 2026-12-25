@@ -539,7 +539,7 @@ static DWORD append_d3d8_trace_data_status(const char *data, DWORD bytes)
     file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file != INVALID_FILE_VALUE) {
+    if (file != INVALID_HANDLE_VALUE) {
         size = GetFileSize(file, NULL);
         if (size == INVALID_FILE_SIZE) {
             status = GetLastError();
