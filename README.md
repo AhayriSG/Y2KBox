@@ -130,24 +130,6 @@ the normal boot priority, and install the VMware SVGA display driver.
 Y2KBox saves your options in `preferences.ini` alongside the application,
 so your configuration is remembered and remains portable.
 
-### Y2KBox Guest Tools
-
-After installing VMware Tools and its Windows XP SVGA display driver, install
-**Y2KBox Guest Tools** from the disc inserted through **Settings > Display**.
-Run `Y2KBoxTools.exe` inside Windows XP once. Guest Tools work alongside the
-VMware SVGA II driver; they do not replace it.
-
-Guest Tools provide more than GPU identity selection. They help eligible games
-recognize hardware acceleration, include targeted Direct3D 9 and Direct3D 8
-compatibility fixes, and improve 8-bpp DirectDraw rendering on supported VMware
-SVGA hardware. They also include optional graphics diagnostics. These fixes
-have helped games such as *The Sims 2*, *Pro Evolution Soccer 3*, and
-*Army Men: Toys in Space*.
-
-Install the package once and update it whenever you update Y2KBox. See the
-[Guest Tools developer guide](xp/guest-tools/README.md) for the complete
-capability list, implementation boundaries, and source map.
-
 ### Command-line options
 
 These options can be passed when launching Y2KBox:
