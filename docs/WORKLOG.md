@@ -3688,7 +3688,7 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
     - Leaves 16/24/32-bpp modes, Direct3D, Hardware Acceleration <= Level 3, and single-buffered 8-bpp games (*Age of Empires II*, *American Conquest*) untouched.
   - `y2kbox_gpu.c`, `build_guest_tools.sh`: Detects active VMware DirectDraw HAL via un-spoofed `EnumDisplayDevicesA`/`GetDeviceIdentifier` + `IDirectDraw::GetCaps`, attaches `y2kbox_ddraw_p8_compat_attach` ahead of `y2kbox_ddraw_trace_attach` in `DirectDrawCreate`/`DirectDrawCreateEx`, compiles `y2kbox_ddraw_p8_compat.c` into `y2kbox_gpu.dll`, and documents the fix in Guest Tools `README.txt`.
 - **Unit tests:** Extended `xp/guest-tools/test_d3d_perf.c` with `run_ddraw_p8_compat_tests()` covering eligibility gates, non-VMware/HEL skip, `DD1 -> QI(DD2) -> SetDisplayMode(8bpp)` flipping-chain emulation, `GetAttachedSurface`/`GetCaps`/`GetSurfaceDesc`/`GetFlipStatus`/`SetPalette`/`Restore`, `Flip` Blt + Lock/Unlock fallback + `DDERR_SURFACELOST` propagation, `QI(DDS4)` + primary-alias promotion across `Release()`, unplaced `150x26` offscreen steering + fallback, 16-bpp bypass, and full refcount teardown.
-- **Runtime status:** **Pending owner Windows XP validation** on *Army Men: Toys in Space* (at default full Hardware Acceleration Level 6) and regression checks on other DirectDraw games.
+- **Runtime status:** Owner Windows XP validation is confirmed in Session 222: *Army Men: Toys in Space* works at default full Hardware Acceleration Level 6; no regressions were noticed in other tested DirectDraw and Direct3D games.
 
 
 ### Session 222: Guest Tools Runtime Validation and User-Facing Documentation
