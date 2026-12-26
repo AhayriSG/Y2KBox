@@ -18467,12 +18467,23 @@ static bool vmsvga3d_screen_target_mob_sync_resolve_live(
         return false;
     }
 
-    if (!vmsvga_mob_sync_eligible(
-            s->screen_defined, state->gart_enabled, mob->gart_map_count,
-            surface->guest_backed, d3d9_resident, d3d11_resident,
-            surface->multisample_count, image->size.width, image->size.height,
-            bpp)) {
-        return false;
+    {
+        VMSVGAMobSyncSpec spec = {
+            .screen_defined = s->screen_defined,
+            .gart_enabled = state->gart_enabled,
+            .mob_gart_map_count = mob->gart_map_count,
+            .guest_backed = surface->guest_backed,
+            .d3d9_resident = d3d9_resident,
+            .d3d11_resident = d3d11_resident,
+            .multisample_count = surface->multisample_count,
+            .width = image->size.width,
+            .height = image->size.height,
+            .bytes_per_pixel = bpp,
+        };
+
+        if (!vmsvga_mob_sync_eligible(&spec)) {
+            return false;
+        }
     }
 
     if (!vmsvga3d_d3d10_mob_subresource_layout_live(
@@ -18643,15 +18654,29 @@ static void vmsvga3d_screen_target_mob_shadow_sync_box_live(
         return;
     }
 
-    if (!vmsvga_mob_sync_update_shadow_box(
-            state->screen_target_mob_shadow,
-            state->screen_target_mob_shadow_size,
-            state->screen_target_mob_shadow_width,
-            state->screen_target_mob_shadow_height,
-            state->screen_target_mob_shadow_bpp,
-            src_base, src_size, src_pitch,
-            box->x, box->y, box->w, box->h)) {
-        vmsvga3d_screen_target_mob_shadow_invalidate(state);
+    {
+        VMSVGAMobSyncShadow shadow = {
+            .base = state->screen_target_mob_shadow,
+            .size = state->screen_target_mob_shadow_size,
+            .width = state->screen_target_mob_shadow_width,
+            .height = state->screen_target_mob_shadow_height,
+            .bytes_per_pixel = state->screen_target_mob_shadow_bpp,
+        };
+        VMSVGAMobSyncSurface src = {
+            .base = src_base,
+            .size = src_size,
+            .pitch = src_pitch,
+        };
+        VMSVGAMobSyncRect sync_box = {
+            .x = box->x,
+            .y = box->y,
+            .w = box->w,
+            .h = box->h,
+        };
+
+        if (!vmsvga_mob_sync_update_shadow_box(&shadow, &src, &sync_box)) {
+            vmsvga3d_screen_target_mob_shadow_invalidate(state);
+        }
     }
 }
 
@@ -18740,8 +18765,7 @@ static void vmsvga3d_screen_target_sync_direct_mob_live(
     if (vmsvga_trace_flight_enabled()) {
         y2kbox_diag_log_printf(
             "VMVGA-SCREEN-TARGET phase=direct-mob-sync sid=%u mobid=%u "
-            "format=%u rects=%u first=%u,%u/%ux%u
-",
+            "format=%u rects=%u first=%u,%u/%ux%u\n",
             surface->sid, mob->mobid, (unsigned)surface->format,
             sync_rect_count, sync_rects[0].x, sync_rects[0].y,
             sync_rects[0].w, sync_rects[0].h);

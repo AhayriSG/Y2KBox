@@ -917,39 +917,78 @@ static void test_concurrent_p8_palette_and_mode_stress(void)
 static void test_mob_sync_eligibility(void)
 {
     const char *T = "mob_sync_eligibility";
+    VMSVGAMobSyncSpec base = {
+        .screen_defined = true,
+        .gart_enabled = true,
+        .mob_gart_map_count = 192u,
+        .guest_backed = true,
+        .d3d9_resident = false,
+        .d3d11_resident = false,
+        .multisample_count = 0u,
+        .width = 1024u,
+        .height = 768u,
+        .bytes_per_pixel = 1u,
+    };
+    VMSVGAMobSyncSpec s;
 
-    CHECK(T, vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
-                                      0u, 1024u, 768u, 1u),
+    CHECK(T, vmsvga_mob_sync_eligible(&base),
           "P8 1024x768 GART-mapped CPU surface must be eligible");
-    CHECK(T, vmsvga_mob_sync_eligible(true, true, 469u, true, false, false,
-                                      1u, 800u, 600u, 4u),
+
+    s = base;
+    s.mob_gart_map_count = 469u;
+    s.multisample_count = 1u;
+    s.width = 800u;
+    s.height = 600u;
+    s.bytes_per_pixel = 4u;
+    CHECK(T, vmsvga_mob_sync_eligible(&s),
           "X8R8G8B8 800x600 GART-mapped CPU surface must be eligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(false, true, 192u, true, false, false,
-                                       0u, 1024u, 768u, 1u),
+
+    s = base;
+    s.screen_defined = false;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "undefined screen must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, false, 192u, true, false, false,
-                                       0u, 1024u, 768u, 1u),
+
+    s = base;
+    s.gart_enabled = false;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "disabled GART must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 0u, true, false, false,
-                                       0u, 1024u, 768u, 1u),
+
+    s = base;
+    s.mob_gart_map_count = 0u;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "unmapped MOB (gart_map_count==0) must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, false, false, false,
-                                       0u, 1024u, 768u, 1u),
+
+    s = base;
+    s.guest_backed = false;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "non-guest-backed surface must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, true, false,
-                                       0u, 1024u, 768u, 4u),
+
+    s = base;
+    s.d3d9_resident = true;
+    s.bytes_per_pixel = 4u;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "D3D9-resident surface must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, true,
-                                       0u, 1024u, 768u, 4u),
+
+    s = base;
+    s.d3d11_resident = true;
+    s.bytes_per_pixel = 4u;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "D3D11-resident surface must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
-                                       4u, 1024u, 768u, 4u),
+
+    s = base;
+    s.multisample_count = 4u;
+    s.bytes_per_pixel = 4u;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "multisampled surface must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
-                                       0u, 1024u, 768u, 0u),
+
+    s = base;
+    s.bytes_per_pixel = 0u;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "zero bpp must be ineligible");
-    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
-                                       0u, 1024u, 768u, 8u),
+
+    s = base;
+    s.bytes_per_pixel = 8u;
+    CHECK(T, !vmsvga_mob_sync_eligible(&s),
           "unsupported bpp > 4 must be ineligible");
 }
 
@@ -976,7 +1015,7 @@ static void test_mob_sync_diff_and_host_write_preservation(void)
             uint32_t b;
 
             memset(mob, 0x11, row_bytes);
-            memcpy(shadow, mob, row_bytes);
+            memset(shadow, 0x11, row_bytes);
             /* Simulate a host-side SURFACE_COPY sprite covering the entire row. */
             memset(dst, 0xCC, row_bytes);
 
@@ -1128,11 +1167,24 @@ static void test_mob_sync_ddraw_direct_write_end_to_end(void)
         memset(mob + (size_t)y * mob_pitch, 0x2Au, 16u);
         memset(surface_p8 + (size_t)y * dst_pitch, 0x2Au, 16u);
     }
-    CHECK(T, vmsvga_mob_sync_update_shadow_box(
-                 shadow, sizeof(shadow), w, h, 1u,
-                 surface_p8, sizeof(surface_p8), dst_pitch,
-                 0u, 0u, 16u, 8u),
-          "shadow box update failed");
+    {
+        VMSVGAMobSyncShadow sh = {
+            .base = shadow,
+            .size = sizeof(shadow),
+            .width = w,
+            .height = h,
+            .bytes_per_pixel = 1u,
+        };
+        VMSVGAMobSyncSurface src = {
+            .base = surface_p8,
+            .size = sizeof(surface_p8),
+            .pitch = dst_pitch,
+        };
+        VMSVGAMobSyncRect box = { .x = 0u, .y = 0u, .w = 16u, .h = 8u };
+
+        CHECK(T, vmsvga_mob_sync_update_shadow_box(&sh, &src, &box),
+              "shadow box update failed");
+    }
 
     /* Step 2: Game writes a splash graphic directly into BAR1/MOB at (20,20,24,12)
      * without issuing UPDATE_GB_IMAGE or UPDATE_GB_SCREENTARGET. */
@@ -1180,7 +1232,7 @@ static void test_mob_sync_ddraw_direct_write_end_to_end(void)
 
         vmsvga_p8_build_palette_lut(palette, 32u, lut);
         expected = lut[0x7Bu];
-        memcpy(&got, scanout_rgb + ((size_t)25u * w + 30u) * 4u, sizeof(got));
+        got = vmsvga_mob_sync_load_u32(scanout_rgb + ((size_t)25u * w + 30u) * 4u);
 
         CHECK(T, got == expected && got != 0u,
               "P8 direct-MOB pixel mismatch: got=0x%08x expected=0x%08x",
