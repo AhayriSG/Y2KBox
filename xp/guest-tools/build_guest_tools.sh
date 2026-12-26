@@ -86,8 +86,8 @@ label=Y2KBox Guest Tools
 EOF
 
 cat > "$OUT_DIR/README.txt" <<'EOF'
-Y2KBox Windows XP Guest Tools - GPU Compatibility Helper
-========================================================
+Y2KBox Windows XP Guest Tools
+=============================
 
 Run Y2KBoxTools.exe inside Windows XP and click "Install / Update" once.
 
@@ -106,15 +106,22 @@ What this does:
   Protection).
 - Reports the GPU identity selected in Y2KBox (Settings > Display) to
   Direct3D 9, Direct3D 8, DirectDraw 7, and EnumDisplayDevices callers so
-  XP-era games with strict GPU whitelists automatically enable full hardware
-  3D acceleration.
+  eligible XP-era games with strict GPU whitelists can enable hardware
+  3D acceleration without per-game executable edits.
 
 To switch GPU profiles (NVIDIA GeForce 6800 GT / Native):
 - Open Settings > Display in Y2KBox and pick a profile.
 - Launch your game again (no Windows XP reboot required).
 
+Additional Direct3D 9 compatibility:
+- Includes a targeted compatibility fix for a VMware SVGA 3D driver
+  texture-stage validation failure. The driver can return an error without
+  writing the requested pass count, causing some games to discard otherwise
+  valid materials. The helper supplies the compatible result for eligible
+  calls (including the behavior needed by games such as The Sims 2).
+
 Additional Direct3D 8 compatibility:
-- The helper also includes a targeted fix for VMware SVGA 3D hardware
+- The helper includes a targeted fix for VMware SVGA 3D hardware
   vertex-shader rendering. It synchronizes vertex-shader constants that the
   VMware Tools 10.0.12 display driver can fail to upload correctly.
 - This has helped resolve graphical issues in games such as Pro Evolution
@@ -130,6 +137,14 @@ Additional DirectDraw 8-bpp compatibility:
   mid-frame ScreenTarget flushes during backbuffer blits and non-DWORD-aligned
   VRAM offscreen scanline pitches) without requiring the user to lower Windows
   XP Hardware Acceleration globally.
+- Owner testing confirms Army Men: Toys in Space now works correctly with
+  full hardware acceleration enabled, with no regressions noticed in other
+  tested DirectDraw and Direct3D games.
+
+The helper is selective: the DirectDraw 8-bpp path requires an active VMware
+SVGA HAL adapter and does not alter 16/24/32-bpp modes, Direct3D, or the
+Windows XP HEL-only configuration. The VMware SVGA II driver itself remains
+untouched.
 
 To uninstall:
 - Run Y2KBoxTools.exe and click "Uninstall".

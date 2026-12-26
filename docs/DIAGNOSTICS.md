@@ -1,6 +1,6 @@
 # Y2KBox Diagnostics
 
-This document explains how to capture host-side diagnostic logs and performance information, use Guest Tools for Direct3D diagnostics, and collect supporting files for investigation.
+This document explains how to capture host-side diagnostic logs and performance information, use Guest Tools for graphics compatibility and Direct3D diagnostics, and collect supporting files for investigation.
 
 For compatibility reports and known game or application issues, see the [Y2KBox Compatibility issue tracker](https://github.com/AhayriSG/Y2KBox-Compatibility/issues).
 
@@ -65,7 +65,7 @@ The hotkey enables the relevant VMVGA, VMPort GuestRPC, vdagent, and performance
 
 **Guest CD-ROM differential probes (`cdcmp` / `cdcmp2`):** For Windows XP disc-check or CD copy-protection issues, Y2KBox includes prebuilt 32-bit guest probes in [`tools/cdcmp`](../tools/cdcmp/cdcmp.c) and [`tools/cdcmp2`](../tools/cdcmp2/README.md) (`cdcmp.exe` and `cdcmp2.exe`). Mount the same disc image in Y2KBox and a reference virtual drive, run `cdcmp2.exe D: E: > out2.txt` inside Windows XP, and attach `out2.txt` with each drive's role identified. See [`tools/cdcmp2/README.md`](../tools/cdcmp2/README.md) and the [T20a CD copy-protection diagnostic guide](T20A_CD_COPY_PROTECTION_DIAGNOSTICS.md) for full instructions.
 
-**Guest graphics diagnostics (Y2KBox Guest Tools):** The **Enable D3D telemetry** checkbox in `Y2KBoxTools.exe` enables guest-to-host frame-time telemetry for Direct3D 8/9 and DirectDraw 1–7, including frame-time percentiles, plus the D3D9 and DirectDraw API/startup tracers and sparse D3D8 API tracing. It sets the guest telemetry flag and creates `C:\\y2kbox_d3d9_trace.txt` as the shared opt-in API-trace trigger. D3D8 failure/slow-call records are written separately to `C:\\y2kbox_d3d8_trace.txt` when generated. Enable it before launching the game.
+**Guest Tools compatibility and diagnostics:** Guest Tools are also the guest-side graphics compatibility package, not only a diagnostics utility. The installed helper provides GPU identity reporting and targeted Direct3D 9, Direct3D 8, and 8-bpp DirectDraw compatibility fixes for eligible VMware SVGA HAL devices. See [`xp/guest-tools/README.md`](../xp/guest-tools/README.md) for the capabilities and their limits. The **Enable D3D telemetry** checkbox in `Y2KBoxTools.exe` enables guest-to-host frame-time telemetry for Direct3D 8/9 and DirectDraw 1–7, including frame-time percentiles, plus the D3D9 and DirectDraw API/startup tracers and sparse D3D8 API tracing. It sets the guest telemetry flag and creates `C:\\y2kbox_d3d9_trace.txt` as the shared opt-in API-trace trigger. D3D8 failure/slow-call records are written separately to `C:\\y2kbox_d3d8_trace.txt` when generated. Enable it before launching the game.
 
 1. For convenient repeated access, copy the **entire** Y2KBox Guest Tools folder to the Windows XP Desktop. Keep `Y2KBoxTools.exe` and `y2kbox_gpu.dll` together so you do not need to mount the Guest Tools disc every time.
 2. Update Guest Tools whenever you update Y2KBox. For a clean reinstall, use **Uninstall**, reboot Windows XP, then install/update using the latest Guest Tools package.
