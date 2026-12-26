@@ -18,6 +18,7 @@
  */
 
 #include "y2kbox_d3d_perf.h"
+#include "y2kbox_d3d8_vsconst.h"
 #include <stdio.h>
 #include <tlhelp32.h>
 
@@ -110,6 +111,103 @@ static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
 static volatile LONG g_d3d8_trace_last_bucket[32];
 static volatile LONG g_d3d8_module_map_state;
 static volatile LONG g_d3d8_trace_only;
+/* Bounded D3D8 shader/material/caps diagnostics (active only when trace file exists). */
+#define Y2K_D3D8_VSCONST_RANGE_CAP 16u
+static volatile LONG g_d3d8_setmat_calls;
+static volatile LONG g_d3d8_setmat_nz;
+static volatile LONG g_d3d8_setmat_fail;
+static volatile LONG g_d3d8_setmat_logged;
+static volatile LONG g_d3d8_createvs_calls;
+static volatile LONG g_d3d8_createvs_logged;
+static volatile LONG g_d3d8_last_vs_handle;
+static volatile LONG g_d3d8_vsconst_calls;
+static volatile LONG g_d3d8_vsconst_fail;
+static volatile LONG g_d3d8_vsconst_mat_calls;
+static volatile LONG g_d3d8_vsconst_mat_nz;
+static volatile LONG g_d3d8_vsconst_logged;
+static volatile LONG g_d3d8_vsconst_nz_logged;
+static volatile LONG g_d3d8_vsconst_fail_logged;
+static volatile LONG g_d3d8_apply_sb_calls;
+static volatile LONG g_d3d8_caps_logged;
+static void *volatile g_d3d8_init_vtbl;
+static volatile LONG g_d3d8_vtbl_drift_logged;
+static volatile LONG g_d3d8_vsconst_ranges[Y2K_D3D8_VSCONST_RANGE_CAP];
+
+typedef struct {
+    float diffuse[4];
+    float ambient[4];
+    float specular[4];
+    float emissive[4];
+    float power;
+} Y2KD3DMaterial8;
+
+typedef struct {
+    DWORD device_type;
+    UINT adapter_ordinal;
+    DWORD caps;
+    DWORD caps2;
+    DWORD caps3;
+    DWORD presentation_intervals;
+    DWORD cursor_caps;
+    DWORD dev_caps;
+    DWORD primitive_misc_caps;
+    DWORD raster_caps;
+    DWORD z_cmp_caps;
+    DWORD src_blend_caps;
+    DWORD dest_blend_caps;
+    DWORD alpha_cmp_caps;
+    DWORD shade_caps;
+    DWORD texture_caps;
+    DWORD texture_filter_caps;
+    DWORD cube_texture_filter_caps;
+    DWORD volume_texture_filter_caps;
+    DWORD texture_address_caps;
+    DWORD volume_texture_address_caps;
+    DWORD line_caps;
+    DWORD max_texture_width;
+    DWORD max_texture_height;
+    DWORD max_volume_extent;
+    DWORD max_texture_repeat;
+    DWORD max_texture_aspect_ratio;
+    DWORD max_anisotropy;
+    float max_vertex_w;
+    float guard_band_left;
+    float guard_band_top;
+    float guard_band_right;
+    float guard_band_bottom;
+    float extents_adjust;
+    DWORD stencil_caps;
+    DWORD fvf_caps;
+    DWORD texture_op_caps;
+    DWORD max_texture_blend_stages;
+    DWORD max_simultaneous_textures;
+    DWORD vertex_processing_caps;
+    DWORD max_active_lights;
+    DWORD max_user_clip_planes;
+    DWORD max_vertex_blend_matrices;
+    DWORD max_vertex_blend_matrix_index;
+    float max_point_size;
+    DWORD max_primitive_count;
+    DWORD max_vertex_index;
+    DWORD max_streams;
+    DWORD max_stream_stride;
+    DWORD vertex_shader_version;
+    DWORD max_vertex_shader_const;
+    DWORD pixel_shader_version;
+    float max_pixel_shader_value;
+} Y2KD3DCaps8;
+
+typedef char y2k_d3dmat8_size_check[(sizeof(Y2KD3DMaterial8) == 68) ? 1 : -1];
+typedef char y2k_d3dcaps8_size_check[(sizeof(Y2KD3DCaps8) == 212) ? 1 : -1];
+
+typedef struct {
+    unsigned decl_dwords;
+    unsigned const_ops;
+    unsigned first_const_addr;
+    unsigned first_const_cnt;
+    int has_first_const;
+    float first_const_vec[4];
+} Y2KD3D8DeclSummary;
 static volatile LONG g_exe_name_captured;
 static void capture_exe_name(void);
 
@@ -421,36 +519,61 @@ static int d3d8_trace_enabled(void)
  * probe into many processes, so a zero-wait named mutex protects the shared
  * file cap without stalling a game's render thread.
  */
-static void append_d3d8_trace_data(const char *data, DWORD bytes)
+static DWORD append_d3d8_trace_data_status(const char *data, DWORD bytes)
 {
     HANDLE file, mutex;
-    DWORD size, written = 0, wait_result;
+    DWORD size, written = 0, wait_result, status = 0;
 
     if (!data || !bytes) {
-        return;
+        return 0xE0000003u;
     }
     mutex = CreateMutexA(NULL, FALSE, "Y2KBox.D3D8Trace.v1");
     if (!mutex) {
-        return;
+        status = GetLastError();
+        return status ? status : 0xE0000004u;
     }
     wait_result = WaitForSingleObject(mutex, 0);
     if (wait_result != WAIT_OBJECT_0 && wait_result != WAIT_ABANDONED) {
         CloseHandle(mutex);
-        return;
+        return 0xE0000001u;
     }
     file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file != INVALID_HANDLE_VALUE) {
         size = GetFileSize(file, NULL);
-        if (size != INVALID_FILE_SIZE && size <= Y2K_D3D8_TRACE_MAX_BYTES &&
-            bytes <= Y2K_D3D8_TRACE_MAX_BYTES - size) {
-            WriteFile(file, data, bytes, &written, NULL);
+        if (size == INVALID_FILE_SIZE) {
+            status = GetLastError();
+            if (!status) {
+                status = 0xE0000005u;
+            }
+        } else if (size <= Y2K_D3D8_TRACE_MAX_BYTES &&
+                   bytes <= Y2K_D3D8_TRACE_MAX_BYTES - size) {
+            if (!WriteFile(file, data, bytes, &written, NULL) ||
+                written != bytes) {
+                status = GetLastError();
+                if (!status) {
+                    status = 0xE0000006u;
+                }
+            }
+        } else {
+            status = 0xE0000002u;
         }
         CloseHandle(file);
+    } else {
+        status = GetLastError();
+        if (!status) {
+            status = 0xE0000007u;
+        }
     }
     ReleaseMutex(mutex);
     CloseHandle(mutex);
+    return status;
+}
+
+static void append_d3d8_trace_data(const char *data, DWORD bytes)
+{
+    (void)append_d3d8_trace_data_status(data, bytes);
 }
 
 /*
@@ -1555,7 +1678,341 @@ DRAW_HOOK(hook_D9DrawIndexedPrimitiveUP, DIPUP_PARAMS, DIPUP_ARGS, 1, type, coun
 SUBMIT_HOOK(hook_D9SetTexture, SETTEX_PARAMS, SETTEX_ARGS, 1, Y2K_SUB_TEXTURE)
 SUBMIT_HOOK(hook_D9SetRenderState, SETRS_PARAMS, SETRS_ARGS, 1, Y2K_SUB_STATE)
 
-PRESENT_HOOK(hook_D8Present, 0, sample_d3d8_vp(self, Y2K_VP_PRESENT))
+static int d3d8_vec4_nonzero(const float v[4])
+{
+    unsigned i;
+    for (i = 0; i < 4u; i++) {
+        DWORD bits = 0;
+        memcpy(&bits, &v[i], sizeof(bits));
+        if ((bits & 0x7FFFFFFFu) != 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void record_d3d8_vsconst_range(DWORD reg, DWORD count)
+{
+    LONG packed;
+    unsigned i;
+    if (count == 0u) {
+        return;
+    }
+    packed = (LONG)(((reg & 0xFFFFu) << 16) | (count & 0xFFFFu));
+    if (packed == 0) {
+        return;
+    }
+    for (i = 0; i < Y2K_D3D8_VSCONST_RANGE_CAP; i++) {
+        LONG cur = InterlockedCompareExchange(&g_d3d8_vsconst_ranges[i], 0, 0);
+        if (cur == packed) {
+            return;
+        }
+        if (cur == 0) {
+            LONG prev = InterlockedCompareExchange(&g_d3d8_vsconst_ranges[i], packed, 0);
+            if (prev == 0 || prev == packed) {
+                return;
+            }
+        }
+    }
+}
+
+static void parse_d3d8_vs_decl(const DWORD *decl, Y2KD3D8DeclSummary *out)
+{
+    unsigned pos = 0;
+    memset(out, 0, sizeof(*out));
+    if (!decl) {
+        return;
+    }
+    while (pos < 256u) {
+        DWORD tok = decl[pos++];
+        unsigned ttype;
+        if (tok == 0xFFFFFFFFu) {
+            break;
+        }
+        ttype = (unsigned)((tok >> 29) & 0x7u);
+        if (ttype == 4u) {
+            /* D3DVSD_TOKEN_CONSTMEM: count in bits 28..25, addr in bits 6..0 */
+            unsigned cnt = (unsigned)((tok >> 25) & 0xFu);
+            unsigned addr = (unsigned)(tok & 0x7Fu);
+            unsigned payload_dwords = cnt * 4u;
+            out->const_ops++;
+            if (!out->has_first_const) {
+                out->has_first_const = 1;
+                out->first_const_addr = addr;
+                out->first_const_cnt = cnt;
+                if (cnt > 0u && pos + 4u <= 256u) {
+                    memcpy(out->first_const_vec, &decl[pos], sizeof(out->first_const_vec));
+                }
+            }
+            if (payload_dwords > 256u - pos) {
+                pos = 256u;
+                break;
+            }
+            pos += payload_dwords;
+        } else if (ttype == 5u) {
+            /* D3DVSD_TOKEN_EXT: ext count in bits 28..24 */
+            unsigned ext_cnt = (unsigned)((tok >> 24) & 0x1Fu);
+            if (ext_cnt > 256u - pos) {
+                pos = 256u;
+                break;
+            }
+            pos += ext_cnt;
+        }
+    }
+    out->decl_dwords = pos;
+}
+
+static unsigned d3d8_compute_hook_mask(void *device);
+static void trace_d3d8_present_snapshot(void *device);
+
+static void trace_d3d8_caps(void *device)
+{
+    typedef HRESULT (WINAPI *GetDeviceCapsFn)(void *, Y2KD3DCaps8 *);
+    GetDeviceCapsFn get_caps;
+    void **vtbl;
+    Y2KD3DCaps8 caps;
+    HRESULT hr;
+    DWORD saved_error;
+    char line[512];
+    int n;
+
+    if (!device || !d3d8_trace_enabled()) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_d3d8_caps_logged, 1, 0) != 0) {
+        return;
+    }
+    saved_error = GetLastError();
+    vtbl = *(void ***)device;
+    get_caps = vtbl ? (GetDeviceCapsFn)vtbl[7] : NULL;
+    memset(&caps, 0, sizeof(caps));
+    hr = get_caps ? get_caps(device, &caps) : E_FAIL;
+    trace_d3d8_kernel_module_map();
+    n = snprintf(
+        line, sizeof(line),
+        "[pid=%lu exe=%s] D3D8-CAPS hr=0x%08lx dev=0x%08lx pmisc=0x%08lx "
+        "raster=0x%08lx shade=0x%08lx texop=0x%08lx fvf=0x%08lx vp=0x%08lx "
+        "lights=%lu blend=%lu blendIdx=%lu vsVer=0x%08lx maxVsC=%lu psVer=0x%08lx "
+        "vtbl=%p hm=0x%x\r\n",
+        (unsigned long)GetCurrentProcessId(), g_exe_name,
+        (unsigned long)(DWORD)hr, (unsigned long)caps.dev_caps,
+        (unsigned long)caps.primitive_misc_caps, (unsigned long)caps.raster_caps,
+        (unsigned long)caps.shade_caps, (unsigned long)caps.texture_op_caps,
+        (unsigned long)caps.fvf_caps, (unsigned long)caps.vertex_processing_caps,
+        (unsigned long)caps.max_active_lights,
+        (unsigned long)caps.max_vertex_blend_matrices,
+        (unsigned long)caps.max_vertex_blend_matrix_index,
+        (unsigned long)caps.vertex_shader_version,
+        (unsigned long)caps.max_vertex_shader_const,
+        (unsigned long)caps.pixel_shader_version,
+        (void *)vtbl, d3d8_compute_hook_mask(device));
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        append_d3d8_trace_data(line, (DWORD)n);
+    }
+    SetLastError(saved_error);
+}
+
+static void *g_orig_hook_D8SetMaterial;
+static HRESULT WINAPI hook_D8SetMaterial(void *self, const Y2KD3DMaterial8 *mat)
+{
+    typedef HRESULT (WINAPI *pfn)(void *, const Y2KD3DMaterial8 *);
+    HRESULT hr = ((pfn)g_orig_hook_D8SetMaterial)(self, mat);
+    InterlockedIncrement(&g_d3d8_setmat_calls);
+    if (FAILED(hr)) {
+        InterlockedIncrement(&g_d3d8_setmat_fail);
+    }
+    if (mat && (d3d8_vec4_nonzero(mat->diffuse) || d3d8_vec4_nonzero(mat->ambient))) {
+        InterlockedIncrement(&g_d3d8_setmat_nz);
+    }
+    if (d3d8_trace_enabled() &&
+        (InterlockedCompareExchange(&g_d3d8_setmat_logged, 0, 0) < 16 || FAILED(hr))) {
+        LONG rec = InterlockedIncrement(&g_d3d8_setmat_logged);
+        if (rec <= 24) {
+            DWORD saved_error = GetLastError();
+            char line[384];
+            int n;
+            if (mat) {
+                n = snprintf(
+                    line, sizeof(line),
+                    "[pid=%lu exe=%s frame=%ld] SetMaterial #%ld hr=0x%08lx "
+                    "d=%.4g,%.4g,%.4g,%.4g a=%.4g,%.4g,%.4g,%.4g "
+                    "s=%.4g,%.4g,%.4g,%.4g e=%.4g,%.4g,%.4g,%.4g p=%.4g\r\n",
+                    (unsigned long)GetCurrentProcessId(), g_exe_name,
+                    (long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
+                    (long)rec, (unsigned long)(DWORD)hr,
+                    (double)mat->diffuse[0], (double)mat->diffuse[1],
+                    (double)mat->diffuse[2], (double)mat->diffuse[3],
+                    (double)mat->ambient[0], (double)mat->ambient[1],
+                    (double)mat->ambient[2], (double)mat->ambient[3],
+                    (double)mat->specular[0], (double)mat->specular[1],
+                    (double)mat->specular[2], (double)mat->specular[3],
+                    (double)mat->emissive[0], (double)mat->emissive[1],
+                    (double)mat->emissive[2], (double)mat->emissive[3],
+                    (double)mat->power);
+            } else {
+                n = snprintf(line, sizeof(line),
+                             "[pid=%lu exe=%s] SetMaterial #%ld mat=NULL hr=0x%08lx\r\n",
+                             (unsigned long)GetCurrentProcessId(), g_exe_name,
+                             (long)rec, (unsigned long)(DWORD)hr);
+            }
+            if (n > 0 && (size_t)n < sizeof(line)) {
+                append_d3d8_trace_data(line, (DWORD)n);
+            }
+            SetLastError(saved_error);
+        }
+    }
+    return hr;
+}
+
+static void *g_orig_hook_D8CreateVertexShader;
+static HRESULT WINAPI hook_D8CreateVertexShader(void *self, const DWORD *decl,
+                                                const DWORD *func,
+                                                DWORD *handle, DWORD usage)
+{
+    typedef HRESULT (WINAPI *pfn)(void *, const DWORD *, const DWORD *, DWORD *, DWORD);
+    HRESULT hr = ((pfn)g_orig_hook_D8CreateVertexShader)(self, decl, func, handle, usage);
+    InterlockedIncrement(&g_d3d8_createvs_calls);
+    if (d3d8_trace_enabled() &&
+        InterlockedCompareExchange(&g_d3d8_createvs_logged, 0, 0) < 32) {
+        LONG rec = InterlockedIncrement(&g_d3d8_createvs_logged);
+        if (rec <= 32) {
+            DWORD saved_error = GetLastError();
+            Y2KD3D8DeclSummary ds;
+            char line[384];
+            int n;
+            parse_d3d8_vs_decl(decl, &ds);
+            n = snprintf(
+                line, sizeof(line),
+                "[pid=%lu exe=%s] CreateVS #%ld hr=0x%08lx h=0x%08lx usage=0x%lx "
+                "decl_dw=%u const_ops=%u c0=%u+%u(%.3g,%.3g,%.3g,%.3g) "
+                "func0=0x%08lx\r\n",
+                (unsigned long)GetCurrentProcessId(), g_exe_name, (long)rec,
+                (unsigned long)(DWORD)hr,
+                (unsigned long)(handle ? *handle : 0u), (unsigned long)usage,
+                ds.decl_dwords, ds.const_ops, ds.first_const_addr,
+                ds.first_const_cnt, (double)ds.first_const_vec[0],
+                (double)ds.first_const_vec[1], (double)ds.first_const_vec[2],
+                (double)ds.first_const_vec[3],
+                (unsigned long)(func ? func[0] : 0u));
+            if (n > 0 && (size_t)n < sizeof(line)) {
+                append_d3d8_trace_data(line, (DWORD)n);
+            }
+            SetLastError(saved_error);
+        }
+    }
+    return hr;
+}
+
+static void *g_orig_hook_D8SetVertexShader;
+static HRESULT WINAPI hook_D8SetVertexShader(void *self, DWORD handle)
+{
+    typedef HRESULT (WINAPI *pfn)(void *, DWORD);
+    HRESULT hr = ((pfn)g_orig_hook_D8SetVertexShader)(self, handle);
+    if (SUCCEEDED(hr)) {
+        InterlockedExchange(&g_d3d8_last_vs_handle, (LONG)handle);
+    }
+    return hr;
+}
+
+static void *g_orig_hook_D8SetVertexShaderConstant;
+static HRESULT WINAPI hook_D8SetVertexShaderConstant(void *self, DWORD reg,
+                                                     const void *data,
+                                                     DWORD count)
+{
+    typedef HRESULT (WINAPI *pfn)(void *, DWORD, const void *, DWORD);
+    HRESULT hr = ((pfn)g_orig_hook_D8SetVertexShaderConstant)(self, reg, data, count);
+    DWORD clamped = (count <= 256u) ? count : 256u;
+    DWORD end = (reg <= 256u) ? (reg + clamped) : 256u;
+    int touches_72_75 = (clamped > 0u && reg <= 75u && end > 72u);
+    int touches_73_75 = (clamped > 0u && reg <= 75u && end > 73u);
+    int mat_nz = 0;
+
+    InterlockedIncrement(&g_d3d8_vsconst_calls);
+    record_d3d8_vsconst_range(reg, count);
+    if (FAILED(hr)) {
+        InterlockedIncrement(&g_d3d8_vsconst_fail);
+    }
+    if (touches_73_75) {
+        InterlockedIncrement(&g_d3d8_vsconst_mat_calls);
+        if (data) {
+            const float *fp = (const float *)data;
+            DWORD r;
+            DWORD r0 = (reg > 73u) ? reg : 73u;
+            DWORD r1 = (end < 76u) ? end : 76u;
+            for (r = r0; r < r1; r++) {
+                if (d3d8_vec4_nonzero(&fp[(r - reg) * 4u])) {
+                    mat_nz = 1;
+                    break;
+                }
+            }
+        }
+        if (mat_nz) {
+            InterlockedIncrement(&g_d3d8_vsconst_mat_nz);
+        }
+    }
+    if (d3d8_trace_enabled() && (touches_72_75 || FAILED(hr))) {
+        int do_log = 0;
+        if (FAILED(hr) &&
+            InterlockedCompareExchange(&g_d3d8_vsconst_fail_logged, 0, 0) < 8) {
+            if (InterlockedIncrement(&g_d3d8_vsconst_fail_logged) <= 8) {
+                do_log = 1;
+            }
+        } else if (mat_nz &&
+                   InterlockedCompareExchange(&g_d3d8_vsconst_nz_logged, 0, 0) < 8) {
+            if (InterlockedIncrement(&g_d3d8_vsconst_nz_logged) <= 8) {
+                do_log = 1;
+            }
+        } else if (touches_72_75 &&
+                   InterlockedCompareExchange(&g_d3d8_vsconst_logged, 0, 0) < 24) {
+            if (InterlockedIncrement(&g_d3d8_vsconst_logged) <= 24) {
+                do_log = 1;
+            }
+        }
+        if (do_log) {
+            DWORD saved_error = GetLastError();
+            char line[448];
+            int pos;
+            pos = snprintf(
+                line, sizeof(line),
+                "[pid=%lu exe=%s frame=%ld] SetVSConst reg=%lu cnt=%lu vs=0x%08lx "
+                "hr=0x%08lx nz=%d",
+                (unsigned long)GetCurrentProcessId(), g_exe_name,
+                (long)InterlockedCompareExchange(&g_present_sequence[0], 0, 0),
+                (unsigned long)reg, (unsigned long)count,
+                (unsigned long)(DWORD)InterlockedCompareExchange(&g_d3d8_last_vs_handle, 0, 0),
+                (unsigned long)(DWORD)hr, mat_nz);
+            if (pos > 0 && (size_t)pos < sizeof(line) && data && touches_72_75) {
+                const float *fp = (const float *)data;
+                DWORD r;
+                DWORD r0 = (reg > 72u) ? reg : 72u;
+                DWORD r1 = (end < 76u) ? end : 76u;
+                for (r = r0; r < r1; r++) {
+                    const float *v = &fp[(r - reg) * 4u];
+                    int added = snprintf(
+                        line + pos, sizeof(line) - (size_t)pos,
+                        " c%lu=(%.4g,%.4g,%.4g,%.4g)", (unsigned long)r,
+                        (double)v[0], (double)v[1], (double)v[2], (double)v[3]);
+                    if (added <= 0 || (size_t)added >= sizeof(line) - (size_t)pos) {
+                        break;
+                    }
+                    pos += added;
+                }
+            }
+            if (pos > 0 && (size_t)pos + 2u < sizeof(line)) {
+                line[pos++] = '\r';
+                line[pos++] = '\n';
+                line[pos] = '\0';
+                append_d3d8_trace_data(line, (DWORD)pos);
+            }
+            SetLastError(saved_error);
+        }
+    }
+    return hr;
+}
+
+PRESENT_HOOK(hook_D8Present, 0,
+             (sample_d3d8_vp(self, Y2K_VP_PRESENT),
+              trace_d3d8_present_snapshot(self)))
 DRAW_HOOK(hook_D8DrawPrimitive, DP_PARAMS, DP_ARGS, 0, type, count)
 DRAW_HOOK(hook_D8DrawIndexedPrimitive,
           (void *self, UINT type, UINT minv, UINT numv, UINT start, UINT count),
@@ -1640,6 +2097,7 @@ static HRESULT WINAPI hook_D8ApplyStateBlock(void *self, DWORD token)
         add_stage(0, Y2K_STAGE_STATE, elapsed);
         trace_d3d8_call("ApplyStateBlock", elapsed, hr);
     }
+    InterlockedIncrement(&g_d3d8_apply_sb_calls);
     sample_d3d8_vp(self, Y2K_VP_APPLY);
     return hr;
 }
@@ -1685,6 +2143,227 @@ static const Y2KSlotPatch g_dev8_patch[] = {
     DEV_PATCH(72, hook_D8DrawPrimitiveUP),
     DEV_PATCH(73, hook_D8DrawIndexedPrimitiveUP),
 };
+
+/* Trace-only IDirect3DDevice8 vtable slots (patched ONLY when trace file exists). */
+static const Y2KSlotPatch g_dev8_trace_patch[] = {
+    DEV_PATCH(42, hook_D8SetMaterial),
+    DEV_PATCH(75, hook_D8CreateVertexShader),
+    DEV_PATCH(76, hook_D8SetVertexShader),
+    DEV_PATCH(79, hook_D8SetVertexShaderConstant),
+};
+
+static unsigned d3d8_compute_hook_mask(void *device)
+{
+    void **vtbl;
+    unsigned mask = 0u;
+
+    if (!device) {
+        return 0u;
+    }
+    vtbl = *(void ***)device;
+    if (!vtbl) {
+        return 0u;
+    }
+    if (vtbl[15] == (void *)hook_D8Present) mask |= 0x001u;
+    if (vtbl[42] == (void *)hook_D8SetMaterial) mask |= 0x002u;
+    if (vtbl[50] == (void *)hook_D8SetRenderState) mask |= 0x004u;
+    if (vtbl[54] == (void *)hook_D8ApplyStateBlock) mask |= 0x008u;
+    if (vtbl[61] == (void *)hook_D8SetTexture) mask |= 0x010u;
+    if (vtbl[71] == (void *)hook_D8DrawIndexedPrimitive) mask |= 0x020u;
+    if (vtbl[75] == (void *)hook_D8CreateVertexShader) mask |= 0x040u;
+    if (vtbl[76] == (void *)hook_D8SetVertexShader) mask |= 0x080u;
+    if (vtbl[79] == (void *)hook_D8SetVertexShaderConstant) mask |= 0x100u;
+    return mask;
+}
+
+static int d3d8_snapshot_frame_due(LONG seq)
+{
+    return seq == 2 || seq == 60 || seq == 300 || seq == 1200 ||
+           seq == 1800 || seq == 2400 || seq == 3000 || seq == 3600 ||
+           seq == 4800 || seq == 6000 || seq == 9000 || seq == 15000;
+}
+
+static void trace_d3d8_present_snapshot(void *device)
+{
+    typedef HRESULT (WINAPI *GetMaterialFn)(void *, Y2KD3DMaterial8 *);
+    typedef HRESULT (WINAPI *GetVSFn)(void *, DWORD *);
+    typedef HRESULT (WINAPI *GetVSConstFn)(void *, DWORD, void *, DWORD);
+    LONG seq;
+    DWORD saved_error, fwr = 0u;
+    Y2KD3DMaterial8 mat;
+    float c0[4], c72_75[16];
+    DWORD cur_vs = 0u;
+    HRESULT hr_mat = E_FAIL, hr_vs = E_FAIL, hr_vc0 = E_FAIL, hr_vc = E_FAIL;
+    void **vtbl;
+    void *init_vtbl;
+    unsigned hmask;
+    GetMaterialFn get_mat;
+    GetVSFn get_vs;
+    GetVSConstFn get_vc;
+    char ranges[256];
+    char line[1280];
+    int rpos = 0, n;
+    unsigned i;
+
+    if (!device || !d3d8_trace_enabled()) {
+        return;
+    }
+    seq = InterlockedCompareExchange(&g_present_sequence[0], 0, 0);
+    if (!d3d8_snapshot_frame_due(seq)) {
+        return;
+    }
+    saved_error = GetLastError();
+    memset(&mat, 0, sizeof(mat));
+    memset(c0, 0, sizeof(c0));
+    memset(c72_75, 0, sizeof(c72_75));
+    vtbl = *(void ***)device;
+    init_vtbl = InterlockedCompareExchangePointer(&g_d3d8_init_vtbl, NULL, NULL);
+    hmask = d3d8_compute_hook_mask(device);
+    get_mat = vtbl ? (GetMaterialFn)vtbl[43] : NULL;
+    get_vs = vtbl ? (GetVSFn)vtbl[77] : NULL;
+    get_vc = vtbl ? (GetVSConstFn)vtbl[80] : NULL;
+    if (get_mat) {
+        hr_mat = get_mat(device, &mat);
+    }
+    if (get_vs) {
+        hr_vs = get_vs(device, &cur_vs);
+    }
+    if (get_vc) {
+        hr_vc0 = get_vc(device, 0u, c0, 1u);
+        hr_vc = get_vc(device, 72u, c72_75, 4u);
+    }
+    ranges[0] = '\0';
+    for (i = 0; i < Y2K_D3D8_VSCONST_RANGE_CAP; i++) {
+        LONG packed = InterlockedCompareExchange(&g_d3d8_vsconst_ranges[i], 0, 0);
+        if (packed == 0) {
+            break;
+        }
+        {
+            unsigned reg = (unsigned)(((DWORD)packed >> 16) & 0xFFFFu);
+            unsigned cnt = (unsigned)((DWORD)packed & 0xFFFFu);
+            int added = snprintf(ranges + rpos, sizeof(ranges) - (size_t)rpos,
+                                 "%s%u+%u", rpos ? "," : "", reg, cnt);
+            if (added <= 0 || (size_t)added >= sizeof(ranges) - (size_t)rpos) {
+                break;
+            }
+            rpos += added;
+        }
+    }
+    n = snprintf(
+        line, sizeof(line),
+        "[pid=%lu exe=%s frame=%ld] D3D8-STATE-SNAP "
+        "vtbl=%p(init=%p) hm=0x%x "
+        "setmat=%ld(nz=%ld,fail=%ld) cvs=%ld vsc=%ld(mat=%ld,mat_nz=%ld,fail=%ld) "
+        "sb=%ld vs=0x%08lx getVS(hr=0x%08lx vs=0x%08lx) ranges=[%s] "
+        "getMat(hr=0x%08lx d=%.3g,%.3g,%.3g,%.3g a=%.3g,%.3g,%.3g,%.3g s=%.3g,%.3g,%.3g,%.3g p=%.3g) "
+        "getC0(hr=0x%08lx %.3g,%.3g,%.3g,%.3g) "
+        "getC72..75(hr=0x%08lx c72=%.3g,%.3g,%.3g,%.3g c73=%.3g,%.3g,%.3g,%.3g "
+        "c74=%.3g,%.3g,%.3g,%.3g c75=%.3g,%.3g,%.3g,%.3g)\r\n",
+        (unsigned long)GetCurrentProcessId(), g_exe_name, (long)seq,
+        (void *)vtbl, init_vtbl, hmask,
+        (long)InterlockedCompareExchange(&g_d3d8_setmat_calls, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_setmat_nz, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_setmat_fail, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_createvs_calls, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_vsconst_calls, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_vsconst_mat_calls, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_vsconst_mat_nz, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_vsconst_fail, 0, 0),
+        (long)InterlockedCompareExchange(&g_d3d8_apply_sb_calls, 0, 0),
+        (unsigned long)(DWORD)InterlockedCompareExchange(&g_d3d8_last_vs_handle, 0, 0),
+        (unsigned long)(DWORD)hr_vs, (unsigned long)cur_vs,
+        ranges, (unsigned long)(DWORD)hr_mat,
+        (double)mat.diffuse[0], (double)mat.diffuse[1],
+        (double)mat.diffuse[2], (double)mat.diffuse[3],
+        (double)mat.ambient[0], (double)mat.ambient[1],
+        (double)mat.ambient[2], (double)mat.ambient[3],
+        (double)mat.specular[0], (double)mat.specular[1],
+        (double)mat.specular[2], (double)mat.specular[3],
+        (double)mat.power, (unsigned long)(DWORD)hr_vc0,
+        (double)c0[0], (double)c0[1], (double)c0[2], (double)c0[3],
+        (unsigned long)(DWORD)hr_vc,
+        (double)c72_75[0], (double)c72_75[1], (double)c72_75[2], (double)c72_75[3],
+        (double)c72_75[4], (double)c72_75[5], (double)c72_75[6], (double)c72_75[7],
+        (double)c72_75[8], (double)c72_75[9], (double)c72_75[10], (double)c72_75[11],
+        (double)c72_75[12], (double)c72_75[13], (double)c72_75[14], (double)c72_75[15]);
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        fwr = append_d3d8_trace_data_status(line, (DWORD)n);
+    } else {
+        fwr = 0xE0000008u;
+    }
+    if (InterlockedCompareExchange(&g_d3d8_trace_only, 0, 0) == 0) {
+        char cmd[320], reply[64];
+        int rn;
+
+        rn = snprintf(
+            cmd, sizeof(cmd),
+            "log y2kbox-telem-d3d8snap pid=%lu exe=%s f=%ld vtbl=%p init=%p hm=0x%x "
+            "sm=%ld cvs=%ld vsc=%ld(m=%ld,nz=%ld) sb=%ld vs=%08lx gvs=%08lx(%08lx) fwr=%lx",
+            (unsigned long)GetCurrentProcessId(), g_exe_name, (long)seq,
+            (void *)vtbl, init_vtbl, hmask,
+            (long)InterlockedCompareExchange(&g_d3d8_setmat_calls, 0, 0),
+            (long)InterlockedCompareExchange(&g_d3d8_createvs_calls, 0, 0),
+            (long)InterlockedCompareExchange(&g_d3d8_vsconst_calls, 0, 0),
+            (long)InterlockedCompareExchange(&g_d3d8_vsconst_mat_calls, 0, 0),
+            (long)InterlockedCompareExchange(&g_d3d8_vsconst_mat_nz, 0, 0),
+            (long)InterlockedCompareExchange(&g_d3d8_apply_sb_calls, 0, 0),
+            (unsigned long)(DWORD)InterlockedCompareExchange(&g_d3d8_last_vs_handle, 0, 0),
+            (unsigned long)cur_vs, (unsigned long)(DWORD)hr_vs, (unsigned long)fwr);
+        if (rn > 0 && (size_t)rn < sizeof(cmd)) {
+            y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+        }
+        rn = snprintf(
+            cmd, sizeof(cmd),
+            "log y2kbox-telem-d3d8mat pid=%lu f=%ld mhr=%08lx d=%.2g,%.2g,%.2g,%.2g "
+            "a=%.2g,%.2g,%.2g,%.2g vhr=%08lx c0=%.2g,%.2g "
+            "c72=%.2g,%.2g,%.2g,%.2g c73=%.2g,%.2g,%.2g,%.2g "
+            "c74=%.2g,%.2g,%.2g,%.2g c75=%.2g,%.2g,%.2g,%.2g",
+            (unsigned long)GetCurrentProcessId(), (long)seq,
+            (unsigned long)(DWORD)hr_mat,
+            (double)mat.diffuse[0], (double)mat.diffuse[1],
+            (double)mat.diffuse[2], (double)mat.diffuse[3],
+            (double)mat.ambient[0], (double)mat.ambient[1],
+            (double)mat.ambient[2], (double)mat.ambient[3],
+            (unsigned long)(DWORD)hr_vc, (double)c0[0], (double)c0[1],
+            (double)c72_75[0], (double)c72_75[1], (double)c72_75[2], (double)c72_75[3],
+            (double)c72_75[4], (double)c72_75[5], (double)c72_75[6], (double)c72_75[7],
+            (double)c72_75[8], (double)c72_75[9], (double)c72_75[10], (double)c72_75[11],
+            (double)c72_75[12], (double)c72_75[13], (double)c72_75[14], (double)c72_75[15]);
+        if (rn > 0 && (size_t)rn < sizeof(cmd)) {
+            y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+        }
+        {
+            Y2KD3D8VsConstStats vs_st;
+            y2kbox_d3d8_vsconst_get_stats(&vs_st);
+            rn = snprintf(
+                cmd, sizeof(cmd),
+                "log y2kbox-telem-d3d8sync pid=%lu f=%ld sc=%lu/%lu"
+                "(i=%lu,sb=%lu,dc=%lu,fs=%lu,vt=%lu) sb=%lu/%lu/%lu/%lu dc=%lu vr=%lu",
+                (unsigned long)GetCurrentProcessId(), (long)seq,
+                vs_st.sync_calls, vs_st.sync_regs,
+                vs_st.sync_init, vs_st.sync_sb, vs_st.sync_decl,
+                vs_st.sync_fvf_swvp, vs_st.sync_vtbl,
+                vs_st.sb_begin, vs_st.sb_end, vs_st.sb_apply, vs_st.sb_create,
+                vs_st.decl_const_shaders, vs_st.vtbl_repairs);
+            if (rn > 0 && (size_t)rn < sizeof(cmd)) {
+                y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+            }
+        }
+        if (vtbl && (hmask & 0x1ffu) != 0x1ffu &&
+            InterlockedCompareExchange(&g_d3d8_vtbl_drift_logged, 1, 0) == 0) {
+            rn = snprintf(
+                cmd, sizeof(cmd),
+                "log y2kbox-telem-d3d8vtbl pid=%lu f=%ld vtbl=%p "
+                "s42=%p s50=%p s54=%p s61=%p s75=%p s76=%p s79=%p",
+                (unsigned long)GetCurrentProcessId(), (long)seq, (void *)vtbl,
+                vtbl[42], vtbl[50], vtbl[54], vtbl[61], vtbl[75], vtbl[76], vtbl[79]);
+            if (rn > 0 && (size_t)rn < sizeof(cmd)) {
+                y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+            }
+        }
+    }
+    SetLastError(saved_error);
+}
 
 static int patch_device(void *dev, const Y2KSlotPatch *tbl, size_t n)
 {
@@ -1815,8 +2494,25 @@ static void trace_d3d8_create_device(UINT adapter, UINT type, DWORD behavior,
     }
 
 CREATEDEV_HOOK(hook_D9CreateDevice, "d3d9", g_dev9_patch, (void)0)
+static volatile LONG g_d3d8_dev_patched = 0;
+
+static void on_d3d8_device_created(void *device)
+{
+    if (device) {
+        InterlockedExchange(&g_d3d8_dev_patched, 1);
+    }
+    sample_d3d8_vp(device, Y2K_VP_INITIAL);
+    if (!device || !d3d8_trace_enabled()) {
+        return;
+    }
+    InterlockedExchangePointer(&g_d3d8_init_vtbl, *(void ***)device);
+    (void)patch_device(device, g_dev8_trace_patch,
+                       sizeof(g_dev8_trace_patch) / sizeof(g_dev8_trace_patch[0]));
+    trace_d3d8_caps(device);
+}
+
 CREATEDEV_HOOK(hook_D8CreateDevice, "d3d8", g_dev8_patch,
-               sample_d3d8_vp(*out, Y2K_VP_INITIAL))
+               on_d3d8_device_created(*out))
 
 /* ---- Enable gate ---- */
 
@@ -1902,6 +2598,40 @@ void y2kbox_d3d_perf_attach_d3d8(void *d3d8_obj)
         InterlockedExchange(&g_d3d8_trace_only, (!perf && trace) ? 1 : 0);
         y2kbox_patch_vtable_slot(d3d8_obj, 15, (void *)hook_D8CreateDevice,
                                  &g_orig_hook_D8CreateDevice);
+    }
+}
+
+int y2kbox_d3d_perf_is_d3d8_slot_hook(size_t slot, const void *fn)
+{
+    size_t i;
+
+    if (!fn) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(g_dev8_patch) / sizeof(g_dev8_patch[0]); i++) {
+        if (g_dev8_patch[i].slot == slot && g_dev8_patch[i].hook == fn) {
+            return 1;
+        }
+    }
+    for (i = 0; i < sizeof(g_dev8_trace_patch) / sizeof(g_dev8_trace_patch[0]); i++) {
+        if (g_dev8_trace_patch[i].slot == slot && g_dev8_trace_patch[i].hook == fn) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void y2kbox_d3d_perf_repatch_d3d8_device(void *device)
+{
+    if (!device || InterlockedCompareExchange(&g_d3d8_dev_patched, 0, 0) == 0) {
+        return;
+    }
+    (void)patch_device(device, g_dev8_patch,
+                       sizeof(g_dev8_patch) / sizeof(g_dev8_patch[0]));
+    if (d3d8_trace_enabled()) {
+        (void)patch_device(device, g_dev8_trace_patch,
+                           sizeof(g_dev8_trace_patch) /
+                           sizeof(g_dev8_trace_patch[0]));
     }
 }
 

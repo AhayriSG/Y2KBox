@@ -36,6 +36,7 @@ echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
     "$SCRIPT_DIR/y2kbox_d3d9_trace.c" \
     "$SCRIPT_DIR/y2kbox_d3d9_dev_trace.c" \
     "$SCRIPT_DIR/y2kbox_ddraw_trace.c" \
+    "$SCRIPT_DIR/y2kbox_d3d8_vsconst.c" \
     "$OUT_DIR/y2kbox_d3d_perf.o" \
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
     -lkernel32 -luser32
@@ -109,6 +110,14 @@ What this does:
 To switch GPU profiles (NVIDIA GeForce 6800 GT / Native):
 - Open Settings > Display in Y2KBox and pick a profile.
 - Launch your game again (no Windows XP reboot required).
+
+Additional Direct3D 8 compatibility:
+- The helper also includes a targeted fix for VMware SVGA 3D hardware
+  vertex-shader rendering. It synchronizes vertex-shader constants that the
+  VMware Tools 10.0.12 display driver can fail to upload correctly.
+- This has helped resolve graphical issues in games such as Pro Evolution
+  Soccer 3. The fix applies to eligible VMware SVGA HAL devices; it is not a
+  game-specific patch or a replacement for the VMware display driver.
 
 To uninstall:
 - Run Y2KBoxTools.exe and click "Uninstall".

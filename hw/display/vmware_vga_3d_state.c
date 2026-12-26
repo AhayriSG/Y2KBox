@@ -1166,6 +1166,24 @@ static bool vmsvga3d_state_set_material(struct vmsvga_state_s *s,
         context->material[face].valid = true;
         context->legacy_material_dirty |= UINT32_C(1) << face;
         context->legacy_pipeline_dirty |= VMSVGA3D_LEGACY_PIPELINE_DIRTY_FIXED;
+        if (vmsvga_trace_detail_enabled(s)) {
+            y2kbox_diag_log_printf(
+                "VMVGA-D3D9-MATERIAL-SET frame=%" PRIu64 " seq=%" PRIu64
+                " cid=%u face=%u diffuse=%.7g,%.7g,%.7g,%.7g "
+                "ambient=%.7g,%.7g,%.7g,%.7g specular=%.7g,%.7g,%.7g,%.7g "
+                "emissive=%.7g,%.7g,%.7g,%.7g power=%.7g\n",
+                vmsvga_trace_frame_id(s), vmsvga_trace_event_sequence(s),
+                cid, (unsigned)face,
+                (double)material->diffuse[0], (double)material->diffuse[1],
+                (double)material->diffuse[2], (double)material->diffuse[3],
+                (double)material->ambient[0], (double)material->ambient[1],
+                (double)material->ambient[2], (double)material->ambient[3],
+                (double)material->specular[0], (double)material->specular[1],
+                (double)material->specular[2], (double)material->specular[3],
+                (double)material->emissive[0], (double)material->emissive[1],
+                (double)material->emissive[2], (double)material->emissive[3],
+                (double)material->shininess);
+        }
     }
 
     return true;
@@ -2494,6 +2512,11 @@ static bool vmsvga3d_state_set_shader_const(
     constants = vmsvga3d_shader_const_array(context, type_index, ctype);
     if (constants == NULL) {
         return false;
+    }
+
+    if (type == SVGA3D_SHADERTYPE_VS && ctype == SVGA3D_CONST_TYPE_FLOAT) {
+        context->trace_last_vs_const_reg = reg;
+        context->trace_last_vs_const_count = count;
     }
 
     for (i = 0; i < count; i++) {

@@ -14,6 +14,8 @@
 int y2kbox_d3d_perf_enabled(void);
 void y2kbox_d3d_perf_attach_d3d9(void *d3d9_obj);
 void y2kbox_d3d_perf_attach_d3d8(void *d3d8_obj);
+int y2kbox_d3d_perf_is_d3d8_slot_hook(size_t slot, const void *fn);
+void y2kbox_d3d_perf_repatch_d3d8_device(void *device);
 void y2kbox_d3d_perf_record_ddraw_init(
     unsigned dd_ver, DWORD width, DWORD height, DWORD bpp,
     DWORD caps, HRESULT hr);

@@ -13,6 +13,7 @@ void y2kbox_d3d9_trace_write(const char *msg)
     y2kbox_copy_str(last_trace_line, sizeof(last_trace_line), msg ? msg : "");
 }
 #include "y2kbox_ddraw_trace.c"
+#include "y2kbox_d3d8_vsconst.c"
 
 static unsigned rpc_calls, patch_calls, hotpatch_calls;
 static char last_rpc[384];
@@ -275,6 +276,614 @@ static DWORD WINAPI fake_mci_send_str(LPCSTR cmd, LPSTR ret_buf, UINT ret_len, H
     return fake_mci_err;
 }
 
+static HRESULT WINAPI fake_d3d8_set_material(void *self, const Y2KD3DMaterial8 *mat)
+{
+    (void)self;
+    return mat ? S_OK : E_INVALIDARG;
+}
+
+static HRESULT WINAPI fake_d3d8_create_vs(void *self, const DWORD *decl,
+                                          const DWORD *func, DWORD *handle,
+                                          DWORD usage)
+{
+    (void)self; (void)decl; (void)func; (void)usage;
+    if (handle) {
+        *handle = 0x101u;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI fake_d3d8_set_vs(void *self, DWORD handle)
+{
+    (void)self; (void)handle;
+    return S_OK;
+}
+
+static HRESULT WINAPI fake_d3d8_set_vs_const(void *self, DWORD reg,
+                                             const void *data, DWORD count)
+{
+    (void)self; (void)reg; (void)data; (void)count;
+    return S_OK;
+}
+
+
+/* ---- Simulated IDirect3DDevice8 for y2kbox_d3d8_vsconst tests ---- */
+
+typedef struct {
+    void **vtbl;
+    void *slots[96];
+    int pure_device;
+    DWORD swvp;
+    DWORD current_vs;
+    int in_sb;
+    float shadow_consts[96][4];
+    float hw_consts[96][4];
+    unsigned hw_set_vsc_calls;
+    unsigned hw_set_vsc_regs;
+    float sb_consts[8][96][4];
+    uint8_t sb_written[8][96];
+    DWORD next_sb_token;
+    DWORD next_vs_handle;
+    DWORD shader_decl_reg[8];
+    float shader_decl_val[8][4];
+    DWORD shader_handles[8];
+    unsigned shader_cnt;
+} SimD3D8Dev;
+
+static HRESULT WINAPI sim_d8_GetDeviceCaps(void *self, D8VscCaps8Raw *caps)
+{
+    (void)self;
+    if (!caps) {
+        return E_FAIL;
+    }
+    memset(caps, 0, sizeof(*caps));
+    caps->raw[D8VSC_CAPS8_VS_VER_IDX] = 0xFFFE0101u;
+    caps->raw[D8VSC_CAPS8_MAX_VS_CONST_IDX] = 96u;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_Reset(void *self, void *pp);
+static HRESULT WINAPI sim_d8_SetRS(void *self, DWORD state, DWORD val);
+static HRESULT WINAPI sim_d8_GetRS(void *self, DWORD state, DWORD *val);
+static HRESULT WINAPI sim_d8_BeginSB(void *self);
+static HRESULT WINAPI sim_d8_EndSB(void *self, DWORD *token);
+static HRESULT WINAPI sim_d8_ApplySB(void *self, DWORD token);
+static HRESULT WINAPI sim_d8_CaptureSB(void *self, DWORD token);
+static HRESULT WINAPI sim_d8_DeleteSB(void *self, DWORD token);
+static HRESULT WINAPI sim_d8_CreateSB(void *self, DWORD type, DWORD *token);
+static HRESULT WINAPI sim_d8_DrawPrim(void *self, UINT pt, UINT sv, UINT pc);
+static HRESULT WINAPI sim_d8_DrawIdxPrim(void *self, UINT pt, UINT mv, UINT nv,
+                                         UINT si, UINT pc);
+static HRESULT WINAPI sim_d8_DrawPrimUP(void *self, UINT pt, UINT pc,
+                                        const void *vd, UINT st);
+static HRESULT WINAPI sim_d8_DrawIdxPrimUP(void *self, UINT pt, UINT mv, UINT nv,
+                                           UINT pc, const void *id, UINT ifmt,
+                                           const void *vd, UINT st);
+static HRESULT WINAPI sim_d8_CreateVS(void *self, const DWORD *decl,
+                                      const DWORD *func, DWORD *handle,
+                                      DWORD usage);
+static HRESULT WINAPI sim_d8_SetVS(void *self, DWORD handle);
+static HRESULT WINAPI sim_d8_GetVS(void *self, DWORD *handle);
+static HRESULT WINAPI sim_d8_DeleteVS(void *self, DWORD handle);
+static HRESULT WINAPI sim_d8_SetVSC(void *self, DWORD reg, const void *data,
+                                    DWORD count);
+static HRESULT WINAPI sim_d8_RecSetVSC(void *self, DWORD reg, const void *data,
+                                       DWORD count);
+static HRESULT WINAPI sim_d8_GetVSC(void *self, DWORD reg, void *data,
+                                    DWORD count);
+
+static void sim_d8_fill_exec_slots(SimD3D8Dev *s)
+{
+    s->slots[7] = (void *)sim_d8_GetDeviceCaps;
+    s->slots[14] = (void *)sim_d8_Reset;
+    s->slots[50] = (void *)sim_d8_SetRS;
+    s->slots[51] = (void *)sim_d8_GetRS;
+    s->slots[52] = (void *)sim_d8_BeginSB;
+    s->slots[53] = (void *)sim_d8_EndSB;
+    s->slots[54] = (void *)sim_d8_ApplySB;
+    s->slots[55] = (void *)sim_d8_CaptureSB;
+    s->slots[56] = (void *)sim_d8_DeleteSB;
+    s->slots[57] = (void *)sim_d8_CreateSB;
+    s->slots[70] = (void *)sim_d8_DrawPrim;
+    s->slots[71] = (void *)sim_d8_DrawIdxPrim;
+    s->slots[72] = (void *)sim_d8_DrawPrimUP;
+    s->slots[73] = (void *)sim_d8_DrawIdxPrimUP;
+    s->slots[75] = (void *)sim_d8_CreateVS;
+    s->slots[76] = (void *)sim_d8_SetVS;
+    s->slots[77] = (void *)sim_d8_GetVS;
+    s->slots[78] = (void *)sim_d8_DeleteVS;
+    s->slots[79] = (void *)sim_d8_SetVSC;
+    s->slots[80] = (void *)sim_d8_GetVSC;
+}
+
+static void sim_d8_init(SimD3D8Dev *s, int pure_device)
+{
+    memset(s, 0, sizeof(*s));
+    s->vtbl = s->slots;
+    s->pure_device = pure_device;
+    s->next_sb_token = 1u;
+    s->next_vs_handle = 0x101u;
+    sim_d8_fill_exec_slots(s);
+}
+
+static HRESULT WINAPI sim_d8_Reset(void *self, void *pp)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    (void)pp;
+    s->current_vs = 0u;
+    s->swvp = 0u;
+    s->in_sb = 0;
+    /* Simulate d3d8.dll restoring raw heap vtable slots on Reset. */
+    s->slots[50] = (void *)sim_d8_SetRS;
+    s->slots[76] = (void *)sim_d8_SetVS;
+    s->slots[79] = (void *)sim_d8_SetVSC;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_SetRS(void *self, DWORD state, DWORD val)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    if (state == D8VSC_D3DRS_SWVP) {
+        s->swvp = val ? 1u : 0u;
+        /* Simulate MIXED heap vtable rewrite on SWVP toggle. */
+        s->slots[79] = (void *)sim_d8_SetVSC;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_GetRS(void *self, DWORD state, DWORD *val)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    if (s->pure_device || !val || state != D8VSC_D3DRS_SWVP) {
+        return E_FAIL;
+    }
+    *val = s->swvp;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_BeginSB(void *self)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    DWORD idx = s->next_sb_token & 7u;
+    s->in_sb = 1;
+    memset(s->sb_written[idx], 0, sizeof(s->sb_written[idx]));
+    /* Simulate d3d8.dll overwriting heap vtable slots with Record methods. */
+    s->slots[53] = (void *)sim_d8_EndSB;
+    s->slots[54] = (void *)sim_d8_ApplySB;
+    s->slots[76] = (void *)sim_d8_SetVS;
+    s->slots[79] = (void *)sim_d8_RecSetVSC;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_EndSB(void *self, DWORD *token)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    if (!token) {
+        return E_FAIL;
+    }
+    *token = s->next_sb_token++;
+    s->in_sb = 0;
+    /* Simulate d3d8.dll overwriting heap vtable slots back to Execute methods. */
+    s->slots[50] = (void *)sim_d8_SetRS;
+    s->slots[54] = (void *)sim_d8_ApplySB;
+    s->slots[76] = (void *)sim_d8_SetVS;
+    s->slots[79] = (void *)sim_d8_SetVSC;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_ApplySB(void *self, DWORD token)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    DWORD idx = token & 7u;
+    unsigned r;
+    /* Updates d3d8 shadow_consts WITHOUT updating vmx_fb hw_consts! */
+    for (r = 0u; r < 96u; r++) {
+        if (s->sb_written[idx][r]) {
+            memcpy(s->shadow_consts[r], s->sb_consts[idx][r], 16u);
+        }
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_CaptureSB(void *self, DWORD token)
+{
+    (void)self; (void)token;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_DeleteSB(void *self, DWORD token)
+{
+    (void)self; (void)token;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_CreateSB(void *self, DWORD type, DWORD *token)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    DWORD tok;
+    DWORD idx;
+    if (!token) {
+        return E_FAIL;
+    }
+    tok = s->next_sb_token++;
+    idx = tok & 7u;
+    memset(s->sb_written[idx], 0, sizeof(s->sb_written[idx]));
+    if (type == D8VSC_D3DSBT_ALL || type == D8VSC_D3DSBT_VERTEXSTATE) {
+        unsigned r;
+        for (r = 0u; r < 96u; r++) {
+            s->sb_written[idx][r] = 1u;
+            memcpy(s->sb_consts[idx][r], s->shadow_consts[r], 16u);
+        }
+    }
+    *token = tok;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_DrawPrim(void *self, UINT pt, UINT sv, UINT pc)
+{
+    (void)self; (void)pt; (void)sv; (void)pc;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_DrawIdxPrim(void *self, UINT pt, UINT mv, UINT nv,
+                                         UINT si, UINT pc)
+{
+    (void)self; (void)pt; (void)mv; (void)nv; (void)si; (void)pc;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_DrawPrimUP(void *self, UINT pt, UINT pc,
+                                        const void *vd, UINT st)
+{
+    (void)self; (void)pt; (void)pc; (void)vd; (void)st;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_DrawIdxPrimUP(void *self, UINT pt, UINT mv, UINT nv,
+                                           UINT pc, const void *id, UINT ifmt,
+                                           const void *vd, UINT st)
+{
+    (void)self; (void)pt; (void)mv; (void)nv; (void)pc;
+    (void)id; (void)ifmt; (void)vd; (void)st;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_CreateVS(void *self, const DWORD *decl,
+                                      const DWORD *func, DWORD *handle,
+                                      DWORD usage)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    unsigned pos = 0u;
+    (void)func; (void)usage;
+    if (!handle) {
+        return E_FAIL;
+    }
+    *handle = s->next_vs_handle;
+    s->next_vs_handle += 2u; /* odd handles = programmable VS */
+    if (decl && s->shader_cnt < 8u) {
+        while (pos < 64u && decl[pos] != 0xFFFFFFFFu) {
+            DWORD tok = decl[pos++];
+            if (((tok >> 29) & 0x7u) == 4u) {
+                unsigned cnt = (unsigned)((tok >> 25) & 0xFu);
+                unsigned addr = (unsigned)(tok & 0x7Fu);
+                if (cnt > 0u && addr < 96u) {
+                    unsigned idx = s->shader_cnt++;
+                    s->shader_handles[idx] = *handle;
+                    s->shader_decl_reg[idx] = addr;
+                    memcpy(s->shader_decl_val[idx], &decl[pos], 16u);
+                }
+                pos += cnt * 4u;
+            }
+        }
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_SetVS(void *self, DWORD handle)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    unsigned i;
+    s->current_vs = handle;
+    /* Simulate d3d8 applying D3DVSD_TOKEN_CONSTMEM to shadow_consts only. */
+    for (i = 0u; i < s->shader_cnt; i++) {
+        if (s->shader_handles[i] == handle) {
+            memcpy(s->shadow_consts[s->shader_decl_reg[i]],
+                   s->shader_decl_val[i], 16u);
+        }
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_GetVS(void *self, DWORD *handle)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    if (s->pure_device || !handle) {
+        return E_FAIL;
+    }
+    *handle = s->current_vs;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_DeleteVS(void *self, DWORD handle)
+{
+    (void)self; (void)handle;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_SetVSC(void *self, DWORD reg, const void *data,
+                                    DWORD count)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    if (!data || reg + count > 96u) {
+        return E_FAIL;
+    }
+    memcpy(s->shadow_consts[reg], data, (size_t)count * 16u);
+    /* Only updates hw_consts when programmable VS is active in HWVP mode. */
+    if (!s->swvp && (s->current_vs & 1u) != 0u) {
+        memcpy(s->hw_consts[reg], data, (size_t)count * 16u);
+        s->hw_set_vsc_calls++;
+        s->hw_set_vsc_regs += count;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_RecSetVSC(void *self, DWORD reg, const void *data,
+                                       DWORD count)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    DWORD idx = s->next_sb_token & 7u;
+    DWORD i;
+    if (!data || reg + count > 96u) {
+        return E_FAIL;
+    }
+    for (i = 0u; i < count; i++) {
+        s->sb_written[idx][reg + i] = 1u;
+        memcpy(s->sb_consts[idx][reg + i],
+               ((const float *)data) + (i * 4u), 16u);
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_d8_GetVSC(void *self, DWORD reg, void *data,
+                                    DWORD count)
+{
+    SimD3D8Dev *s = (SimD3D8Dev *)self;
+    if (s->pure_device || !data || reg + count > 96u) {
+        return E_FAIL;
+    }
+    memcpy(data, s->shadow_consts[reg], (size_t)count * 16u);
+    return S_OK;
+}
+
+static int fake_is_vmware_false(void *d3d8_obj, UINT adapter)
+{
+    (void)d3d8_obj; (void)adapter;
+    return 0;
+}
+
+static SimD3D8Dev *g_sim_create_out;
+static HRESULT WINAPI sim_d8_CreateDevice_stub(
+    void *self, UINT adapter, UINT dev_type, HWND focus_wnd, DWORD behavior,
+    void *pp, void **out_dev)
+{
+    (void)self; (void)adapter; (void)dev_type; (void)focus_wnd;
+    (void)behavior; (void)pp;
+    *out_dev = g_sim_create_out;
+    return S_OK;
+}
+
+static int run_d3d8_vsconst_tests(void)
+{
+    static SimD3D8Dev dev, pure_dev, swvp_dev, nonvmw_dev;
+    Y2KD3D8VsConstStats st;
+    DWORD sb_tok = 0u, sb_px = 0u, sb_vx = 0u, vs_decl = 0u, vs_pure = 0u;
+    DWORD decl_80[7];
+    DWORD decl_73[7];
+    float v[8];
+    unsigned calls_before;
+
+    memset(g_d8vsc_devs, 0, sizeof(g_d8vsc_devs));
+    memset(g_d8vsc_pure_chunks, 0, sizeof(g_d8vsc_pure_chunks));
+    memset(&g_d8vsc_stats, 0, sizeof(g_d8vsc_stats));
+
+    /* Chaining safety check: d3d_perf recognizes its own D3D8 hooks only. */
+    if (!y2kbox_d3d_perf_is_d3d8_slot_hook(79, (const void *)hook_D8SetVertexShaderConstant) ||
+        y2kbox_d3d_perf_is_d3d8_slot_hook(79, (const void *)hook_d8vsc_SetVertexShaderConstant) ||
+        !y2kbox_d3d_perf_is_d3d8_slot_hook(71, (const void *)hook_D8DrawIndexedPrimitive)) {
+        return 70;
+    }
+
+    /* Case 1: Initial unsynced non-zero constants (c72..c75) synced on first VS draw. */
+    sim_d8_init(&dev, 0);
+    dev.shadow_consts[72][0] = 0.51f; dev.shadow_consts[72][3] = 1.0f;
+    dev.shadow_consts[73][0] = 1.0f;  dev.shadow_consts[73][1] = 1.0f;
+    dev.shadow_consts[73][2] = 1.0f;  dev.shadow_consts[73][3] = 1.0f;
+    dev.shadow_consts[74][0] = 1.0f;  dev.shadow_consts[74][1] = 1.0f;
+    dev.shadow_consts[74][2] = 1.0f;  dev.shadow_consts[74][3] = 1.0f;
+    dev.shadow_consts[75][0] = 1.0f;  dev.shadow_consts[75][1] = 1.0f;
+    dev.shadow_consts[75][2] = 1.0f;  dev.shadow_consts[75][3] = 0.0f;
+    d8vsc_attach_device(&dev, D8VSC_D3DCREATE_MIXED);
+    if (dev.slots[79] != (void *)hook_d8vsc_SetVertexShaderConstant ||
+        dev.slots[71] != (void *)hook_d8vsc_DrawIndexedPrimitive) {
+        return 71;
+    }
+    if (((D8VscSetVSFn)dev.slots[76])(&dev, 0x101u) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK) {
+        return 72;
+    }
+    y2kbox_d3d8_vsconst_get_stats(&st);
+    if (dev.hw_consts[73][0] != 1.0f || dev.hw_consts[74][3] != 1.0f ||
+        dev.hw_consts[75][0] != 1.0f || dev.hw_set_vsc_calls != 1u ||
+        dev.hw_set_vsc_regs != 4u || st.sync_init != 1ul || st.sync_regs != 4ul) {
+        return 73;
+    }
+    /* Fast path: second draw triggers zero extra SetVertexShaderConstant calls. */
+    if (((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        dev.hw_set_vsc_calls != 1u) {
+        return 74;
+    }
+
+    /* Case 2: Stateblock Begin/RecSetVSC/End (vtable swap!) + Apply + intentional zero. */
+    if (((D8VscBeginSBFn)dev.slots[52])(&dev) != S_OK ||
+        dev.slots[53] != (void *)hook_d8vsc_EndStateBlock ||
+        dev.slots[79] != (void *)hook_d8vsc_RecSetVertexShaderConstant) {
+        return 75;
+    }
+    v[0] = 0.25f; v[1] = 0.5f; v[2] = 0.75f; v[3] = 1.0f;
+    v[4] = 0.0f;  v[5] = 0.0f; v[6] = 0.0f;  v[7] = 0.0f;
+    if (((D8VscSetVSCFn)dev.slots[79])(&dev, 73u, v, 2u) != S_OK ||
+        ((D8VscEndSBFn)dev.slots[53])(&dev, &sb_tok) != S_OK ||
+        sb_tok == 0u ||
+        dev.slots[79] != (void *)hook_d8vsc_SetVertexShaderConstant ||
+        dev.slots[76] != (void *)hook_d8vsc_SetVertexShader) {
+        return 76;
+    }
+    if (((D8VscApplySBFn)dev.slots[54])(&dev, sb_tok) != S_OK) {
+        return 77;
+    }
+    /* hw_consts still stale until Draw*. */
+    if (dev.hw_consts[73][0] != 1.0f || dev.hw_consts[74][0] != 1.0f) {
+        return 78;
+    }
+    if (((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK) {
+        return 79;
+    }
+    y2kbox_d3d8_vsconst_get_stats(&st);
+    if (dev.hw_consts[73][0] != 0.25f || dev.hw_consts[74][0] != 0.0f ||
+        dev.hw_consts[74][3] != 0.0f || st.sync_sb != 1ul ||
+        st.sb_begin != 1ul || st.sb_end != 1ul || st.sb_apply != 1ul) {
+        return 80;
+    }
+
+    /* Case 3: CreateStateBlock(PIXELSTATE) no-op vs VERTEXSTATE sync. */
+    if (((D8VscCreateSBFn)dev.slots[57])(&dev, D8VSC_D3DSBT_PIXELSTATE, &sb_px) != S_OK ||
+        ((D8VscCreateSBFn)dev.slots[57])(&dev, D8VSC_D3DSBT_VERTEXSTATE, &sb_vx) != S_OK) {
+        return 81;
+    }
+    calls_before = dev.hw_set_vsc_calls;
+    if (((D8VscApplySBFn)dev.slots[54])(&dev, sb_px) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        dev.hw_set_vsc_calls != calls_before) {
+        return 82;
+    }
+    if (((D8VscApplySBFn)dev.slots[54])(&dev, sb_vx) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        dev.hw_set_vsc_calls <= calls_before) {
+        return 83;
+    }
+
+    /* Case 4: CreateVertexShader with D3DVSD_TOKEN_CONSTMEM + SetVertexShader. */
+    decl_80[0] = (4u << 29) | (1u << 25) | 80u;
+    v[0] = 2.0f; v[1] = 3.0f; v[2] = 4.0f; v[3] = 5.0f;
+    memcpy(&decl_80[1], v, 16u);
+    decl_80[5] = 0xFFFFFFFFu;
+    decl_80[6] = 0u;
+    if (((D8VscCreateVSFn)dev.slots[75])(&dev, decl_80, NULL, &vs_decl, 0u) != S_OK ||
+        ((D8VscSetVSFn)dev.slots[76])(&dev, vs_decl) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK) {
+        return 84;
+    }
+    y2kbox_d3d8_vsconst_get_stats(&st);
+    if (dev.hw_consts[80][0] != 2.0f || dev.hw_consts[80][3] != 5.0f ||
+        st.decl_const_shaders != 1ul || st.sync_decl < 1ul) {
+        return 85;
+    }
+
+    /* Case 5: FVF and SWVP deferred constant updates flushed on HWVP+VS draw. */
+    v[0] = 0.8f; v[1] = 0.8f; v[2] = 0.8f; v[3] = 1.0f;
+    if (((D8VscSetVSFn)dev.slots[76])(&dev, 0x144u) != S_OK ||
+        ((D8VscSetVSCFn)dev.slots[79])(&dev, 75u, v, 1u) != S_OK ||
+        dev.hw_consts[75][0] == 0.8f) {
+        return 86;
+    }
+    if (((D8VscSetVSFn)dev.slots[76])(&dev, 0x101u) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        dev.hw_consts[75][0] != 0.8f) {
+        return 87;
+    }
+    v[0] = 0.9f; v[1] = 0.9f; v[2] = 0.9f; v[3] = 1.0f;
+    if (((D8VscSetRSFn)dev.slots[50])(&dev, D8VSC_D3DRS_SWVP, 1u) != S_OK ||
+        ((D8VscSetVSCFn)dev.slots[79])(&dev, 72u, v, 1u) != S_OK ||
+        dev.hw_consts[72][0] == 0.9f ||
+        ((D8VscSetRSFn)dev.slots[50])(&dev, D8VSC_D3DRS_SWVP, 0u) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        dev.hw_consts[72][0] != 0.9f) {
+        return 88;
+    }
+
+    /* Case 6: Vtable drift detected in DrawPrimitive repairs slots and syncs. */
+    dev.slots[79] = (void *)sim_d8_SetVSC;
+    dev.shadow_consts[82][0] = 7.0f; dev.shadow_consts[82][3] = 10.0f;
+    if (((D8VscDrawPrimFn)dev.slots[70])(&dev, 4u, 0u, 2u) != S_OK) {
+        return 89;
+    }
+    y2kbox_d3d8_vsconst_get_stats(&st);
+    if (dev.slots[79] != (void *)hook_d8vsc_SetVertexShaderConstant ||
+        dev.hw_consts[82][0] != 7.0f || st.vtbl_repairs != 1ul || st.sync_vtbl != 1ul) {
+        return 90;
+    }
+
+    /* Case 7: Reset re-arms initial sync and repairs vtable slots. */
+    dev.shadow_consts[73][0] = 0.42f;
+    dev.hw_consts[73][0] = 0.0f;
+    if (((D8VscResetFn)dev.slots[14])(&dev, NULL) != S_OK ||
+        dev.slots[79] != (void *)hook_d8vsc_SetVertexShaderConstant ||
+        ((D8VscSetVSFn)dev.slots[76])(&dev, 0x101u) != S_OK ||
+        ((D8VscDrawIdxPrimFn)dev.slots[71])(&dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        dev.hw_consts[73][0] != 0.42f) {
+        return 91;
+    }
+
+    /* Case 8: PUREDEVICE replays D3DVSD_TOKEN_CONSTMEM chunks without GetVSC. */
+    sim_d8_init(&pure_dev, 1);
+    d8vsc_attach_device(&pure_dev, D8VSC_D3DCREATE_HWVP | D8VSC_D3DCREATE_PURE);
+    decl_73[0] = (4u << 29) | (1u << 25) | 73u;
+    v[0] = 1.0f; v[1] = 2.0f; v[2] = 3.0f; v[3] = 4.0f;
+    memcpy(&decl_73[1], v, 16u);
+    decl_73[5] = 0xFFFFFFFFu;
+    decl_73[6] = 0u;
+    if (((D8VscCreateVSFn)pure_dev.slots[75])(&pure_dev, decl_73, NULL, &vs_pure, 0u) != S_OK ||
+        ((D8VscSetVSFn)pure_dev.slots[76])(&pure_dev, vs_pure) != S_OK ||
+        ((D8VscDrawIdxPrimFn)pure_dev.slots[71])(&pure_dev, 4u, 0u, 10u, 0u, 4u) != S_OK ||
+        pure_dev.hw_consts[73][0] != 1.0f || pure_dev.hw_consts[73][3] != 4.0f) {
+        return 92;
+    }
+
+    /* Case 9: Pure SWVP device and non-VMware adapter do not attach. */
+    sim_d8_init(&swvp_dev, 0);
+    d8vsc_attach_device(&swvp_dev, D8VSC_D3DCREATE_SWVP);
+    if (swvp_dev.slots[79] != (void *)sim_d8_SetVSC) {
+        return 93;
+    }
+    sim_d8_init(&nonvmw_dev, 0);
+    g_sim_create_out = &nonvmw_dev;
+    g_d8vsc_orig_create_device = (void *)sim_d8_CreateDevice_stub;
+    g_d8vsc_is_vmware_fn = fake_is_vmware_false;
+    {
+        void *created = NULL;
+        if (hook_d8vsc_CreateDevice((void *)1, 0u, D8VSC_D3DDEVTYPE_HAL, NULL,
+                                    D8VSC_D3DCREATE_MIXED, NULL, &created) != S_OK ||
+            created != &nonvmw_dev ||
+            nonvmw_dev.slots[79] != (void *)sim_d8_SetVSC) {
+            return 94;
+        }
+    }
+
+    /* Verify d8vsc_patch_slot refuses to overwrite a d3d_perf hook. */
+    {
+        void *orig_tmp = NULL;
+        dev.slots[79] = (void *)hook_D8SetVertexShaderConstant;
+        d8vsc_patch_slot(&dev, 79, (void *)hook_d8vsc_SetVertexShaderConstant,
+                         &orig_tmp);
+        if (dev.slots[79] != (void *)hook_D8SetVertexShaderConstant ||
+            orig_tmp != NULL) {
+            return 95;
+        }
+    }
+
+    return 0;
+}
+
 int main(void)
 {
     char objects[8193];
@@ -284,7 +893,7 @@ int main(void)
     Y2KLockBucket max[2][Y2K_LOCK_TYPES][Y2K_LOCK_FLAGS] = {{{{0}}}};
     Y2KLockBucket submit[2][Y2K_SUB_TYPES] = {{{0}}};
     unsigned long long vp[Y2K_VP_SOURCES][Y2K_VP_VALUES] = {{0}};
-    void *device_slots[52] = {0};
+    void *device_slots[84] = {0};
     void **device = device_slots;
     unsigned i;
     DWORD wait;
@@ -988,6 +1597,145 @@ int main(void)
         g_api = saved_api;
     }
 
-    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing and bounded trace accounting OK");
+    /* D3D8 shader/material/caps diagnostic hook & declaration parser tests. */
+    {
+        Y2KD3D8DeclSummary ds;
+        DWORD decl_with_const[12];
+        float zero_v[4] = { 0.0f, -0.0f, 0.0f, 0.0f };
+        float nz_v[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        float const_block[8 * 4];
+        Y2KD3DMaterial8 mat;
+        DWORD vs_handle = 0;
+        DWORD func_tok = 0xFFFE0101u;
+        LONG saved_trace_state = g_d3d8_trace_state;
+        unsigned before_patches;
+
+        parse_d3d8_vs_decl(NULL, &ds);
+        if (ds.decl_dwords != 0 || ds.const_ops != 0) {
+            return 54;
+        }
+        if (d3d8_vec4_nonzero(zero_v) != 0 || d3d8_vec4_nonzero(nz_v) != 1) {
+            return 54;
+        }
+        /* D3DVSD_STREAM(0), D3DVSD_CONST(73, 1) + 4 floats, D3DVSD_END() */
+        decl_with_const[0] = (1u << 29);
+        decl_with_const[1] = (4u << 29) | (1u << 25) | 73u;
+        {
+            float c73[4] = { 0.5f, 0.6f, 0.7f, 1.0f };
+            memcpy(&decl_with_const[2], c73, sizeof(c73));
+        }
+        decl_with_const[6] = 0xFFFFFFFFu;
+        parse_d3d8_vs_decl(decl_with_const, &ds);
+        if (ds.decl_dwords != 7u || ds.const_ops != 1u ||
+            !ds.has_first_const || ds.first_const_addr != 73u ||
+            ds.first_const_cnt != 1u || ds.first_const_vec[0] < 0.49f ||
+            ds.first_const_vec[3] < 0.99f) {
+            return 55;
+        }
+
+        /* Keep trace file disabled during unit test so no C:\ file is written. */
+        g_d3d8_trace_state = 1;
+        before_patches = patch_calls;
+        on_d3d8_device_created(&device);
+        if (patch_calls != before_patches) {
+            return 56;
+        }
+
+        g_orig_hook_D8SetMaterial = (void *)fake_d3d8_set_material;
+        g_orig_hook_D8CreateVertexShader = (void *)fake_d3d8_create_vs;
+        g_orig_hook_D8SetVertexShader = (void *)fake_d3d8_set_vs;
+        g_orig_hook_D8SetVertexShaderConstant = (void *)fake_d3d8_set_vs_const;
+
+        memset(&mat, 0, sizeof(mat));
+        mat.diffuse[0] = 0.8f;
+        mat.diffuse[3] = 1.0f;
+        if (hook_D8SetMaterial(&device, &mat) != S_OK ||
+            g_d3d8_setmat_calls != 1 || g_d3d8_setmat_nz != 1 ||
+            g_d3d8_setmat_fail != 0) {
+            return 57;
+        }
+        if (hook_D8CreateVertexShader(&device, decl_with_const, &func_tok,
+                                      &vs_handle, 0) != S_OK ||
+            vs_handle != 0x101u || g_d3d8_createvs_calls != 1) {
+            return 58;
+        }
+        if (hook_D8SetVertexShader(&device, vs_handle) != S_OK ||
+            (DWORD)g_d3d8_last_vs_handle != 0x101u) {
+            return 59;
+        }
+        memset(const_block, 0, sizeof(const_block));
+        /* c72..c75 all zero */
+        if (hook_D8SetVertexShaderConstant(&device, 72u, const_block, 4u) != S_OK ||
+            g_d3d8_vsconst_mat_calls != 1 || g_d3d8_vsconst_mat_nz != 0) {
+            return 60;
+        }
+        /* c74 non-zero inside c72..c75 */
+        const_block[2 * 4 + 3] = 1.0f;
+        if (hook_D8SetVertexShaderConstant(&device, 72u, const_block, 4u) != S_OK ||
+            g_d3d8_vsconst_mat_calls != 2 || g_d3d8_vsconst_mat_nz != 1) {
+            return 61;
+        }
+        /* Non-overlapping range c0..c1 does not increment mat_calls; deduplicates range. */
+        if (hook_D8SetVertexShaderConstant(&device, 0u, const_block, 2u) != S_OK ||
+            hook_D8SetVertexShaderConstant(&device, 0u, const_block, 2u) != S_OK ||
+            g_d3d8_vsconst_mat_calls != 2 ||
+            g_d3d8_vsconst_ranges[0] != (LONG)((72u << 16) | 4u) ||
+            g_d3d8_vsconst_ranges[1] != (LONG)2u ||
+            g_d3d8_vsconst_ranges[2] != 0) {
+            return 62;
+        }
+        /* Hook mask + snapshot cadence + trace-disabled no-op checks. */
+        {
+            void *snap_slots[84];
+            void **snap_dev = snap_slots;
+            unsigned before_rpc = rpc_calls;
+            LONG saved_seq = g_present_sequence[0];
+
+            memset(snap_slots, 0, sizeof(snap_slots));
+            if (d3d8_compute_hook_mask(NULL) != 0u ||
+                d3d8_compute_hook_mask(&snap_dev) != 0u) {
+                return 63;
+            }
+            snap_slots[15] = (void *)hook_D8Present;
+            snap_slots[42] = (void *)hook_D8SetMaterial;
+            snap_slots[50] = (void *)hook_D8SetRenderState;
+            snap_slots[54] = (void *)hook_D8ApplyStateBlock;
+            snap_slots[61] = (void *)hook_D8SetTexture;
+            snap_slots[71] = (void *)hook_D8DrawIndexedPrimitive;
+            snap_slots[75] = (void *)hook_D8CreateVertexShader;
+            snap_slots[76] = (void *)hook_D8SetVertexShader;
+            snap_slots[79] = (void *)hook_D8SetVertexShaderConstant;
+            if (d3d8_compute_hook_mask(&snap_dev) != 0x1ffu) {
+                return 64;
+            }
+            /* Reverted slot 79 drops only bit 8 (0x100). */
+            snap_slots[79] = (void *)fake_d3d8_set_vs_const;
+            if (d3d8_compute_hook_mask(&snap_dev) != 0x0ffu) {
+                return 65;
+            }
+            if (!d3d8_snapshot_frame_due(2) || !d3d8_snapshot_frame_due(1800) ||
+                !d3d8_snapshot_frame_due(3000) || !d3d8_snapshot_frame_due(15000) ||
+                d3d8_snapshot_frame_due(1) || d3d8_snapshot_frame_due(1799)) {
+                return 66;
+            }
+            /* With trace disabled (state=1), present snapshot does nothing. */
+            g_present_sequence[0] = 2;
+            trace_d3d8_present_snapshot(&snap_dev);
+            g_present_sequence[0] = saved_seq;
+            if (rpc_calls != before_rpc) {
+                return 67;
+            }
+        }
+        g_d3d8_trace_state = saved_trace_state;
+    }
+
+    {
+        int rc = run_d3d8_vsconst_tests();
+        if (rc != 0) {
+            return rc;
+        }
+    }
+
+    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing, D3D8 VS-const sync and bounded trace accounting OK");
     return 0;
 }

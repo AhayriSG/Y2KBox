@@ -287,7 +287,11 @@ static int do_install(char *msg, size_t msg_cap)
                  "Y2KBox GPU Compatibility Helper installed!\r\n\r\n"
                  "Every newly launched Direct3D 8/9/DirectDraw game will now "
                  "automatically use the GPU identity selected in Y2KBox "
-                 "(Settings > Display) without per-game file edits.");
+                 "(Settings > Display) without per-game file edits.\r\n\r\n"
+                 "The helper also includes a targeted Direct3D 8 compatibility "
+                 "fix for VMware SVGA 3D hardware-vertex-shader rendering. "
+                 "This has helped resolve graphical issues in games such as "
+                 "Pro Evolution Soccer 3.");
     }
     return 1;
 }

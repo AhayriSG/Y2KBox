@@ -26,10 +26,12 @@
 
 #include "include/vmware_vga_vgpu9.h"
 #include "include/vmware_vga_video.h"
+#ifdef VMSVGA3D_D3D9_RUNTIME_INTEGRATION
 #include "qemu/perf-stats.h"
 #include "qemu/y2kbox-diag-log.h"
 #if defined(__SSE2__) && defined(__x86_64__)
 #include <emmintrin.h>
+#endif
 #endif
 
 #include <math.h>
@@ -1728,6 +1730,149 @@ bool vmsvga3d_d3d9_vertex_element(const SVGA3dVertexArrayIdentity *identity,
     return true;
 }
 
+static uint32_t vmsvga3d_d3d9_decl_type_size(uint8_t decl_type)
+{
+    switch (decl_type) {
+    case 0:  /* D3DDECLTYPE_FLOAT1 */
+    case 4:  /* D3DDECLTYPE_D3DCOLOR */
+    case 5:  /* D3DDECLTYPE_UBYTE4 */
+    case 6:  /* D3DDECLTYPE_SHORT2 */
+    case 8:  /* D3DDECLTYPE_UBYTE4N */
+    case 9:  /* D3DDECLTYPE_SHORT2N */
+    case 11: /* D3DDECLTYPE_USHORT2N */
+    case 13: /* D3DDECLTYPE_UDEC3 */
+    case 14: /* D3DDECLTYPE_DEC3N */
+    case 15: /* D3DDECLTYPE_FLOAT16_2 */
+        return 4u;
+    case 1:  /* D3DDECLTYPE_FLOAT2 */
+    case 7:  /* D3DDECLTYPE_SHORT4 */
+    case 10: /* D3DDECLTYPE_SHORT4N */
+    case 12: /* D3DDECLTYPE_USHORT4N */
+    case 16: /* D3DDECLTYPE_FLOAT16_4 */
+        return 8u;
+    case 2:  /* D3DDECLTYPE_FLOAT3 */
+        return 12u;
+    case 3:  /* D3DDECLTYPE_FLOAT4 */
+        return 16u;
+    default:
+        return 0u;
+    }
+}
+
+/*
+ * VMware's Windows XP guest display driver (vmx_fb.dll) computes SVGA3D
+ * vertex element offsets when translating D3D8 D3DVSD_REG declarations using
+ * a 1-byte size for D3DVSDT_UBYTE4 (5) instead of 4 bytes.  Subsequent
+ * elements in the same stream therefore arrive shifted by -3 bytes per UBYTE4
+ * element (e.g. off=24 [UBYTE4], off=25 [FLOAT3], off=37 [FLOAT2] in a
+ * 48-byte stride instead of 24, 28, 40).  Native Windows d3d9.dll
+ * CreateVertexDeclaration() strictly requires DWORD-aligned element offsets
+ * ((Offset & 3) == 0) and fails with E_FAIL, and any backend that accepted
+ * those offsets would read misaligned attributes overlapping the UBYTE4 field.
+ *
+ * Detect and repair that exact 1-byte UBYTE4 stride bug per stream only when:
+ *   1. The stream contains at least one unaligned element offset,
+ *   2. Every (+3) shift is directly preceded by an offset group containing
+ *      SVGA3D_DECLTYPE_UBYTE4 with raw delta == 1 (mod 4) (covering both
+ *      adjacent fields and D3DVSD_SKIP(n) DWORD skips after UBYTE4), and
+ *   3. Every repaired element offset is DWORD-aligned, non-overlapping with
+ *      earlier offset groups, and fits within the stream stride.
+ * Otherwise leave the stream untouched.
+ */
+static void vmsvga3d_d3d9_repair_ubyte4_stream_offsets(
+    VMSVGA3DD3D9VertexElement *elements, uint32_t count, uint32_t stride)
+{
+    uint32_t order[SVGA3D_MAX_VERTEX_ARRAYS];
+    uint32_t repaired[SVGA3D_MAX_VERTEX_ARRAYS];
+    bool has_unaligned = false;
+    uint32_t i;
+    uint32_t shift = 0;
+    uint32_t prev_raw = 0;
+    uint32_t prev_group_end = 0;
+    bool prev_group_has_ubyte4 = false;
+
+    if (elements == NULL || count < 2u || count > SVGA3D_MAX_VERTEX_ARRAYS) {
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        if ((elements[i].offset & 3u) != 0u) {
+            has_unaligned = true;
+            break;
+        }
+    }
+    if (!has_unaligned) {
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        uint32_t j = i;
+        while (j > 0u &&
+               elements[order[j - 1u]].offset > elements[i].offset) {
+            order[j] = order[j - 1u];
+            j--;
+        }
+        order[j] = i;
+    }
+
+    for (i = 0; i < count; i++) {
+        const VMSVGA3DD3D9VertexElement *el = &elements[order[i]];
+        uint32_t raw = el->offset;
+        uint32_t elem_size = vmsvga3d_d3d9_decl_type_size(el->type);
+        uint32_t adj;
+
+        if (elem_size == 0u) {
+            return;
+        }
+
+        if (i == 0u) {
+            adj = raw;
+            if ((adj & 3u) != 0u ||
+                (stride != 0u && adj + elem_size > stride)) {
+                return;
+            }
+            prev_raw = raw;
+            prev_group_end = adj + elem_size;
+            prev_group_has_ubyte4 = (el->type == SVGA3D_DECLTYPE_UBYTE4);
+        } else if (raw == prev_raw) {
+            adj = raw + shift;
+            if (adj > UINT16_MAX || (adj & 3u) != 0u ||
+                (stride != 0u && adj + elem_size > stride)) {
+                return;
+            }
+            if (adj + elem_size > prev_group_end) {
+                prev_group_end = adj + elem_size;
+            }
+            if (el->type == SVGA3D_DECLTYPE_UBYTE4) {
+                prev_group_has_ubyte4 = true;
+            }
+        } else {
+            if (prev_group_has_ubyte4 && ((raw - prev_raw) & 3u) == 1u) {
+                shift += 3u;
+            }
+            adj = raw + shift;
+            if (adj > UINT16_MAX || (adj & 3u) != 0u ||
+                adj < prev_group_end ||
+                (stride != 0u && adj + elem_size > stride)) {
+                return;
+            }
+            prev_raw = raw;
+            prev_group_end = adj + elem_size;
+            prev_group_has_ubyte4 = (el->type == SVGA3D_DECLTYPE_UBYTE4);
+        }
+
+        repaired[i] = adj;
+    }
+
+    if (shift == 0u) {
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        elements[order[i]].offset = (uint16_t)repaired[i];
+    }
+}
+
 bool vmsvga3d_d3d9_vertex_layout(
     const SVGA3dVertexDecl *decls, uint32_t decl_count,
     const SVGA3dVertexDivisor *divisors, uint32_t divisor_count,
@@ -1796,6 +1941,8 @@ bool vmsvga3d_d3d9_vertex_layout(
                 return false;
             }
         }
+        vmsvga3d_d3d9_repair_ubyte4_stream_offsets(&elements[current],
+                                                   end - current, stride);
 
         current = end;
         stream_id++;
@@ -2511,6 +2658,11 @@ enum {
     D3D9_SHADER_OP_LOG = 0x000Fu,
     D3D9_SHADER_OP_LRP = 0x0012u,
     D3D9_SHADER_OP_FRC = 0x0013u,
+    D3D9_SHADER_OP_M4X4 = 0x0014u,
+    D3D9_SHADER_OP_M4X3 = 0x0015u,
+    D3D9_SHADER_OP_M3X4 = 0x0016u,
+    D3D9_SHADER_OP_M3X3 = 0x0017u,
+    D3D9_SHADER_OP_M3X2 = 0x0018u,
     D3D9_SHADER_OP_DCL = 0x001Fu,
     D3D9_SHADER_OP_DEFB = 0x002Fu,
     D3D9_SHADER_OP_DEFI = 0x0030u,
@@ -2519,6 +2671,7 @@ enum {
     D3D9_SHADER_OP_DEF = 0x0051u,
     D3D9_SHADER_OP_COMMENT = 0xFFFEu,
     D3D9_SHADER_OP_END = 0xFFFFu,
+    D3D9_SHADER_REG_TEMP = 0u,
     D3D9_SHADER_REG_INPUT = 1u,
     D3D9_SHADER_REG_ADDR = 3u,
     D3D9_SHADER_REG_RASTOUT = 4u,
@@ -2532,12 +2685,15 @@ enum {
     D3D9_SHADER_INST_SIZE_MASK = 0x0F000000u,
     D3D9_SHADER_WRITEMASK_MASK = 0x000F0000u,
     D3D9_SHADER_WRITEMASK_X = 0x00010000u,
+    D3D9_SHADER_WRITEMASK_XY = 0x00030000u,
+    D3D9_SHADER_WRITEMASK_XYZ = 0x00070000u,
     D3D9_SHADER_WRITEMASK_ALL = 0x000F0000u,
     D3D9_SHADER_SWIZZLE_SHIFT = 16u,
     D3D9_SHADER_SWIZZLE_MASK = 0x00FF0000u,
     D3D9_SHADER_SWIZZLE_NONE = 0xE4u,
     D3D9_SHADER_SWIZZLE_WWWW = 0xFFu,
     D3D9_SHADER_MAX_VS_INPUTS = 16u,
+    D3D9_SHADER_MAX_VS_TEMPS = 12u,
 };
 
 static uint32_t vmsvga3d_d3d9_shader_reg_type(uint32_t token)
@@ -2565,6 +2721,29 @@ static bool vmsvga3d_d3d9_shader_op_is_componentwise(uint32_t op)
            op == D3D9_SHADER_OP_MAX || op == D3D9_SHADER_OP_SLT ||
            op == D3D9_SHADER_OP_SGE || op == D3D9_SHADER_OP_LRP ||
            op == D3D9_SHADER_OP_FRC;
+}
+
+static bool vmsvga3d_d3d9_shader_op_is_matrix(uint32_t op)
+{
+    return op == D3D9_SHADER_OP_M4X4 || op == D3D9_SHADER_OP_M4X3 ||
+           op == D3D9_SHADER_OP_M3X4 || op == D3D9_SHADER_OP_M3X3 ||
+           op == D3D9_SHADER_OP_M3X2;
+}
+
+static uint32_t vmsvga3d_d3d9_shader_matrix_rows(uint32_t op)
+{
+    switch (op) {
+    case D3D9_SHADER_OP_M4X4:
+    case D3D9_SHADER_OP_M3X4:
+        return 4u;
+    case D3D9_SHADER_OP_M4X3:
+    case D3D9_SHADER_OP_M3X3:
+        return 3u;
+    case D3D9_SHADER_OP_M3X2:
+        return 2u;
+    default:
+        return 0u;
+    }
 }
 
 static void vmsvga3d_d3d8_reg_semantic(uint32_t reg, uint32_t *usage,
@@ -2647,6 +2826,128 @@ static uint32_t vmsvga3d_d3d9_shader_inst_params(const uint32_t *src,
     return count;
 }
 
+/*
+ * Pick a scratch temporary register rT (0..11) to break a D3D8-legal
+ * matrix macro destination/source0 alias (e.g. `m3x3 r3, r3, c5`), which
+ * D3D9 CreateVertexShader() rejects with D3DERR_INVALIDCALL.
+ * Prefers a globally unused r#; for straight-line vs_1_x shaders (no
+ * control flow), falls back to a temp that is provably dead after the op.
+ */
+static uint32_t vmsvga3d_d3d9_shader_pick_matrix_scratch(
+    const uint32_t *src, uint32_t end_pos, uint32_t after_pos, uint32_t major,
+    uint32_t used_temps_mask, uint32_t dst_num, uint32_t src1_tok, uint32_t op)
+{
+    const uint32_t all_temps_mask = (UINT32_C(1) << D3D9_SHADER_MAX_VS_TEMPS) - 1u;
+    uint32_t forbidden_mask = 0u;
+    uint32_t candidate_mask;
+    uint32_t reg;
+
+    if (dst_num < D3D9_SHADER_MAX_VS_TEMPS) {
+        forbidden_mask |= UINT32_C(1) << dst_num;
+    }
+    if (vmsvga3d_d3d9_shader_reg_type(src1_tok) == D3D9_SHADER_REG_TEMP) {
+        uint32_t src1_num = src1_tok & 0x7FFu;
+        uint32_t rows = vmsvga3d_d3d9_shader_matrix_rows(op);
+        uint32_t r;
+
+        for (r = 0; r < rows; r++) {
+            if (src1_num + r < D3D9_SHADER_MAX_VS_TEMPS) {
+                forbidden_mask |= UINT32_C(1) << (src1_num + r);
+            }
+        }
+    }
+
+    candidate_mask = (~used_temps_mask) & (~forbidden_mask) & all_temps_mask;
+    if (candidate_mask != 0u) {
+        for (reg = 0; reg < D3D9_SHADER_MAX_VS_TEMPS; reg++) {
+            if ((candidate_mask & (UINT32_C(1) << reg)) != 0u) {
+                return reg;
+            }
+        }
+    }
+
+    /* Straight-line vs_1_x liveness fallback when all 12 temps are referenced. */
+    if (major == 1u) {
+        uint32_t live_mask = 0u;
+        uint32_t killed_mask = 0u;
+        uint32_t scan = after_pos;
+
+        while (scan < end_pos) {
+            uint32_t s_inst = src[scan];
+            uint32_t s_op = s_inst & 0xFFFFu;
+            uint32_t s_params;
+            uint32_t k;
+
+            if (s_op == D3D9_SHADER_OP_END) {
+                break;
+            }
+            if (s_op == D3D9_SHADER_OP_COMMENT) {
+                uint32_t comment_dwords = (s_inst >> 16) & 0x7FFFu;
+                if (comment_dwords > end_pos - scan - 1u) {
+                    return D3D9_SHADER_MAX_VS_TEMPS;
+                }
+                scan += 1u + comment_dwords;
+                continue;
+            }
+
+            s_params = vmsvga3d_d3d9_shader_inst_params(src, end_pos, scan,
+                                                         major, s_inst);
+            if (s_params > end_pos - scan - 1u) {
+                return D3D9_SHADER_MAX_VS_TEMPS;
+            }
+
+            if (s_op != D3D9_SHADER_OP_DCL && s_op != D3D9_SHADER_OP_DEF &&
+                s_op != D3D9_SHADER_OP_DEFI && s_op != D3D9_SHADER_OP_DEFB &&
+                s_params >= 1u) {
+                /* Inspect source reads before destination writes. */
+                for (k = 1u; k < s_params; k++) {
+                    uint32_t tok = src[scan + 1u + k];
+                    if (vmsvga3d_d3d9_shader_reg_type(tok) ==
+                        D3D9_SHADER_REG_TEMP) {
+                        uint32_t rn = tok & 0x7FFu;
+                        uint32_t rows = (k == 2u &&
+                                         vmsvga3d_d3d9_shader_op_is_matrix(s_op))
+                                            ? vmsvga3d_d3d9_shader_matrix_rows(s_op)
+                                            : 1u;
+                        uint32_t r;
+
+                        for (r = 0; r < rows; r++) {
+                            if (rn + r < D3D9_SHADER_MAX_VS_TEMPS) {
+                                uint32_t bit = UINT32_C(1) << (rn + r);
+                                if ((killed_mask & bit) == 0u) {
+                                    live_mask |= bit;
+                                }
+                            }
+                        }
+                    }
+                }
+                {
+                    uint32_t dtok = src[scan + 1u];
+                    if (vmsvga3d_d3d9_shader_reg_type(dtok) ==
+                        D3D9_SHADER_REG_TEMP) {
+                        uint32_t rn = dtok & 0x7FFu;
+                        uint32_t wm = dtok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (rn < D3D9_SHADER_MAX_VS_TEMPS &&
+                            (wm == 0u || wm == D3D9_SHADER_WRITEMASK_ALL)) {
+                            killed_mask |= UINT32_C(1) << rn;
+                        }
+                    }
+                }
+            }
+            scan += 1u + s_params;
+        }
+
+        candidate_mask = (~(live_mask | forbidden_mask)) & all_temps_mask;
+        for (reg = 0; reg < D3D9_SHADER_MAX_VS_TEMPS; reg++) {
+            if ((candidate_mask & (UINT32_C(1) << reg)) != 0u) {
+                return reg;
+            }
+        }
+    }
+
+    return D3D9_SHADER_MAX_VS_TEMPS;
+}
+
 bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     VMSVGA3DD3D9ShaderStage stage, const uint32_t *src, uint32_t src_dwords,
     const SVGA3dVertexDecl *vertex_decls, uint32_t vertex_decl_count,
@@ -2661,6 +2962,7 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     uint32_t out_len = 0;
     uint32_t used_inputs_mask = 0;
     uint32_t declared_inputs_mask = 0;
+    uint32_t used_temps_mask = 0;
     uint32_t missing_inputs;
     uint16_t used_semantics[16];
     uint8_t synth_usage[D3D9_SHADER_MAX_VS_INPUTS];
@@ -2758,6 +3060,19 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                 if (reg_type == D3D9_SHADER_REG_INPUT &&
                     reg_num < D3D9_SHADER_MAX_VS_INPUTS) {
                     used_inputs_mask |= UINT32_C(1) << reg_num;
+                } else if (reg_type == D3D9_SHADER_REG_TEMP &&
+                           reg_num < D3D9_SHADER_MAX_VS_TEMPS) {
+                    uint32_t rows = (k == 2u &&
+                                     vmsvga3d_d3d9_shader_op_is_matrix(op))
+                                        ? vmsvga3d_d3d9_shader_matrix_rows(op)
+                                        : 1u;
+                    uint32_t r;
+
+                    for (r = 0; r < rows; r++) {
+                        if (reg_num + r < D3D9_SHADER_MAX_VS_TEMPS) {
+                            used_temps_mask |= UINT32_C(1) << (reg_num + r);
+                        }
+                    }
                 }
             }
         }
@@ -2935,6 +3250,58 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             return false;
         }
 
+        bool rewrite_matrix_src0 = false;
+        uint32_t matrix_scratch_reg = D3D9_SHADER_MAX_VS_TEMPS;
+
+        /*
+         * Direct3D 8 vs_1_x accepted matrix macros (`m4x4`, `m4x3`, `m3x4`,
+         * `m3x3`, `m3x2`) where destination and source0 alias the same temp
+         * register (e.g. `m3x3 r3, r3, c5`). Direct3D 9 CreateVertexShader()
+         * strictly rejects dst == src0 on matrix macros with D3DERR_INVALIDCALL
+         * because the macro expands into sequential dp3/dp4 instructions.
+         * Break the alias by copying src0 into a free scratch temp register.
+         */
+        if (stage == VMSVGA3D_D3D9_SHADER_STAGE_VERTEX && major <= 2u &&
+            vmsvga3d_d3d9_shader_op_is_matrix(op) && param_count >= 3u) {
+            uint32_t dtok = src[pos + 1u];
+            uint32_t s0tok = src[pos + 2u];
+            uint32_t s1tok = src[pos + 3u];
+            uint32_t dtype = vmsvga3d_d3d9_shader_reg_type(dtok);
+            uint32_t s0type = vmsvga3d_d3d9_shader_reg_type(s0tok);
+            uint32_t dnum = dtok & 0x7FFu;
+            uint32_t s0num = s0tok & 0x7FFu;
+
+            if (dtype == D3D9_SHADER_REG_TEMP &&
+                s0type == D3D9_SHADER_REG_TEMP &&
+                dnum == s0num && dnum < D3D9_SHADER_MAX_VS_TEMPS) {
+                matrix_scratch_reg = vmsvga3d_d3d9_shader_pick_matrix_scratch(
+                    src, end_pos, pos + 1u + param_count, major,
+                    used_temps_mask, dnum, s1tok, op);
+                if (matrix_scratch_reg < D3D9_SHADER_MAX_VS_TEMPS) {
+                    uint32_t copy_mask = (op == D3D9_SHADER_OP_M4X4 ||
+                                          op == D3D9_SHADER_OP_M4X3)
+                                             ? D3D9_SHADER_WRITEMASK_ALL
+                                             : D3D9_SHADER_WRITEMASK_XYZ;
+                    if (out_len + 3u + 1u + param_count >= dst_capacity) {
+                        return false;
+                    }
+                    dst[out_len++] = (major >= 2u)
+                                         ? (D3D9_SHADER_OP_MOV | (2u << 24))
+                                         : D3D9_SHADER_OP_MOV;
+                    uint32_t s0_copy = s0tok;
+                    if ((s0_copy & D3D9_SHADER_SWIZZLE_MASK) == 0u) {
+                        s0_copy |= D3D9_SHADER_SWIZZLE_NONE <<
+                                   D3D9_SHADER_SWIZZLE_SHIFT;
+                    }
+                    dst[out_len++] = D3D9_SHADER_PARAM_BIT |
+                                     (D3D9_SHADER_REG_TEMP << 28) |
+                                     copy_mask | matrix_scratch_reg;
+                    dst[out_len++] = s0_copy;
+                    rewrite_matrix_src0 = true;
+                }
+            }
+        }
+
         /* D3D9 SM 1.x requires instruction length bits [27:24] to be zero. */
         if (major == 1u) {
             inst &= ~D3D9_SHADER_INST_SIZE_MASK;
@@ -3005,7 +3372,44 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                             tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
                                   D3D9_SHADER_WRITEMASK_ALL;
                         }
+                    } else if (op == D3D9_SHADER_OP_M4X3 ||
+                               op == D3D9_SHADER_OP_M3X3) {
+                        /*
+                         * D3D8 vs_1_x assemblers commonly emitted matrix ops
+                         * m4x3 / m3x3 with the default WRITEMASK_ALL (.xyzw),
+                         * whereas D3D9's validator requires exact .xyz (0x7).
+                         * Neither op writes .w, so narrowing .xyzw -> .xyz is
+                         * semantically lossless.
+                         */
+                        uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (mask == 0u || mask == D3D9_SHADER_WRITEMASK_ALL) {
+                            tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
+                                  D3D9_SHADER_WRITEMASK_XYZ;
+                        }
+                    } else if (op == D3D9_SHADER_OP_M3X2) {
+                        /*
+                         * Similarly, D3D9 requires exact .xy (0x3) for m3x2.
+                         */
+                        uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (mask == 0u || mask == D3D9_SHADER_WRITEMASK_ALL ||
+                            mask == D3D9_SHADER_WRITEMASK_XYZ) {
+                            tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
+                                  D3D9_SHADER_WRITEMASK_XY;
+                        }
+                    } else if (op == D3D9_SHADER_OP_M4X4 ||
+                               op == D3D9_SHADER_OP_M3X4) {
+                        uint32_t mask = tok & D3D9_SHADER_WRITEMASK_MASK;
+                        if (mask == 0u) {
+                            tok = (tok & ~D3D9_SHADER_WRITEMASK_MASK) |
+                                  D3D9_SHADER_WRITEMASK_ALL;
+                        }
                     }
+                } else if (k == 1u && rewrite_matrix_src0) {
+                    tok = D3D9_SHADER_PARAM_BIT |
+                          (D3D9_SHADER_REG_TEMP << 28) |
+                          (D3D9_SHADER_SWIZZLE_NONE <<
+                           D3D9_SHADER_SWIZZLE_SHIFT) |
+                          matrix_scratch_reg;
                 } else if (reg_type != D3D9_SHADER_REG_ADDR) {
                     uint32_t swiz = (tok & D3D9_SHADER_SWIZZLE_MASK) >>
                                     D3D9_SHADER_SWIZZLE_SHIFT;
@@ -3066,6 +3470,358 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
         return false;
     }
 
+    return true;
+}
+
+bool vmsvga3d_d3d9_inspect_texture_mip0(SVGA3dSurfaceFormat format,
+                                        uint32_t width, uint32_t height,
+                                        uint32_t pitch, const uint8_t *data,
+                                        size_t data_size,
+                                        VMSVGA3DD3D9TextureMip0Stats *out)
+{
+    uint32_t bpp = 0u;
+    uint32_t min_pitch;
+    uint32_t row_pitch;
+    uint32_t rows;
+    uint32_t step_x = 1u;
+    uint32_t step_y = 1u;
+    uint32_t y;
+    uint32_t x;
+    uint64_t total_px;
+
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->width = width;
+    out->height = height;
+
+    if (data == NULL || width == 0u || height == 0u || data_size == 0u) {
+        return false;
+    }
+
+    switch (format) {
+    case SVGA3D_A8R8G8B8:
+    case SVGA3D_X8R8G8B8:
+        bpp = 4u;
+        break;
+    case SVGA3D_A1R5G5B5:
+    case SVGA3D_X1R5G5B5:
+    case SVGA3D_A4R4G4B4:
+    case SVGA3D_R5G6B5:
+    case SVGA3D_LUMINANCE8_ALPHA8:
+        bpp = 2u;
+        break;
+    case SVGA3D_LUMINANCE8:
+    case SVGA3D_P8:
+        bpp = 1u;
+        break;
+    default:
+        return false;
+    }
+
+    if (width > UINT32_MAX / bpp) {
+        return false;
+    }
+    min_pitch = width * bpp;
+    row_pitch = (pitch >= min_pitch) ? pitch : min_pitch;
+    rows = (uint32_t)(data_size / row_pitch);
+    if (rows == 0u) {
+        return false;
+    }
+    if (rows > height) {
+        rows = height;
+    }
+
+    total_px = (uint64_t)width * (uint64_t)rows;
+    while (total_px / ((uint64_t)step_x * (uint64_t)step_y) > 262144u) {
+        if (step_y <= step_x && step_y < rows) {
+            step_y *= 2u;
+        } else if (step_x < width) {
+            step_x *= 2u;
+        } else {
+            break;
+        }
+    }
+
+    out->supported = true;
+    out->min_alpha = 255u;
+    out->max_alpha = 0u;
+
+    for (y = 0u; y < rows; y += step_y) {
+        const uint8_t *row = data + (size_t)y * (size_t)row_pitch;
+
+        for (x = 0u; x < width; x += step_x) {
+            uint32_t raw = 0u;
+            uint32_t rgb = 0u;
+            uint8_t alpha = 255u;
+
+            if (bpp == 4u) {
+                memcpy(&raw, row + (size_t)x * 4u, 4u);
+                rgb = raw & 0x00FFFFFFu;
+                alpha = (format == SVGA3D_A8R8G8B8)
+                            ? (uint8_t)((raw >> 24) & 0xFFu)
+                            : 255u;
+            } else if (bpp == 2u) {
+                uint16_t raw16 = 0u;
+                memcpy(&raw16, row + (size_t)x * 2u, 2u);
+                raw = raw16;
+                switch (format) {
+                case SVGA3D_A1R5G5B5:
+                    rgb = raw16 & 0x7FFFu;
+                    alpha = (raw16 & 0x8000u) ? 255u : 0u;
+                    break;
+                case SVGA3D_X1R5G5B5:
+                    rgb = raw16 & 0x7FFFu;
+                    alpha = 255u;
+                    break;
+                case SVGA3D_A4R4G4B4: {
+                    uint8_t a4 = (uint8_t)((raw16 >> 12) & 0xFu);
+                    rgb = raw16 & 0x0FFFu;
+                    alpha = (uint8_t)((a4 << 4) | a4);
+                    break;
+                }
+                case SVGA3D_R5G6B5:
+                    rgb = raw16;
+                    alpha = 255u;
+                    break;
+                case SVGA3D_LUMINANCE8_ALPHA8:
+                    rgb = raw16 & 0xFFu;
+                    alpha = (uint8_t)((raw16 >> 8) & 0xFFu);
+                    break;
+                default:
+                    break;
+                }
+            } else {
+                raw = row[x];
+                rgb = raw;
+                alpha = 255u;
+            }
+
+            if (out->sampled_pixels == 0u) {
+                out->sample_first = raw;
+            }
+            out->sample_last = raw;
+            out->sampled_pixels++;
+            if (rgb != 0u) {
+                out->nonzero_rgb_pixels++;
+            }
+            if (alpha != 0u) {
+                out->nonzero_alpha_pixels++;
+            }
+            if (alpha == 255u) {
+                out->full_alpha_pixels++;
+            }
+            if (alpha < out->min_alpha) {
+                out->min_alpha = alpha;
+            }
+            if (alpha > out->max_alpha) {
+                out->max_alpha = alpha;
+            }
+        }
+    }
+
+    {
+        uint32_t mid_y = rows / 2u;
+        uint32_t mid_x = width / 2u;
+        const uint8_t *mid_ptr =
+            data + (size_t)mid_y * (size_t)row_pitch + (size_t)mid_x * bpp;
+
+        if (bpp == 4u) {
+            memcpy(&out->sample_mid, mid_ptr, 4u);
+        } else if (bpp == 2u) {
+            uint16_t raw16 = 0u;
+            memcpy(&raw16, mid_ptr, 2u);
+            out->sample_mid = raw16;
+        } else {
+            out->sample_mid = *mid_ptr;
+        }
+    }
+
+    return out->sampled_pixels != 0u;
+}
+
+bool vmsvga3d_d3d9_sample_draw_vertex(
+    const VMSVGA3DD3D9VertexElement *elements, uint32_t element_count,
+    const VMSVGA3DD3D9VertexStream *streams, uint32_t stream_count,
+    const uint8_t *const *stream_data, const size_t *stream_sizes,
+    bool indexed, const uint8_t *index_data, size_t index_size,
+    uint32_t index_width, uint32_t start_index, uint32_t index_count,
+    int32_t base_vertex_index, uint32_t nonindexed_start_vertex,
+    VMSVGA3DD3D9VertexSample *out)
+{
+    uint32_t elem_limit;
+    uint32_t e;
+
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->indexed = indexed;
+
+    if (elements == NULL || element_count == 0u || streams == NULL ||
+        stream_count == 0u || stream_data == NULL || stream_sizes == NULL) {
+        return false;
+    }
+
+    if (indexed) {
+        uint64_t first_off;
+        uint32_t scan_count;
+        uint32_t k;
+        uint32_t min_idx = UINT32_MAX;
+        uint32_t max_idx = 0u;
+
+        if (index_data == NULL ||
+            (index_width != sizeof(uint16_t) &&
+             index_width != sizeof(uint32_t)) ||
+            index_count == 0u) {
+            return false;
+        }
+        first_off = (uint64_t)start_index * (uint64_t)index_width;
+        if (first_off >= index_size || index_width > index_size - first_off) {
+            return false;
+        }
+
+        {
+            uint64_t avail_indices = (index_size - first_off) / index_width;
+            scan_count = index_count;
+            if ((uint64_t)scan_count > avail_indices) {
+                scan_count = (uint32_t)avail_indices;
+            }
+            if (scan_count > 65536u) {
+                scan_count = 65536u;
+            }
+        }
+
+        for (k = 0u; k < scan_count; k++) {
+            const uint8_t *ip =
+                index_data + (size_t)(first_off + (uint64_t)k * index_width);
+            uint32_t idx;
+
+            if (index_width == sizeof(uint16_t)) {
+                uint16_t idx16 = 0u;
+                memcpy(&idx16, ip, sizeof(idx16));
+                idx = idx16;
+            } else {
+                memcpy(&idx, ip, sizeof(idx));
+            }
+            if (k == 0u) {
+                out->raw_index = idx;
+            }
+            if (idx < min_idx) {
+                min_idx = idx;
+            }
+            if (idx > max_idx) {
+                max_idx = idx;
+            }
+        }
+
+        out->scanned_min_idx = min_idx;
+        out->scanned_max_idx = max_idx;
+        out->index_bounds_valid = scan_count != 0u;
+        out->vertex_index =
+            (int64_t)base_vertex_index + (int64_t)out->raw_index;
+    } else {
+        out->raw_index = nonindexed_start_vertex;
+        out->vertex_index = (int64_t)nonindexed_start_vertex;
+    }
+
+    elem_limit = element_count;
+    if (elem_limit > VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS) {
+        elem_limit = VMSVGA3D_D3D9_VERTEX_SAMPLE_MAX_ELEMS;
+    }
+    out->elem_count = elem_limit;
+
+    for (e = 0u; e < elem_limit; e++) {
+        const VMSVGA3DD3D9VertexElement *el = &elements[e];
+        uint32_t elem_size;
+        uint64_t byte_off;
+        const uint8_t *ptr;
+        uint32_t st = el->stream;
+
+        out->elem_type[e] = el->type;
+        out->elem_usage[e] = el->usage;
+        out->elem_usage_index[e] = el->usage_index;
+
+        if (out->vertex_index < 0 || st >= stream_count ||
+            stream_data[st] == NULL) {
+            continue;
+        }
+        elem_size = vmsvga3d_d3d9_decl_type_size(el->type);
+        if (elem_size == 0u) {
+            continue;
+        }
+        if (streams[st].stride != 0u &&
+            (uint64_t)out->vertex_index >
+                (UINT64_MAX - streams[st].source_offset - el->offset) /
+                    streams[st].stride) {
+            continue;
+        }
+        byte_off = (uint64_t)streams[st].source_offset +
+                   (uint64_t)out->vertex_index * (uint64_t)streams[st].stride +
+                   (uint64_t)el->offset;
+        if (byte_off > stream_sizes[st] ||
+            elem_size > stream_sizes[st] - byte_off) {
+            continue;
+        }
+
+        ptr = stream_data[st] + (size_t)byte_off;
+        switch (el->type) {
+        case 0: /* FLOAT1 */
+        case 1: /* FLOAT2 */
+        case 2: /* FLOAT3 */
+        case 3: /* FLOAT4 */
+            memcpy(out->elem_f[e], ptr, (size_t)(el->type + 1u) * sizeof(float));
+            memcpy(&out->elem_u32[e], ptr, sizeof(uint32_t));
+            out->elem_ok[e] = true;
+            break;
+        case 4: /* D3DCOLOR (BGRA byte order in memory -> R,G,B,A floats) */
+            memcpy(&out->elem_u32[e], ptr, sizeof(uint32_t));
+            out->elem_f[e][0] = (float)ptr[2] / 255.0f;
+            out->elem_f[e][1] = (float)ptr[1] / 255.0f;
+            out->elem_f[e][2] = (float)ptr[0] / 255.0f;
+            out->elem_f[e][3] = (float)ptr[3] / 255.0f;
+            out->elem_ok[e] = true;
+            break;
+        case 5: /* UBYTE4 */
+            memcpy(&out->elem_u32[e], ptr, sizeof(uint32_t));
+            out->elem_f[e][0] = (float)ptr[0];
+            out->elem_f[e][1] = (float)ptr[1];
+            out->elem_f[e][2] = (float)ptr[2];
+            out->elem_f[e][3] = (float)ptr[3];
+            out->elem_ok[e] = true;
+            break;
+        case 8: /* UBYTE4N */
+            memcpy(&out->elem_u32[e], ptr, sizeof(uint32_t));
+            out->elem_f[e][0] = (float)ptr[0] / 255.0f;
+            out->elem_f[e][1] = (float)ptr[1] / 255.0f;
+            out->elem_f[e][2] = (float)ptr[2] / 255.0f;
+            out->elem_f[e][3] = (float)ptr[3] / 255.0f;
+            out->elem_ok[e] = true;
+            break;
+        case 6: /* SHORT2 */
+        case 7: /* SHORT4 */ {
+            int16_t sv[4] = { 0 };
+            uint32_t nc = (el->type == 6) ? 2u : 4u;
+            uint32_t c;
+            memcpy(sv, ptr, (size_t)nc * sizeof(int16_t));
+            for (c = 0u; c < nc; c++) {
+                out->elem_f[e][c] = (float)sv[c];
+            }
+            memcpy(&out->elem_u32[e], ptr, sizeof(uint32_t));
+            out->elem_ok[e] = true;
+            break;
+        }
+        default:
+            if (elem_size >= sizeof(uint32_t)) {
+                memcpy(&out->elem_u32[e], ptr, sizeof(uint32_t));
+                out->elem_ok[e] = true;
+            }
+            break;
+        }
+    }
+
+    out->valid = true;
     return true;
 }
 
@@ -4657,6 +5413,50 @@ static bool vmsvga3d_dxvk_apply_context_textures(
                                 ? (uint32_t)trace_info.resource_type
                                 : 0u,
                             trace_info_ok ? trace_info.format : 0);
+                                            if (vmsvga_trace_detail_enabled(s)) {
+                            if (context->trace_diag_capture_gen !=
+                                s->trace_capture_gen) {
+                                context->trace_diag_capture_gen =
+                                    s->trace_capture_gen;
+                                context->trace_diag_shader_budget = 24u;
+                                context->trace_diag_texture_budget = 64u;
+                            }
+                            if (surface->trace_tex_stats_capture_gen !=
+                                    s->trace_capture_gen &&
+                                context->trace_diag_texture_budget > 0u &&
+                                trace_image != NULL &&
+                                trace_image->data != NULL) {
+                                VMSVGA3DD3D9TextureMip0Stats stats;
+
+                                surface->trace_tex_stats_capture_gen =
+                                    s->trace_capture_gen;
+                                context->trace_diag_texture_budget--;
+                                if (vmsvga3d_d3d9_inspect_texture_mip0(
+                                        surface->format,
+                                        trace_image->size.width,
+                                        trace_image->size.height,
+                                        trace_image->pitch,
+                                        trace_image->data,
+                                        trace_image->data_size, &stats)) {
+                                    y2kbox_diag_log_printf_guaranteed(
+                                        "VMVGA-D3D9-TEXTURE-STATS sid=%u "
+                                        "fmt=%u size=%ux%u sampled=%u "
+                                        "nz_rgb=%u nz_alpha=%u full_alpha=%u "
+                                        "alpha=%u..%u px0=0x%08x "
+                                        "px_mid=0x%08x px_end=0x%08x\n",
+                                        surface->sid, (uint32_t)surface->format,
+                                        stats.width, stats.height,
+                                        stats.sampled_pixels,
+                                        stats.nonzero_rgb_pixels,
+                                        stats.nonzero_alpha_pixels,
+                                        stats.full_alpha_pixels,
+                                        (uint32_t)stats.min_alpha,
+                                        (uint32_t)stats.max_alpha,
+                                        stats.sample_first, stats.sample_mid,
+                                        stats.sample_last);
+                                }
+                            }
+                        }
                     }
                 }
                 break;
@@ -4833,10 +5633,14 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
                     shader->d3d9_native_shader =
                         vmsvga3d_dxvk_shader_create_with_hr(
                             s->dxvk, stage, shader->bytecode, &raw_hr);
+                    shader->d3d9_raw_hr = raw_hr;
+                    shader->d3d9_norm_hr = 0;
+                    shader->d3d9_norm_dwords = 0u;
+                    shader->d3d9_created_normalized = false;
 
                     if (shader->d3d9_native_shader == NULL &&
                         src_dwords >= 2u) {
-                        uint32_t norm_cap = src_dwords + 64u;
+                        uint32_t norm_cap = src_dwords + 128u;
 
                         normalized = g_try_malloc((size_t)norm_cap *
                                                   sizeof(uint32_t));
@@ -4849,6 +5653,10 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
                             shader->d3d9_native_shader =
                                 vmsvga3d_dxvk_shader_create_with_hr(
                                     s->dxvk, stage, normalized, &norm_hr);
+                            shader->d3d9_norm_hr = norm_hr;
+                            shader->d3d9_norm_dwords = norm_dwords;
+                            shader->d3d9_created_normalized =
+                                (shader->d3d9_native_shader != NULL);
                             if (shader->d3d9_native_shader != NULL && trace) {
                                 y2kbox_diag_log_printf_guaranteed(
                                         "VMVGA-D3D9-SHADER normalized cid=%u "
@@ -5057,35 +5865,6 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
     context->legacy_pipeline_dirty &=
         ~VMSVGA3D_LEGACY_PIPELINE_DIRTY_SHADERS;
     return true;
-}
-
-static uint32_t vmsvga3d_d3d9_decl_type_size(uint8_t decl_type)
-{
-    switch (decl_type) {
-    case 0:  /* D3DDECLTYPE_FLOAT1 */
-    case 4:  /* D3DDECLTYPE_D3DCOLOR */
-    case 5:  /* D3DDECLTYPE_UBYTE4 */
-    case 6:  /* D3DDECLTYPE_SHORT2 */
-    case 8:  /* D3DDECLTYPE_UBYTE4N */
-    case 9:  /* D3DDECLTYPE_SHORT2N */
-    case 11: /* D3DDECLTYPE_USHORT2N */
-    case 13: /* D3DDECLTYPE_UDEC3 */
-    case 14: /* D3DDECLTYPE_DEC3N */
-    case 15: /* D3DDECLTYPE_FLOAT16_2 */
-        return 4u;
-    case 1:  /* D3DDECLTYPE_FLOAT2 */
-    case 7:  /* D3DDECLTYPE_SHORT4 */
-    case 10: /* D3DDECLTYPE_SHORT4N */
-    case 12: /* D3DDECLTYPE_USHORT4N */
-    case 16: /* D3DDECLTYPE_FLOAT16_4 */
-        return 8u;
-    case 2:  /* D3DDECLTYPE_FLOAT3 */
-        return 12u;
-    case 3:  /* D3DDECLTYPE_FLOAT4 */
-        return 16u;
-    default:
-        return 0u;
-    }
 }
 
 static uint32_t vmsvga3d_d3d9_primitive_vertex_count(uint32_t d3d_primitive,
@@ -5925,6 +6704,295 @@ static bool vmsvga3d_d3d9_compute_stream_byte_bounds(
     return true;
 }
 
+static void vmsvga3d_dxvk_trace_vs_draw_diag(
+    struct vmsvga_state_s *s, VMSVGA3DContext *context, uint32_t cid,
+    const VMSVGA3DShader *shader, const SVGA3dVertexDecl *vertex_decls,
+    uint32_t vertex_decl_count, const VMSVGA3DD3D9VertexElement *elements,
+    const VMSVGA3DD3D9VertexStream *streams,
+    VMSVGA3DSurface *const *stream_surfaces, uint32_t stream_count,
+    const VMSVGA3DD3D9DrawRangePlan *plan, const SVGA3dPrimitiveRange *range,
+    const VMSVGA3DSurface *index_surface)
+{
+    uint64_t seq = vmsvga_trace_event_sequence(s);
+    uint32_t src_dwords = shader->bytecode_size / (uint32_t)sizeof(uint32_t);
+    const VMSVGA3DShaderConstant *vs_consts = context->shader_float[0];
+    uint32_t valid_consts = 0u;
+    uint32_t nonzero_consts = 0u;
+    uint32_t reg;
+    uint32_t printed = 0u;
+
+    y2kbox_diag_log_printf_guaranteed(
+        "VMVGA-D3D9-SHADER-DIAG seq=%llu cid=%u shid=%u ver=0x%08x "
+        "src_dwords=%u normalized=%u raw_hr=0x%08x norm_hr=0x%08x "
+        "norm_dwords=%u last_vs_const=%u+%u\n",
+        (unsigned long long)seq, cid, shader->shid,
+        src_dwords != 0u ? shader->bytecode[0] : 0u, src_dwords,
+        shader->d3d9_created_normalized ? 1u : 0u,
+        (uint32_t)shader->d3d9_raw_hr, (uint32_t)shader->d3d9_norm_hr,
+        shader->d3d9_norm_dwords, context->trace_last_vs_const_reg,
+        context->trace_last_vs_const_count);
+    {
+        uint32_t face;
+        uint32_t valid_mats = 0u;
+        uint32_t light;
+        uint32_t enabled_lights = 0u;
+
+        for (face = 0u; face < SVGA3D_FACE_MAX; face++) {
+            if (context->material[face].valid) {
+                valid_mats++;
+            }
+        }
+        if (valid_mats == 0u) {
+            y2kbox_diag_log_printf_guaranteed(
+                "VMVGA-D3D9-MATERIAL-STATE seq=%llu cid=%u shid=%u valid=0\n",
+                (unsigned long long)seq, cid, shader->shid);
+        } else {
+            for (face = 0u; face < SVGA3D_FACE_MAX; face++) {
+                const SVGA3dMaterial *mat = &context->material[face].material;
+                if (!context->material[face].valid) {
+                    continue;
+                }
+                y2kbox_diag_log_printf_guaranteed(
+                    "VMVGA-D3D9-MATERIAL-STATE seq=%llu cid=%u shid=%u "
+                    "valid=%u face=%u d=(%.5g,%.5g,%.5g,%.5g) "
+                    "a=(%.5g,%.5g,%.5g,%.5g) s=(%.5g,%.5g,%.5g,%.5g) "
+                    "e=(%.5g,%.5g,%.5g,%.5g) p=%.5g\n",
+                    (unsigned long long)seq, cid, shader->shid, valid_mats,
+                    face, (double)mat->diffuse[0], (double)mat->diffuse[1],
+                    (double)mat->diffuse[2], (double)mat->diffuse[3],
+                    (double)mat->ambient[0], (double)mat->ambient[1],
+                    (double)mat->ambient[2], (double)mat->ambient[3],
+                    (double)mat->specular[0], (double)mat->specular[1],
+                    (double)mat->specular[2], (double)mat->specular[3],
+                    (double)mat->emissive[0], (double)mat->emissive[1],
+                    (double)mat->emissive[2], (double)mat->emissive[3],
+                    (double)mat->shininess);
+            }
+        }
+        for (light = 0u; light < SVGA3D_NUM_LIGHTS; light++) {
+            const VMSVGA3DLightState *ls = &context->light[light];
+            if (!ls->enabled_valid || ls->enabled == 0u) {
+                continue;
+            }
+            enabled_lights++;
+            if (enabled_lights <= 4u) {
+                const SVGA3dLightData *ld = &ls->data;
+                y2kbox_diag_log_printf_guaranteed(
+                    "VMVGA-D3D9-LIGHT-STATE seq=%llu cid=%u shid=%u idx=%u "
+                    "data_valid=%u type=%u dir=(%.5g,%.5g,%.5g) "
+                    "d=(%.5g,%.5g,%.5g,%.5g) a=(%.5g,%.5g,%.5g,%.5g) "
+                    "s=(%.5g,%.5g,%.5g,%.5g)\n",
+                    (unsigned long long)seq, cid, shader->shid, light,
+                    ls->data_valid ? 1u : 0u, (unsigned)ld->type,
+                    (double)ld->direction[0], (double)ld->direction[1],
+                    (double)ld->direction[2], (double)ld->diffuse[0],
+                    (double)ld->diffuse[1], (double)ld->diffuse[2],
+                    (double)ld->diffuse[3], (double)ld->ambient[0],
+                    (double)ld->ambient[1], (double)ld->ambient[2],
+                    (double)ld->ambient[3], (double)ld->specular[0],
+                    (double)ld->specular[1], (double)ld->specular[2],
+                    (double)ld->specular[3]);
+            }
+        }
+        if (enabled_lights == 0u) {
+            y2kbox_diag_log_printf_guaranteed(
+                "VMVGA-D3D9-LIGHT-STATE seq=%llu cid=%u shid=%u enabled=0\n",
+                (unsigned long long)seq, cid, shader->shid);
+        }
+    }
+
+    if (shader->bytecode != NULL && src_dwords != 0u) {
+        char label[32];
+        snprintf(label, sizeof(label), "vs%u.raw", shader->shid);
+        vmsvga3d_dxvk_trace_shader_bytecode(label, shader->bytecode, src_dwords,
+                                            256u);
+        if (shader->d3d9_created_normalized && src_dwords >= 2u) {
+            uint32_t norm_cap = src_dwords + 128u;
+            uint32_t *normalized =
+                g_try_malloc((size_t)norm_cap * sizeof(uint32_t));
+            uint32_t norm_dwords = 0u;
+
+            if (normalized != NULL &&
+                vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+                    VMSVGA3D_D3D9_SHADER_STAGE_VERTEX, shader->bytecode,
+                    src_dwords, vertex_decls, vertex_decl_count, normalized,
+                    norm_cap, &norm_dwords)) {
+                snprintf(label, sizeof(label), "vs%u.norm", shader->shid);
+                vmsvga3d_dxvk_trace_shader_bytecode(label, normalized,
+                                                    norm_dwords, 256u);
+            }
+            g_free(normalized);
+        }
+    }
+
+    for (reg = 0u; reg < SVGA3D_CONSTREG_MAX; reg++) {
+        if (!vs_consts[reg].valid) {
+            continue;
+        }
+        valid_consts++;
+        if (vs_consts[reg].values[0] != 0u || vs_consts[reg].values[1] != 0u ||
+            vs_consts[reg].values[2] != 0u || vs_consts[reg].values[3] != 0u) {
+            nonzero_consts++;
+        }
+    }
+
+    y2kbox_diag_log_printf_guaranteed(
+        "VMVGA-D3D9-SHADER-CONSTS seq=%llu cid=%u shid=%u valid=%u nonzero=%u "
+        "last_upload=%u+%u\n",
+        (unsigned long long)seq, cid, shader->shid, valid_consts,
+        nonzero_consts, context->trace_last_vs_const_reg,
+        context->trace_last_vs_const_count);
+
+    {
+        char cbuf[320];
+        Y2KBoxLogBuf lb;
+        uint32_t in_line = 0u;
+
+        y2k_lb_init(&lb, cbuf, sizeof(cbuf), true);
+        for (reg = 0u; reg < SVGA3D_CONSTREG_MAX && printed < 128u; reg++) {
+            bool is_nonzero;
+            bool is_key_reg;
+            float f[4];
+
+            if (!vs_consts[reg].valid) {
+                continue;
+            }
+            is_nonzero =
+                vs_consts[reg].values[0] != 0u ||
+                vs_consts[reg].values[1] != 0u ||
+                vs_consts[reg].values[2] != 0u ||
+                vs_consts[reg].values[3] != 0u;
+            is_key_reg = (reg <= 6u) || (reg >= 57u && reg <= 75u) ||
+                         (reg >= 81u && reg <= 88u);
+            if (!is_nonzero && !is_key_reg) {
+                continue;
+            }
+            memcpy(f, vs_consts[reg].values, sizeof(f));
+            if (in_line == 0u) {
+                y2k_lb_printf(&lb, "VMVGA-D3D9-SHADER-CONSTS vs=%u ",
+                              shader->shid);
+            } else {
+                y2k_lb_ch(&lb, ' ');
+            }
+            y2k_lb_printf(&lb, "c%u=(%.5g,%.5g,%.5g,%.5g)", reg, f[0], f[1],
+                          f[2], f[3]);
+            in_line++;
+            printed++;
+            if (in_line == 2u) {
+                y2k_lb_ch(&lb, '\n');
+                y2k_lb_flush(&lb);
+                y2k_lb_init(&lb, cbuf, sizeof(cbuf), true);
+                in_line = 0u;
+            }
+        }
+        if (in_line != 0u) {
+            y2k_lb_ch(&lb, '\n');
+            y2k_lb_flush(&lb);
+        }
+    }
+
+    if (plan != NULL && range != NULL && vertex_decls != NULL &&
+        vertex_decl_count != 0u) {
+        const uint8_t *sdata[SVGA3D_MAX_VERTEX_ARRAYS] = { NULL };
+        size_t ssizes[SVGA3D_MAX_VERTEX_ARRAYS] = { 0 };
+        const uint8_t *idata = NULL;
+        size_t isize = 0u;
+        uint32_t st;
+        bool indexed = (plan->action == VMSVGA3D_D3D9_DRAW_ACTION_INDEXED);
+        uint32_t icount = indexed
+                              ? vmsvga3d_d3d9_primitive_vertex_count(
+                                    plan->primitive_type,
+                                    plan->primitive_count)
+                              : 0u;
+        VMSVGA3DD3D9VertexSample sample;
+
+        for (st = 0u; st < stream_count && st < SVGA3D_MAX_VERTEX_ARRAYS;
+             st++) {
+            if (stream_surfaces[st] != NULL &&
+                stream_surfaces[st]->mip_count == 1u &&
+                stream_surfaces[st]->mips != NULL) {
+                sdata[st] = stream_surfaces[st]->mips[0].data;
+                ssizes[st] = stream_surfaces[st]->mips[0].data_size;
+            }
+        }
+        if (indexed && index_surface != NULL &&
+            index_surface->mip_count == 1u && index_surface->mips != NULL) {
+            idata = index_surface->mips[0].data;
+            isize = index_surface->mips[0].data_size;
+        }
+
+        if (vmsvga3d_d3d9_sample_draw_vertex(
+                elements, vertex_decl_count, streams, stream_count, sdata,
+                ssizes, indexed, idata, isize, range->indexWidth,
+                plan->indexed.start_index, icount,
+                plan->indexed.base_vertex_index, plan->start_vertex, &sample)) {
+            char vbuf[512];
+            Y2KBoxLogBuf lb;
+            uint32_t e;
+
+            y2k_lb_init(&lb, vbuf, sizeof(vbuf), true);
+            y2k_lb_printf(
+                &lb,
+                "VMVGA-D3D9-VERTEX-SAMPLE seq=%llu cid=%u vs=%u rh=%u..%u "
+                "bias=%d start_idx=%u idx_range=%u..%u(ok=%u) sample_idx=%u "
+                "vidx=%lld elems=",
+                (unsigned long long)seq, cid, shader->shid,
+                vertex_decls[0].rangeHint.first, vertex_decls[0].rangeHint.last,
+                (int)range->indexBias, indexed ? plan->indexed.start_index : 0u,
+                sample.scanned_min_idx, sample.scanned_max_idx,
+                sample.index_bounds_valid ? 1u : 0u, sample.raw_index,
+                (long long)sample.vertex_index);
+            for (e = 0u; e < sample.elem_count; e++) {
+                if (e != 0u) {
+                    y2k_lb_ch(&lb, ' ');
+                }
+                if (!sample.elem_ok[e]) {
+                    y2k_lb_printf(&lb, "u%u.%u:oob",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e]);
+                } else if (sample.elem_type[e] == 0u) {
+                    y2k_lb_printf(&lb, "u%u.%u:(%.5g)",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e],
+                                  sample.elem_f[e][0]);
+                } else if (sample.elem_type[e] == 1u) {
+                    y2k_lb_printf(&lb, "u%u.%u:(%.5g,%.5g)",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e],
+                                  sample.elem_f[e][0], sample.elem_f[e][1]);
+                } else if (sample.elem_type[e] == 2u) {
+                    y2k_lb_printf(&lb, "u%u.%u:(%.5g,%.5g,%.5g)",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e],
+                                  sample.elem_f[e][0], sample.elem_f[e][1],
+                                  sample.elem_f[e][2]);
+                } else if (sample.elem_type[e] == 3u) {
+                    y2k_lb_printf(&lb, "u%u.%u:(%.5g,%.5g,%.5g,%.5g)",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e],
+                                  sample.elem_f[e][0], sample.elem_f[e][1],
+                                  sample.elem_f[e][2], sample.elem_f[e][3]);
+                } else if (sample.elem_type[e] == 5u) {
+                    y2k_lb_printf(&lb, "u%u.%u:ub4[%u,%u,%u,%u]",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e],
+                                  (uint32_t)(sample.elem_u32[e] & 0xFFu),
+                                  (uint32_t)((sample.elem_u32[e] >> 8) & 0xFFu),
+                                  (uint32_t)((sample.elem_u32[e] >> 16) & 0xFFu),
+                                  (uint32_t)((sample.elem_u32[e] >> 24) & 0xFFu));
+                } else {
+                    y2k_lb_printf(&lb, "u%u.%u:0x%08x",
+                                  (uint32_t)sample.elem_usage[e],
+                                  (uint32_t)sample.elem_usage_index[e],
+                                  sample.elem_u32[e]);
+                }
+            }
+            y2k_lb_ch(&lb, '\n');
+            y2k_lb_flush(&lb);
+        }
+    }
+}
+
 VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
     struct vmsvga_state_s *s, uint32_t cid, uint32_t vertex_decl_count,
     const SVGA3dVertexDecl *vertex_decls, uint32_t range_count,
@@ -6058,11 +7126,44 @@ VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
         goto out;
     }
 
-    declaration = vmsvga3d_dxvk_vertex_declaration_get_cached(s->dxvk,
-                                                               elements);
-    if (declaration == NULL) {
-        failure_stage = "get-vertex-declaration";
-        goto out;
+    {
+        static uint32_t vdecl_fail_trace_count;
+        int32_t vdecl_hr = 0;
+
+        if (!trace) {
+            vdecl_fail_trace_count = 0;
+        }
+        declaration = vmsvga3d_dxvk_vertex_declaration_get_cached_with_hr(
+            s->dxvk, elements, &vdecl_hr);
+        if (declaration == NULL) {
+            if (trace && vdecl_fail_trace_count < 16u) {
+                char el_buf[1024];
+                Y2KBoxLogBuf lb;
+
+                vdecl_fail_trace_count++;
+                y2k_lb_init(&lb, el_buf, sizeof(el_buf), true);
+                y2k_lb_printf(&lb,
+                              "VMVGA-D3D9-VDECL create-fail cid=%u hr=0x%08x "
+                              "decls=%u el=",
+                              cid, (uint32_t)vdecl_hr, vertex_decl_count);
+                for (i = 0; i < vertex_decl_count; i++) {
+                    if (i != 0u) {
+                        y2k_lb_ch(&lb, ' ');
+                    }
+                    y2k_lb_printf(&lb, "[%u:s=%u off=%u t=%u m=%u u=%u.%u]",
+                                  i, (uint32_t)elements[i].stream,
+                                  (uint32_t)elements[i].offset,
+                                  (uint32_t)elements[i].type,
+                                  (uint32_t)elements[i].method,
+                                  (uint32_t)elements[i].usage,
+                                  (uint32_t)elements[i].usage_index);
+                }
+                y2k_lb_ch(&lb, '\n');
+                y2k_lb_flush(&lb);
+            }
+            failure_stage = "get-vertex-declaration";
+            goto out;
+        }
     }
     if (!vmsvga3d_dxvk_vertex_declaration_bind(s->dxvk, declaration)) {
         failure_stage = "bind-vertex-declaration";
@@ -6344,6 +7445,28 @@ VMSVGA3DD3D9AccelResult vmsvga3d_d3d9_runtime_draw_primitives(
             y2k_lb_str(&lb, bounds_reason);
             y2k_lb_ch(&lb, '\n');
             y2k_lb_flush(&lb);
+            if (i == 0u) {
+                uint32_t vs_shid = context->bound_shader[0];
+                if (context->trace_diag_capture_gen != s->trace_capture_gen) {
+                    context->trace_diag_capture_gen = s->trace_capture_gen;
+                    context->trace_diag_shader_budget = 24u;
+                    context->trace_diag_texture_budget = 64u;
+                }
+                if (vs_shid < SVGA3D_MAX_SHADERIDS &&
+                    context->shader[0][vs_shid] != NULL &&
+                    context->shader[0][vs_shid]->trace_diag_capture_gen !=
+                        s->trace_capture_gen &&
+                    context->trace_diag_shader_budget > 0u) {
+                    VMSVGA3DShader *vs_shader = context->shader[0][vs_shid];
+                    vs_shader->trace_diag_capture_gen = s->trace_capture_gen;
+                    context->trace_diag_shader_budget--;
+                    vmsvga3d_dxvk_trace_vs_draw_diag(
+                        s, context, cid, vs_shader, vertex_decls,
+                        vertex_decl_count, elements, streams, stream_surfaces,
+                        stream_count, &plan, &ranges[i],
+                        geometry_index_surface);
+                }
+            }
             y2kbox_diag_log_timer_end(Y2KBOX_LOG_SEC_GEOMETRY, geom_t0);
         }
 

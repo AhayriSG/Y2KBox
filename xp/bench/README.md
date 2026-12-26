@@ -1,16 +1,82 @@
 # XP Verification and Benchmark Notes
 
+This directory contains focused performance workloads, guest-side architectural
+and graphics-compatibility probes, and host-side SVGA/SDL2 concurrency tests.
+The benchmark scripts and workloads here are intended for reproducible
+measurements and targeted regression investigation. They complement, but do
+not replace, the dedicated CPU/FPU verification suites.
+
+## Directory contents
+
+### Performance workloads and runners
+
+| File | Purpose |
+|---|---|
+| `micro/*.asm` | Real-mode instruction microbenchmarks covering integer ALU, branches, calls/returns, division, multiplication, memory ALU, stack operations, string operations, and x87 operations. |
+| `perf.py` | Builds and measures the general-instruction workloads against a matched empty-loop reference; reports net time per iteration. |
+| `sse2.asm` | Mixed SSE2 register-operation workload, with an optional 128-bit memory-operation variant. |
+| `pshufd.asm` | Isolated dependent register-form PSHUFD workload. |
+| `run.sh` | Runs a bootable benchmark image repeatedly and reports the median successful wall-clock time. |
+
+The `micro/` directory contains these individual workloads:
+
+| File | Workload |
+|---|---|
+| `alu.asm` | Integer arithmetic and logical operations. |
+| `branch.asm` | Conditional branches. |
+| `callret.asm` | CALL/RET overhead. |
+| `div.asm` | Integer division. |
+| `empty.asm` | Matched empty-loop reference used by `perf.py`. |
+| `imul.asm` | Integer multiplication. |
+| `memalu.asm` | Memory-operand arithmetic and logical operations. |
+| `pushpop.asm` | Stack PUSH/POP operations. |
+| `strmov.asm` | REP MOVSD string-copy operations. |
+| `strset.asm` | REP STOSD string-fill operations. |
+| `x87add.asm` | x87 load, multiply, and add sequence. |
+| `x87div.asm` | x87 division and square-root sequence. |
+| `x87store32.asm` | Repeated non-popping FST m32 stores. |
+| `x87store64.asm` | Repeated non-popping FST m64 stores. |
+| `x87trig.asm` | x87 trigonometric operations. |
+
+### Guest-side functional and regression probes
+
+These bootable NASM programs exercise specific guest-visible behavior. They
+are targeted probes, not general-purpose correctness suites or performance
+benchmarks.
+
+| File | Purpose |
+|---|---|
+| `cpuid.asm` | Reads and reports CPUID processor identification and feature information. |
+| `packunpacktest.asm` | Checks legacy XMM packing and unpacking instruction results. |
+| `shuffletest.asm` | Checks legacy XMM shuffle instruction behavior, including a MOVD cache-barrier case. |
+| `tcg_arch_test.asm` | Exercises x86 architectural behavior relevant to TCG, including protected-mode and exception-related paths. |
+| `vectest.asm` | Focused SSE2 vector-operation and guest-memory behavior checks. |
+| `v_ldA.asm` | Focused vector-load workload/probe. |
+| `vmport_gpu_identity_test.asm` | Checks the VMware RPCI guestinfo GPU-identity response. |
+| `vmport_ring3_test.asm` | Checks Ring-3 VMware backdoor port access with a restrictive TSS I/O permission bitmap. |
+
+### Host-side concurrency and device verification
+
+The C test programs are built by `run_concurrency_verify.sh`. The
+`test_vmsvga_vgpu9_legacy.c` test is compiled directly against the production
+`hw/display/vmware_vga_vgpu9.c` implementation so the test exercises the
+production shader-normalization and vertex-layout code rather than a copied
+test-only implementation.
+
+---
+
 ## SVGA FIFO, BQL, and SDL2 concurrency verification
 
-The dedicated concurrency suite is maintained in `xp/bench/run_concurrency_verify.sh`. It covers five focused test programs:
+The dedicated concurrency suite is maintained in `xp/bench/run_concurrency_verify.sh`. It covers six focused test programs:
 
-| Suite (`xp/bench/*.c`) | Production header(s) / subsystem covered | Key invariants & regressions |
+| Test program | Production header/source / subsystem covered | Key invariants & regressions |
 |---|---|---|
 | `test_vmsvga_fifo_sync.c` | `hw/display/include/vmsvga_fifo_sync.h` | FIFO ring/protocol invariants, wraparound, STOP publication, lost-wakeup prevention, reset/teardown, and adversarial synchronization stress. |
 | `test_vmsvga_bql_concurrency.c` | `hw/display/include/vmsvga_bql_sync.h` | BQL -> `device_lock` ordering, reentrancy, waiter yields, stale-pass handling, and teardown races. |
 | `test_sdl2_lifecycle_concurrency.c` | `include/ui/sdl2-refresh.h` | SDL2 main-thread affinity, deferred lifecycle state, event/refresh scheduling, and resource teardown. |
 | `test_vmsvga_buffer_ring.c` | `hw/display/vmware_vga_dxvk.c` (VB/IB ring model) | Dynamic VB/IB ring upgrades, sparse NOOVERWRITE/DISCARD behavior, StartIndex offsetting, and populated-range backfill/fallback. |
 | `test_vmsvga_screen_present.c` | `hw/display/include/vmsvga_screen_present.h` | SVGA3D_P8 palette-LUT presentation across scanout depths 8/15/16/24/32, scaled blits, DirectDraw 3/6/6.1 mode switches and Screen Target handoff, coalesced palette re-presentation, unpresentable-format quiesce recovery, and concurrent vCPU/FIFO/display stress. |
+| `test_vmsvga_vgpu9_legacy.c` | `hw/display/vmware_vga_vgpu9.c` (production implementation compiled directly into the test) | Legacy D3D8-to-D3D9 `vs_1_x`/`vs_2_0` matrix-op write-mask normalization (`m4x3`/`m3x3` `.xyzw` to `.xyz`, `m3x2` to `.xy`, and `m4x4`/`m3x4` handling); repair of the Windows XP `vmx_fb.dll` `D3DVSDT_UBYTE4` one-byte vertex-offset bug across single/multi-stream, skipped, aliased, and out-of-order layouts; verbatim PES 3 shader/layout regressions; and seeded randomized stress. `vs_3_0` shaders remain untouched. |
 
 Keep all documentation for this concurrency suite in this section. When tests, covered invariants, or CI layers are added or changed, extend the existing section rather than creating another section for the same suite.
 
@@ -20,7 +86,7 @@ Run the full Linux verification matrix from the repository root:
 bash xp/bench/run_concurrency_verify.sh --mode all
 ```
 
-The Linux `all` mode performs the strict standard build and deterministic/adversarial tests (Layers A/B), AddressSanitizer + LeakSanitizer + UndefinedBehaviorSanitizer (Layer C1), ThreadSanitizer (Layer C2), and repeated multi-seed stress (Layer D). The dedicated Linux step in `.github/workflows/build.yml` runs this mode.
+The Linux `all` mode performs the strict standard build and deterministic/adversarial tests (Layers A/B), AddressSanitizer + LeakSanitizer + UndefinedBehaviorSanitizer (Layer C1), ThreadSanitizer (Layer C2), and repeated multi-seed stress (Layer D). The dedicated Linux step in `.github/workflows/build.yml` runs this mode. The six-program matrix includes the legacy vGPU9 regression test in every applicable layer; its randomized shader and vertex-layout stress uses the same seeded test interface as the other programs.
 
 Windows CI runs the supported MSYS2 UCRT64 standard/stress/multi-seed matrix:
 

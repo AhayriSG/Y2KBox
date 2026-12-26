@@ -52,6 +52,7 @@ TESTS=(
     "test_sdl2_lifecycle_concurrency"
     "test_vmsvga_buffer_ring"
     "test_vmsvga_screen_present"
+    "test_vmsvga_vgpu9_legacy"
 )
 
 COMMON_CFLAGS=(-std=c11 -O2 -Wall -Wextra -Werror -pthread "-I${ROOT_DIR}")
@@ -74,7 +75,7 @@ build_suite() {
     for t in "${TESTS[@]}"; do
         "${CC_BIN}" "${COMMON_CFLAGS[@]}" "${extra_flags[@]}" \
             "${ROOT_DIR}/xp/bench/${t}.c" \
-            -o "${BUILD_DIR}/${t}_${tag}${EXE_EXT}"
+            -o "${BUILD_DIR}/${t}_${tag}${EXE_EXT}" -lm
     done
 }
 
