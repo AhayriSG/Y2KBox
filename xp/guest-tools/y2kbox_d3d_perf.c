@@ -18,6 +18,7 @@
  */
 
 #include "y2kbox_d3d_perf.h"
+#include "y2kbox_d3d8_vsconst.h"
 #include <stdio.h>
 #include <tlhelp32.h>
 
@@ -537,7 +538,7 @@ static DWORD append_d3d8_trace_data_status(const char *data, DWORD bytes)
         return 0xE0000001u;
     }
     file = CreateFileA(Y2K_D3D8_TRACE_PATH, FILE_APPEND_DATA,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file != INVALID_HANDLE_VALUE) {
         size = GetFileSize(file, NULL);
@@ -2331,6 +2332,23 @@ static void trace_d3d8_present_snapshot(void *device)
         if (rn > 0 && (size_t)rn < sizeof(cmd)) {
             y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
         }
+        {
+            Y2KD3D8VsConstStats vs_st;
+            y2kbox_d3d8_vsconst_get_stats(&vs_st);
+            rn = snprintf(
+                cmd, sizeof(cmd),
+                "log y2kbox-telem-d3d8sync pid=%lu f=%ld sc=%lu/%lu"
+                "(i=%lu,sb=%lu,dc=%lu,fs=%lu,vt=%lu) sb=%lu/%lu/%lu/%lu dc=%lu vr=%lu",
+                (unsigned long)GetCurrentProcessId(), (long)seq,
+                vs_st.sync_calls, vs_st.sync_regs,
+                vs_st.sync_init, vs_st.sync_sb, vs_st.sync_decl,
+                vs_st.sync_fvf_swvp, vs_st.sync_vtbl,
+                vs_st.sb_begin, vs_st.sb_end, vs_st.sb_apply, vs_st.sb_create,
+                vs_st.decl_const_shaders, vs_st.vtbl_repairs);
+            if (rn > 0 && (size_t)rn < sizeof(cmd)) {
+                y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+            }
+        }
         if (vtbl && (hmask & 0x1ffu) != 0x1ffu &&
             InterlockedCompareExchange(&g_d3d8_vtbl_drift_logged, 1, 0) == 0) {
             rn = snprintf(
@@ -2476,8 +2494,13 @@ static void trace_d3d8_create_device(UINT adapter, UINT type, DWORD behavior,
     }
 
 CREATEDEV_HOOK(hook_D9CreateDevice, "d3d9", g_dev9_patch, (void)0)
+static volatile LONG g_d3d8_dev_patched = 0;
+
 static void on_d3d8_device_created(void *device)
 {
+    if (device) {
+        InterlockedExchange(&g_d3d8_dev_patched, 1);
+    }
     sample_d3d8_vp(device, Y2K_VP_INITIAL);
     if (!device || !d3d8_trace_enabled()) {
         return;
@@ -2575,6 +2598,40 @@ void y2kbox_d3d_perf_attach_d3d8(void *d3d8_obj)
         InterlockedExchange(&g_d3d8_trace_only, (!perf && trace) ? 1 : 0);
         y2kbox_patch_vtable_slot(d3d8_obj, 15, (void *)hook_D8CreateDevice,
                                  &g_orig_hook_D8CreateDevice);
+    }
+}
+
+int y2kbox_d3d_perf_is_d3d8_slot_hook(size_t slot, const void *fn)
+{
+    size_t i;
+
+    if (!fn) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(g_dev8_patch) / sizeof(g_dev8_patch[0]); i++) {
+        if (g_dev8_patch[i].slot == slot && g_dev8_patch[i].hook == fn) {
+            return 1;
+        }
+    }
+    for (i = 0; i < sizeof(g_dev8_trace_patch) / sizeof(g_dev8_trace_patch[0]); i++) {
+        if (g_dev8_trace_patch[i].slot == slot && g_dev8_trace_patch[i].hook == fn) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void y2kbox_d3d_perf_repatch_d3d8_device(void *device)
+{
+    if (!device || InterlockedCompareExchange(&g_d3d8_dev_patched, 0, 0) == 0) {
+        return;
+    }
+    (void)patch_device(device, g_dev8_patch,
+                       sizeof(g_dev8_patch) / sizeof(g_dev8_patch[0]));
+    if (d3d8_trace_enabled()) {
+        (void)patch_device(device, g_dev8_trace_patch,
+                           sizeof(g_dev8_trace_patch) /
+                           sizeof(g_dev8_trace_patch[0]));
     }
 }
 

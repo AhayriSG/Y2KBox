@@ -11,6 +11,7 @@
 #include "y2kbox_d3d9_trace.h"
 #include "y2kbox_d3d9_dev_trace.h"
 #include "y2kbox_d3d_perf.h"
+#include "y2kbox_d3d8_vsconst.h"
 #include "y2kbox_ddraw_trace.h"
 #include <stdio.h>
 
@@ -367,6 +368,29 @@ static HRESULT WINAPI hook_D3D8_GetAdapterIdentifier(
     return hr;
 }
 
+static int is_vmware_d3d8_adapter(void *d3d8_obj, UINT adapter)
+{
+    PFN_D3D8_GetAdapterIdentifier orig =
+        (PFN_D3D8_GetAdapterIdentifier)g_orig_D3D8_GetAdapterIdentifier;
+    Y2K_D3DADAPTER_IDENTIFIER8 ident;
+    DWORD saved_error;
+    HRESULT hr;
+
+    if (!d3d8_obj || !orig) {
+        return 0;
+    }
+    saved_error = GetLastError();
+    memset(&ident, 0, sizeof(ident));
+    /* D3DENUM_NO_WHQL_LEVEL = 2 avoids registry/WHQL signature checks. */
+    hr = orig(d3d8_obj, adapter, 2u, &ident);
+    SetLastError(saved_error);
+    if (FAILED(hr)) {
+        return 0;
+    }
+    return is_vmware_adapter_fields(ident.VendorId, ident.DeviceId,
+                                    ident.Driver, ident.Description);
+}
+
 static void *WINAPI hook_Direct3DCreate8(UINT sdk_version)
 {
     PFN_Direct3DCreate8 orig = (PFN_Direct3DCreate8)g_orig_Direct3DCreate8;
@@ -383,6 +407,8 @@ static void *WINAPI hook_Direct3DCreate8(UINT sdk_version)
         /* IDirect3D8::GetAdapterIdentifier is vtable slot 5 */
         y2kbox_patch_vtable_slot(obj, 5, (void *)hook_D3D8_GetAdapterIdentifier,
                                  &g_orig_D3D8_GetAdapterIdentifier);
+        /* Attach VS-constant sync BEFORE d3d_perf so calls chain perf -> vsconst -> d3d8. */
+        y2kbox_d3d8_vsconst_attach_d3d8(obj, is_vmware_d3d8_adapter);
         y2kbox_d3d_perf_attach_d3d8(obj);
     }
     return obj;
