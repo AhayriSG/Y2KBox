@@ -25,7 +25,7 @@ It is not a second worklog or a source of current project status.
 | Repository bootstrap, QEMU provenance, fixed XP target and host-platform split | 1, 10–20, 28–29, 81–98, 173, 208, 210 | Project structure and pruning, QEMU base, Linux KVM / Windows TCG policy, one-vCPU Northwood target, build and platform constraints |
 | TCG performance, x87, MMX, SSE/SSE2 and CPU execution paths | 2–9, 19–28, 68–80, 141–153, 157, 169–174, 191–193, 205–210, 214–217 | Benchmark methodology, TCG helper costs, host-x87/SSE2 fast paths, translation-block and TLB work, measured game-performance investigations |
 | CPU architectural verification and upstream correctness fixes | 175–186, 191–193, 205–210, 216 | x87/MMX/SSE/SSE2 and unified FPU verifiers, CPUBurn integration, TCG architectural gaps, CI coverage and verification limits |
-| VMware SVGA / SVGA3D, DXVK, D3D8/D3D9 and guest graphics compatibility | 12, 29–32, 65–67, 99–109, 115, 138–140, 194–198, 203–207, 218–221 | VMVGA integration, shader/state translation, guest API compatibility, GPU identity, rendering defects and game-specific graphics investigations |
+| VMware SVGA / SVGA3D, DXVK, D3D8/D3D9 and guest graphics compatibility | 12, 29–32, 65–67, 99–109, 115, 138–140, 194–198, 203–207, 218–222 | VMVGA integration, shader/state translation, guest API compatibility, GPU identity, rendering defects and game-specific graphics investigations |
 | SVGA FIFO, GART, FlatView, BQL and display-path performance | 45–59, 68–80, 115, 140–153, 169–174, 199–202, 220 | Scene-transition stalls, FIFO servicing, memory-region transaction costs, readback/flip behavior, lock contention and display-thread performance |
 | D3D9 dynamic buffers, resource uploads and draw-range handling | 68–76, 80, 115, 118–121, 129, 141–153, 194–198 | DISCARD / NOOVERWRITE, ring allocation, dirty-range merging, upload cadence, buffer bounds and game-specific rendering/performance behavior |
 | Diagnostic capture, profiling and guest/host graphics tracing | 33–34, 49–64, 76–80, 96, 118–139, 145–146, 174, 194, 196–197 | Capture controls and lifecycle, VMVGA event traces, profiler semantics, resource/update/draw correlation, guest attribution and diagnostic overhead |
@@ -40,7 +40,7 @@ It is not a second worklog or a source of current project status.
 | Need for Speed Underground 2 performance and rendering | 140–153, 157, 169–172 | Minimap flicker, in-game profiling, TCG/VMVGA optimizations, replay-mode reliability and performance regressions |
 | Hitman 2: Silent Assassin rendering and performance | 66–67, 115, 151–152, 199–200 | D3D8 shader compatibility, Sicily transition/readback behavior and later display-path improvements |
 | Joint Operations rendering and compatibility | 138–139, 203–207 | Environment-map/glass investigation, missing-water analysis, NaN vertex data and MMX/SSE architectural fixes |
-| CI workflows, agent guidance and documentation continuity | 35–36, 81–98, 111, 114–117, 175–186, 201, 205, 210, 216 | Markdown-only CI behavior, verification workflow design, task-status conventions, shared agent rules and handoff/documentation changes |
+| CI workflows, agent guidance and documentation continuity | 35–36, 81–98, 111, 114–117, 175–186, 201, 205, 210, 216, 222 | Markdown-only CI behavior, verification workflow design, task-status conventions, shared agent rules and handoff/documentation changes |
 
 ## Related project documents
 
