@@ -1072,20 +1072,23 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
             ImGui::Separator();
             ImGui::TextUnformatted("Guest Tools Compatibility");
             ImGui::TextWrapped(
-                "Guest Tools provide more than GPU identity reporting. They "
-                "include targeted fixes for Direct3D 9 texture-stage "
-                "validation, Direct3D 8 hardware vertex-shader constants, "
-                "and 8-bpp DirectDraw rendering on supported VMware SVGA "
-                "hardware.");
+                "Guest Tools add targeted compatibility improvements to the "
+                "VMware SVGA II driver:");
+            ImGui::BulletText(
+                "Direct3D 9: fixes a texture-stage validation problem.");
+            ImGui::BulletText(
+                "Direct3D 8: improves hardware vertex-shader constant "
+                "synchronization. This has helped resolve graphical issues "
+                "in Pro Evolution Soccer 3.");
+            ImGui::BulletText(
+                "DirectDraw: fixes specific 8-bpp rendering problems. "
+                "Army Men: Toys in Space now works with full hardware "
+                "acceleration.");
             ImGui::TextWrapped(
-                "These fixes have helped resolve graphical issues in games "
-                "such as The Sims 2 and Pro Evolution Soccer 3. Army Men: "
-                "Toys in Space now works with full hardware acceleration. "
-                "Guest Tools also include optional graphics diagnostics.");
-            ImGui::TextWrapped(
-                "Install Guest Tools once inside Windows XP and update them "
-                "whenever Y2KBox is updated. They work alongside the VMware "
-                "SVGA II driver and do not replace it.");
+                "Optional graphics diagnostics are also included. Install "
+                "Guest Tools once inside Windows XP and update them whenever "
+                "Y2KBox is updated. They work alongside the VMware SVGA II "
+                "driver and do not replace it.");
 
             ImGui::Spacing();
             if (ImGui::Button("Insert Y2KBox Guest Tools Disc")) {
