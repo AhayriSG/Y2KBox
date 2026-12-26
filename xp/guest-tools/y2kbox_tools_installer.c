@@ -290,9 +290,9 @@ static int do_install(char *msg, size_t msg_cap)
                  "The package also includes targeted Direct3D 9 and Direct3D 8 "
                  "compatibility fixes, plus an 8-bpp DirectDraw fix for "
                  "supported VMware SVGA hardware.\r\n\r\n"
-                 "These fixes have helped resolve graphical issues in games "
-                 "such as The Sims 2, Pro Evolution Soccer 3, and Army Men: "
-                 "Toys in Space. The VMware SVGA II display driver remains "
+                 "The Direct3D 8 fix has helped resolve graphical issues "
+                 "in Pro Evolution Soccer 3. Army Men: Toys in Space now works "
+                 "with full hardware acceleration. The VMware SVGA II display driver remains "
                  "installed and unchanged.");
     }
     return 1;
