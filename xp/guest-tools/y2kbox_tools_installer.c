@@ -284,14 +284,16 @@ static int do_install(char *msg, size_t msg_cap)
                  SHIM_DLL_NAME);
     } else {
         snprintf(msg, msg_cap,
-                 "Y2KBox GPU Compatibility Helper installed!\r\n\r\n"
-                 "Every newly launched Direct3D 8/9/DirectDraw game will now "
-                 "automatically use the GPU identity selected in Y2KBox "
-                 "(Settings > Display) without per-game file edits.\r\n\r\n"
-                 "The helper also includes a targeted Direct3D 8 compatibility "
-                 "fix for VMware SVGA 3D hardware-vertex-shader rendering. "
-                 "This has helped resolve graphical issues in games such as "
-                 "Pro Evolution Soccer 3.");
+                 "Y2KBox Guest Tools installed!\r\n\r\n"
+                 "Eligible games can now use the GPU identity selected in "
+                 "Y2KBox (Settings > Display) without per-game file edits. "
+                 "The package also includes targeted Direct3D 9 and Direct3D 8 "
+                 "compatibility fixes, plus an 8-bpp DirectDraw fix for "
+                 "supported VMware SVGA hardware.\r\n\r\n"
+                 "These fixes have helped resolve graphical issues in games "
+                 "such as The Sims 2, Pro Evolution Soccer 3, and Army Men: "
+                 "Toys in Space. The VMware SVGA II display driver remains "
+                 "installed and unchanged.");
     }
     return 1;
 }
@@ -445,6 +447,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         g_help_edit = CreateWindowExA(
             WS_EX_CLIENTEDGE, "EDIT",
+            "Y2KBOX GUEST TOOLS\r\n"
+            "Install once to enable GPU identity support and targeted Direct3D 8/9 and 8-bpp DirectDraw compatibility fixes. Guest Tools keep the VMware SVGA II display driver in place and also provide optional graphics diagnostics.\r\n\r\n"
             "TESTER QUICK START\r\n"
             "Copy the entire Y2KBox Guest Tools folder to your XP Desktop (keep Y2KBoxTools.exe and y2kbox_gpu.dll together). You will not need to mount the Guest Tools disc each time.\r\n\r\n"
             "Enable D3D telemetry above, launch the affected game, and get to the scene where the problem occurs. While in that scene, start a host Detailed capture with Ctrl+Alt+L, then reproduce the issue. The host automatically adds that game's buffered D3D device-init record to the capture.\r\n\r\n"
@@ -578,7 +582,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE hprev, LPSTR cmdline, int show)
     RegisterClassA(&wc);
 
     hwnd = CreateWindowExA(
-        0, wc.lpszClassName, "Y2KBox Guest Tools - GPU Compatibility Helper",
+        0, wc.lpszClassName, "Y2KBox Guest Tools",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 494, 460,
         NULL, NULL, hinst, NULL);

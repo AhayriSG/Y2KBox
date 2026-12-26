@@ -152,7 +152,9 @@ static void y2kbox_ui_insert_guest_tools_disc(void)
     y2kbox_ui_guest_tools_notice =
         "Y2KBox Guest Tools disc inserted into the Windows XP CD-ROM drive.\n\n"
         "Open the CD-ROM drive inside Windows XP and run Y2KBoxTools.exe once "
-        "to install the system-wide GPU compatibility helper.\n\n"
+        "to install GPU identity support and targeted Direct3D/DirectDraw "
+        "compatibility fixes. Guest Tools also include optional graphics "
+        "diagnostics and leave the VMware SVGA II driver in place.\n\n"
         "Your saved startup CD-ROM preference was not changed.";
     y2kbox_ui_show_guest_tools_notice = true;
 }
@@ -1006,7 +1008,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
 
 
     if (y2kbox_ui_show_display_settings) {
-        ImGui::SetNextWindowSize(ImVec2(520.0f, 390.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(520.0f, 500.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Display Settings", &y2kbox_ui_show_display_settings)) {
             bool start_fullscreen = y2kbox_ui_start_fullscreen;
             if (ImGui::Checkbox("Start in Fullscreen mode", &start_fullscreen)) {
@@ -1067,13 +1069,23 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
                 "inside Windows XP and applies to games launched afterward.");
 
             ImGui::Spacing();
-            ImGui::TextUnformatted("Additional Direct3D 8 Compatibility");
+            ImGui::Separator();
+            ImGui::TextUnformatted("Guest Tools Compatibility");
             ImGui::TextWrapped(
-                "Guest Tools also includes a targeted Direct3D 8 fix for "
-                "VMware SVGA 3D hardware-vertex-shader rendering. It "
-                "synchronizes vertex-shader constants that the VMware driver "
-                "can fail to upload correctly. This has helped resolve "
-                "graphical issues in games such as Pro Evolution Soccer 3.");
+                "Guest Tools provide more than GPU identity reporting. They "
+                "include targeted fixes for Direct3D 9 texture-stage "
+                "validation, Direct3D 8 hardware vertex-shader constants, "
+                "and 8-bpp DirectDraw rendering on supported VMware SVGA "
+                "hardware.");
+            ImGui::TextWrapped(
+                "These fixes have helped resolve graphical issues in games "
+                "such as The Sims 2 and Pro Evolution Soccer 3. Army Men: "
+                "Toys in Space now works with full hardware acceleration. "
+                "Guest Tools also include optional graphics diagnostics.");
+            ImGui::TextWrapped(
+                "Install Guest Tools once inside Windows XP and update them "
+                "whenever Y2KBox is updated. They work alongside the VMware "
+                "SVGA II driver and do not replace it.");
 
             ImGui::Spacing();
             if (ImGui::Button("Insert Y2KBox Guest Tools Disc")) {
