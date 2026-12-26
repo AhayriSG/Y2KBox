@@ -914,6 +914,394 @@ static void test_concurrent_p8_palette_and_mode_stress(void)
     pthread_mutex_destroy(&ctx.bql);
 }
 
+static void test_mob_sync_eligibility(void)
+{
+    const char *T = "mob_sync_eligibility";
+
+    CHECK(T, vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
+                                      0u, 1024u, 768u, 1u),
+          "P8 1024x768 GART-mapped CPU surface must be eligible");
+    CHECK(T, vmsvga_mob_sync_eligible(true, true, 469u, true, false, false,
+                                      1u, 800u, 600u, 4u),
+          "X8R8G8B8 800x600 GART-mapped CPU surface must be eligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(false, true, 192u, true, false, false,
+                                       0u, 1024u, 768u, 1u),
+          "undefined screen must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, false, 192u, true, false, false,
+                                       0u, 1024u, 768u, 1u),
+          "disabled GART must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 0u, true, false, false,
+                                       0u, 1024u, 768u, 1u),
+          "unmapped MOB (gart_map_count==0) must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, false, false, false,
+                                       0u, 1024u, 768u, 1u),
+          "non-guest-backed surface must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, true, false,
+                                       0u, 1024u, 768u, 4u),
+          "D3D9-resident surface must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, true,
+                                       0u, 1024u, 768u, 4u),
+          "D3D11-resident surface must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
+                                       4u, 1024u, 768u, 4u),
+          "multisampled surface must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
+                                       0u, 1024u, 768u, 0u),
+          "zero bpp must be ineligible");
+    CHECK(T, !vmsvga_mob_sync_eligible(true, true, 192u, true, false, false,
+                                       0u, 1024u, 768u, 8u),
+          "unsupported bpp > 4 must be ineligible");
+}
+
+static void test_mob_sync_diff_and_host_write_preservation(void)
+{
+    const char *T = "mob_sync_diff_and_host_preservation";
+    static const uint32_t bpps[] = { 1u, 2u, 3u, 4u };
+    static const uint32_t widths[] = { 1u, 7u, 19u, 37u, 64u, 101u };
+    size_t bi;
+    size_t wi;
+
+    for (bi = 0; bi < sizeof(bpps) / sizeof(bpps[0]); bi++) {
+        uint32_t bpp = bpps[bi];
+
+        for (wi = 0; wi < sizeof(widths) / sizeof(widths[0]); wi++) {
+            uint32_t w = widths[wi];
+            size_t row_bytes = (size_t)w * bpp;
+            uint8_t mob[512];
+            uint8_t shadow[512];
+            uint8_t dst[512];
+            uint32_t first_x = 999u;
+            uint32_t last_x = 999u;
+            uint32_t x;
+            uint32_t b;
+
+            memset(mob, 0x11, row_bytes);
+            memcpy(shadow, mob, row_bytes);
+            /* Simulate a host-side SURFACE_COPY sprite covering the entire row. */
+            memset(dst, 0xCC, row_bytes);
+
+            /* Unchanged MOB must NOT clobber dst at all. */
+            CHECK(T, !vmsvga_mob_sync_diff_row(mob, shadow, dst, w, bpp,
+                                               &first_x, &last_x),
+                  "unchanged row reported diff (w=%u bpp=%u)", w, bpp);
+            for (x = 0; x < row_bytes; x++) {
+                CHECK(T, dst[x] == 0xCC,
+                      "host-only pixel clobbered on unchanged row");
+            }
+
+            /* Guest writes first and last pixels directly to MOB; middle stays
+             * untouched in MOB and must keep the host SURFACE_COPY value 0xCC. */
+            for (b = 0; b < bpp; b++) {
+                mob[b] = (uint8_t)(0x40u + b);
+                if (w > 1u) {
+                    mob[(size_t)(w - 1u) * bpp + b] = (uint8_t)(0x80u + b);
+                }
+            }
+
+            CHECK(T, vmsvga_mob_sync_diff_row(mob, shadow, dst, w, bpp,
+                                              &first_x, &last_x),
+                  "changed row missed diff (w=%u bpp=%u)", w, bpp);
+            CHECK(T, first_x == 0u && last_x == w - 1u,
+                  "unexpected span [%u,%u] for w=%u bpp=%u",
+                  first_x, last_x, w, bpp);
+            for (b = 0; b < bpp; b++) {
+                CHECK(T, dst[b] == (uint8_t)(0x40u + b) &&
+                         shadow[b] == (uint8_t)(0x40u + b),
+                      "first pixel not copied");
+                if (w > 1u) {
+                    CHECK(T, dst[(size_t)(w - 1u) * bpp + b] == (uint8_t)(0x80u + b) &&
+                             shadow[(size_t)(w - 1u) * bpp + b] == (uint8_t)(0x80u + b),
+                          "last pixel not copied");
+                }
+            }
+            for (x = 1u; x + 1u < w; x++) {
+                for (b = 0; b < bpp; b++) {
+                    CHECK(T, dst[(size_t)x * bpp + b] == 0xCC,
+                          "middle host SURFACE_COPY pixel clobbered at x=%u (w=%u bpp=%u)",
+                          x, w, bpp);
+                }
+            }
+
+            /* Second scan with no new guest writes must be a no-op. */
+            CHECK(T, !vmsvga_mob_sync_diff_row(mob, shadow, dst, w, bpp,
+                                               &first_x, &last_x),
+                  "second scan reported spurious diff");
+
+            /* Writing back to zero on pixel 0 must be detected cleanly. */
+            for (b = 0; b < bpp; b++) {
+                mob[b] = 0u;
+            }
+            CHECK(T, vmsvga_mob_sync_diff_row(mob, shadow, dst, w, bpp,
+                                              &first_x, &last_x),
+                  "re-zeroing pixel 0 was not detected");
+            CHECK(T, first_x == 0u && last_x == 0u,
+                  "re-zero span mismatch [%u,%u]", first_x, last_x);
+            for (b = 0; b < bpp; b++) {
+                CHECK(T, dst[b] == 0u && shadow[b] == 0u,
+                      "re-zeroed pixel not applied");
+            }
+
+            /* Direct-MOB mode (dst == mob or dst == NULL) still updates shadow. */
+            if (w >= 3u) {
+                mob[(size_t)1u * bpp] ^= 0x5Au;
+                CHECK(T, vmsvga_mob_sync_diff_row(mob, shadow, mob, w, bpp,
+                                                  &first_x, &last_x),
+                      "dst==mob diff missed");
+                CHECK(T, first_x == 1u && last_x == 1u &&
+                         shadow[(size_t)1u * bpp] == mob[(size_t)1u * bpp],
+                      "dst==mob shadow not updated");
+            }
+        }
+    }
+}
+
+static void test_mob_sync_rect_coalescing_and_overflow(void)
+{
+    const char *T = "mob_sync_rect_coalescing";
+    VMSVGAMobSyncRect rects[VMSVGA_MOB_SYNC_MAX_RECTS];
+    uint32_t count = 0;
+    uint32_t i;
+
+    /* Adjacent and within-gap rows merge into one band. */
+    vmsvga_mob_sync_accumulate_span(rects, &count, VMSVGA_MOB_SYNC_MAX_RECTS,
+                                    10u, 20u, 30u);
+    vmsvga_mob_sync_accumulate_span(rects, &count, VMSVGA_MOB_SYNC_MAX_RECTS,
+                                    11u, 15u, 25u);
+    vmsvga_mob_sync_accumulate_span(rects, &count, VMSVGA_MOB_SYNC_MAX_RECTS,
+                                    27u, 40u, 50u); /* gap = 27 - 12 = 15 */
+    CHECK(T, count == 1u, "expected 1 merged rect, got %u", count);
+    CHECK(T, rects[0].x == 15u && rects[0].y == 10u &&
+             rects[0].w == 36u && rects[0].h == 18u,
+          "merged rect mismatch: %u,%u %ux%u",
+          rects[0].x, rects[0].y, rects[0].w, rects[0].h);
+
+    /* Gap > 15 rows starts a second band. */
+    vmsvga_mob_sync_accumulate_span(rects, &count, VMSVGA_MOB_SYNC_MAX_RECTS,
+                                    44u, 100u, 120u); /* 44 - 28 = 16 */
+    CHECK(T, count == 2u, "expected 2 bands, got %u", count);
+    CHECK(T, rects[1].x == 100u && rects[1].y == 44u &&
+             rects[1].w == 21u && rects[1].h == 1u,
+          "second band mismatch");
+
+    /* Exceeding max_rects collapses cleanly into one exact union rect. */
+    count = 0;
+    for (i = 0; i < VMSVGA_MOB_SYNC_MAX_RECTS + 1u; i++) {
+        vmsvga_mob_sync_accumulate_span(rects, &count,
+                                        VMSVGA_MOB_SYNC_MAX_RECTS,
+                                        i * 30u, i * 4u, i * 4u + 3u);
+    }
+    CHECK(T, count == 1u, "overflow should collapse to 1 union rect, got %u",
+          count);
+    CHECK(T, rects[0].x == 0u && rects[0].y == 0u &&
+             rects[0].w == VMSVGA_MOB_SYNC_MAX_RECTS * 4u + 4u &&
+             rects[0].h == VMSVGA_MOB_SYNC_MAX_RECTS * 30u + 1u,
+          "collapsed union mismatch: %u,%u %ux%u",
+          rects[0].x, rects[0].y, rects[0].w, rects[0].h);
+}
+
+static void test_mob_sync_ddraw_direct_write_end_to_end(void)
+{
+    const char *T = "mob_sync_ddraw_direct_write_e2e";
+    const uint32_t w = 64u;
+    const uint32_t h = 48u;
+    const uint32_t mob_pitch = 80u; /* padded pitch > width to test stride */
+    const uint32_t dst_pitch = 64u;
+    uint8_t mob[48u * 80u];
+    uint8_t shadow[48u * 64u];
+    uint8_t surface_p8[48u * 64u];
+    uint8_t scanout_rgb[48u * 64u * 4u];
+    uint32_t palette[VMSVGA_PALETTE_REG_COUNT];
+    VMSVGAMobSyncRect rects[VMSVGA_MOB_SYNC_MAX_RECTS];
+    uint32_t rect_count = 0;
+    uint32_t y;
+    uint32_t i;
+
+    memset(mob, 0, sizeof(mob));
+    memset(shadow, 0, sizeof(shadow));
+    memset(surface_p8, 0, sizeof(surface_p8));
+    memset(scanout_rgb, 0, sizeof(scanout_rgb));
+    fill_test_palette(palette, 3u);
+
+    /* Step 1: Explicit UPDATE_GB_IMAGE on top-left 16x8 box (e.g., GDI) updates
+     * both surface_p8 and shadow; direct sync must NOT re-report that box. */
+    for (y = 0; y < 8u; y++) {
+        memset(mob + (size_t)y * mob_pitch, 0x2Au, 16u);
+        memset(surface_p8 + (size_t)y * dst_pitch, 0x2Au, 16u);
+    }
+    CHECK(T, vmsvga_mob_sync_update_shadow_box(
+                 shadow, sizeof(shadow), w, h, 1u,
+                 surface_p8, sizeof(surface_p8), dst_pitch,
+                 0u, 0u, 16u, 8u),
+          "shadow box update failed");
+
+    /* Step 2: Game writes a splash graphic directly into BAR1/MOB at (20,20,24,12)
+     * without issuing UPDATE_GB_IMAGE or UPDATE_GB_SCREENTARGET. */
+    for (y = 20u; y < 32u; y++) {
+        memset(mob + (size_t)y * mob_pitch + 20u, 0x7Bu, 24u);
+    }
+
+    for (y = 0; y < h; y++) {
+        uint32_t first_x = 0;
+        uint32_t last_x = 0;
+
+        if (vmsvga_mob_sync_diff_row(
+                mob + (size_t)y * mob_pitch,
+                shadow + (size_t)y * w,
+                surface_p8 + (size_t)y * dst_pitch,
+                w, 1u, &first_x, &last_x)) {
+            vmsvga_mob_sync_accumulate_span(
+                rects, &rect_count, VMSVGA_MOB_SYNC_MAX_RECTS,
+                y, first_x, last_x);
+        }
+    }
+
+    CHECK(T, rect_count == 1u, "expected 1 direct-write rect, got %u",
+          rect_count);
+    CHECK(T, rects[0].x == 20u && rects[0].y == 20u &&
+             rects[0].w == 24u && rects[0].h == 12u,
+          "direct-write rect mismatch: %u,%u %ux%u",
+          rects[0].x, rects[0].y, rects[0].w, rects[0].h);
+
+    /* Present via SVGA3D_P8 palette expansion and verify non-black RGB pixels. */
+    for (i = 0; i < rect_count; i++) {
+        CHECK(T, vmsvga_p8_present_rect_to_buffer(
+                     surface_p8, sizeof(surface_p8), dst_pitch,
+                     rects[i].x, rects[i].y,
+                     scanout_rgb, sizeof(scanout_rgb), w * 4u,
+                     rects[i].x, rects[i].y, 32u,
+                     rects[i].w, rects[i].h, palette),
+              "P8 present failed");
+    }
+
+    {
+        uint32_t lut[VMSVGA_PALETTE_ENTRIES];
+        uint32_t expected;
+        uint32_t got = 0;
+
+        vmsvga_p8_build_palette_lut(palette, 32u, lut);
+        expected = lut[0x7Bu];
+        memcpy(&got, scanout_rgb + ((size_t)25u * w + 30u) * 4u, sizeof(got));
+
+        CHECK(T, got == expected && got != 0u,
+              "P8 direct-MOB pixel mismatch: got=0x%08x expected=0x%08x",
+              got, expected);
+    }
+}
+
+typedef struct {
+    pthread_mutex_t row_locks[32];
+    uint8_t *mob;
+    uint8_t *shadow;
+    uint8_t *dst;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bpp;
+    uint32_t iters;
+    uint64_t seed;
+    _Atomic bool writer_done;
+    _Atomic uint64_t sync_passes;
+} MobSyncStressCtx;
+
+static void *mob_sync_guest_writer_thread(void *arg)
+{
+    MobSyncStressCtx *ctx = arg;
+    uint64_t rng = ctx->seed ^ 0x9e3779b97f4a7c15ULL;
+    size_t row_bytes = (size_t)ctx->width * ctx->bpp;
+    uint32_t i;
+
+    for (i = 0; i < ctx->iters; i++) {
+        uint32_t y = (uint32_t)(xorshift64(&rng) % ctx->height);
+        uint32_t x = (uint32_t)(xorshift64(&rng) % ctx->width);
+        uint32_t span = 1u + (uint32_t)(xorshift64(&rng) % (ctx->width - x));
+        uint8_t val = (uint8_t)(xorshift64(&rng) & 0xffu);
+        size_t off = (size_t)y * row_bytes + (size_t)x * ctx->bpp;
+
+        pthread_mutex_lock(&ctx->row_locks[y]);
+        memset(ctx->mob + off, val, (size_t)span * ctx->bpp);
+        pthread_mutex_unlock(&ctx->row_locks[y]);
+    }
+    atomic_store_explicit(&ctx->writer_done, true, memory_order_release);
+    return NULL;
+}
+
+static void test_mob_sync_concurrent_guest_writes(void)
+{
+    const char *T = "mob_sync_concurrent_guest_writes";
+    const uint32_t w = 64u;
+    const uint32_t h = 32u;
+    const uint32_t bpp = 4u;
+    size_t total = (size_t)w * h * bpp;
+    uint8_t *mob = calloc(1, total);
+    uint8_t *shadow = calloc(1, total);
+    uint8_t *dst = calloc(1, total);
+    MobSyncStressCtx ctx;
+    pthread_t writer;
+    uint32_t y;
+
+    CHECK(T, mob != NULL && shadow != NULL && dst != NULL, "alloc failed");
+
+    for (y = 0; y < h; y++) {
+        pthread_mutex_init(&ctx.row_locks[y], NULL);
+    }
+    ctx.mob = mob;
+    ctx.shadow = shadow;
+    ctx.dst = dst;
+    ctx.width = w;
+    ctx.height = h;
+    ctx.bpp = bpp;
+    ctx.iters = g_stress_iters * 4u;
+    ctx.seed = g_seed;
+    atomic_init(&ctx.writer_done, false);
+    atomic_init(&ctx.sync_passes, 0);
+
+    CHECK(T, pthread_create(&writer, NULL, mob_sync_guest_writer_thread,
+                            &ctx) == 0,
+          "pthread_create writer failed");
+
+    while (!atomic_load_explicit(&ctx.writer_done, memory_order_acquire)) {
+        VMSVGAMobSyncRect rects[VMSVGA_MOB_SYNC_MAX_RECTS];
+        uint32_t count = 0;
+
+        for (y = 0; y < h; y++) {
+            uint32_t fx = 0;
+            uint32_t lx = 0;
+            size_t off = (size_t)y * w * bpp;
+            bool changed;
+
+            pthread_mutex_lock(&ctx.row_locks[y]);
+            changed = vmsvga_mob_sync_diff_row(mob + off, shadow + off,
+                                               dst + off, w, bpp, &fx, &lx);
+            pthread_mutex_unlock(&ctx.row_locks[y]);
+            if (changed) {
+                vmsvga_mob_sync_accumulate_span(
+                    rects, &count, VMSVGA_MOB_SYNC_MAX_RECTS, y, fx, lx);
+            }
+        }
+        atomic_fetch_add_explicit(&ctx.sync_passes, 1u, memory_order_relaxed);
+    }
+    pthread_join(writer, NULL);
+
+    /* Final quiescent sync must converge shadow and dst identically to mob. */
+    for (y = 0; y < h; y++) {
+        uint32_t fx = 0;
+        uint32_t lx = 0;
+        size_t off = (size_t)y * w * bpp;
+
+        (void)vmsvga_mob_sync_diff_row(mob + off, shadow + off, dst + off,
+                                       w, bpp, &fx, &lx);
+        pthread_mutex_destroy(&ctx.row_locks[y]);
+    }
+
+    CHECK(T, memcmp(shadow, mob, total) == 0,
+          "shadow diverged from mob after quiescent sync");
+    CHECK(T, memcmp(dst, mob, total) == 0,
+          "dst diverged from mob after quiescent sync");
+
+    free(mob);
+    free(shadow);
+    free(dst);
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -932,6 +1320,11 @@ int main(int argc, char **argv)
     test_palette_animation_coalescing();
     test_unpresentable_quiesce_recovery();
     test_concurrent_p8_palette_and_mode_stress();
+    test_mob_sync_eligibility();
+    test_mob_sync_diff_and_host_write_preservation();
+    test_mob_sync_rect_coalescing_and_overflow();
+    test_mob_sync_ddraw_direct_write_end_to_end();
+    test_mob_sync_concurrent_guest_writes();
 
     printf("PASS test_vmsvga_screen_present (seed=0x%" PRIx64 ")\n", g_seed);
     return 0;
