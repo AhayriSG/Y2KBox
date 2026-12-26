@@ -293,4 +293,498 @@ static inline bool vmsvga_screen_target_quiesce_can_drop_unpresentable(
     return !flush_ok && (!has_surface || !format_presentable);
 }
 
+/*
+ * Direct GART-mapped MOB Screen Target change detection helpers.
+ *
+ * Legacy DirectDraw applications may lock a primary surface once to obtain its
+ * linear BAR1/GART pointer and then write subsequent frames directly into the
+ * bound MOB without issuing per-frame UPDATE_GB_IMAGE or UPDATE_GB_SCREENTARGET
+ * commands.  Comparing each scanline against a byte-exact shadow of the last
+ * observed MOB contents lets display refresh pull only the pixels the guest
+ * actually modified in the MOB while leaving host-only updates (SURFACE_COPY,
+ * STRETCHBLT, 3D renders) untouched.
+ */
+
+#define VMSVGA_MOB_SYNC_MAX_RECTS 16u
+#define VMSVGA_MOB_SYNC_MERGE_ROW_GAP 15u
+
+typedef struct vmsvga_mob_sync_rect_s {
+    uint32_t x;
+    uint32_t y;
+    uint32_t w;
+    uint32_t h;
+} VMSVGAMobSyncRect;
+
+typedef struct vmsvga_mob_sync_spec_s {
+    bool screen_defined;
+    bool gart_enabled;
+    uint32_t mob_gart_map_count;
+    bool guest_backed;
+    bool d3d9_resident;
+    bool d3d11_resident;
+    uint32_t multisample_count;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bytes_per_pixel;
+} VMSVGAMobSyncSpec;
+
+typedef struct vmsvga_mob_sync_shadow_s {
+    uint8_t *base;
+    size_t size;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bytes_per_pixel;
+} VMSVGAMobSyncShadow;
+
+typedef struct vmsvga_mob_sync_surface_s {
+    const uint8_t *base;
+    size_t size;
+    uint32_t pitch;
+} VMSVGAMobSyncSurface;
+
+static inline bool vmsvga_mob_sync_eligible(const VMSVGAMobSyncSpec *spec)
+{
+    if (spec == NULL) {
+        return false;
+    }
+
+    return spec->screen_defined && spec->gart_enabled &&
+           spec->mob_gart_map_count != 0 && spec->guest_backed &&
+           !spec->d3d9_resident && !spec->d3d11_resident &&
+           spec->multisample_count <= 1u &&
+           spec->width != 0 && spec->height != 0 &&
+           spec->bytes_per_pixel >= 1u && spec->bytes_per_pixel <= 4u;
+}
+
+static inline uint16_t vmsvga_mob_sync_load_u16(const uint8_t *p)
+{
+    return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8);
+}
+
+static inline void vmsvga_mob_sync_store_u16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+}
+
+static inline uint32_t vmsvga_mob_sync_load_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline void vmsvga_mob_sync_store_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu);
+    p[3] = (uint8_t)((v >> 24) & 0xffu);
+}
+
+static inline uint64_t vmsvga_mob_sync_load_u64(const uint8_t *p)
+{
+    return (uint64_t)vmsvga_mob_sync_load_u32(p) |
+           ((uint64_t)vmsvga_mob_sync_load_u32(p + 4u) << 32);
+}
+
+static inline bool vmsvga_mob_sync_diff_row_bpp1(
+    const uint8_t *mob_row, uint8_t *shadow_row, uint8_t *dst_row,
+    uint32_t width, uint32_t *first_x_out, uint32_t *last_x_out)
+{
+    uint32_t first_x = width;
+    uint32_t last_x = 0;
+    uint32_t x = 0;
+
+    for (; x + 8u <= width; x += 8u) {
+        uint64_t m64 = vmsvga_mob_sync_load_u64(mob_row + x);
+        uint64_t s64 = vmsvga_mob_sync_load_u64(shadow_row + x);
+
+        if (m64 != s64) {
+            uint32_t k;
+
+            for (k = 0; k < 8u; k++) {
+                uint8_t mb = (uint8_t)((m64 >> (k * 8u)) & 0xffu);
+                uint8_t sb = (uint8_t)((s64 >> (k * 8u)) & 0xffu);
+
+                if (mb != sb) {
+                    uint32_t px = x + k;
+
+                    shadow_row[px] = mb;
+                    if (dst_row != NULL) {
+                        dst_row[px] = mb;
+                    }
+                    if (px < first_x) {
+                        first_x = px;
+                    }
+                    last_x = px;
+                }
+            }
+        }
+    }
+    for (; x < width; x++) {
+        uint8_t mb = mob_row[x];
+
+        if (mb != shadow_row[x]) {
+            shadow_row[x] = mb;
+            if (dst_row != NULL) {
+                dst_row[x] = mb;
+            }
+            if (x < first_x) {
+                first_x = x;
+            }
+            last_x = x;
+        }
+    }
+
+    if (first_x >= width) {
+        return false;
+    }
+    *first_x_out = first_x;
+    *last_x_out = last_x;
+    return true;
+}
+
+static inline bool vmsvga_mob_sync_diff_row_bpp2(
+    const uint8_t *mob_row, uint8_t *shadow_row, uint8_t *dst_row,
+    uint32_t width, uint32_t *first_x_out, uint32_t *last_x_out)
+{
+    uint32_t first_x = width;
+    uint32_t last_x = 0;
+    uint32_t x = 0;
+
+    for (; x + 4u <= width; x += 4u) {
+        size_t base_off = (size_t)x * 2u;
+        uint64_t m64 = vmsvga_mob_sync_load_u64(mob_row + base_off);
+        uint64_t s64 = vmsvga_mob_sync_load_u64(shadow_row + base_off);
+
+        if (m64 != s64) {
+            uint32_t k;
+
+            for (k = 0; k < 4u; k++) {
+                uint16_t mp = (uint16_t)((m64 >> (k * 16u)) & 0xffffu);
+                uint16_t sp = (uint16_t)((s64 >> (k * 16u)) & 0xffffu);
+
+                if (mp != sp) {
+                    uint32_t px = x + k;
+                    size_t off = (size_t)px * 2u;
+
+                    vmsvga_mob_sync_store_u16(shadow_row + off, mp);
+                    if (dst_row != NULL) {
+                        vmsvga_mob_sync_store_u16(dst_row + off, mp);
+                    }
+                    if (px < first_x) {
+                        first_x = px;
+                    }
+                    last_x = px;
+                }
+            }
+        }
+    }
+    for (; x < width; x++) {
+        size_t off = (size_t)x * 2u;
+        uint16_t mp = vmsvga_mob_sync_load_u16(mob_row + off);
+        uint16_t sp = vmsvga_mob_sync_load_u16(shadow_row + off);
+
+        if (mp != sp) {
+            vmsvga_mob_sync_store_u16(shadow_row + off, mp);
+            if (dst_row != NULL) {
+                vmsvga_mob_sync_store_u16(dst_row + off, mp);
+            }
+            if (x < first_x) {
+                first_x = x;
+            }
+            last_x = x;
+        }
+    }
+
+    if (first_x >= width) {
+        return false;
+    }
+    *first_x_out = first_x;
+    *last_x_out = last_x;
+    return true;
+}
+
+static inline bool vmsvga_mob_sync_diff_row_bpp3(
+    const uint8_t *mob_row, uint8_t *shadow_row, uint8_t *dst_row,
+    uint32_t width, uint32_t *first_x_out, uint32_t *last_x_out)
+{
+    uint32_t first_x = width;
+    uint32_t last_x = 0;
+    uint32_t x;
+
+    for (x = 0; x < width; x++) {
+        size_t off = (size_t)x * 3u;
+        uint8_t b0 = mob_row[off];
+        uint8_t b1 = mob_row[off + 1u];
+        uint8_t b2 = mob_row[off + 2u];
+
+        if (b0 != shadow_row[off] ||
+            b1 != shadow_row[off + 1u] ||
+            b2 != shadow_row[off + 2u]) {
+            shadow_row[off] = b0;
+            shadow_row[off + 1u] = b1;
+            shadow_row[off + 2u] = b2;
+            if (dst_row != NULL) {
+                dst_row[off] = b0;
+                dst_row[off + 1u] = b1;
+                dst_row[off + 2u] = b2;
+            }
+            if (x < first_x) {
+                first_x = x;
+            }
+            last_x = x;
+        }
+    }
+
+    if (first_x >= width) {
+        return false;
+    }
+    *first_x_out = first_x;
+    *last_x_out = last_x;
+    return true;
+}
+
+static inline bool vmsvga_mob_sync_diff_row_bpp4(
+    const uint8_t *mob_row, uint8_t *shadow_row, uint8_t *dst_row,
+    uint32_t width, uint32_t *first_x_out, uint32_t *last_x_out)
+{
+    uint32_t first_x = width;
+    uint32_t last_x = 0;
+    uint32_t x = 0;
+
+    for (; x + 2u <= width; x += 2u) {
+        size_t base_off = (size_t)x * 4u;
+        uint64_t m64 = vmsvga_mob_sync_load_u64(mob_row + base_off);
+        uint64_t s64 = vmsvga_mob_sync_load_u64(shadow_row + base_off);
+
+        if (m64 != s64) {
+            uint32_t k;
+
+            for (k = 0; k < 2u; k++) {
+                uint32_t mp = (uint32_t)((m64 >> (k * 32u)) & 0xffffffffu);
+                uint32_t sp = (uint32_t)((s64 >> (k * 32u)) & 0xffffffffu);
+
+                if (mp != sp) {
+                    uint32_t px = x + k;
+                    size_t off = (size_t)px * 4u;
+
+                    vmsvga_mob_sync_store_u32(shadow_row + off, mp);
+                    if (dst_row != NULL) {
+                        vmsvga_mob_sync_store_u32(dst_row + off, mp);
+                    }
+                    if (px < first_x) {
+                        first_x = px;
+                    }
+                    last_x = px;
+                }
+            }
+        }
+    }
+    for (; x < width; x++) {
+        size_t off = (size_t)x * 4u;
+        uint32_t mp = vmsvga_mob_sync_load_u32(mob_row + off);
+        uint32_t sp = vmsvga_mob_sync_load_u32(shadow_row + off);
+
+        if (mp != sp) {
+            vmsvga_mob_sync_store_u32(shadow_row + off, mp);
+            if (dst_row != NULL) {
+                vmsvga_mob_sync_store_u32(dst_row + off, mp);
+            }
+            if (x < first_x) {
+                first_x = x;
+            }
+            last_x = x;
+        }
+    }
+
+    if (first_x >= width) {
+        return false;
+    }
+    *first_x_out = first_x;
+    *last_x_out = last_x;
+    return true;
+}
+
+static inline bool vmsvga_mob_sync_diff_row(
+    const uint8_t *mob_row, uint8_t *shadow_row, uint8_t *dst_row,
+    uint32_t width, uint32_t bytes_per_pixel,
+    uint32_t *first_x_out, uint32_t *last_x_out)
+{
+    size_t row_bytes;
+
+    if (mob_row == NULL || shadow_row == NULL || width == 0 ||
+        bytes_per_pixel < 1u || bytes_per_pixel > 4u ||
+        first_x_out == NULL || last_x_out == NULL) {
+        return false;
+    }
+
+    row_bytes = (size_t)width * bytes_per_pixel;
+    if (memcmp(mob_row, shadow_row, row_bytes) == 0) {
+        return false;
+    }
+
+    if (bytes_per_pixel == 1u) {
+        return vmsvga_mob_sync_diff_row_bpp1(
+            mob_row, shadow_row, dst_row, width, first_x_out, last_x_out);
+    }
+    if (bytes_per_pixel == 2u) {
+        return vmsvga_mob_sync_diff_row_bpp2(
+            mob_row, shadow_row, dst_row, width, first_x_out, last_x_out);
+    }
+    if (bytes_per_pixel == 4u) {
+        return vmsvga_mob_sync_diff_row_bpp4(
+            mob_row, shadow_row, dst_row, width, first_x_out, last_x_out);
+    }
+    return vmsvga_mob_sync_diff_row_bpp3(
+        mob_row, shadow_row, dst_row, width, first_x_out, last_x_out);
+}
+
+static inline void vmsvga_mob_sync_accumulate_span(
+    VMSVGAMobSyncRect *rects, uint32_t *rect_count, uint32_t max_rects,
+    uint32_t y, uint32_t first_x, uint32_t last_x)
+{
+    uint32_t count;
+    uint32_t span_w;
+
+    if (rects == NULL || rect_count == NULL || max_rects == 0 ||
+        last_x < first_x) {
+        return;
+    }
+
+    count = *rect_count;
+    span_w = last_x - first_x + 1u;
+
+    if (count == 0) {
+        rects[0].x = first_x;
+        rects[0].y = y;
+        rects[0].w = span_w;
+        rects[0].h = 1u;
+        *rect_count = 1u;
+        return;
+    }
+
+    {
+        VMSVGAMobSyncRect *last = &rects[count - 1u];
+        uint64_t last_bottom = (uint64_t)last->y + last->h;
+
+        if ((uint64_t)y >= last->y &&
+            (uint64_t)y <= last_bottom + VMSVGA_MOB_SYNC_MERGE_ROW_GAP) {
+            uint32_t x0 = first_x < last->x ? first_x : last->x;
+            uint64_t last_right = (uint64_t)last->x + last->w;
+            uint64_t span_right = (uint64_t)last_x + 1u;
+            uint64_t x1 = span_right > last_right ? span_right : last_right;
+            uint64_t y1 = (uint64_t)y + 1u > last_bottom
+                              ? (uint64_t)y + 1u
+                              : last_bottom;
+
+            last->x = x0;
+            last->w = (uint32_t)(x1 - x0);
+            last->h = (uint32_t)(y1 - last->y);
+            return;
+        }
+    }
+
+    if (count < max_rects) {
+        rects[count].x = first_x;
+        rects[count].y = y;
+        rects[count].w = span_w;
+        rects[count].h = 1u;
+        *rect_count = count + 1u;
+        return;
+    }
+
+    /* Collapse all accumulated bands plus the new span into one union rect. */
+    {
+        uint32_t x0 = first_x;
+        uint32_t y0 = y;
+        uint64_t x1 = (uint64_t)last_x + 1u;
+        uint64_t y1 = (uint64_t)y + 1u;
+        uint32_t i;
+
+        for (i = 0; i < count; i++) {
+            uint64_t rx1 = (uint64_t)rects[i].x + rects[i].w;
+            uint64_t ry1 = (uint64_t)rects[i].y + rects[i].h;
+
+            if (rects[i].x < x0) {
+                x0 = rects[i].x;
+            }
+            if (rects[i].y < y0) {
+                y0 = rects[i].y;
+            }
+            if (rx1 > x1) {
+                x1 = rx1;
+            }
+            if (ry1 > y1) {
+                y1 = ry1;
+            }
+        }
+
+        rects[0].x = x0;
+        rects[0].y = y0;
+        rects[0].w = (uint32_t)(x1 - x0);
+        rects[0].h = (uint32_t)(y1 - y0);
+        *rect_count = 1u;
+    }
+}
+
+static inline bool vmsvga_mob_sync_update_shadow_box(
+    const VMSVGAMobSyncShadow *shadow,
+    const VMSVGAMobSyncSurface *src,
+    const VMSVGAMobSyncRect *box)
+{
+    uint32_t clamped_w;
+    uint32_t clamped_h;
+    uint64_t shadow_pitch;
+    uint64_t copy_bytes;
+    uint32_t row;
+
+    if (shadow == NULL || src == NULL || box == NULL ||
+        shadow->base == NULL || src->base == NULL ||
+        shadow->width == 0 || shadow->height == 0 ||
+        shadow->bytes_per_pixel < 1u || shadow->bytes_per_pixel > 4u ||
+        src->pitch == 0) {
+        return false;
+    }
+
+    if (box->w == 0 || box->h == 0 ||
+        box->x >= shadow->width || box->y >= shadow->height) {
+        return true;
+    }
+
+    clamped_w = box->w <= shadow->width - box->x
+                    ? box->w
+                    : shadow->width - box->x;
+    clamped_h = box->h <= shadow->height - box->y
+                    ? box->h
+                    : shadow->height - box->y;
+    shadow_pitch = (uint64_t)shadow->width * shadow->bytes_per_pixel;
+    copy_bytes = (uint64_t)clamped_w * shadow->bytes_per_pixel;
+
+    if (shadow_pitch * shadow->height > shadow->size ||
+        (uint64_t)box->x * shadow->bytes_per_pixel + copy_bytes > src->pitch) {
+        return false;
+    }
+
+    for (row = 0; row < clamped_h; row++) {
+        uint64_t y = (uint64_t)box->y + row;
+        uint64_t x_bytes = (uint64_t)box->x * shadow->bytes_per_pixel;
+        uint64_t shadow_off = y * shadow_pitch + x_bytes;
+        uint64_t src_off = y * src->pitch + x_bytes;
+        uint64_t i;
+
+        if (shadow_off > shadow->size ||
+            copy_bytes > shadow->size - shadow_off ||
+            src_off > src->size ||
+            copy_bytes > src->size - src_off) {
+            return false;
+        }
+        for (i = 0; i < copy_bytes; i++) {
+            shadow->base[shadow_off + i] = src->base[src_off + i];
+        }
+    }
+
+    return true;
+}
+
 #endif /* HW_DISPLAY_VMSVGA_SCREEN_PRESENT_H */

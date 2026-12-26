@@ -12497,6 +12497,12 @@ static bool vmsvga3d_d3d10_update_subresource_live_impl(
         d3d9_resident ? "d3d9" : (d3d11_resident ? "d3d11" : "cpu"));
 #endif
 
+    if (command->subResource == 0 && !d3d9_resident && !d3d11_resident) {
+        vmsvga3d_screen_target_mob_shadow_sync_box_live(
+            s, command->sid, 0, &layout.box,
+            image->data, image->data_size, image->pitch);
+    }
+
     perf_surface_changed_start = qemu_perf_stats_begin(
         QEMU_PERF_VMVGA_GB_UPDATE_SURFACE_CHANGED);
     (void)vmsvga3d_surface_changed_live(
@@ -13062,6 +13068,14 @@ static bool vmsvga3d_gb_readback_image_partial_live(
         }
     }
 
+    if (subresource == 0) {
+        for (i = 0; i < box_count; i++) {
+            vmsvga3d_screen_target_mob_shadow_sync_box_live(
+                s, image_id->sid, 0, &boxes[i],
+                image->data, image->data_size, image->pitch);
+        }
+    }
+
     VMVGA_TRACE_LOCAL(
         VMVGA_TRACE_3D,
         "GB-READBACK-PARTIAL sid=%u face=%u mip=%u box=%u,%u,%u/%ux%ux%u "
@@ -13169,6 +13183,17 @@ static bool vmsvga3d_d3d10_readback_subresource_live(
                 return false;
             }
         }
+    }
+
+    if (command->subResource == 0) {
+        SVGA3dBox full_box = {
+            .x = 0, .y = 0, .z = 0,
+            .w = image->size.width, .h = image->size.height, .d = 1,
+        };
+
+        vmsvga3d_screen_target_mob_shadow_sync_box_live(
+            s, command->sid, 0, &full_box,
+            image->data, image->data_size, image->pitch);
     }
 
     VMVGA_TRACE_LOCAL(
