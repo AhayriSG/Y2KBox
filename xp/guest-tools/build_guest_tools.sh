@@ -36,6 +36,7 @@ echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
     "$SCRIPT_DIR/y2kbox_d3d9_trace.c" \
     "$SCRIPT_DIR/y2kbox_d3d9_dev_trace.c" \
     "$SCRIPT_DIR/y2kbox_ddraw_trace.c" \
+    "$SCRIPT_DIR/y2kbox_ddraw_p8_compat.c" \
     "$SCRIPT_DIR/y2kbox_d3d8_vsconst.c" \
     "$OUT_DIR/y2kbox_d3d_perf.o" \
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
@@ -118,6 +119,16 @@ Additional Direct3D 8 compatibility:
 - This has helped resolve graphical issues in games such as Pro Evolution
   Soccer 3. The fix applies to eligible VMware SVGA HAL devices; it is not a
   game-specific patch or a replacement for the VMware display driver.
+
+Additional DirectDraw 8-bpp compatibility:
+- On active VMware SVGA DirectDraw HAL adapters in 8-bpp palettized modes, the
+  helper also backs non-3D flipping primary chains with a single-buffered
+  primary plus private system-memory backbuffer(s) and places unplaced 8-bpp
+  offscreen surfaces in system memory with standard 4-byte-aligned pitches.
+- This addresses VMware Tools 10.0.12 8-bpp DirectDraw HAL defects (premature
+  mid-frame ScreenTarget flushes during backbuffer blits and non-DWORD-aligned
+  VRAM offscreen scanline pitches) without requiring the user to lower Windows
+  XP Hardware Acceleration globally.
 
 To uninstall:
 - Run Y2KBoxTools.exe and click "Uninstall".

@@ -14,6 +14,7 @@ void y2kbox_d3d9_trace_write(const char *msg)
 }
 #include "y2kbox_ddraw_trace.c"
 #include "y2kbox_d3d8_vsconst.c"
+#include "y2kbox_ddraw_p8_compat.c"
 
 static unsigned rpc_calls, patch_calls, hotpatch_calls;
 static char last_rpc[384];
@@ -25,10 +26,26 @@ static DWORD fake_vp;
 static int fail_vp_query;
 static int fail_device_call;
 
+static int g_test_apply_vtable_patch;
+
 void y2kbox_patch_vtable_slot(void *obj, size_t slot, void *hook, void **orig)
 {
-    (void)obj; (void)slot; (void)hook; (void)orig;
     patch_calls++;
+    if (!g_test_apply_vtable_patch || !obj || !hook || !orig) {
+        return;
+    }
+    {
+        void **vt = *(void ***)obj;
+        void *cur = vt ? vt[slot] : NULL;
+        if (!cur || cur == hook || *orig == hook) {
+            return;
+        }
+        if (*orig != NULL && *orig != cur) {
+            return;
+        }
+        *orig = cur;
+        vt[slot] = hook;
+    }
 }
 
 int y2kbox_install_hotpatch(void *target, void *detour, void **out_trampoline)
@@ -884,6 +901,620 @@ static int run_d3d8_vsconst_tests(void)
     return 0;
 }
 
+
+/* ---- Simulated DirectDraw 1/2/4 objects for y2kbox_ddraw_p8_compat tests ---- */
+
+typedef struct SimDDP8Surf SimDDP8Surf;
+struct SimDDP8Surf {
+    void **vtbl;
+    unsigned ver;
+    ULONG refcnt;
+    DWORD width;
+    DWORD height;
+    DWORD caps;
+    void *palette;
+    unsigned blt_calls;
+    unsigned restore_calls;
+    unsigned set_palette_calls;
+    HRESULT blt_result;
+    unsigned char pixels[16 * 16];
+    SimDDP8Surf *dds4_peer;
+};
+
+typedef struct {
+    DWORD w;
+    DWORD h;
+    DWORD bpp;
+} SimDDP8Mode;
+
+typedef struct SimDDP8Dev SimDDP8Dev;
+struct SimDDP8Dev {
+    void **vtbl;
+    unsigned ver;
+    SimDDP8Mode *mode;
+    int fail_sysmem_offscreen;
+    unsigned created_count;
+    DWORD last_create_caps;
+    SimDDP8Dev *dd2_peer;
+    SimDDP8Surf pool[12];
+    SimDDP8Surf dds4_pool[12];
+};
+
+static void *g_sim_dd1_vtbl[32];
+static void *g_sim_dd2_vtbl[32];
+static void *g_sim_dds1_vtbl[40];
+static void *g_sim_dds4_vtbl[40];
+
+static HRESULT WINAPI sim_ddp8_surf_QI(void *self, const GUID *riid, void **ppv)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    if (!s || !riid || !ppv) {
+        return E_FAIL;
+    }
+    if (ddp8_guid_eq(riid, &DDP8_IID_IDirectDrawSurface4) && s->dds4_peer) {
+        s->dds4_peer->refcnt++;
+        *ppv = s->dds4_peer;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI sim_ddp8_surf_AddRef(void *self)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    return s ? ++s->refcnt : 0u;
+}
+
+static ULONG WINAPI sim_ddp8_surf_Release(void *self)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    if (!s || s->refcnt == 0u) {
+        return 0u;
+    }
+    return --s->refcnt;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_Blt(void *self, RECT *dr, void *src_raw,
+                                        RECT *sr, DWORD flags, void *fx)
+{
+    SimDDP8Surf *dst = (SimDDP8Surf *)self;
+    SimDDP8Surf *src = (SimDDP8Surf *)src_raw;
+    size_t i;
+    (void)dr; (void)sr; (void)flags; (void)fx;
+    if (!dst || !src) {
+        return E_FAIL;
+    }
+    dst->blt_calls++;
+    if (FAILED(dst->blt_result)) {
+        return dst->blt_result;
+    }
+    for (i = 0; i < sizeof(dst->pixels); i++) {
+        dst->pixels[i] = src->pixels[i];
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_Flip(void *self, void *ovr, DWORD flags)
+{
+    (void)self; (void)ovr; (void)flags;
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_GetAttached(void *self, DWORD *caps,
+                                                void **out_surf)
+{
+    (void)self; (void)caps; (void)out_surf;
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_GetCaps(void *self, DWORD *out_caps)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    if (!s || !out_caps) {
+        return E_FAIL;
+    }
+    *out_caps = s->caps;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_GetFlipStatus(void *self, DWORD flags)
+{
+    (void)self; (void)flags;
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_GetDesc(void *self, void *out_raw)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    DDP8_DDSURFACEDESC *d = (DDP8_DDSURFACEDESC *)out_raw;
+    if (!s || !d) {
+        return E_FAIL;
+    }
+    d->dwFlags = DDP8_DDSD_CAPS | DDP8_DDSD_WIDTH | DDP8_DDSD_HEIGHT;
+    d->dwWidth = s->width;
+    d->dwHeight = s->height;
+    d->dwCaps = s->caps;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_Lock(void *self, RECT *r, void *desc_raw,
+                                         DWORD flags, HANDLE ev)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    DDP8_DDSURFACEDESC *d = (DDP8_DDSURFACEDESC *)desc_raw;
+    DWORD expect = (s && s->ver >= 4u) ? sizeof(DDP8_DDSURFACEDESC2)
+                                       : sizeof(DDP8_DDSURFACEDESC);
+    (void)r; (void)flags; (void)ev;
+    if (!s || !d || d->dwSize != expect) {
+        return E_FAIL;
+    }
+    d->dwWidth = s->width;
+    d->dwHeight = s->height;
+    d->lPitch = s->width;
+    d->lpSurface = (uint32_t)(uintptr_t)s->pixels;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_Restore(void *self)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    if (!s) {
+        return E_FAIL;
+    }
+    s->restore_calls++;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_SetPalette(void *self, void *pal)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    if (!s) {
+        return E_FAIL;
+    }
+    s->palette = pal;
+    s->set_palette_calls++;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_surf_Unlock(void *self, void *arg)
+{
+    SimDDP8Surf *s = (SimDDP8Surf *)self;
+    if (!s) {
+        return E_FAIL;
+    }
+    if (s->ver >= 4u && arg != NULL) {
+        return E_FAIL;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_dd_QI(void *self, const GUID *riid, void **ppv)
+{
+    SimDDP8Dev *d = (SimDDP8Dev *)self;
+    if (d && d->dd2_peer && ddp8_guid_eq(riid, &DDP8_IID_IDirectDraw2)) {
+        *ppv = d->dd2_peer;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static HRESULT WINAPI sim_ddp8_dd_CreateSurface(void *self, void *desc_raw,
+                                                void **out_surf, void *outer)
+{
+    SimDDP8Dev *d = (SimDDP8Dev *)self;
+    const DDP8_DDSURFACEDESC *desc = (const DDP8_DDSURFACEDESC *)desc_raw;
+    SimDDP8Surf *s;
+    SimDDP8Surf *s4;
+    (void)outer;
+    if (!d || !desc || !out_surf || d->created_count >= 12u) {
+        return E_FAIL;
+    }
+    if (d->fail_sysmem_offscreen &&
+        (desc->dwCaps & (DDP8_DDSCAPS_OFFSCREENPLAIN | DDP8_DDSCAPS_SYSTEMMEMORY)) ==
+            (DDP8_DDSCAPS_OFFSCREENPLAIN | DDP8_DDSCAPS_SYSTEMMEMORY)) {
+        return E_FAIL;
+    }
+    s = &d->pool[d->created_count];
+    s4 = &d->dds4_pool[d->created_count];
+    d->created_count++;
+    d->last_create_caps = desc->dwCaps;
+    memset(s, 0, sizeof(*s));
+    memset(s4, 0, sizeof(*s4));
+    s->vtbl = g_sim_dds1_vtbl;
+    s->ver = 1u;
+    s->refcnt = 1u;
+    s->width = (desc->dwFlags & DDP8_DDSD_WIDTH) ? desc->dwWidth : d->mode->w;
+    s->height = (desc->dwFlags & DDP8_DDSD_HEIGHT) ? desc->dwHeight : d->mode->h;
+    s->caps = desc->dwCaps;
+    s->blt_result = S_OK;
+    s->dds4_peer = s4;
+    s4->vtbl = g_sim_dds4_vtbl;
+    s4->ver = 4u;
+    s4->refcnt = 0u;
+    s4->width = s->width;
+    s4->height = s->height;
+    s4->caps = s->caps;
+    s4->blt_result = S_OK;
+    *out_surf = s;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_dd_GetDisplayMode(void *self, void *desc_raw)
+{
+    SimDDP8Dev *d = (SimDDP8Dev *)self;
+    DDP8_DDSURFACEDESC *desc = (DDP8_DDSURFACEDESC *)desc_raw;
+    if (!d || !desc || d->mode->bpp == 0u) {
+        return E_FAIL;
+    }
+    desc->dwWidth = d->mode->w;
+    desc->dwHeight = d->mode->h;
+    desc->ddpfPixelFormat.dwSize = sizeof(DDP8_DDPIXELFORMAT);
+    desc->ddpfPixelFormat.dwBitCount = d->mode->bpp;
+    desc->ddpfPixelFormat.dwFlags = (d->mode->bpp == 8u)
+                                        ? DDP8_DDPF_PALETTEINDEXED8
+                                        : DDP8_DDPF_RGB;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_dd_RestoreMode(void *self)
+{
+    SimDDP8Dev *d = (SimDDP8Dev *)self;
+    if (d) {
+        d->mode->w = 0u;
+        d->mode->h = 0u;
+        d->mode->bpp = 0u;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_dd1_SetMode(void *self, DWORD w, DWORD h, DWORD bpp)
+{
+    SimDDP8Dev *d = (SimDDP8Dev *)self;
+    if (d) {
+        d->mode->w = w;
+        d->mode->h = h;
+        d->mode->bpp = bpp;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ddp8_dd2_SetMode(void *self, DWORD w, DWORD h, DWORD bpp,
+                                           DWORD refresh, DWORD flags)
+{
+    SimDDP8Dev *d = (SimDDP8Dev *)self;
+    (void)refresh; (void)flags;
+    if (d) {
+        d->mode->w = w;
+        d->mode->h = h;
+        d->mode->bpp = bpp;
+    }
+    return S_OK;
+}
+
+static int sim_ddp8_is_vmware_true(void *dd, unsigned ver)
+{
+    (void)dd; (void)ver;
+    return 1;
+}
+
+static int sim_ddp8_is_vmware_false(void *dd, unsigned ver)
+{
+    (void)dd; (void)ver;
+    return 0;
+}
+
+static void sim_ddp8_reset_vtables_and_state(void)
+{
+    memset(g_ddp8_chains, 0, sizeof(g_ddp8_chains));
+    memset(&g_ddp8_stats, 0, sizeof(g_ddp8_stats));
+    g_ddp8_active_chains = 0;
+    g_ddp8_offscreen_logged = 0;
+    g_ddp8_mode_w = 0u;
+    g_ddp8_mode_h = 0u;
+    g_ddp8_mode_bpp = 0u;
+    g_ddp8_orig_DD1_QI = NULL;
+    g_ddp8_orig_DD1_CreateSurface = NULL;
+    g_ddp8_orig_DD1_RestoreMode = NULL;
+    g_ddp8_orig_DD1_SetDisplayMode = NULL;
+    g_ddp8_orig_DD2_QI = NULL;
+    g_ddp8_orig_DD2_CreateSurface = NULL;
+    g_ddp8_orig_DD2_RestoreMode = NULL;
+    g_ddp8_orig_DD2_SetDisplayMode = NULL;
+    g_ddp8_orig_DDS1_QI = NULL;
+    g_ddp8_orig_DDS1_Release = NULL;
+    g_ddp8_orig_DDS1_Flip = NULL;
+    g_ddp8_orig_DDS1_GetAttached = NULL;
+    g_ddp8_orig_DDS1_GetCaps = NULL;
+    g_ddp8_orig_DDS1_GetFlipStatus = NULL;
+    g_ddp8_orig_DDS1_GetDesc = NULL;
+    g_ddp8_orig_DDS1_Restore = NULL;
+    g_ddp8_orig_DDS1_SetPalette = NULL;
+    g_ddp8_orig_DDS4_QI = NULL;
+    g_ddp8_orig_DDS4_Release = NULL;
+    g_ddp8_orig_DDS4_Flip = NULL;
+    g_ddp8_orig_DDS4_GetAttached = NULL;
+    g_ddp8_orig_DDS4_GetCaps = NULL;
+    g_ddp8_orig_DDS4_GetFlipStatus = NULL;
+    g_ddp8_orig_DDS4_GetDesc = NULL;
+    g_ddp8_orig_DDS4_Restore = NULL;
+    g_ddp8_orig_DDS4_SetPalette = NULL;
+
+    memset(g_sim_dd1_vtbl, 0, sizeof(g_sim_dd1_vtbl));
+    g_sim_dd1_vtbl[0] = (void *)sim_ddp8_dd_QI;
+    g_sim_dd1_vtbl[6] = (void *)sim_ddp8_dd_CreateSurface;
+    g_sim_dd1_vtbl[12] = (void *)sim_ddp8_dd_GetDisplayMode;
+    g_sim_dd1_vtbl[19] = (void *)sim_ddp8_dd_RestoreMode;
+    g_sim_dd1_vtbl[21] = (void *)sim_ddp8_dd1_SetMode;
+
+    memset(g_sim_dd2_vtbl, 0, sizeof(g_sim_dd2_vtbl));
+    g_sim_dd2_vtbl[0] = (void *)sim_ddp8_dd_QI;
+    g_sim_dd2_vtbl[6] = (void *)sim_ddp8_dd_CreateSurface;
+    g_sim_dd2_vtbl[12] = (void *)sim_ddp8_dd_GetDisplayMode;
+    g_sim_dd2_vtbl[19] = (void *)sim_ddp8_dd_RestoreMode;
+    g_sim_dd2_vtbl[21] = (void *)sim_ddp8_dd2_SetMode;
+
+    memset(g_sim_dds1_vtbl, 0, sizeof(g_sim_dds1_vtbl));
+    g_sim_dds1_vtbl[0] = (void *)sim_ddp8_surf_QI;
+    g_sim_dds1_vtbl[1] = (void *)sim_ddp8_surf_AddRef;
+    g_sim_dds1_vtbl[2] = (void *)sim_ddp8_surf_Release;
+    g_sim_dds1_vtbl[5] = (void *)sim_ddp8_surf_Blt;
+    g_sim_dds1_vtbl[11] = (void *)sim_ddp8_surf_Flip;
+    g_sim_dds1_vtbl[12] = (void *)sim_ddp8_surf_GetAttached;
+    g_sim_dds1_vtbl[14] = (void *)sim_ddp8_surf_GetCaps;
+    g_sim_dds1_vtbl[18] = (void *)sim_ddp8_surf_GetFlipStatus;
+    g_sim_dds1_vtbl[22] = (void *)sim_ddp8_surf_GetDesc;
+    g_sim_dds1_vtbl[25] = (void *)sim_ddp8_surf_Lock;
+    g_sim_dds1_vtbl[27] = (void *)sim_ddp8_surf_Restore;
+    g_sim_dds1_vtbl[31] = (void *)sim_ddp8_surf_SetPalette;
+    g_sim_dds1_vtbl[32] = (void *)sim_ddp8_surf_Unlock;
+    ddp8_copy_bytes(g_sim_dds4_vtbl, g_sim_dds1_vtbl, sizeof(g_sim_dds4_vtbl));
+}
+
+static int run_ddraw_p8_decision_tests(void)
+{
+    DDP8_DDSURFACEDESC d;
+
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    d.dwFlags = DDP8_DDSD_CAPS | DDP8_DDSD_BACKBUFFERCOUNT;
+    d.dwBackBufferCount = 1u;
+    d.dwCaps = DDP8_DDSCAPS_PRIMARYSURFACE | DDP8_DDSCAPS_FLIP | DDP8_DDSCAPS_COMPLEX;
+    if (!ddp8_should_emulate_flip_primary(&d, 8u) ||
+        ddp8_should_emulate_flip_primary(&d, 16u) ||
+        ddp8_should_emulate_flip_primary(&d, 32u)) {
+        return 95;
+    }
+    d.dwCaps = DDP8_DDSCAPS_PRIMARYSURFACE;
+    if (ddp8_should_emulate_flip_primary(&d, 8u)) {
+        return 96;
+    }
+    d.dwCaps = DDP8_DDSCAPS_PRIMARYSURFACE | DDP8_DDSCAPS_FLIP | DDP8_DDSCAPS_3DDEVICE;
+    if (ddp8_should_emulate_flip_primary(&d, 8u)) {
+        return 97;
+    }
+
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    d.dwFlags = DDP8_DDSD_CAPS | DDP8_DDSD_WIDTH | DDP8_DDSD_HEIGHT;
+    d.dwWidth = 150u;
+    d.dwHeight = 26u;
+    d.dwCaps = DDP8_DDSCAPS_OFFSCREENPLAIN;
+    if (!ddp8_should_steer_offscreen_sysmem(&d, 8u) ||
+        ddp8_should_steer_offscreen_sysmem(&d, 16u)) {
+        return 98;
+    }
+    d.dwCaps = DDP8_DDSCAPS_OFFSCREENPLAIN | DDP8_DDSCAPS_VIDEOMEMORY;
+    if (ddp8_should_steer_offscreen_sysmem(&d, 8u)) {
+        return 99;
+    }
+    d.dwCaps = DDP8_DDSCAPS_OFFSCREENPLAIN | DDP8_DDSCAPS_SYSTEMMEMORY;
+    if (ddp8_should_steer_offscreen_sysmem(&d, 8u)) {
+        return 100;
+    }
+    d.dwCaps = DDP8_DDSCAPS_OFFSCREENPLAIN | DDP8_DDSCAPS_TEXTURE;
+    if (ddp8_should_steer_offscreen_sysmem(&d, 8u)) {
+        return 101;
+    }
+    return 0;
+}
+
+static int run_ddraw_p8_flip_and_caps_checks(SimDDP8Surf *pri, SimDDP8Surf *bb)
+{
+    DDP8_DDSURFACEDESC qd;
+    DWORD caps = 0u;
+
+    memset(&qd, 0, sizeof(qd));
+    qd.dwSize = sizeof(qd);
+    if (((PFN_DDP8_Surf_GetCaps)pri->vtbl[14])(pri, &caps) != S_OK ||
+        (caps & DDP8_DDSCAPS_FLIP) == 0u ||
+        ((PFN_DDP8_Surf_GetDesc)pri->vtbl[22])(pri, &qd) != S_OK ||
+        qd.dwBackBufferCount != 1u ||
+        ((PFN_DDP8_Surf_GetCaps)bb->vtbl[14])(bb, &caps) != S_OK ||
+        (caps & DDP8_DDSCAPS_BACKBUFFER) == 0u ||
+        ((PFN_DDP8_Surf_GetFlipStatus)pri->vtbl[18])(pri, 0u) != S_OK ||
+        ((PFN_DDP8_Surf_SetPalette)pri->vtbl[31])(pri, (void *)(uintptr_t)0x1234u) != S_OK ||
+        bb->palette != (void *)(uintptr_t)0x1234u ||
+        ((PFN_DDP8_Surf_Restore)pri->vtbl[27])(pri) != S_OK ||
+        bb->restore_calls != 1u) {
+        return 108;
+    }
+
+    bb->pixels[0] = 0x5Au;
+    bb->pixels[63] = 0xA5u;
+    if (((PFN_DDP8_Surf_Flip)pri->vtbl[11])(pri, NULL, DDP8_DDFLIP_NOVSYNC) != S_OK ||
+        pri->blt_calls != 1u || pri->pixels[0] != 0x5Au || pri->pixels[63] != 0xA5u) {
+        return 109;
+    }
+    bb->pixels[0] = 0x7Eu;
+    pri->blt_result = E_FAIL;
+    if (((PFN_DDP8_Surf_Flip)pri->vtbl[11])(pri, NULL, DDP8_DDFLIP_NOVSYNC) != S_OK ||
+        pri->pixels[0] != 0x7Eu) {
+        return 110;
+    }
+    pri->blt_result = DDP8_DDERR_SURFACELOST;
+    if (((PFN_DDP8_Surf_Flip)pri->vtbl[11])(pri, NULL, DDP8_DDFLIP_NOVSYNC) !=
+        DDP8_DDERR_SURFACELOST) {
+        return 111;
+    }
+    pri->blt_result = S_OK;
+    return 0;
+}
+
+static int run_ddraw_p8_offscreen_checks(SimDDP8Dev *dd1, SimDDP8Dev *dd2)
+{
+    DDP8_DDSURFACEDESC d;
+    void *off_raw = NULL;
+
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    d.dwFlags = DDP8_DDSD_CAPS | DDP8_DDSD_WIDTH | DDP8_DDSD_HEIGHT;
+    d.dwWidth = 150u;
+    d.dwHeight = 26u;
+    d.dwCaps = DDP8_DDSCAPS_OFFSCREENPLAIN;
+    if (((PFN_DDP8_CreateSurface)dd1->vtbl[6])(dd1, &d, &off_raw, NULL) != S_OK ||
+        (dd1->last_create_caps & DDP8_DDSCAPS_SYSTEMMEMORY) == 0u) {
+        return 116;
+    }
+    dd1->fail_sysmem_offscreen = 1;
+    if (((PFN_DDP8_CreateSurface)dd1->vtbl[6])(dd1, &d, &off_raw, NULL) != S_OK ||
+        (dd1->last_create_caps & DDP8_DDSCAPS_SYSTEMMEMORY) != 0u) {
+        return 117;
+    }
+    dd1->fail_sysmem_offscreen = 0;
+
+    if (((PFN_DDP8_DDN_SetDisplayMode)dd2->vtbl[21])(dd2, 800u, 600u, 16u, 0u, 0u) != S_OK ||
+        ((PFN_DDP8_CreateSurface)dd1->vtbl[6])(dd1, &d, &off_raw, NULL) != S_OK ||
+        (dd1->last_create_caps & DDP8_DDSCAPS_SYSTEMMEMORY) != 0u) {
+        return 118;
+    }
+    return 0;
+}
+
+static int run_ddraw_p8_compat_tests(void)
+{
+    static SimDDP8Dev dd1, dd2;
+    static SimDDP8Mode shared_mode;
+    void *dd2_out = NULL;
+    void *pri_raw = NULL;
+    void *bb_raw = NULL;
+    void *pri4_raw = NULL;
+    void *bb4_raw = NULL;
+    SimDDP8Surf *pri;
+    SimDDP8Surf *bb;
+    SimDDP8Surf *pri4;
+    DDP8_DDSURFACEDESC d;
+    Y2KDDrawP8CompatStats st;
+    DWORD req_bb = DDP8_DDSCAPS_BACKBUFFER;
+    int rc;
+
+    rc = run_ddraw_p8_decision_tests();
+    if (rc != 0) {
+        return rc;
+    }
+
+    sim_ddp8_reset_vtables_and_state();
+    g_test_apply_vtable_patch = 1;
+
+    memset(&shared_mode, 0, sizeof(shared_mode));
+    memset(&dd1, 0, sizeof(dd1));
+    memset(&dd2, 0, sizeof(dd2));
+    dd1.vtbl = g_sim_dd1_vtbl;
+    dd1.ver = 1u;
+    dd1.mode = &shared_mode;
+    dd1.dd2_peer = &dd2;
+    dd2.vtbl = g_sim_dd2_vtbl;
+    dd2.ver = 2u;
+    dd2.mode = &shared_mode;
+
+    y2kbox_ddraw_p8_compat_attach(&dd1, 1u, sim_ddp8_is_vmware_false);
+    if (g_sim_dd1_vtbl[6] != (void *)sim_ddp8_dd_CreateSurface) {
+        g_test_apply_vtable_patch = 0;
+        return 102;
+    }
+
+    y2kbox_ddraw_p8_compat_attach(&dd1, 1u, sim_ddp8_is_vmware_true);
+    if (((PFN_DDP8_QI)dd1.vtbl[0])(&dd1, &DDP8_IID_IDirectDraw2, &dd2_out) != S_OK ||
+        dd2_out != &dd2 ||
+        ((PFN_DDP8_DDN_SetDisplayMode)dd2.vtbl[21])(&dd2, 8u, 8u, 8u, 0u, 0u) != S_OK) {
+        g_test_apply_vtable_patch = 0;
+        return 103;
+    }
+
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    d.dwFlags = DDP8_DDSD_CAPS | DDP8_DDSD_BACKBUFFERCOUNT;
+    d.dwBackBufferCount = 1u;
+    d.dwCaps = DDP8_DDSCAPS_PRIMARYSURFACE | DDP8_DDSCAPS_FLIP | DDP8_DDSCAPS_COMPLEX;
+    if (((PFN_DDP8_CreateSurface)dd1.vtbl[6])(&dd1, &d, &pri_raw, NULL) != S_OK ||
+        !pri_raw || dd1.created_count != 2u) {
+        g_test_apply_vtable_patch = 0;
+        return 104;
+    }
+    pri = (SimDDP8Surf *)pri_raw;
+    if ((pri->caps & (DDP8_DDSCAPS_FLIP | DDP8_DDSCAPS_COMPLEX)) != 0u ||
+        ((PFN_DDP8_Surf_GetAttached)pri->vtbl[12])(pri, &req_bb, &bb_raw) != S_OK ||
+        !bb_raw) {
+        g_test_apply_vtable_patch = 0;
+        return 106;
+    }
+    bb = (SimDDP8Surf *)bb_raw;
+    if (bb->refcnt != 2u || (bb->caps & DDP8_DDSCAPS_SYSTEMMEMORY) == 0u) {
+        g_test_apply_vtable_patch = 0;
+        return 107;
+    }
+
+    rc = run_ddraw_p8_flip_and_caps_checks(pri, bb);
+    if (rc != 0) {
+        g_test_apply_vtable_patch = 0;
+        return rc;
+    }
+
+    if (((PFN_DDP8_QI)pri->vtbl[0])(pri, &DDP8_IID_IDirectDrawSurface4, &pri4_raw) != S_OK ||
+        !pri4_raw) {
+        g_test_apply_vtable_patch = 0;
+        return 112;
+    }
+    pri4 = (SimDDP8Surf *)pri4_raw;
+    if (((PFN_DDP8_Release)pri->vtbl[2])(pri) != 0u ||
+        g_ddp8_active_chains != 1 || bb->refcnt != 2u ||
+        ((PFN_DDP8_Surf_GetAttached)pri4->vtbl[12])(pri4, &req_bb, &bb4_raw) != S_OK ||
+        bb4_raw != bb->dds4_peer) {
+        g_test_apply_vtable_patch = 0;
+        return 114;
+    }
+    bb->pixels[1] = 0xC3u;
+    pri4->blt_result = E_FAIL;
+    if (((PFN_DDP8_Surf_Flip)pri4->vtbl[11])(pri4, NULL, DDP8_DDFLIP_NOVSYNC) != S_OK ||
+        pri4->pixels[1] != 0xC3u) {
+        g_test_apply_vtable_patch = 0;
+        return 115;
+    }
+
+    rc = run_ddraw_p8_offscreen_checks(&dd1, &dd2);
+    if (rc != 0) {
+        g_test_apply_vtable_patch = 0;
+        return rc;
+    }
+
+    if (((PFN_DDP8_Release)bb->vtbl[2])(bb) != 1u ||
+        ((PFN_DDP8_Release)pri4->vtbl[2])(pri4) != 0u ||
+        g_ddp8_active_chains != 0 || bb->refcnt != 0u) {
+        g_test_apply_vtable_patch = 0;
+        return 119;
+    }
+
+    y2kbox_ddraw_p8_compat_get_stats(&st);
+    g_test_apply_vtable_patch = 0;
+    if (st.flip_chains_created != 1ul || st.flip_chains_released != 1ul ||
+        st.flips_presented != 3ul || st.flips_blt_fallback != 2ul ||
+        st.attached_queries != 2ul || st.flip_status_handled != 1ul ||
+        st.palette_mirrored != 1ul || st.restore_mirrored != 1ul ||
+        st.offscreen_steered != 1ul || st.offscreen_fallback != 1ul) {
+        return 120;
+    }
+    return 0;
+}
+
 int main(void)
 {
     char objects[8193];
@@ -1734,8 +2365,12 @@ int main(void)
         if (rc != 0) {
             return rc;
         }
+        rc = run_ddraw_p8_compat_tests();
+        if (rc != 0) {
+            return rc;
+        }
     }
 
-    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing, D3D8 VS-const sync and bounded trace accounting OK");
+    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing, D3D8 VS-const sync, DD P8 compat and bounded trace accounting OK");
     return 0;
 }

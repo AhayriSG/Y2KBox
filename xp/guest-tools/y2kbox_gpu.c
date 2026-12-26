@@ -13,6 +13,7 @@
 #include "y2kbox_d3d_perf.h"
 #include "y2kbox_d3d8_vsconst.h"
 #include "y2kbox_ddraw_trace.h"
+#include "y2kbox_ddraw_p8_compat.h"
 #include <stdio.h>
 
 /* IID_IDirectDraw7 = {15e65ec0-3b9c-11d2-b92f-00609797ea5b} */
@@ -447,6 +448,8 @@ static void try_hook_d3d8(HMODULE mod, int allow_trace_log)
 
 /* --- DirectDraw 1-7 hooks --- */
 
+static int is_vmware_primary_display_adapter(void);
+
 typedef HRESULT (WINAPI *PFN_DirectDrawCreate)(
     GUID *lpGuid, void **lplpDD, void *pUnkOuter);
 typedef HRESULT (WINAPI *PFN_DirectDrawCreateEx)(
@@ -478,6 +481,55 @@ static HRESULT WINAPI hook_DD7_GetDeviceIdentifier(
     return hr;
 }
 
+#define Y2K_DDCAPS_BLT        0x00000040ul
+#define Y2K_DDCAPS_NOHARDWARE 0x01000000ul
+
+typedef HRESULT (WINAPI *PFN_DD_GetCaps)(void *, void *, void *);
+
+static int is_vmware_ddraw_hal_adapter(void *dd_obj, unsigned dd_ver)
+{
+    void **vt;
+    PFN_DD_GetCaps get_caps;
+    DWORD hal_caps[95]; /* 380 bytes: covers DDCAPS_DX1 (316) .. DDCAPS_DX7 (380) */
+    HRESULT hr;
+    int is_vmware = 0;
+
+    if (!dd_obj) {
+        return 0;
+    }
+    if (dd_ver == 7u && g_orig_DD7_GetDeviceIdentifier) {
+        PFN_DD7_GetDeviceIdentifier orig_id =
+            (PFN_DD7_GetDeviceIdentifier)g_orig_DD7_GetDeviceIdentifier;
+        Y2K_DDDEVICEIDENTIFIER2 dddi;
+        memset(&dddi, 0, sizeof(dddi));
+        if (SUCCEEDED(orig_id(dd_obj, &dddi, 0u))) {
+            is_vmware = is_vmware_adapter_fields(
+                dddi.VendorId, dddi.DeviceId, dddi.Driver, dddi.Description);
+        }
+    }
+    if (!is_vmware) {
+        is_vmware = is_vmware_primary_display_adapter();
+    }
+    if (!is_vmware) {
+        return 0;
+    }
+
+    vt = *(void ***)dd_obj;
+    get_caps = vt ? (PFN_DD_GetCaps)vt[11] : NULL;
+    if (!get_caps) {
+        return 0;
+    }
+    memset(hal_caps, 0, sizeof(hal_caps));
+    hal_caps[0] = (dd_ver >= 4u) ? 380u : 316u;
+    hr = get_caps(dd_obj, hal_caps, NULL);
+    if (FAILED(hr)) {
+        return 0;
+    }
+    /* Require active DirectDraw HAL (skip HEL / Hardware Acceleration <= Level 3). */
+    return (hal_caps[1] & Y2K_DDCAPS_NOHARDWARE) == 0 &&
+           (hal_caps[1] & Y2K_DDCAPS_BLT) != 0;
+}
+
 static HRESULT WINAPI hook_DirectDrawCreate(
     GUID *lpGuid, void **lplpDD, void *pUnkOuter)
 {
@@ -497,6 +549,11 @@ static HRESULT WINAPI hook_DirectDrawCreate(
         y2kbox_d3d9_trace_write(buf);
     }
     if (SUCCEEDED(hr) && lplpDD && *lplpDD) {
+        /* Skip compat shim if caller explicitly requested DDCREATE_EMULATIONONLY. */
+        if ((uintptr_t)lpGuid != 1u) {
+            y2kbox_ddraw_p8_compat_attach(*lplpDD, 1u,
+                                          is_vmware_ddraw_hal_adapter);
+        }
         y2kbox_ddraw_trace_attach(*lplpDD, 1);
     }
     return hr;
@@ -522,12 +579,17 @@ static HRESULT WINAPI hook_DirectDrawCreateEx(
     }
     if (SUCCEEDED(hr) && lplpDD && *lplpDD) {
         unsigned dd_ver = y2kbox_ddraw_iid_to_ver(iid);
+        unsigned eff_ver = dd_ver ? dd_ver : 7u;
         if (iid && memcmp(iid, &Y2K_IID_IDirectDraw7, sizeof(GUID)) == 0) {
             /* IDirectDraw7::GetDeviceIdentifier is vtable slot 27 */
             y2kbox_patch_vtable_slot(*lplpDD, 27, (void *)hook_DD7_GetDeviceIdentifier,
                                      &g_orig_DD7_GetDeviceIdentifier);
         }
-        y2kbox_ddraw_trace_attach(*lplpDD, dd_ver ? dd_ver : 7);
+        if ((uintptr_t)lpGuid != 1u) {
+            y2kbox_ddraw_p8_compat_attach(*lplpDD, eff_ver,
+                                          is_vmware_ddraw_hal_adapter);
+        }
+        y2kbox_ddraw_trace_attach(*lplpDD, eff_ver);
     }
     return hr;
 }
@@ -602,6 +664,32 @@ static int is_vmware_pnp_id_a(const char *dev_id)
     return dev_id &&
            y2kbox_contains_ci_ascii(dev_id, "VEN_15AD") &&
            y2kbox_contains_ci_ascii(dev_id, "DEV_0405");
+}
+
+static int is_vmware_primary_display_adapter(void)
+{
+    PFN_EnumDisplayDevicesA enum_fn =
+        g_orig_EnumDisplayDevicesA ? g_orig_EnumDisplayDevicesA
+                                   : EnumDisplayDevicesA;
+    DWORD i;
+
+    if (InterlockedCompareExchange(&g_saw_vmware_adapter, 0, 0) != 0) {
+        return 1;
+    }
+    for (i = 0; i < 8u; i++) {
+        DISPLAY_DEVICEA dd;
+        memset(&dd, 0, sizeof(dd));
+        dd.cb = sizeof(dd);
+        if (!enum_fn(NULL, i, &dd, 0)) {
+            break;
+        }
+        if ((dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0 &&
+            is_vmware_pnp_id_a(dd.DeviceID)) {
+            InterlockedExchange(&g_saw_vmware_adapter, 1);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int is_vmware_pnp_id_w(const WCHAR *dev_id)
