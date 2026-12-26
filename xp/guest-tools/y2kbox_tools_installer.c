@@ -292,8 +292,8 @@ static int do_install(char *msg, size_t msg_cap)
                  "supported VMware SVGA hardware.\r\n\r\n"
                  "The Direct3D 8 fix has helped resolve graphical issues "
                  "in Pro Evolution Soccer 3. Army Men: Toys in Space now works "
-                 "with full hardware acceleration. The VMware SVGA II display driver remains "
-                 "installed and unchanged.");
+                 "with full hardware acceleration. The VMware SVGA II display "
+                 "driver remains installed and unchanged.");
     }
     return 1;
 }
