@@ -42,9 +42,8 @@ The VMware Tools 10.0.12 XP SVGA3D driver can return `DDERR_GENERIC` /
 `E_FAIL` from `D3dValidateTextureStageState` without writing the output
 pass count. Some applications then reject valid texture-stage combinations
 and discard otherwise valid materials. The helper supplies a compatible
-result for the eligible driver path. This helped address rendering issues
-investigated in *The Sims 2*; it does not replace the driver's full validation
-logic.
+result for the eligible driver path. It is limited to this specific validation
+failure and does not replace the driver's full validation logic.
 
 ### Direct3D 8 vertex-shader constant synchronization
 
