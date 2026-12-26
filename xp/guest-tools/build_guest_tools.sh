@@ -118,7 +118,7 @@ Additional Direct3D 9 compatibility:
   texture-stage validation failure. The driver can return an error without
   writing the requested pass count, causing some games to discard otherwise
   valid materials. The helper supplies the compatible result for eligible
-  calls (including the behavior needed by games such as The Sims 2).
+  calls.
 
 Additional Direct3D 8 compatibility:
 - The helper includes a targeted fix for VMware SVGA 3D hardware
