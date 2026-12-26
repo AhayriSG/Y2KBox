@@ -15,6 +15,7 @@ void y2kbox_d3d9_trace_write(const char *msg)
 #include "y2kbox_ddraw_trace.c"
 #include "y2kbox_d3d8_vsconst.c"
 #include "y2kbox_ddraw_p8_compat.c"
+#include "y2kbox_ddraw_p8_surface.c"
 
 static unsigned rpc_calls, patch_calls, hotpatch_calls;
 static char last_rpc[384];
@@ -1327,7 +1328,7 @@ static int run_ddraw_p8_flip_and_caps_checks(SimDDP8Surf *pri, SimDDP8Surf *bb)
     qd.dwSize = sizeof(qd);
     if (((PFN_DDP8_Surf_GetCaps)pri->vtbl[14])(pri, &caps) != S_OK ||
         (caps & DDP8_DDSCAPS_FLIP) == 0u ||
-        ((PFN_DDP8_Surf_GetDesc)pri->vtbl[22])(pri, &qd) != S_OK ||
+        ((PFN_DDP8_Surf_GetSurfaceDesc)pri->vtbl[22])(pri, &qd) != S_OK ||
         qd.dwBackBufferCount != 1u ||
         ((PFN_DDP8_Surf_GetCaps)bb->vtbl[14])(bb, &caps) != S_OK ||
         (caps & DDP8_DDSCAPS_BACKBUFFER) == 0u ||

@@ -37,6 +37,7 @@ echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
     "$SCRIPT_DIR/y2kbox_d3d9_dev_trace.c" \
     "$SCRIPT_DIR/y2kbox_ddraw_trace.c" \
     "$SCRIPT_DIR/y2kbox_ddraw_p8_compat.c" \
+    "$SCRIPT_DIR/y2kbox_ddraw_p8_surface.c" \
     "$SCRIPT_DIR/y2kbox_d3d8_vsconst.c" \
     "$OUT_DIR/y2kbox_d3d_perf.o" \
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
