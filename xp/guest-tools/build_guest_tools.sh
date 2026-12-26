@@ -111,6 +111,14 @@ To switch GPU profiles (NVIDIA GeForce 6800 GT / Native):
 - Open Settings > Display in Y2KBox and pick a profile.
 - Launch your game again (no Windows XP reboot required).
 
+Additional Direct3D 8 compatibility:
+- The helper also includes a targeted fix for VMware SVGA 3D hardware
+  vertex-shader rendering. It synchronizes vertex-shader constants that the
+  VMware Tools 10.0.12 display driver can fail to upload correctly.
+- This has helped resolve graphical issues in games such as Pro Evolution
+  Soccer 3. The fix applies to eligible VMware SVGA HAL devices; it is not a
+  game-specific patch or a replacement for the VMware display driver.
+
 To uninstall:
 - Run Y2KBoxTools.exe and click "Uninstall".
 
