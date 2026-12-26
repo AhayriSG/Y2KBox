@@ -1065,6 +1065,16 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
                 "Usage Guide in Y2KBox > Help. The selected compatibility "
                 "identity requires a one-time install of Y2KBox Guest Tools "
                 "inside Windows XP and applies to games launched afterward.");
+
+            ImGui::Spacing();
+            ImGui::TextUnformatted("Additional Direct3D 8 Compatibility");
+            ImGui::TextWrapped(
+                "Guest Tools also includes a targeted Direct3D 8 fix for "
+                "VMware SVGA 3D hardware-vertex-shader rendering. It "
+                "synchronizes vertex-shader constants that the VMware driver "
+                "can fail to upload correctly. This has helped resolve "
+                "graphical issues in games such as Pro Evolution Soccer 3.");
+
             ImGui::Spacing();
             if (ImGui::Button("Insert Y2KBox Guest Tools Disc")) {
                 y2kbox_ui_insert_guest_tools_disc();
