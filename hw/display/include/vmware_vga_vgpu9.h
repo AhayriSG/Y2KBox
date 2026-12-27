@@ -689,6 +689,29 @@ uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
     bool d3d11_resident, uint32_t mip_count, bool entire_surface,
     uint32_t subresource);
 
+/*
+ * Legacy vGPU9 guest drivers (e.g. Windows XP vmx_fb.dll) define D3D9 3D
+ * volume textures with base.depth > 1 without setting SVGA3D_SURFACE_VOLUME.
+ * These pure helpers validate and normalize implicit volume surfaces and
+ * determine when D3D9 UpdateTexture uploads for cube/volume mip > 0 require
+ * explicit AddDirtyRect / AddDirtyBox marking on the SYSTEMMEM bounce texture.
+ */
+bool vmsvga3d_surface_is_implicit_volume(
+    SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
+    uint32_t depth, uint32_t array_elements);
+
+SVGA3dSurfaceAllFlags vmsvga3d_surface_normalize_volume_flags(
+    SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
+    uint32_t depth, uint32_t array_elements);
+
+bool vmsvga3d_surface_base_size_valid(
+    SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
+    uint32_t width, uint32_t height, uint32_t depth, uint32_t array_elements);
+
+bool vmsvga3d_d3d9_upload_requires_dirty_mark(
+    VMSVGA3DD3D9HostResourceType resource_type, uint32_t d3d9_levels,
+    uint32_t level, uint32_t *out_face, uint32_t *out_mip);
+
 /* VGPU9 execution boundary used by the generic SVGA3D command layer. */
 bool vmsvga3d_d3d9_runtime_surface_info(
     struct vmsvga_state_s *s, struct vmsvga3d_surface_s *surface,

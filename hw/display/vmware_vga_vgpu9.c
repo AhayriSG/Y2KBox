@@ -3934,6 +3934,103 @@ uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
     return stale_mask & (UINT64_C(1) << subresource);
 }
 
+bool vmsvga3d_surface_is_implicit_volume(
+    SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
+    uint32_t depth, uint32_t array_elements)
+{
+    return format != SVGA3D_BUFFER &&
+           depth > 1 &&
+           array_elements == 1 &&
+           (surface_flags & (SVGA3D_SURFACE_1D |
+                             SVGA3D_SURFACE_CUBEMAP |
+                             SVGA3D_SURFACE_ARRAY |
+                             SVGA3D_SURFACE_SCREENTARGET)) == 0;
+}
+
+SVGA3dSurfaceAllFlags vmsvga3d_surface_normalize_volume_flags(
+    SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
+    uint32_t depth, uint32_t array_elements)
+{
+    if (vmsvga3d_surface_is_implicit_volume(surface_flags, format, depth,
+                                           array_elements)) {
+        return surface_flags | SVGA3D_SURFACE_VOLUME;
+    }
+
+    return surface_flags;
+}
+
+bool vmsvga3d_surface_base_size_valid(
+    SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
+    uint32_t width, uint32_t height, uint32_t depth, uint32_t array_elements)
+{
+    if (width == 0 || height == 0 || depth == 0) {
+        return false;
+    }
+
+    if (format == SVGA3D_BUFFER) {
+        return true;
+    }
+
+    if ((surface_flags & SVGA3D_SURFACE_VOLUME) != 0 ||
+        vmsvga3d_surface_is_implicit_volume(surface_flags, format, depth,
+                                            array_elements)) {
+        if ((surface_flags & (SVGA3D_SURFACE_1D |
+                              SVGA3D_SURFACE_CUBEMAP |
+                              SVGA3D_SURFACE_ARRAY |
+                              SVGA3D_SURFACE_SCREENTARGET)) != 0 ||
+            array_elements != 1) {
+            return false;
+        }
+        return width <= 2048 && height <= 2048 && depth <= 2048;
+    }
+
+    if ((surface_flags & SVGA3D_SURFACE_1D) != 0) {
+        return width <= 16384 && height == 1 && depth == 1;
+    }
+
+    return width <= 16384 && height <= 16384 && depth == 1;
+}
+
+bool vmsvga3d_d3d9_upload_requires_dirty_mark(
+    VMSVGA3DD3D9HostResourceType resource_type, uint32_t d3d9_levels,
+    uint32_t level, uint32_t *out_face, uint32_t *out_mip)
+{
+    if (d3d9_levels == 0) {
+        return false;
+    }
+
+    if (resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_CUBE_TEXTURE) {
+        uint32_t face = level / d3d9_levels;
+        uint32_t mip = level % d3d9_levels;
+
+        if (face >= SVGA3D_MAX_SURFACE_FACES) {
+            return false;
+        }
+        if (out_face != NULL) {
+            *out_face = face;
+        }
+        if (out_mip != NULL) {
+            *out_mip = mip;
+        }
+        return mip > 0;
+    }
+
+    if (resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_VOLUME_TEXTURE) {
+        if (level >= d3d9_levels) {
+            return false;
+        }
+        if (out_face != NULL) {
+            *out_face = 0;
+        }
+        if (out_mip != NULL) {
+            *out_mip = level;
+        }
+        return level > 0;
+    }
+
+    return false;
+}
+
 
 #ifdef VMSVGA3D_D3D9_RUNTIME_INTEGRATION
 

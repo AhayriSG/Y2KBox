@@ -3672,22 +3672,10 @@ static bool vmsvga3d_surface_sizes_valid(
     levels = face[0].numMipLevels;
     base = mip_sizes[0];
 
-    if (base.width == 0 || base.height == 0 || base.depth == 0) {
+    if (!vmsvga3d_surface_base_size_valid(surface_flags, format, base.width,
+                                          base.height, base.depth,
+                                          array_elements)) {
         return false;
-    }
-
-    if (format != SVGA3D_BUFFER) {
-        if (surface_flags & SVGA3D_SURFACE_VOLUME) {
-            if (base.width > 2048 || base.height > 2048 || base.depth > 2048) {
-                return false;
-            }
-        } else if (surface_flags & SVGA3D_SURFACE_1D) {
-            if (base.width > 16384 || base.height != 1 || base.depth != 1) {
-                return false;
-            }
-        } else if (base.width > 16384 || base.height > 16384 || base.depth != 1) {
-            return false;
-        }
     }
 
     for (array_index = 0; array_index < array_elements; array_index++) {
@@ -3917,7 +3905,8 @@ static VMSVGA3DSurface *vmsvga3d_surface_prepare(
 
     surface->sid = sid;
     surface->guest_backed = guest_backed;
-    surface->surface_flags = surface_flags;
+    surface->surface_flags = vmsvga3d_surface_normalize_volume_flags(
+        surface_flags, format, mip_sizes[0].depth, array_elements);
     surface->format = format;
     memcpy(surface->face, face, sizeof(surface->face));
     surface->multisample_count = multisample_count;
@@ -4189,7 +4178,8 @@ static VMSVGA3DSurface *vmsvga2d_surface_prepare(
 
     surface->sid = sid;
     surface->guest_backed = true;
-    surface->surface_flags = surface_flags;
+    surface->surface_flags = vmsvga3d_surface_normalize_volume_flags(
+        surface_flags, format, mip_sizes[0].depth, array_elements);
     surface->format = format;
     memcpy(surface->face, face, sizeof(surface->face));
     surface->multisample_count = multisample_count;
