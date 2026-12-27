@@ -3825,6 +3825,115 @@ bool vmsvga3d_d3d9_sample_draw_vertex(
     return true;
 }
 
+bool vmsvga3d_d3d9_format_is_depth_stencil(SVGA3dSurfaceFormat format)
+{
+    switch (format) {
+    case SVGA3D_Z_D32:
+    case SVGA3D_Z_D16:
+    case SVGA3D_Z_D24S8:
+    case SVGA3D_Z_D15S1:
+    case SVGA3D_Z_D24X8:
+    case SVGA3D_Z_DF16:
+    case SVGA3D_Z_DF24:
+    case SVGA3D_Z_D24S8_INT:
+    case SVGA3D_R32G8X24_TYPELESS:
+    case SVGA3D_D32_FLOAT_S8X24_UINT:
+    case SVGA3D_X32_G8X24_UINT:
+    case SVGA3D_D32_FLOAT:
+    case SVGA3D_R24G8_TYPELESS:
+    case SVGA3D_D24_UNORM_S8_UINT:
+    case SVGA3D_X24_G8_UINT:
+    case SVGA3D_D16_UNORM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool vmsvga3d_d3d9_mob_color_coherence_eligible(
+    bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident)
+{
+    return guest_backed &&
+           format != SVGA3D_BUFFER &&
+           multisample_count <= 1u &&
+           !d3d11_resident &&
+           (surface_flags & SVGA3D_SURFACE_HINT_DEPTHSTENCIL) == 0 &&
+           (surface_flags & SVGA3D_SURFACE_BIND_DEPTH_STENCIL) == 0 &&
+           !vmsvga3d_d3d9_format_is_depth_stencil(format);
+}
+
+void vmsvga3d_d3d9_mob_stale_mark_subresource(
+    uint64_t *stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t subresource, uint32_t mip_count)
+{
+    if (stale_mask == NULL || subresource >= 64u || subresource >= mip_count) {
+        return;
+    }
+
+    if (!vmsvga3d_d3d9_mob_color_coherence_eligible(
+            guest_backed, format, surface_flags, multisample_count,
+            d3d11_resident)) {
+        return;
+    }
+
+    *stale_mask |= (UINT64_C(1) << subresource);
+}
+
+void vmsvga3d_d3d9_mob_stale_clear_subresource(
+    uint64_t *stale_mask, uint32_t subresource)
+{
+    if (stale_mask == NULL || subresource >= 64u) {
+        return;
+    }
+
+    *stale_mask &= ~(UINT64_C(1) << subresource);
+}
+
+void vmsvga3d_d3d9_mob_stale_on_gb_update(
+    uint64_t *stale_mask, uint32_t subresource, bool full_image_update)
+{
+    if (!full_image_update) {
+        return;
+    }
+
+    vmsvga3d_d3d9_mob_stale_clear_subresource(stale_mask, subresource);
+}
+
+uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
+    uint64_t stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t mip_count, bool entire_surface,
+    uint32_t subresource)
+{
+    uint32_t tracked_count;
+    uint64_t valid_mask;
+
+    if (stale_mask == 0 || mip_count == 0 ||
+        !vmsvga3d_d3d9_mob_color_coherence_eligible(
+            guest_backed, format, surface_flags, multisample_count,
+            d3d11_resident)) {
+        return 0;
+    }
+
+    tracked_count = mip_count < 64u ? mip_count : 64u;
+    valid_mask = tracked_count == 64u
+                     ? UINT64_MAX
+                     : ((UINT64_C(1) << tracked_count) - 1u);
+
+    if (entire_surface) {
+        return stale_mask & valid_mask;
+    }
+
+    if (subresource >= tracked_count) {
+        return 0;
+    }
+
+    return stale_mask & (UINT64_C(1) << subresource);
+}
+
 
 #ifdef VMSVGA3D_D3D9_RUNTIME_INTEGRATION
 

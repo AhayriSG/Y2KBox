@@ -419,6 +419,12 @@ typedef struct vmsvga3d_surface_s {
      * clear-only compatibility path, track subresources whose CPU shadow is
      * known to exactly match the native D3D11 resource. */
     uint64_t d3d11_1d_d24s8_shadow_valid_mask;
+    /* Per-subresource mask of guest-backed color subresources whose host
+     * vGPU9/D3D9 contents are newer than the bound guest MOB.  Flushed once on
+     * INVALIDATE_GB_SURFACE / INVALIDATE_GB_IMAGE so legacy XPDM drivers that
+     * lock a 3D backbuffer for 2D HEL blits without an explicit READBACK_GB_*
+     * command observe current 3D pixels instead of stale MOB contents. */
+    uint64_t d3d9_color_mob_stale_mask;
     /* A full guest update can make a DRAWINDIRECT_ARGS buffer's CPU shadow
      * exactly match its native D3D11 buffer.  Keep that fact explicit so
      * indexed indirect draws can use the equivalent direct call without
@@ -543,6 +549,10 @@ static void vmsvga3d_screen_target_note_d3d9_draw_live(
 static void vmsvga3d_screen_target_note_d3d9_clear_live(
     struct vmsvga_state_s *s, uint32_t cid, const SVGA3dRect *rects,
     uint32_t rect_count);
+static void vmsvga3d_surface_mark_d3d9_color_mob_stale(
+    VMSVGA3DSurface *surface, uint32_t subresource);
+static void vmsvga3d_note_d3d9_rt_mob_stale_live(
+    struct vmsvga_state_s *s, uint32_t cid);
 static void vmsvga3d_screen_target_write_tracking_add_live(
     struct vmsvga_state_s *s, uint32_t sid, uint32_t subresource,
     const SVGA3dRect *rect);
@@ -5778,8 +5788,21 @@ static bool vmsvga3d_handle_generate_mipmaps(struct vmsvga_state_s *s,
 
         if (vmsvga3d_state_generate_mipmaps(s, body->sid, body->filter) &&
             surface != NULL) {
+            uint32_t face;
+            uint32_t base_sub = 0;
+
             (void)vmsvga3d_d3d9_runtime_generate_mipmaps(
                 s, surface, body->filter);
+            for (face = 0; face < SVGA3D_MAX_SURFACE_FACES; face++) {
+                uint32_t levels = surface->face[face].numMipLevels;
+                uint32_t mip;
+
+                for (mip = 1; mip < levels; mip++) {
+                    vmsvga3d_surface_mark_d3d9_color_mob_stale(
+                        surface, base_sub + mip);
+                }
+                base_sub += levels;
+            }
         }
     }
 
@@ -6619,6 +6642,7 @@ static bool vmsvga3d_handle_draw(struct vmsvga_state_s *s,
                         context->num_vertex_divisors,
                         context->vertex_divisors) ==
                     VMSVGA3D_D3D9_ACCEL_COMPLETE) {
+                    vmsvga3d_note_d3d9_rt_mob_stale_live(s, body->cid);
                     vmsvga3d_screen_target_note_d3d9_draw_live(s, body->cid);
                     if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_3D)) {
                         vmsvga3d_trace_vgpu9_render_target_write(
@@ -6675,6 +6699,7 @@ static bool vmsvga3d_handle_draw_indexed(struct vmsvga_state_s *s,
                         context->num_vertex_divisors,
                         context->vertex_divisors) ==
                     VMSVGA3D_D3D9_ACCEL_COMPLETE) {
+                    vmsvga3d_note_d3d9_rt_mob_stale_live(s, body->cid);
                     vmsvga3d_screen_target_note_d3d9_draw_live(s, body->cid);
                     if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_3D)) {
                         vmsvga3d_trace_vgpu9_render_target_write(
@@ -6770,6 +6795,7 @@ static bool vmsvga3d_handle_draw_primitives(struct vmsvga_state_s *s,
                 VMSVGA3D_D3D9_ACCEL_COMPLETE) {
                 perf_phase_start = qemu_perf_stats_begin(
                     QEMU_PERF_VMVGA_D3D9_DRAW_NOTE);
+                vmsvga3d_note_d3d9_rt_mob_stale_live(s, body->cid);
                 vmsvga3d_screen_target_note_d3d9_draw_live(s, body->cid);
                 qemu_perf_stats_end(QEMU_PERF_VMVGA_D3D9_DRAW_NOTE,
                                     perf_phase_start);
@@ -7431,6 +7457,7 @@ static bool vmsvga3d_handle_clear(struct vmsvga_state_s *s,
     if (wrote && (body->clearFlag & SVGA3D_CLEAR_COLOR)) {
         uint64_t perf_start_ns =
             qemu_perf_stats_begin(QEMU_PERF_VMVGA_CLEAR_NOTE);
+        vmsvga3d_note_d3d9_rt_mob_stale_live(s, body->cid);
         vmsvga3d_screen_target_note_d3d9_clear_live(
             s, body->cid, rects, rect_count);
         if (trace_3d) {
@@ -8542,6 +8569,11 @@ static bool vmsvga3d_handle_surface_copy(struct vmsvga_state_s *s,
         }
     }
 
+    if (valid && !d3d11_copy && dst_image != NULL && box_count != 0) {
+        vmsvga3d_surface_mark_d3d9_color_mob_stale(
+            dst_surface, (uint32_t)(dst_image - dst_surface->mips));
+    }
+
     if (valid && dst_image != NULL && trace_3d) {
         bool full_copy = box_count == 1 && boxes[0].x == 0 && boxes[0].y == 0 &&
                          boxes[0].z == 0 &&
@@ -8908,6 +8940,10 @@ static bool vmsvga3d_handle_surface_stretchblt(struct vmsvga_state_s *s,
     }
 
     if (valid && !d3d11_stretch) {
+        if (dst_image != NULL) {
+            vmsvga3d_surface_mark_d3d9_color_mob_stale(
+                dst_surface, (uint32_t)(dst_image - dst_surface->mips));
+        }
         if (VMVGA_TRACE_LOCAL_ENABLED(VMVGA_TRACE_3D)) {
             vmsvga3d_trace_vgpu9_surface_write(
                 s, body->dest.sid, VMSVGA3D_TRACE_VGPU9_WRITE_STRETCH,
@@ -15146,29 +15182,59 @@ static bool vmsvga3d_gb_surface_invalidate_live(
     uint32_t sid, bool entire_surface)
 {
     VMSVGA3DSurface *surface;
+    uint32_t target_subresource = 0;
+    bool d3d11_resident;
+    uint64_t flush_mask;
 
     if (s == NULL || s->svga3d == NULL || sid >= SVGA3D_MAX_SURFACE_IDS) {
         return false;
     }
 
     surface = s->svga3d->surfaces[sid];
-    if (surface == NULL || surface->dxvk_surface == NULL) {
+    if (surface == NULL) {
         return false;
     }
 
     if (!entire_surface) {
         VMSVGA3DSurface *mapped_surface;
         VMSVGA3DSurfaceImage *image;
-        uint32_t subresource;
 
         if (image_id == NULL ||
             !vmsvga3d_gb_surface_image_live(s, image_id, &mapped_surface,
-                                            &image, &subresource)) {
+                                            &image, &target_subresource)) {
             return false;
         }
         (void)mapped_surface;
         (void)image;
-        (void)subresource;
+    }
+
+    d3d11_resident =
+        surface->dxvk_surface != NULL &&
+        vmsvga3d_dxvk_d3d11_surface_resident(surface->dxvk_surface);
+    flush_mask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+        surface->d3d9_color_mob_stale_mask, surface->guest_backed,
+        surface->format, surface->surface_flags, surface->multisample_count,
+        d3d11_resident, surface->mip_count, entire_surface, target_subresource);
+    while (flush_mask != 0) {
+        uint32_t sub = (uint32_t)ctz64(flush_mask);
+        SVGA3dCmdDXReadbackSubResource rb = {
+            .sid = sid,
+            .subResource = sub,
+        };
+        bool flushed;
+
+        flush_mask &= flush_mask - 1u;
+        flushed = vmsvga3d_d3d10_readback_subresource_live(s, &rb);
+        vmsvga3d_d3d9_mob_stale_clear_subresource(
+            &surface->d3d9_color_mob_stale_mask, sub);
+        VMVGA_TRACE_LOCAL(
+            VMVGA_TRACE_3D,
+            "COHERENCE op=invalidate-flush sid=%u sub=%u entire=%u result=%s",
+            sid, sub, entire_surface ? 1u : 0u, flushed ? "OK" : "FAIL");
+    }
+
+    if (surface->dxvk_surface == NULL) {
+        return false;
     }
 
     /* Notify the D3D9 buffer tracker so the next draw-consumed upload can
@@ -15348,6 +15414,10 @@ static bool vmsvga3d_gb_zero_surface_live(struct vmsvga_state_s *s,
         box.h = image->size.height;
         box.d = image->size.depth;
         (void)vmsvga3d_surface_changed_live(s, sid, subresource, &box);
+    }
+
+    if (success) {
+        surface->d3d9_color_mob_stale_mask = 0;
     }
 
     if (success && surface->format == SVGA3D_D24_UNORM_S8_UINT &&
@@ -16392,6 +16462,59 @@ static void vmsvga3d_screen_target_prepare_d3d9_draw_live(
         /* A D3D11 -> D3D9 handoff imports content that this legacy damage
          * tracker did not observe.  Re-establish a full baseline first. */
         vmsvga3d_screen_target_write_tracking_reset_live(s, false);
+    }
+}
+
+static void vmsvga3d_surface_mark_d3d9_color_mob_stale(
+    VMSVGA3DSurface *surface, uint32_t subresource)
+{
+    bool d3d11_resident;
+
+    if (surface == NULL) {
+        return;
+    }
+
+    d3d11_resident =
+        surface->dxvk_surface != NULL &&
+        vmsvga3d_dxvk_d3d11_surface_resident(surface->dxvk_surface);
+    vmsvga3d_d3d9_mob_stale_mark_subresource(
+        &surface->d3d9_color_mob_stale_mask, surface->guest_backed,
+        surface->format, surface->surface_flags, surface->multisample_count,
+        d3d11_resident, subresource, surface->mip_count);
+}
+
+static void vmsvga3d_note_d3d9_rt_mob_stale_live(
+    struct vmsvga_state_s *s, uint32_t cid)
+{
+    VMSVGA3DContext *context;
+    uint32_t type;
+
+    if (s == NULL || s->svga3d == NULL) {
+        return;
+    }
+
+    context = vmsvga3d_context(s, cid);
+    if (context == NULL) {
+        return;
+    }
+
+    for (type = SVGA3D_RT_COLOR0; type <= SVGA3D_RT_COLOR3; type++) {
+        const SVGA3dSurfaceImageId *target = &context->render_targets[type];
+        VMSVGA3DSurface *surface;
+        VMSVGA3DSurfaceImage *image;
+
+        if (target->sid >= SVGA3D_MAX_SURFACE_IDS) {
+            continue;
+        }
+
+        surface = s->svga3d->surfaces[target->sid];
+        if (surface == NULL ||
+            !vmsvga3d_surface_image(surface, target, &image)) {
+            continue;
+        }
+
+        vmsvga3d_surface_mark_d3d9_color_mob_stale(
+            surface, (uint32_t)(image - surface->mips));
     }
 }
 

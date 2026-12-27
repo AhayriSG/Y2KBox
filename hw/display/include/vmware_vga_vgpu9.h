@@ -652,6 +652,43 @@ bool vmsvga3d_d3d9_sample_draw_vertex(
     VMSVGA3DD3D9VertexSample *out);
 
 
+/*
+ * Guest-backed color surface MOB coherence tracker for vGPU9/D3D9 writes.
+ *
+ * Legacy XPDM guest drivers (such as VMware vmx_fb.dll on DirectDraw 7 / D3D7
+ * titles mixing 3D rendering with 2D HEL/DdLock HUD blits on the same
+ * backbuffer) can emit SVGA_3D_CMD_INVALIDATE_GB_SURFACE before a CPU lock
+ * without a preceding SVGA_3D_CMD_READBACK_GB_IMAGE, and then overwrite the
+ * surface via SVGA_3D_CMD_UPDATE_GB_IMAGE from the stale MOB. Tracking
+ * host-newer color subresources allows INVALIDATE_GB_SURFACE /
+ * INVALIDATE_GB_IMAGE to flush only stale color subresources back to the bound
+ * MOB once, leaving buffers, depth/stencil targets, D3D11/vGPU10 surfaces, and
+ * clean surfaces untouched.
+ */
+bool vmsvga3d_d3d9_format_is_depth_stencil(SVGA3dSurfaceFormat format);
+
+bool vmsvga3d_d3d9_mob_color_coherence_eligible(
+    bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident);
+
+void vmsvga3d_d3d9_mob_stale_mark_subresource(
+    uint64_t *stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t subresource, uint32_t mip_count);
+
+void vmsvga3d_d3d9_mob_stale_clear_subresource(
+    uint64_t *stale_mask, uint32_t subresource);
+
+void vmsvga3d_d3d9_mob_stale_on_gb_update(
+    uint64_t *stale_mask, uint32_t subresource, bool full_image_update);
+
+uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
+    uint64_t stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t mip_count, bool entire_surface,
+    uint32_t subresource);
+
 /* VGPU9 execution boundary used by the generic SVGA3D command layer. */
 bool vmsvga3d_d3d9_runtime_surface_info(
     struct vmsvga_state_s *s, struct vmsvga3d_surface_s *surface,
