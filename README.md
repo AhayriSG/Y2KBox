@@ -81,7 +81,11 @@ Contributions that change CPU emulation or verification have additional CI requi
 
 ### Contributors and coding agents
 
-Start with [AGENTS.md](AGENTS.md), the shared repository policy for Claude, Gemini, Codex, and other agents. For a fresh session, read only the onboarding sections of [docs/HANDOFF.md](docs/HANDOFF.md), the [task overview](docs/TASKS_INDEX.md) and relevant individual task file under [docs/tasks/](docs/tasks/), [docs/WORKLOAD_ACTIVE_SESSION.md](docs/WORKLOAD_ACTIVE_SESSION.md), and [docs/WORKLOG_INDEX.md](docs/WORKLOG_INDEX.md). Consult only relevant sections of the append-only [docs/WORKLOG.md](docs/WORKLOG.md); never load the full archive by default. [CLAUDE.md](CLAUDE.md) and [GEMINI.md](GEMINI.md) are short tool-specific entrypoints.
+Start with [AGENTS.md](AGENTS.md), the shared repository policy for Claude, Gemini, Codex, and other agents.
+
+For a fresh session, read **Section 0 ("If you are a new AI/human taking over") of [docs/HANDOFF.md](docs/HANDOFF.md) in full**. It contains mandatory onboarding instructions, CI baseline requirements, verification gates, and documentation-update rules that must be followed during implementation. Do not skip these requirements.
+
+Then read the [task overview](docs/TASKS_INDEX.md) and relevant individual task file under [docs/tasks/](docs/tasks/), [docs/WORKLOAD_ACTIVE_SESSION.md](docs/WORKLOAD_ACTIVE_SESSION.md), and [docs/WORKLOG_INDEX.md](docs/WORKLOG_INDEX.md). Consult only relevant sections of the append-only [docs/WORKLOG.md](docs/WORKLOG.md); never load the full archive by default. [CLAUDE.md](CLAUDE.md) and [GEMINI.md](GEMINI.md) are short tool-specific entrypoints.
 
 At handoff, append the detailed session record to `docs/WORKLOG.md` and update the relevant `docs/tasks/Txx.md` and its status row in `docs/TASKS_INDEX.md` when task status or resume instructions change. Refresh `docs/WORKLOAD_ACTIVE_SESSION.md` only when the next-session immediate focus or resume instructions materially change. The Claude Code Stop hook verifies that `docs/WORKLOG.md` contains session headings and that `docs/WORKLOAD_ACTIVE_SESSION.md` retains its required handoff structure. It does not enforce a rolling session summary.
 
