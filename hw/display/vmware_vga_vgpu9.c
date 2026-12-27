@@ -3859,6 +3859,7 @@ bool vmsvga3d_d3d9_mob_color_coherence_eligible(
            format != SVGA3D_BUFFER &&
            multisample_count <= 1u &&
            !d3d11_resident &&
+           (surface_flags & SVGA3D_SURFACE_VOLUME) == 0 &&
            (surface_flags & SVGA3D_SURFACE_HINT_DEPTHSTENCIL) == 0 &&
            (surface_flags & SVGA3D_SURFACE_BIND_DEPTH_STENCIL) == 0 &&
            !vmsvga3d_d3d9_format_is_depth_stencil(format);
@@ -3900,6 +3901,16 @@ void vmsvga3d_d3d9_mob_stale_on_gb_update(
     }
 
     vmsvga3d_d3d9_mob_stale_clear_subresource(stale_mask, subresource);
+}
+
+void vmsvga3d_d3d9_mob_stale_on_gb_bind(
+    uint64_t *stale_mask, uint32_t old_mobid, uint32_t new_mobid)
+{
+    if (stale_mask == NULL || old_mobid == new_mobid) {
+        return;
+    }
+
+    *stale_mask = 0;
 }
 
 uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(

@@ -1879,6 +1879,52 @@ static void test_d3d9_gb_invalidate_mob_coherence(void)
         CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
                      1ULL, true, SVGA3D_R5G6B5, 0u, 0u, true, 1u, true, 0u) == 0ULL,
               "D3D11-resident surface must never flush");
+
+        /* 3D volume textures (explicit or normalized implicit vGPU9) cannot be
+         * D3D9 render targets and must never flush on INVALIDATE_GB_*. */
+        {
+            SVGA3dSurfaceAllFlags vol_flags =
+                vmsvga3d_surface_normalize_volume_flags(
+                    SVGA3D_SURFACE_HINT_TEXTURE, SVGA3D_A8R8G8B8, 16u, 1u);
+            stale = 0u;
+            CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                         true, SVGA3D_A8R8G8B8, SVGA3D_SURFACE_VOLUME, 0u, false),
+                  "explicit VOLUME surface must be ineligible");
+            CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                         true, SVGA3D_A8R8G8B8, vol_flags, 0u, false),
+                  "normalized implicit VOLUME surface must be ineligible");
+            vmsvga3d_d3d9_mob_stale_mark_subresource(
+                &stale, true, SVGA3D_A8R8G8B8, vol_flags, 0u, false, 0u, 4u);
+            CHECK(T, stale == 0ULL, "VOLUME surface must never be marked stale");
+            CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                         1ULL, true, SVGA3D_A8R8G8B8, vol_flags, 0u, false,
+                         4u, true, 0u) == 0ULL,
+                  "VOLUME surface must never flush on invalidate");
+        }
+
+        /* BIND_GB_SURFACE / COND_BIND_GB_SURFACE MOB changes must drop stale
+         * tracking from the previous MOB so a following INVALIDATE_GB_* cannot
+         * overwrite a newly bound MOB with old GPU contents. */
+        {
+            uint64_t bind_stale = (1ULL << 0) | (1ULL << 2);
+            /* Re-binding the exact same MOB preserves stale bits. */
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(&bind_stale, 42u, 42u);
+            CHECK(T, bind_stale == ((1ULL << 0) | (1ULL << 2)),
+                  "same-MOB rebind must preserve stale mask");
+            /* Re-binding to a different MOB clears stale bits. */
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(&bind_stale, 42u, 99u);
+            CHECK(T, bind_stale == 0ULL,
+                  "different-MOB rebind must clear stale mask");
+            CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                         bind_stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false,
+                         4u, true, 0u) == 0ULL,
+                  "invalidate after rebind must not flush into new MOB");
+            /* Unbinding to SVGA3D_INVALID_ID clears stale bits. */
+            bind_stale = (1ULL << 0);
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(&bind_stale, 99u, SVGA3D_INVALID_ID);
+            CHECK(T, bind_stale == 0ULL,
+                  "unbind to SVGA3D_INVALID_ID must clear stale mask");
+        }
     }
 
     /*

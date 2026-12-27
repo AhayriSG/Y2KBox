@@ -683,6 +683,9 @@ void vmsvga3d_d3d9_mob_stale_clear_subresource(
 void vmsvga3d_d3d9_mob_stale_on_gb_update(
     uint64_t *stale_mask, uint32_t subresource, bool full_image_update);
 
+void vmsvga3d_d3d9_mob_stale_on_gb_bind(
+    uint64_t *stale_mask, uint32_t old_mobid, uint32_t new_mobid);
+
 uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
     uint64_t stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
     SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,

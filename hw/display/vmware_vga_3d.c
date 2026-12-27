@@ -20686,10 +20686,10 @@ static bool vmsvga3d_handle_bind_gb_surface(struct vmsvga_state_s *s,
                                       sizeof(SVGAOTableMobEntry))) &&
         vmsvga3d_otable_read(s, SVGA_OTABLE_SURFACE, sid,
                              sizeof(entry), &entry, sizeof(entry))) {
+        SVGAMobId old_mobid = le32_to_cpu(entry.mobid);
         surface_flags = le32_to_cpu(entry.surface1Flags);
         if (!s->svga3d_capable && sid < SVGA3D_MAX_SURFACE_IDS) {
             VMSVGA3DSurface *surface = state->surfaces[sid];
-            SVGAMobId old_mobid = le32_to_cpu(entry.mobid);
             uint32_t old_pitch = le32_to_cpu(entry.mobPitch);
             bool binding_changed =
                 old_mobid != mobid ||
@@ -20719,6 +20719,11 @@ static bool vmsvga3d_handle_bind_gb_surface(struct vmsvga_state_s *s,
         entry.surface1Flags = cpu_to_le32(surface_flags);
         (void)vmsvga3d_otable_write(s, SVGA_OTABLE_SURFACE, sid,
                                     sizeof(entry), &entry, sizeof(entry));
+        if (sid < SVGA3D_MAX_SURFACE_IDS && state->surfaces[sid] != NULL) {
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(
+                &state->surfaces[sid]->d3d9_color_mob_stale_mask,
+                old_mobid, mobid);
+        }
         if (state->screen_target_mob_shadow_valid &&
             state->screen_target_mob_shadow_sid == sid) {
             vmsvga3d_screen_target_mob_shadow_invalidate(state);
@@ -20807,6 +20812,12 @@ static bool vmsvga3d_handle_cond_bind_gb_surface(
             entry.mobid = cpu_to_le32(body->mobid);
             (void)vmsvga3d_otable_write(s, SVGA_OTABLE_SURFACE, body->sid,
                                         sizeof(entry), &entry, sizeof(entry));
+            if (body->sid < SVGA3D_MAX_SURFACE_IDS &&
+                state->surfaces[body->sid] != NULL) {
+                vmsvga3d_d3d9_mob_stale_on_gb_bind(
+                    &state->surfaces[body->sid]->d3d9_color_mob_stale_mask,
+                    old_mobid, body->mobid);
+            }
             if (state->screen_target_mob_shadow_valid &&
                 state->screen_target_mob_shadow_sid == body->sid) {
                 vmsvga3d_screen_target_mob_shadow_invalidate(state);
