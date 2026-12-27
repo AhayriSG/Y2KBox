@@ -1684,6 +1684,271 @@ static void test_matrix_op_dst_src0_alias(void)
     }
 }
 
+
+static void test_d3d9_gb_invalidate_mob_coherence(void)
+{
+    const char *T = "d3d9_gb_invalidate_mob_coherence";
+    const SVGA3dSurfaceAllFlags k_jetz_flags = 0x10040ULL;
+
+    /*
+     * 1. Hot Wheels: Jetz exact per-frame pattern:
+     *    Triple-buffered 1024x768 SVGA3D_R5G6B5 backbuffers (sid=1..3).
+     *    Each frame renders 3D (CLEAR + 324 draws), then performs 15 2D HEL
+     *    HUD blits (INVALIDATE_GB_SURFACE + full UPDATE_GB_IMAGE without any
+     *    explicit READBACK_GB_IMAGE). Exactly 1 flush per frame must occur.
+     */
+    {
+        uint64_t stale[3] = {0u, 0u, 0u};
+        uint32_t total_flushes = 0u;
+        uint32_t frame;
+
+        for (frame = 0u; frame < 10u; frame++) {
+            uint32_t idx = frame % 3u;
+            uint32_t draw;
+            uint32_t blt;
+
+            /* CLEAR + 324 DRAW_PRIMITIVES on subresource 0 */
+            vmsvga3d_d3d9_mob_stale_mark_subresource(
+                &stale[idx], true, SVGA3D_R5G6B5, k_jetz_flags, 0u, false,
+                0u, 1u);
+            for (draw = 0u; draw < 324u; draw++) {
+                vmsvga3d_d3d9_mob_stale_mark_subresource(
+                    &stale[idx], true, SVGA3D_R5G6B5, k_jetz_flags, 0u, false,
+                    0u, 1u);
+            }
+            CHECK(T, stale[idx] == 1ULL,
+                  "frame %u: expected stale bit 0 set, got 0x%" PRIx64,
+                  frame, stale[idx]);
+
+            /* 15 2D HUD blits: only blit #0 should flush */
+            for (blt = 0u; blt < 15u; blt++) {
+                uint64_t fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                    stale[idx], true, SVGA3D_R5G6B5, k_jetz_flags, 0u, false,
+                    1u, true, 0u);
+                if (blt == 0u) {
+                    CHECK(T, fmask == 1ULL,
+                          "frame %u blt 0: expected flush mask 0x1, got 0x%" PRIx64,
+                          frame, fmask);
+                    vmsvga3d_d3d9_mob_stale_clear_subresource(&stale[idx], 0u);
+                    total_flushes++;
+                } else {
+                    CHECK(T, fmask == 0ULL,
+                          "frame %u blt %u: expected no flush, got 0x%" PRIx64,
+                          frame, blt, fmask);
+                }
+                /* DdUnlock emits full-image UPDATE_GB_IMAGE */
+                vmsvga3d_d3d9_mob_stale_on_gb_update(&stale[idx], 0u, true);
+            }
+        }
+        CHECK(T, total_flushes == 10u,
+              "expected exactly 10 flushes across 10 frames (150 blts), got %u",
+              total_flushes);
+    }
+
+    /*
+     * 2. Explicit READBACK_GB_IMAGE clears stale bit; partial UPDATE_GB_IMAGE
+     *    preserves stale bit; full UPDATE_GB_IMAGE clears stale bit.
+     */
+    {
+        uint64_t stale = 0u;
+        uint64_t fmask;
+
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_X8R8G8B8, k_jetz_flags, 0u, false, 0u, 1u);
+        CHECK(T, stale == 1ULL, "expected stale=1 after write");
+
+        /* Explicit readback clears bit -> later invalidate is a no-op */
+        vmsvga3d_d3d9_mob_stale_clear_subresource(&stale, 0u);
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_X8R8G8B8, k_jetz_flags, 0u, false, 1u, true, 0u);
+        CHECK(T, fmask == 0ULL, "expected no flush after explicit readback");
+
+        /* Partial UPDATE_GB_IMAGE must preserve stale bit */
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_X8R8G8B8, k_jetz_flags, 0u, false, 0u, 1u);
+        vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, 0u, false);
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_X8R8G8B8, k_jetz_flags, 0u, false, 1u, true, 0u);
+        CHECK(T, fmask == 1ULL, "partial update must preserve stale bit");
+
+        /* Full UPDATE_GB_IMAGE must clear stale bit */
+        vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, 0u, true);
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_X8R8G8B8, k_jetz_flags, 0u, false, 1u, true, 0u);
+        CHECK(T, fmask == 0ULL, "full update must clear stale bit");
+    }
+
+    /*
+     * 3. Multi-subresource targeting (INVALIDATE_GB_IMAGE vs SURFACE) and
+     *    64-subresource boundary safety.
+     */
+    {
+        uint64_t stale = 0u;
+        uint64_t fmask;
+
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 0u, 64u);
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 2u, 64u);
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 63u, 64u);
+        /* Out-of-range subresource 64 must be safely ignored */
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 64u, 70u);
+        CHECK(T, stale == ((1ULL << 0) | (1ULL << 2) | (1ULL << 63)),
+              "unexpected multi-subresource mask 0x%" PRIx64, stale);
+
+        /* Single-subresource invalidate hits only sub 2 */
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 64u, false, 2u);
+        CHECK(T, fmask == (1ULL << 2),
+              "single invalidate sub=2 got 0x%" PRIx64, fmask);
+        vmsvga3d_d3d9_mob_stale_clear_subresource(&stale, 2u);
+
+        /* Clean subresource 1 yields 0 */
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 64u, false, 1u);
+        CHECK(T, fmask == 0ULL, "clean sub=1 yielded 0x%" PRIx64, fmask);
+
+        /* Entire-surface invalidate flushes remaining {0, 63} */
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 64u, true, 0u);
+        CHECK(T, fmask == ((1ULL << 0) | (1ULL << 63)),
+              "entire invalidate remaining got 0x%" PRIx64, fmask);
+
+        /* Subresource >= mip_count must be masked out */
+        fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+            stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false, 4u, true, 0u);
+        CHECK(T, fmask == (1ULL << 0),
+              "mip_count=4 clamp got 0x%" PRIx64, fmask);
+    }
+
+    /*
+     * 4. Strict exclusions: SVGA3D_BUFFER, depth/stencil formats & flags,
+     *    non-guest-backed, MSAA, and D3D11/vGPU10-resident surfaces.
+     */
+    {
+        static const SVGA3dSurfaceFormat k_ds_formats[] = {
+            SVGA3D_Z_D16, SVGA3D_Z_D24S8, SVGA3D_Z_D24X8, SVGA3D_Z_D32,
+            SVGA3D_Z_D15S1, SVGA3D_Z_DF16, SVGA3D_Z_DF24, SVGA3D_Z_D24S8_INT,
+            SVGA3D_D16_UNORM, SVGA3D_D24_UNORM_S8_UINT, SVGA3D_D32_FLOAT,
+            SVGA3D_D32_FLOAT_S8X24_UINT,
+        };
+        uint32_t i;
+        uint64_t stale = 0u;
+
+        /* Vertex/index buffer (PES 3 path) */
+        vmsvga3d_d3d9_mob_stale_mark_subresource(
+            &stale, true, SVGA3D_BUFFER, 0u, 0u, false, 0u, 1u);
+        CHECK(T, stale == 0ULL, "SVGA3D_BUFFER must never be marked stale");
+        CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                     1ULL, true, SVGA3D_BUFFER, 0u, 0u, false, 1u, true, 0u) == 0ULL,
+              "SVGA3D_BUFFER must never flush on invalidate");
+
+        /* Depth/stencil formats */
+        for (i = 0u; i < (uint32_t)(sizeof(k_ds_formats) / sizeof(k_ds_formats[0])); i++) {
+            stale = 0u;
+            vmsvga3d_d3d9_mob_stale_mark_subresource(
+                &stale, true, k_ds_formats[i], 0u, 0u, false, 0u, 1u);
+            CHECK(T, stale == 0ULL, "depth format %u must not be marked stale",
+                  (unsigned)k_ds_formats[i]);
+            CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                         1ULL, true, k_ds_formats[i], 0u, 0u, false, 1u, true, 0u) == 0ULL,
+                  "depth format %u must never flush", (unsigned)k_ds_formats[i]);
+        }
+
+        /* Depth/stencil flags on color format */
+        CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                     true, SVGA3D_R5G6B5, SVGA3D_SURFACE_HINT_DEPTHSTENCIL, 0u, false),
+              "HINT_DEPTHSTENCIL must be ineligible");
+        CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                     true, SVGA3D_R5G6B5, SVGA3D_SURFACE_BIND_DEPTH_STENCIL, 0u, false),
+              "BIND_DEPTH_STENCIL must be ineligible");
+
+        /* Non-guest-backed, MSAA, D3D11-resident */
+        CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                     false, SVGA3D_R5G6B5, 0u, 0u, false),
+              "non-guest-backed must be ineligible");
+        CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                     true, SVGA3D_R5G6B5, 0u, 4u, false),
+              "MSAA surface must be ineligible");
+        CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                     true, SVGA3D_R5G6B5, 0u, 0u, true),
+              "D3D11-resident surface must be ineligible");
+        /* Even if stale bit was previously set, D3D11 residency suppresses flush */
+        CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                     1ULL, true, SVGA3D_R5G6B5, 0u, 0u, true, 1u, true, 0u) == 0ULL,
+              "D3D11-resident surface must never flush");
+    }
+
+    /*
+     * 5. Randomized differential model across 8 subresources (2000 ops):
+     *    Verify guest MOB always observes current GPU contents on invalidate
+     *    and never triggers redundant flushes for clean subresources.
+     */
+    {
+        uint64_t rng = g_seed ^ 0xD3D9C0BE01ULL;
+        uint64_t stale = 0u;
+        uint32_t gpu_val[8] = {0};
+        uint32_t mob_val[8] = {0};
+        uint32_t step;
+
+        for (step = 0u; step < 2000u; step++) {
+            uint32_t op = (uint32_t)(xorshift64(&rng) % 7u);
+            uint32_t sub = (uint32_t)(xorshift64(&rng) & 7u);
+            uint32_t next_val = step + 1u;
+
+            if (op == 0u || op == 1u) {
+                /* D3D9 draw / clear / surface_copy writes GPU */
+                gpu_val[sub] = next_val;
+                vmsvga3d_d3d9_mob_stale_mark_subresource(
+                    &stale, true, SVGA3D_R5G6B5, k_jetz_flags, 0u, false,
+                    sub, 8u);
+            } else if (op == 2u) {
+                /* Explicit READBACK_GB_IMAGE */
+                mob_val[sub] = gpu_val[sub];
+                vmsvga3d_d3d9_mob_stale_clear_subresource(&stale, sub);
+            } else if (op == 3u) {
+                /* Full UPDATE_GB_IMAGE: guest MOB overwrites GPU */
+                mob_val[sub] = next_val;
+                gpu_val[sub] = mob_val[sub];
+                vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, sub, true);
+            } else if (op == 4u) {
+                /* Partial UPDATE_GB_IMAGE: MOB differs outside box */
+                vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, sub, false);
+            } else {
+                /* INVALIDATE_GB_SURFACE (op==5) or INVALIDATE_GB_IMAGE (op==6) */
+                bool entire = (op == 5u);
+                uint64_t fmask = vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                    stale, true, SVGA3D_R5G6B5, k_jetz_flags, 0u, false,
+                    8u, entire, sub);
+                uint32_t s_idx;
+
+                for (s_idx = 0u; s_idx < 8u; s_idx++) {
+                    if ((fmask & (1ULL << s_idx)) != 0ULL) {
+                        CHECK(T, (stale & (1ULL << s_idx)) != 0ULL,
+                              "step %u: flushed non-stale sub %u", step, s_idx);
+                        mob_val[s_idx] = gpu_val[s_idx];
+                        vmsvga3d_d3d9_mob_stale_clear_subresource(&stale, s_idx);
+                    }
+                }
+
+                if (entire) {
+                    for (s_idx = 0u; s_idx < 8u; s_idx++) {
+                        CHECK(T, mob_val[s_idx] == gpu_val[s_idx],
+                              "step %u: entire invalidate left sub %u stale (mob=%u gpu=%u)",
+                              step, s_idx, mob_val[s_idx], gpu_val[s_idx]);
+                    }
+                } else {
+                    CHECK(T, mob_val[sub] == gpu_val[sub],
+                          "step %u: single invalidate left sub %u stale (mob=%u gpu=%u)",
+                          step, sub, mob_val[sub], gpu_val[sub]);
+                }
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1701,6 +1966,7 @@ int main(int argc, char **argv)
     test_randomized_vgpu9_stress();
     test_diag_texture_mip0_stats();
     test_diag_vertex_sampling();
+    test_d3d9_gb_invalidate_mob_coherence();
 
     if (g_failures != 0u) {
         fprintf(stderr, "test_vmsvga_vgpu9_legacy: %u failure(s) (seed=0x%"

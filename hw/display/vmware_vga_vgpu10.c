@@ -12487,6 +12487,10 @@ static bool vmsvga3d_d3d10_update_subresource_live_impl(
         surface->d3d11_indirect_args_shadow_authoritative = true;
     }
 
+    vmsvga3d_d3d9_mob_stale_on_gb_update(
+        &surface->d3d9_color_mob_stale_mask, command->subResource,
+        full_image_update);
+
 #if VMVGA_TRACE_DEEP_GB_UPDATE
     VMVGA_TRACE_LOCAL(
         VMVGA_TRACE_3D,
@@ -13129,9 +13133,14 @@ static bool vmsvga3d_d3d10_readback_subresource_live(
     image = &surface->mips[command->subResource];
     if (vmsvga3d_video_planar(surface->format) &&
         !vmsvga3d_dxvk_d3d11_surface_resident(surface->dxvk_surface)) {
-        return vmsvga3d_video_mob_transfer_live(
+        bool ok = vmsvga3d_video_mob_transfer_live(
             s, &entry, mob, surface, image, command->subResource,
             NULL, true, false);
+        if (ok) {
+            vmsvga3d_d3d9_mob_stale_clear_subresource(
+                &surface->d3d9_color_mob_stale_mask, command->subResource);
+        }
+        return ok;
     }
     if (image->data == NULL || image->pitch == 0 || image->plane_size == 0 ||
         image->data_size == 0 || image->plane_size % image->pitch != 0 ||
@@ -13195,6 +13204,9 @@ static bool vmsvga3d_d3d10_readback_subresource_live(
             s, command->sid, 0, &full_box,
             image->data, image->data_size, image->pitch);
     }
+
+    vmsvga3d_d3d9_mob_stale_clear_subresource(
+        &surface->d3d9_color_mob_stale_mask, command->subResource);
 
     VMVGA_TRACE_LOCAL(
         VMVGA_TRACE_3D,
