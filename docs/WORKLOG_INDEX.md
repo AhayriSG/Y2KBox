@@ -40,6 +40,7 @@ It is not a second worklog or a source of current project status.
 | Need for Speed Underground 2 performance and rendering | 140–153, 157, 169–172 | Minimap flicker, in-game profiling, TCG/VMVGA optimizations, replay-mode reliability and performance regressions |
 | Hitman 2: Silent Assassin rendering and performance | 66–67, 115, 151–152, 199–200 | D3D8 shader compatibility, Sicily transition/readback behavior and later display-path improvements |
 | Joint Operations rendering and compatibility | 138–139, 203–207 | Environment-map/glass investigation, missing-water analysis, NaN vertex data and MMX/SSE architectural fixes |
+| RTC, timer synchronization and audio/animation pacing | 225 | `-rtc clock=vm,driftfix=slew`, lost RTC IRQ 8 ticks under BQL stalls, `i8259` delivery reporting for PIC guests |
 | CI workflows, agent guidance and documentation continuity | 35–36, 81–98, 111, 114–117, 175–186, 201, 205, 210, 216, 222 | Markdown-only CI behavior, verification workflow design, task-status conventions, shared agent rules and handoff/documentation changes |
 
 ## Related project documents
