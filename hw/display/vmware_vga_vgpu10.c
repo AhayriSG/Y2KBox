@@ -12286,11 +12286,17 @@ static bool vmsvga3d_d3d10_update_subresource_live_impl(
     }
 
     /* A partial guest update must not overwrite newer D3D9-rendered pixels
-     * outside the box with stale CPU-shadow contents.  Preserve the complete
-     * GPU image first, then overlay the requested MOB region below. */
-    if (d3d9_resident && !full_image_update &&
+     * outside the box with stale CPU-shadow contents.  Only preserve when
+     * the subresource has un-readback D3D9 GPU writes (or is outside the
+     * stale-mask tracking domain, where we fall back conservatively). */
+    if (d3d9_resident &&
         (d3d9_info.resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_TEXTURE ||
-         d3d9_info.resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_SURFACE)) {
+         d3d9_info.resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_SURFACE) &&
+        vmsvga3d_d3d9_gb_update_needs_preserve(
+            surface->d3d9_color_mob_stale_mask, surface->guest_backed,
+            surface->format, surface->surface_flags,
+            surface->multisample_count, d3d11_resident, surface->mip_count,
+            command->subResource, full_image_update)) {
         perf_preserve_start = qemu_perf_stats_begin(
             QEMU_PERF_VMVGA_GB_UPDATE_PRESERVE);
         d3d9_result = vmsvga3d_d3d9_runtime_readback_surface_image(

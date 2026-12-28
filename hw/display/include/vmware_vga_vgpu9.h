@@ -692,6 +692,12 @@ uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
     bool d3d11_resident, uint32_t mip_count, bool entire_surface,
     uint32_t subresource);
 
+bool vmsvga3d_d3d9_gb_update_needs_preserve(
+    uint64_t stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t mip_count, uint32_t subresource,
+    bool full_image_update);
+
 /*
  * Legacy vGPU9 guest drivers (e.g. Windows XP vmx_fb.dll) define D3D9 3D
  * volume textures with base.depth > 1 without setting SVGA3D_SURFACE_VOLUME.

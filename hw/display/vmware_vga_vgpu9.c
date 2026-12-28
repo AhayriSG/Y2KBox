@@ -3945,6 +3945,26 @@ uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
     return stale_mask & (UINT64_C(1) << subresource);
 }
 
+bool vmsvga3d_d3d9_gb_update_needs_preserve(
+    uint64_t stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t mip_count, uint32_t subresource,
+    bool full_image_update)
+{
+    if (full_image_update) {
+        return false;
+    }
+
+    if (!vmsvga3d_d3d9_mob_color_coherence_eligible(
+            guest_backed, format, surface_flags, multisample_count,
+            d3d11_resident) ||
+        subresource >= 64u || subresource >= mip_count) {
+        return true;
+    }
+
+    return (stale_mask & (UINT64_C(1) << subresource)) != 0u;
+}
+
 bool vmsvga3d_surface_is_implicit_volume(
     SVGA3dSurfaceAllFlags surface_flags, SVGA3dSurfaceFormat format,
     uint32_t depth, uint32_t array_elements)

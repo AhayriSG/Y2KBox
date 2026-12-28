@@ -2272,6 +2272,123 @@ static void test_cubemap_volume_dirty_mark_and_implicit_volume(void)
     }
 }
 
+static void test_d3d9_gb_update_preserve_policy(void)
+{
+    static const char T[] = "d3d9_gb_update_preserve";
+    const SVGA3dSurfaceAllFlags k_tex_flags = SVGA3D_SURFACE_HINT_TEXTURE;
+    const SVGA3dSurfaceAllFlags k_rt_flags =
+        SVGA3D_SURFACE_HINT_TEXTURE | SVGA3D_SURFACE_HINT_RENDERTARGET;
+    const SVGA3dSurfaceAllFlags k_ds_flags =
+        SVGA3D_SURFACE_HINT_DEPTHSTENCIL | SVGA3D_SURFACE_BIND_DEPTH_STENCIL;
+    uint64_t stale = 0u;
+    uint32_t iter;
+
+    /* Non-GPU-written texture (e.g. Battlefield 2 dynamic HUD font atlas):
+     * partial updates must skip full-surface preserve readbacks. */
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 1u, 0u, false),
+          "clean partial texture update must not require preserve");
+
+    /* Full-image update never requires preserve, even when stale or ineligible. */
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 UINT64_MAX, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 1u, 0u, true),
+          "full-image stale RT update must not require preserve");
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_rt_flags, 4u, false,
+                 1u, 0u, true),
+          "full-image MSAA update must not require preserve");
+
+    /* GPU color write marks subresource stale: partial update MUST preserve,
+     * and unrelated subresources remain preserve-free. */
+    vmsvga3d_d3d9_mob_stale_mark_subresource(
+        &stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false, 1u, 4u);
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 0u, false),
+          "clean mip 0 must not require preserve when only mip 1 is stale");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 1u, false),
+          "stale mip 1 must require preserve on partial update");
+
+    /* Partial update keeps stale bit set; full update or readback clears it. */
+    vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, 1u, false);
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 1u, false),
+          "partial update must keep stale bit set");
+    vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, 1u, true);
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 1u, false),
+          "full update must clear stale bit and drop preserve requirement");
+
+    /* MOB rebind clears stale mask so old-MOB pixels are not preserved. */
+    vmsvga3d_d3d9_mob_stale_mark_subresource(
+        &stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false, 0u, 1u);
+    vmsvga3d_d3d9_mob_stale_on_gb_bind(&stale, 10u, 11u);
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 1u, 0u, false),
+          "MOB rebind must clear stale mask");
+
+    /* Ineligible / out-of-range subresources must preserve conservatively. */
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, false, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 1u, 0u, false),
+          "non-guest-backed partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags, 4u, false,
+                 1u, 0u, false),
+          "MSAA partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_Z_D24S8, k_ds_flags, 0u, false,
+                 1u, 0u, false),
+          "depth-stencil partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags | SVGA3D_SURFACE_VOLUME,
+                 0u, false, 1u, 0u, false),
+          "volume partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 66u, 64u, false),
+          "subresource >= 64 partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 2u, 2u, false),
+          "subresource >= mip_count partial update must preserve conservatively");
+
+    /* Differential property check across 2,000 random surface states. */
+    {
+        uint64_t rng = g_seed ^ UINT64_C(0x9e3779b97f4a7c15);
+        for (iter = 0u; iter < 2000u; iter++) {
+            bool gb = (xorshift64(&rng) & 1u) != 0u;
+            bool d3d11 = (xorshift64(&rng) & 7u) == 0u;
+            bool full = (xorshift64(&rng) & 3u) == 0u;
+            uint32_t msaa = (xorshift64(&rng) & 3u) == 0u ? 4u : 0u;
+            uint32_t mips = 1u + (uint32_t)(xorshift64(&rng) % 70u);
+            uint32_t sub = (uint32_t)(xorshift64(&rng) % (mips + 2u));
+            uint64_t mask = xorshift64(&rng);
+            SVGA3dSurfaceAllFlags flags =
+                (xorshift64(&rng) & 3u) == 0u
+                    ? (k_tex_flags | SVGA3D_SURFACE_VOLUME)
+                    : k_tex_flags;
+            bool got = vmsvga3d_d3d9_gb_update_needs_preserve(
+                mask, gb, SVGA3D_X8R8G8B8, flags, msaa, d3d11, mips, sub, full);
+            bool eligible = vmsvga3d_d3d9_mob_color_coherence_eligible(
+                gb, SVGA3D_X8R8G8B8, flags, msaa, d3d11);
+            bool expected = !full &&
+                (!eligible || sub >= 64u || sub >= mips ||
+                 ((mask >> sub) & 1ULL) != 0ULL);
+            CHECK(T, got == expected,
+                  "iter=%u: preserve mismatch got=%d expected=%d",
+                  iter, (int)got, (int)expected);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -2291,6 +2408,7 @@ int main(int argc, char **argv)
     test_diag_vertex_sampling();
     test_d3d9_gb_invalidate_mob_coherence();
     test_cubemap_volume_dirty_mark_and_implicit_volume();
+    test_d3d9_gb_update_preserve_policy();
 
     if (g_failures != 0u) {
         fprintf(stderr, "test_vmsvga_vgpu9_legacy: %u failure(s) (seed=0x%"
