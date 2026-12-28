@@ -2675,6 +2675,7 @@ enum {
     D3D9_SHADER_REG_INPUT = 1u,
     D3D9_SHADER_REG_ADDR = 3u,
     D3D9_SHADER_REG_RASTOUT = 4u,
+    D3D9_SHADER_REG_COLOROUT = 8u,
     D3D9_SHADER_REG_SAMPLER = 10u,
     D3D9_SHADER_RASTOUT_FOG = 1u,
     D3D9_SHADER_RASTOUT_PTS = 2u,
@@ -2688,6 +2689,7 @@ enum {
     D3D9_SHADER_WRITEMASK_XY = 0x00030000u,
     D3D9_SHADER_WRITEMASK_XYZ = 0x00070000u,
     D3D9_SHADER_WRITEMASK_ALL = 0x000F0000u,
+    D3D9_SHADER_DSTMOD_PARTIALPRECISION = 0x00200000u,
     D3D9_SHADER_SWIZZLE_SHIFT = 16u,
     D3D9_SHADER_SWIZZLE_MASK = 0x00FF0000u,
     D3D9_SHADER_SWIZZLE_NONE = 0xE4u,
@@ -3451,6 +3453,17 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                         D3D9_SHADER_REG_ADDR) {
                     k++;
                 }
+            } else if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL &&
+                       major >= 2u && k == 0u &&
+                       vmsvga3d_d3d9_shader_reg_type(tok) ==
+                           D3D9_SHADER_REG_COLOROUT &&
+                       (tok & D3D9_SHADER_DSTMOD_PARTIALPRECISION) != 0u) {
+                /*
+                 * D3D9 SM 2.0+ forbids destination modifiers (including _pp)
+                 * on output color registers oC#.  _pp is an ignorable
+                 * precision hint, so stripping it preserves exact semantics.
+                 */
+                dst[out_len++] = tok & ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
             } else {
                 dst[out_len++] = tok;
             }
