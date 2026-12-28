@@ -3796,3 +3796,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Full QEMU CI builds and Windows XP re-test on *Battlefield 2* max settings are pending.
 - **Remaining separate issue:**
   - The reload-vs-fire animation mismatch persists on `83b5b63` and remains tied to single-digit FPS CPU/TCG pacing (`~8.8 FPS`, `72.5%` JIT); this shader fix targets the dropped terrain/model/enemy draws and does not claim to resolve the reload-vs-fire mismatch.
+
+### Follow-up: `9cad4bd` *Battlefield 2* captures (`021937` / `021955`) — `oC0_pp` alone insufficient
+
+- **Post-fix captures (`Battlefield 2/9cad4bd`, max settings):**
+  - `y2kbox-log-20261229-021937.log.gz` (5,000 ms): `1,783 / 20,329` dropped draws (`8.8%`, all `stage=apply-shaders`), 7 failing `ps_2_0` shaders (`60, 62, 507, 3028, 3030, 3124, 3126`), **`norm_tried=1 norm_hr=0x8876086c`**. `vmvga.gb_update_preserve` = `0 / 0 us`.
+  - `y2kbox-log-20261229-021955.log.gz` (5,000 ms): `1,438 / 18,194` dropped draws (`7.9%`, all `stage=apply-shaders`), 8 failing `ps_2_0` shaders (same 7 plus new **`shid=306`**, `209` dwords, `decls=2`), **`norm_tried=1 norm_hr=0x8876086c`**. `vmvga.gb_update_preserve` = `0 / 0 us`.
+  - Diffs between raw and normalized bytecode confirmed `9cad4bd` stripped `0x802f0800 -> 0x800f0800` (`oC0_pp -> oC0`) on all 8 shaders, proving stripping only `oC0_pp` did not satisfy the Windows `d3d9.dll` validator/driver.
+- **Root-cause narrowing from `shid=306`:**
+  - `shid=306` is a trivial 16-tap blur (`def c16`, `dcl_pp t0.xy`, `dcl_2d s0`, `add`, `texld`, `mul`, `mov`, `end`) with zero `v0`, zero `nrm`/`pow`/`lrp`/`texldp`, zero `_sat`, zero source modifiers, and `bad_bits=[]`.
+  - Across all 8 failing shaders (`306, 60, 62, 507, 3028, 3030, 3124, 3126`), the only remaining non-canonical features shared by all 8 are:
+    1. `def` emitted before `dcl` in the preamble (`first_def=1`, `first_dcl=7/13/19`, `late_decl=[]`).
+    2. `D3DSPDM_PARTIALPRECISION` (`0x00200000`) set on `dcl t#` declarations (`dcl_pp`) and `r#` instruction destinations (`31–48` per shader).
+- **Changes (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: in `vmsvga3d_d3d9_normalize_legacy_shader_bytecode()` for SM 2.0+ pixel shaders (`major >= 2u`), reorder preamble `dcl` instructions before `def`/`defi`/`defb`/comments (preserving relative order within each group, only when a `def` precedes a `dcl` in the preamble), and strip `D3DSPDM_PARTIALPRECISION` (`0x00200000u`) on `dcl` destinations plus `r#`/`oC#` instruction destinations. Preserves `_sat`, `def` constants, source operands, clean `dcl`-before-`def` shaders with comments, and `ps_1_x`.
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: updated `test_bf2_ps20_oc0_partial_precision()` with verbatim `shid=306`, `shid=60`, `shid=507`, and `shid=3126` bytecode from `9cad4bd`, verifying strict `dcl`-before-`def` ordering, zero remaining `_pp` bits, idempotency, `_sat` preservation, leading-comment clean-shader no-op, and `ps_1_4` exclusion.
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
+  - Full QEMU CI builds and Windows XP re-test are pending. If Windows `d3d9.dll` still rejects canonical `dcl`-first, `_pp`-free `shid=306` with `0x8876086c`, next step is inspecting host `d3d9.dll`/driver caps and `CreatePixelShader` environment rather than bytecode modifiers.
