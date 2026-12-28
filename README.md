@@ -22,6 +22,8 @@ Projects such as 86Box do an excellent job emulating a wide range of earlier PC
 hardware, thanks to the dedication and talent of their contributors. MartyPC
 deserves recognition as well for its work on cycle-accurate emulation.
 
+For those interested in a related project, [2KSBox](https://github.com/Roboport-Tecnologia/2ksbox) is another effort worth checking out.
+
 <table>
   <tr>
     <td align="center">
