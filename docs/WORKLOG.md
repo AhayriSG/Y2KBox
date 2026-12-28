@@ -3776,3 +3776,23 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Follow-up notes:**
   - Eliminating redundant `gb_update_preserve` readbacks saves ~`172.6 ms` per `4.45 s` (~`3.9%`) in *Battlefield 2*, but will not by itself eliminate single-digit FPS or the reload-vs-fire mismatch (larger remaining costs are guest TCG `57.7%` and `ntdll` SRWLock contention `17.8%` across `qemu_mutex_lock_impl` / `tb_invalidate_phys_range_fast`).
   - *Hitman 2* Sicily intro fade (`#24`) remains an unrelated unthrottled `1,341 FPS` case; revisit separately if needed.
+
+### Follow-up: `83b5b63` *Battlefield 2* max-settings capture & `ps_2_0` `oC0_pp` shader rejection
+
+- **Post-fix capture (`Battlefield 2/83b5b63`, `y2kbox-log-20261229-014659.log.gz` / `.png`, MAX settings incl. Terrain = Max, 5,000 ms, ~8.8 FPS / 44 frames):**
+  - **PR #68 `gb_update_preserve` fix verified effective:** `vmvga.gb_update_preserve` dropped from `87` calls / `172.6 ms` (`82040c8`) to **`0` calls / `0 us`**; `SVGA_3D_CMD_UPDATE_GB_IMAGE` dropped from `180.5 ms` (`max_us=2261`) to **`5.27 ms` (`max_us=89`)**.
+  - **PR #67 RTC fix verified effective:** `0x0070/0x0071` = `10,242` in `5,000 ms` (`2,048.4/s`, exact `1,024 Hz x 2`).
+  - **Remaining CPU/TCG profile:** `jit=72.5%` (`cpl3=64.2%`, `cpl0=8.3%`), `qemu_c=17.1%`, `os_dll=10.4%` (`memset+0x3300` `8.74%`, `NtWaitForAlertByThreadId` `0.68%`). `audio.mix_out`: `490` (`max_gap=15.15 ms`), `audio.sdl_callback_out`: `431` (`max_gap=20.01 ms`).
+- **Root cause of black terrain/models & missing enemy at MAX settings (`Y2KBox-Compatibility#1`):**
+  - Low-settings capture `82040c8` had `0` shader failures and `0` dropped draws.
+  - Max-settings capture `83b5b63` (`1024x768`: `36.7%` black pixels overall, `69.2%` black in bottom half) dropped **`1,274 / 15,791` draws (`8.1%`)**, all with `VMVGA-D3D9-DRAW fail cid=1 stage=apply-shaders`.
+  - All 7 failing shaders are `ps_2_0` (`ver=0xffff0200`, `stage=2`), returning `raw_hr=0x8876086c` (`D3DERR_INVALIDCALL`) with `norm_tried=0`: `shid=63` (`219` dwords, terrain splat), `shid=65` (`185`, terrain splat), `shid=509` (`174`), `shid=3030` (`210`), `shid=3032` (`210`), `shid=3126` (`245`, shadow-mapped object/character shader), and `shid=3128` (`245`).
+  - Bytecode audit confirmed all 7 shaders satisfy SM 2.0 instruction/register/constant/sampler limits and end with `0x02000001, 0x802f0800, 0x80e40000` (`mov oC0_pp, r0`), setting `D3DSPDM_PARTIALPRECISION` (`0x00200000`) on `D3DSPR_COLOROUT` (`oC0`, reg type `8`). D3D9 SM 2.0+ forbids destination modifiers on `oC#` output color registers, and `_pp` is an ignorable precision hint.
+- **Changes (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: added `D3D9_SHADER_REG_COLOROUT` (`8u`) and `D3D9_SHADER_DSTMOD_PARTIALPRECISION` (`0x00200000u`); in `vmsvga3d_d3d9_normalize_legacy_shader_bytecode()`, stripped `_pp` on `oC#` destination operands for SM 2.0+ pixel shaders (`major >= 2u`). Leaves `r#_pp`, `dcl t#_pp`, `_sat`, and `ps_1_x` untouched. Because normalization only runs after raw `CreatePixelShader()` fails, if native Windows `d3d9.dll` still rejects any shader after stripping `oC0_pp`, existing diagnostics will log `norm_tried=1 norm_hr=0x...` plus both raw and normalized bytecode.
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: added `test_bf2_ps20_oc0_partial_precision()` with verbatim captured `shid=63`, `shid=509`, and `shid=3126` bytecode, idempotency checks, and edge cases (`oC0` clean, `oC0_sat`, `oC0_sat_pp`, `oC1_pp`, `r0_pp`, `ps_1_4 oC0_pp`).
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
+  - Full QEMU CI builds and Windows XP re-test on *Battlefield 2* max settings are pending.
+- **Remaining separate issue:**
+  - The reload-vs-fire animation mismatch persists on `83b5b63` and remains tied to single-digit FPS CPU/TCG pacing (`~8.8 FPS`, `72.5%` JIT); this shader fix targets the dropped terrain/model/enemy draws and does not claim to resolve the reload-vs-fire mismatch.
