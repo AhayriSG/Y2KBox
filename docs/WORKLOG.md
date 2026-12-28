@@ -3750,3 +3750,29 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `hw/intc/i8259.c`: report unmasked `0->1` IRR transitions via `kvm_report_irq_delivered(1)` (excluding masked lines and master cascade IRQ 2) so `driftfix=slew` cannot accumulate `irq_coalesced` unboundedly on PIC-only (`hal.dll`/`halacpi.dll`) guests. APIC guests already call `kvm_report_irq_delivered()` in `hw/intc/apic.c`.
 - **Follow-up lead (intentionally unchanged for clean A/B):** `audio/audio-mixeng-be.c` re-arms its mixing timer relative to `qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->period_ticks`, causing `audio.mix_out` to slip from `~99/s` (BF2) to `~87/s` (`cod2_619d10c` D3D7, `max_us=19,241`). Left untouched here since SDL's buffer absorbed it in captured logs; revisit if *Battlefield 2* heavy-firefight audio desync persists after this fix.
 - **Runtime status:** Pending GitHub Actions CI build and owner Windows XP re-test (*Call of Duty 2* Commissar Letlev dialogue/animation sync, plus *Battlefield 2* firefight and *Hitman 2* Sicily intro if symptoms persist).
+
+## Session 226 — Battlefield 2 & Hitman 2 post-PR #67 capture audit and skip redundant D3D9 partial GB-update preserve readbacks
+- **Trigger:** Post-PR #67 (`82040c8`) owner captures in `AhayriSG/Y2KBox-logs`:
+  - *Battlefield 2* (`Battlefield 2/82040c8/y2kbox-log-20261229-002119.log.gz`, `4447 ms`, `44` frames / `9.9 FPS`): firing allowed while reload animation is still playing during single-digit FPS moments.
+  - *Hitman 2: Silent Assassin* (`Hitman 2 - Silent Assassin/82040c8/y2kbox-log-20261229-003607.log.gz`, `5001 ms`, `6707` frames / `1341 FPS`): Sicily intro text fades in slowly after aggressively pressing Esc to skip dev logos (`AhayriSG/Y2KBox-Compatibility#24`).
+- **PR #67 verification & correlation finding:**
+  - **PR #67 eliminated RTC tick loss in both captures:**
+    - *Battlefield 2* (`82040c8`): `0x0070`/`0x0071=9,108` in `4447 ms` (**`2,048.1/s`**, exact `1,024 Hz x 2`, 0% lost).
+    - *Hitman 2* (`82040c8`): `0x0070`/`0x0071=640` in `5001 ms` (**`128.0/s`**, exact `64 Hz x 2`, 0% lost).
+    - SDL audio runs steadily at host real time in both (`86.1/s` BF2, `86.0/s` HM2); ACPI PM timer (`0x0608`), PIT, and LAPIC timer run on `QEMU_CLOCK_VIRTUAL`.
+  - **Not correlated by a shared host timer/sync bug:**
+    - *Battlefield 2* is CPU/TCG/lock-bound at **9.9 FPS** (`~101 ms/frame`, `jit=57.7%`, `qemu_c=22.7%`, `os_dll=19.6%` with `ntdll.dll!memset+0x3300` `12.41%` and `NtWaitForAlertByThreadId` `5.42%`). The reload-vs-fire mismatch is consistent with low-FPS frame pacing allowing the weapon state timer to complete before the visual reload animation finishes rendering.
+    - *Hitman 2* is an unthrottled 3-draw fade loop at **1,341 FPS** (`0.745 ms/frame`, `vmvga.fifo_run=1,794 ms`, `NtWaitForAlertByThreadId=36.18%`, `0x0608=25,874` reads, `target_i386_helper_rdtsc=0.28%`, `retired-ready=537`).
+- **Concrete host-side bug fixed (`vmvga.gb_update_preserve`):**
+  - `vmsvga3d_d3d10_update_subresource_live()` (`hw/display/vmware_vga_vgpu10.c`) unconditionally triggered a full-surface synchronous D3D9 GPU readback on every partial `UPDATE_GB_IMAGE`, ignoring `surface->d3d9_color_mob_stale_mask`.
+  - In *Battlefield 2* `82040c8`, all **87** calls (`172.6 ms`, ~`2.0 ms/call`, `3.9%` of capture wall time) hit non-render-target `512x1024` HUD textures `sid=28` (`80`) and `sid=30` (`7`) on tiny partial glyph updates (e.g. `2x11`, `6x11`, `8x11`). Neither surface was ever bound as a render target (`rt0` was only `25, 1, 5, 2`).
+- **Changes:**
+  - `hw/display/include/vmware_vga_vgpu9.h`, `hw/display/vmware_vga_vgpu9.c`: added pure helper `vmsvga3d_d3d9_gb_update_needs_preserve()`. Returns `false` for full-image updates; conservatively returns `true` for ineligible surfaces (non-GB, MSAA, volume, depth/stencil, D3D11) or `subresource >= 64 / >= mip_count`; otherwise checks `(stale_mask & (1ULL << subresource)) != 0`.
+  - `hw/display/vmware_vga_vgpu10.c`: gated `vmvga.gb_update_preserve` readback on `vmsvga3d_d3d9_gb_update_needs_preserve()`.
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: added `test_d3d9_gb_update_preserve_policy()` covering clean textures, full-image updates, per-subresource stale tracking, partial vs full updates, MOB rebind, conservative exclusions/bounds, and a 2,000-iteration differential property check.
+- **Verification:**
+  - Compiled and ran `test_vmsvga_vgpu9_legacy` locally under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`): all passed.
+  - Full QEMU Linux/Windows builds remain on GitHub Actions CI.
+- **Follow-up notes:**
+  - Eliminating redundant `gb_update_preserve` readbacks saves ~`172.6 ms` per `4.45 s` (~`3.9%`) in *Battlefield 2*, but will not by itself eliminate single-digit FPS or the reload-vs-fire mismatch (larger remaining costs are guest TCG `57.7%` and `ntdll` SRWLock contention `17.8%` across `qemu_mutex_lock_impl` / `tb_invalidate_phys_range_fast`).
+  - *Hitman 2* Sicily intro fade (`#24`) remains an unrelated unthrottled `1,341 FPS` case; revisit separately if needed.
