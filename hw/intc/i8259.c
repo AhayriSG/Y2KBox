@@ -24,6 +24,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/intc/i8259.h"
+#include "hw/intc/kvm_irqcount.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/isa/isa.h"
@@ -140,6 +141,7 @@ static void i8259_set_irq(void *opaque, int irq, int level)
 {
     I8259CommonState *cs = opaque;
     int mask = 1 << irq;
+    uint8_t old_irr = cs->irr;
 
     trace_i8259_set_irq(cs->master, irq, level);
 
@@ -162,6 +164,16 @@ static void i8259_set_irq(void *opaque, int irq, int level)
         } else {
             cs->last_irr &= ~mask;
         }
+    }
+    /*
+     * Report unmasked 0->1 IRR transitions so mc146818rtc driftfix=slew tracks
+     * deliveries on PIC-only guests as well as APIC guests (which already
+     * report in apic_set_irq). Masked PIC lines on IOAPIC guests and the
+     * master cascade input (IRQ 2) are excluded to avoid false positives.
+     */
+    if (level && !(old_irr & mask) && (cs->irr & mask) &&
+        !(cs->imr & mask) && !(cs->master && irq == 2)) {
+        kvm_report_irq_delivered(1);
     }
     i8259_update_irq(cs);
 }
