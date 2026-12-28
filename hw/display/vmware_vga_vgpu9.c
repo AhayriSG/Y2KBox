@@ -3223,6 +3223,123 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
 
     /* Pass 2: emit normalized instructions up to END. */
     pos = 1u;
+    if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL && major >= 2u) {
+        uint32_t preamble_end = 1u;
+        bool saw_def = false;
+        bool reorder_ps_preamble = false;
+
+        while (preamble_end < end_pos) {
+            uint32_t inst = src[preamble_end];
+            uint32_t op = inst & 0xFFFFu;
+            uint32_t param_count;
+
+            if (op == D3D9_SHADER_OP_COMMENT) {
+                preamble_end += 1u + ((inst >> 16) & 0x7FFFu);
+                continue;
+            }
+            if (op != D3D9_SHADER_OP_DCL && op != D3D9_SHADER_OP_DEF &&
+                op != D3D9_SHADER_OP_DEFI && op != D3D9_SHADER_OP_DEFB) {
+                break;
+            }
+            param_count = vmsvga3d_d3d9_shader_inst_params(
+                src, end_pos, preamble_end, major, inst);
+            if (param_count > end_pos - preamble_end - 1u) {
+                return false;
+            }
+            if (op == D3D9_SHADER_OP_DCL) {
+                if (saw_def) {
+                    reorder_ps_preamble = true;
+                }
+            } else {
+                saw_def = true;
+            }
+            preamble_end += 1u + param_count;
+        }
+
+        if (reorder_ps_preamble) {
+            uint32_t phase;
+
+            /*
+             * Some strict D3D9 validators reject ps_2_0+ shaders that place
+             * def/defi/defb before dcl.  Emit all preamble dcl instructions
+             * first, then comments/defs, preserving relative order.
+             */
+            for (phase = 0; phase < 2u; phase++) {
+                uint32_t scan = 1u;
+
+                while (scan < preamble_end) {
+                    uint32_t inst = src[scan];
+                    uint32_t op = inst & 0xFFFFu;
+                    uint32_t param_count;
+                    uint32_t total;
+                    uint32_t k;
+
+                    if (op == D3D9_SHADER_OP_COMMENT) {
+                        total = 1u + ((inst >> 16) & 0x7FFFu);
+                        if (phase == 1u) {
+                            if (out_len + total >= dst_capacity) {
+                                return false;
+                            }
+                            memcpy(&dst[out_len], &src[scan],
+                                   (size_t)total * sizeof(uint32_t));
+                            out_len += total;
+                        }
+                        scan += total;
+                        continue;
+                    }
+
+                    param_count = vmsvga3d_d3d9_shader_inst_params(
+                        src, preamble_end, scan, major, inst);
+                    if (param_count > preamble_end - scan - 1u) {
+                        return false;
+                    }
+                    total = 1u + param_count;
+
+                    if (phase == 0u && op == D3D9_SHADER_OP_DCL) {
+                        if (out_len + total >= dst_capacity) {
+                            return false;
+                        }
+                        dst[out_len++] = inst;
+                        if (param_count >= 2u) {
+                            uint32_t semantic = src[scan + 1u] |
+                                                D3D9_SHADER_PARAM_BIT;
+                            uint32_t dest = src[scan + 2u] |
+                                            D3D9_SHADER_PARAM_BIT;
+                            uint32_t reg_type =
+                                vmsvga3d_d3d9_shader_reg_type(dest);
+
+                            if (reg_type == D3D9_SHADER_REG_SAMPLER &&
+                                ((semantic >> 27) & 0xFu) ==
+                                    D3D9_SHADER_SAMP_2D_SHADOW) {
+                                semantic = (semantic & ~(0xFu << 27)) |
+                                           (D3D9_SHADER_SAMP_2D << 27);
+                            }
+                            dest &= ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
+                            dst[out_len++] = semantic;
+                            dst[out_len++] = dest;
+                            for (k = 2u; k < param_count; k++) {
+                                dst[out_len++] = src[scan + 1u + k];
+                            }
+                        } else {
+                            memcpy(&dst[out_len], &src[scan + 1u],
+                                   (size_t)param_count * sizeof(uint32_t));
+                            out_len += param_count;
+                        }
+                    } else if (phase == 1u && op != D3D9_SHADER_OP_DCL) {
+                        if (out_len + total >= dst_capacity) {
+                            return false;
+                        }
+                        memcpy(&dst[out_len], &src[scan],
+                               (size_t)total * sizeof(uint32_t));
+                        out_len += total;
+                    }
+                    scan += total;
+                }
+            }
+
+            pos = preamble_end;
+        }
+    }
     while (pos < end_pos) {
         uint32_t inst = src[pos];
         uint32_t op = inst & 0xFFFFu;
@@ -3334,6 +3451,9 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                            D3D9_SHADER_SAMP_2D_SHADOW) {
                 semantic = (semantic & ~(0xFu << 27)) |
                            (D3D9_SHADER_SAMP_2D << 27);
+            }
+            if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL && major >= 2u) {
+                dest &= ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
             }
 
             dst[out_len++] = semantic;
@@ -3455,13 +3575,17 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                 }
             } else if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL &&
                        major >= 2u && k == 0u &&
-                       vmsvga3d_d3d9_shader_reg_type(tok) ==
-                           D3D9_SHADER_REG_COLOROUT &&
+                       (vmsvga3d_d3d9_shader_reg_type(tok) ==
+                            D3D9_SHADER_REG_COLOROUT ||
+                        vmsvga3d_d3d9_shader_reg_type(tok) ==
+                            D3D9_SHADER_REG_TEMP) &&
                        (tok & D3D9_SHADER_DSTMOD_PARTIALPRECISION) != 0u) {
                 /*
                  * D3D9 SM 2.0+ forbids destination modifiers (including _pp)
-                 * on output color registers oC#.  _pp is an ignorable
-                 * precision hint, so stripping it preserves exact semantics.
+                 * on output color registers oC#, and some validators/drivers
+                 * also reject _pp on pixel shader temps and declarations.
+                 * _pp is an ignorable precision hint, so stripping it
+                 * preserves exact semantics.
                  */
                 dst[out_len++] = tok & ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
             } else {

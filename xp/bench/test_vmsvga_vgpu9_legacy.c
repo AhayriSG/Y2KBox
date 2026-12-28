@@ -2390,15 +2390,52 @@ static void test_d3d9_gb_update_preserve_policy(void)
 }
 
 /*
- * Verbatim Battlefield 2 (max settings) ps_2_0 shaders rejected by native
- * Windows d3d9.dll with D3DERR_INVALIDCALL (0x8876086c).  All 7 failing
- * shaders end with `mov oC0_pp, r0` (0x802f0800), setting
- * D3DSPDM_PARTIALPRECISION on an oC# output color register.
+ * Verbatim Battlefield 2 (max settings, build 9cad4bd) ps_2_0 shaders still
+ * rejected by native Windows d3d9.dll with D3DERR_INVALIDCALL (0x8876086c)
+ * after stripping only oC0_pp.  All 8 failing shaders place def before dcl
+ * and set D3DSPDM_PARTIALPRECISION (_pp) on dcl t#, r#, and oC0.
  */
 static void test_bf2_ps20_oc0_partial_precision(void)
 {
     static const char *T = "bf2_ps20_oc0_partial_precision";
-    static const uint32_t bf2_ps_63[] = {
+    static const uint32_t bf2_ps_306[] = {
+        0xffff0200u, 0x05000051u, 0xa00f0010u, 0x3d800000u, 0x00000000u, 0x00000000u,
+        0x00000000u, 0x0200001fu, 0x80000000u, 0xb0230000u, 0x0200001fu, 0x90000000u,
+        0xa00f0800u, 0x03000002u, 0x80230000u, 0xb0e40000u, 0xa0e40000u, 0x03000002u,
+        0x80230001u, 0xb0e40000u, 0xa0e40001u, 0x03000042u, 0x802f0000u, 0x80e40000u,
+        0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u, 0xa0e40800u, 0x03000002u,
+        0x802f0000u, 0x80e40000u, 0x80e40001u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40002u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40003u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40004u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40005u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40006u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40007u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40008u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40009u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e4000au, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e4000bu, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e4000cu, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e4000du, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e4000eu, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e4000fu, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000005u, 0x802f0000u, 0x80e40000u,
+        0xa0000010u, 0x02000001u, 0x802f0800u, 0x80e40000u, 0x0000ffffu,
+    };
+    static const uint32_t bf2_ps_60[] = {
         0xffff0200u, 0x05000051u, 0xa00f0003u, 0xbf000000u, 0x3f000000u, 0x40800000u,
         0x40000000u, 0x0200001fu, 0x80000000u, 0xb02f0000u, 0x0200001fu, 0x80000000u,
         0xb02f0001u, 0x0200001fu, 0x80000000u, 0xb02f0002u, 0x0200001fu, 0x80000000u,
@@ -2437,7 +2474,7 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         0x80e40000u, 0x03000005u, 0x80270000u, 0x80e40001u, 0x80ff0000u, 0x02000001u,
         0x802f0800u, 0x80e40000u, 0x0000ffffu,
     };
-    static const uint32_t bf2_ps_509[] = {
+    static const uint32_t bf2_ps_507[] = {
         0xffff0200u, 0x05000051u, 0xa00f0008u, 0x3f800000u, 0xbf800000u, 0x40000000u,
         0x42000000u, 0x05000051u, 0xa00f0009u, 0x3f47ae14u, 0x3f051eb8u, 0x3f266666u,
         0x00000000u, 0x0200001fu, 0x80000000u, 0xb0270000u, 0x0200001fu, 0x80000000u,
@@ -2515,11 +2552,11 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         const char *name;
         const uint32_t *code;
         uint32_t dwords;
-        uint32_t oc_idx;
     } cases[] = {
-        { "shid=63", bf2_ps_63, (uint32_t)(sizeof(bf2_ps_63) / 4u), 216u },
-        { "shid=509", bf2_ps_509, (uint32_t)(sizeof(bf2_ps_509) / 4u), 171u },
-        { "shid=3126", bf2_ps_3126, (uint32_t)(sizeof(bf2_ps_3126) / 4u), 242u },
+        { "shid=306", bf2_ps_306, (uint32_t)(sizeof(bf2_ps_306) / 4u) },
+        { "shid=60", bf2_ps_60, (uint32_t)(sizeof(bf2_ps_60) / 4u) },
+        { "shid=507", bf2_ps_507, (uint32_t)(sizeof(bf2_ps_507) / 4u) },
+        { "shid=3126", bf2_ps_3126, (uint32_t)(sizeof(bf2_ps_3126) / 4u) },
     };
     uint32_t i;
 
@@ -2528,7 +2565,11 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         uint32_t out2[512];
         uint32_t out_dwords = 0;
         uint32_t out2_dwords = 0;
-        uint32_t j;
+        uint32_t pos;
+        uint32_t dcl_count = 0;
+        uint32_t def_count = 0;
+        bool saw_def = false;
+        bool saw_exec = false;
         bool changed;
 
         changed = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
@@ -2538,18 +2579,45 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         CHECK(T, out_dwords == cases[i].dwords,
               "%s dwords mismatch got=%u expected=%u",
               cases[i].name, out_dwords, cases[i].dwords);
-        CHECK(T, out[cases[i].oc_idx] == 0x800f0800u,
-              "%s oC0 token got=0x%08x expected=0x800f0800",
-              cases[i].name, out[cases[i].oc_idx]);
+        CHECK(T, out[0] == 0xffff0200u && out[out_dwords - 1u] == 0x0000ffffu,
+              "%s version/end token corrupted", cases[i].name);
 
-        for (j = 0; j < cases[i].dwords; j++) {
-            if (j == cases[i].oc_idx) {
-                continue;
+        pos = 1u;
+        while (pos < out_dwords) {
+            uint32_t inst = out[pos];
+            uint32_t op = inst & 0xFFFFu;
+            uint32_t sz = (inst >> 24) & 0xFu;
+
+            if (op == D3D9_SHADER_OP_END) {
+                CHECK(T, pos == out_dwords - 1u,
+                      "%s premature end at %u", cases[i].name, pos);
+                break;
             }
-            CHECK(T, out[j] == cases[i].code[j],
-                  "%s unexpected change at dword %u: got=0x%08x expected=0x%08x",
-                  cases[i].name, j, out[j], cases[i].code[j]);
+            if (op == D3D9_SHADER_OP_DCL) {
+                CHECK(T, !saw_def && !saw_exec,
+                      "%s dcl at %u out of order (def=%d exec=%d)",
+                      cases[i].name, pos, (int)saw_def, (int)saw_exec);
+                CHECK(T, (out[pos + 2u] & D3D9_SHADER_DSTMOD_PARTIALPRECISION) == 0u,
+                      "%s dcl at %u retained _pp (0x%08x)",
+                      cases[i].name, pos, out[pos + 2u]);
+                dcl_count++;
+            } else if (op == D3D9_SHADER_OP_DEF ||
+                       op == D3D9_SHADER_OP_DEFI ||
+                       op == D3D9_SHADER_OP_DEFB) {
+                CHECK(T, !saw_exec, "%s def at %u after exec",
+                      cases[i].name, pos);
+                saw_def = true;
+                def_count++;
+            } else {
+                saw_exec = true;
+                CHECK(T, (out[pos + 1u] & D3D9_SHADER_DSTMOD_PARTIALPRECISION) == 0u,
+                      "%s op 0x%x at %u retained _pp (0x%08x)",
+                      cases[i].name, op, pos, out[pos + 1u]);
+            }
+            pos += 1u + sz;
         }
+        CHECK(T, dcl_count > 0u && def_count > 0u,
+              "%s lost dcl/def (%u/%u)", cases[i].name, dcl_count, def_count);
 
         /* Idempotency: normalized shader must not change on second pass. */
         changed = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
@@ -2559,10 +2627,17 @@ static void test_bf2_ps20_oc0_partial_precision(void)
               cases[i].name);
     }
 
-    /* Edge cases: preserve _sat, strip only _pp on oC#, ignore ps_1_4 / r#_pp. */
+    /* Edge cases: preserve _sat, keep clean dcl-then-def + comment untouched,
+     * ignore ps_1_4. */
     {
-        static const uint32_t ps20_oc0_clean[] = {
-            0xffff0200u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu
+        static const uint32_t ps20_clean_comment[] = {
+            0xffff0200u,
+            0x0001fffeu, 0x12345678u,
+            0x0200001fu, 0x80000000u, 0xb0030000u,
+            0x0200001fu, 0x90000000u, 0xa00f0800u,
+            0x05000051u, 0xa00f0000u, 0x3f800000u, 0u, 0u, 0u,
+            0x02000001u, 0x800f0800u, 0x80e40000u,
+            0x0000ffffu
         };
         static const uint32_t ps20_oc0_sat[] = {
             0xffff0200u, 0x02000001u, 0x801f0800u, 0x80e40000u, 0x0000ffffu
@@ -2573,41 +2648,43 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         static const uint32_t ps20_oc1_pp[] = {
             0xffff0200u, 0x02000001u, 0x802f0801u, 0x80e40000u, 0x0000ffffu
         };
-        static const uint32_t ps20_r0_pp[] = {
-            0xffff0200u, 0x02000001u, 0x802f0000u, 0x80e40001u,
+        static const uint32_t ps20_r0_sat_pp[] = {
+            0xffff0200u, 0x02000001u, 0x803f0000u, 0x80e40001u,
             0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu
         };
         static const uint32_t ps14_oc0_pp[] = {
             0xffff0104u, 0x00000001u, 0x802f0800u, 0x80e40000u, 0x0000ffffu
         };
-        uint32_t out[16];
+        uint32_t out[32];
         uint32_t out_dwords = 0;
 
         CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
-            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc0_clean, 5u,
-            NULL, 0, out, 16u, &out_dwords),
-            "clean oC0 should not change");
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_clean_comment,
+            (uint32_t)(sizeof(ps20_clean_comment) / 4u),
+            NULL, 0, out, 32u, &out_dwords),
+            "clean dcl-before-def with comment should not change");
         CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc0_sat, 5u,
-            NULL, 0, out, 16u, &out_dwords),
+            NULL, 0, out, 32u, &out_dwords),
             "oC0_sat must not be stripped");
         CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc0_sat_pp, 5u,
-            NULL, 0, out, 16u, &out_dwords) &&
+            NULL, 0, out, 32u, &out_dwords) &&
             out_dwords == 5u && out[2] == 0x801f0800u,
             "oC0_sat_pp should strip only _pp (got 0x%08x)", out[2]);
         CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc1_pp, 5u,
-            NULL, 0, out, 16u, &out_dwords) &&
+            NULL, 0, out, 32u, &out_dwords) &&
             out_dwords == 5u && out[2] == 0x800f0801u,
             "oC1_pp should strip _pp (got 0x%08x)", out[2]);
-        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
-            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_r0_pp, 8u,
-            NULL, 0, out, 16u, &out_dwords),
-            "r0_pp must remain untouched");
+        CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_r0_sat_pp, 8u,
+            NULL, 0, out, 32u, &out_dwords) &&
+            out_dwords == 8u && out[2] == 0x801f0000u,
+            "r0_sat_pp should strip only _pp (got 0x%08x)", out[2]);
         CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps14_oc0_pp, 5u,
-            NULL, 0, out, 16u, &out_dwords),
+            NULL, 0, out, 32u, &out_dwords),
             "ps_1_4 oC0_pp must remain untouched");
     }
 }
