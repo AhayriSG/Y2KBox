@@ -613,8 +613,10 @@ struct vmsvga3d_dxvk_surface_s {
 #define VMSVGA3D_DXVK_IDIRECT3DCUBETEXTURE9_GET_CUBE_MAP_SURFACE 18u
 #define VMSVGA3D_DXVK_IDIRECT3DCUBETEXTURE9_LOCK_RECT 19u
 #define VMSVGA3D_DXVK_IDIRECT3DCUBETEXTURE9_UNLOCK_RECT 20u
+#define VMSVGA3D_DXVK_IDIRECT3DCUBETEXTURE9_ADD_DIRTY_RECT 21u
 #define VMSVGA3D_DXVK_IDIRECT3DVOLUMETEXTURE9_LOCK_BOX 19u
 #define VMSVGA3D_DXVK_IDIRECT3DVOLUMETEXTURE9_UNLOCK_BOX 20u
+#define VMSVGA3D_DXVK_IDIRECT3DVOLUMETEXTURE9_ADD_DIRTY_BOX 21u
 #define VMSVGA3D_DXVK_IDIRECT3DSURFACE9_LOCK_RECT 13u
 #define VMSVGA3D_DXVK_IDIRECT3DSURFACE9_UNLOCK_RECT 14u
 #define VMSVGA3D_DXVK_IDIRECT3DBUFFER9_LOCK 11u
@@ -1024,11 +1026,15 @@ typedef int32_t (*VMSVGA3DDxvkCubeTextureLockRect)(
     const void *rect, uint32_t flags);
 typedef int32_t (*VMSVGA3DDxvkCubeTextureUnlockRect)(
     void *texture, uint32_t face, uint32_t level);
+typedef int32_t (*VMSVGA3DDxvkCubeTextureAddDirtyRect)(
+    void *texture, uint32_t face, const void *rect);
 typedef int32_t (*VMSVGA3DDxvkVolumeTextureLockBox)(
     void *texture, uint32_t level, void *locked_box, const void *box,
     uint32_t flags);
 typedef int32_t (*VMSVGA3DDxvkVolumeTextureUnlockBox)(void *texture,
                                                       uint32_t level);
+typedef int32_t (*VMSVGA3DDxvkVolumeTextureAddDirtyBox)(void *texture,
+                                                        const void *box);
 typedef int32_t (*VMSVGA3DDxvkSurfaceLockRect)(void *surface,
                                                void *locked_rect,
                                                const void *rect,
@@ -12462,8 +12468,10 @@ bool vmsvga3d_dxvk_surface_upload_level(
     VMSVGA3DDxvkSurfaceUnlockRect unlock_rect = NULL;
     VMSVGA3DDxvkCubeTextureLockRect cube_lock_rect = NULL;
     VMSVGA3DDxvkCubeTextureUnlockRect cube_unlock_rect = NULL;
+    VMSVGA3DDxvkCubeTextureAddDirtyRect cube_add_dirty_rect = NULL;
     VMSVGA3DDxvkVolumeTextureLockBox volume_lock_box = NULL;
     VMSVGA3DDxvkVolumeTextureUnlockBox volume_unlock_box = NULL;
+    VMSVGA3DDxvkVolumeTextureAddDirtyBox volume_add_dirty_box = NULL;
     VMSVGA3DDxvkUpdateSurface update_surface = NULL;
     VMSVGA3DDxvkUpdateTexture update_texture = NULL;
     VMSVGA3DDxvkLockedRect locked = { 0 };
@@ -12542,14 +12550,18 @@ bool vmsvga3d_dxvk_surface_upload_level(
     }
 
     if (surface->d3d9_resource_type == VMSVGA3D_D3D9_HOST_RESOURCE_CUBE_TEXTURE) {
-        uint32_t face;
-        uint32_t mip;
+        uint32_t face = 0;
+        uint32_t mip = 0;
+        bool needs_dirty;
 
         if (depth != 1 || surface->d3d9_levels == 0) {
             return false;
         }
         face = level / surface->d3d9_levels;
         mip = level % surface->d3d9_levels;
+        needs_dirty = vmsvga3d_d3d9_upload_requires_dirty_mark(
+            surface->d3d9_resource_type, surface->d3d9_levels, level, &face,
+            &mip);
         if (face >= 6 ||
             !vmsvga3d_dxvk_get_method(
                 surface->d3d9_bounce,
@@ -12559,6 +12571,10 @@ bool vmsvga3d_dxvk_surface_upload_level(
                 surface->d3d9_bounce,
                 VMSVGA3D_DXVK_IDIRECT3DCUBETEXTURE9_UNLOCK_RECT,
                 &cube_unlock_rect, sizeof(cube_unlock_rect)) ||
+            (needs_dirty && !vmsvga3d_dxvk_get_method(
+                surface->d3d9_bounce,
+                VMSVGA3D_DXVK_IDIRECT3DCUBETEXTURE9_ADD_DIRTY_RECT,
+                &cube_add_dirty_rect, sizeof(cube_add_dirty_rect))) ||
             !vmsvga3d_dxvk_get_method(
                 dxvk->d3d9_device,
                 VMSVGA3D_DXVK_IDIRECT3DDEVICE9_UPDATE_TEXTURE,
@@ -12597,6 +12613,23 @@ bool vmsvga3d_dxvk_surface_upload_level(
                 surface->sid, face, mip, (uint32_t)result);
             return false;
         }
+        /*
+         * In D3D9 / DXVK, IDirect3DCubeTexture9::LockRect on a SYSTEMMEM
+         * texture only marks dirty regions on mip 0.  Explicitly mark the face
+         * dirty for mip > 0 so UpdateTexture does not treat the upload as a
+         * no-op and leave mip levels >= 1 uninitialized (black).
+         */
+        if (needs_dirty) {
+            result = cube_add_dirty_rect(surface->d3d9_bounce, face, NULL);
+            if (!vmsvga3d_dxvk_succeeded(result)) {
+                VMVGA_TRACE_LOCAL(
+                    VMVGA_TRACE_3D,
+                    "D3D9-DXVK result=FAIL operation=CubeAddDirtyRect sid=%u "
+                    "face=%u mip=%u hr=0x%08x",
+                    surface->sid, face, mip, (uint32_t)result);
+                return false;
+            }
+        }
         result = update_texture(dxvk->d3d9_device, surface->d3d9_bounce,
                                 surface->d3d9_resource);
         if (!vmsvga3d_dxvk_succeeded(result)) {
@@ -12613,6 +12646,10 @@ bool vmsvga3d_dxvk_surface_upload_level(
 
     if (surface->d3d9_resource_type ==
         VMSVGA3D_D3D9_HOST_RESOURCE_VOLUME_TEXTURE) {
+        bool needs_dirty = vmsvga3d_d3d9_upload_requires_dirty_mark(
+            surface->d3d9_resource_type, surface->d3d9_levels, level, NULL,
+            NULL);
+
         if (level >= surface->d3d9_levels ||
             !vmsvga3d_dxvk_get_method(
                 surface->d3d9_bounce,
@@ -12622,6 +12659,10 @@ bool vmsvga3d_dxvk_surface_upload_level(
                 surface->d3d9_bounce,
                 VMSVGA3D_DXVK_IDIRECT3DVOLUMETEXTURE9_UNLOCK_BOX,
                 &volume_unlock_box, sizeof(volume_unlock_box)) ||
+            (needs_dirty && !vmsvga3d_dxvk_get_method(
+                surface->d3d9_bounce,
+                VMSVGA3D_DXVK_IDIRECT3DVOLUMETEXTURE9_ADD_DIRTY_BOX,
+                &volume_add_dirty_box, sizeof(volume_add_dirty_box))) ||
             !vmsvga3d_dxvk_get_method(
                 dxvk->d3d9_device,
                 VMSVGA3D_DXVK_IDIRECT3DDEVICE9_UPDATE_TEXTURE,
@@ -12666,6 +12707,22 @@ bool vmsvga3d_dxvk_surface_upload_level(
                 "level=%u hr=0x%08x",
                 surface->sid, level, (uint32_t)result);
             return false;
+        }
+        /*
+         * Per D3D9 / DXVK semantics, IDirect3DVolumeTexture9::LockBox on a
+         * SYSTEMMEM volume only marks dirty boxes for mip 0.  Explicitly mark
+         * the volume dirty for level > 0 so UpdateTexture transfers lower mips.
+         */
+        if (needs_dirty) {
+            result = volume_add_dirty_box(surface->d3d9_bounce, NULL);
+            if (!vmsvga3d_dxvk_succeeded(result)) {
+                VMVGA_TRACE_LOCAL(
+                    VMVGA_TRACE_3D,
+                    "D3D9-DXVK result=FAIL operation=VolumeAddDirtyBox sid=%u "
+                    "level=%u hr=0x%08x",
+                    surface->sid, level, (uint32_t)result);
+                return false;
+            }
         }
         result = update_texture(dxvk->d3d9_device, surface->d3d9_bounce,
                                 surface->d3d9_resource);

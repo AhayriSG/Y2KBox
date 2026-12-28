@@ -1879,6 +1879,52 @@ static void test_d3d9_gb_invalidate_mob_coherence(void)
         CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
                      1ULL, true, SVGA3D_R5G6B5, 0u, 0u, true, 1u, true, 0u) == 0ULL,
               "D3D11-resident surface must never flush");
+
+        /* 3D volume textures (explicit or normalized implicit vGPU9) cannot be
+         * D3D9 render targets and must never flush on INVALIDATE_GB_*. */
+        {
+            SVGA3dSurfaceAllFlags vol_flags =
+                vmsvga3d_surface_normalize_volume_flags(
+                    SVGA3D_SURFACE_HINT_TEXTURE, SVGA3D_A8R8G8B8, 16u, 1u);
+            stale = 0u;
+            CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                         true, SVGA3D_A8R8G8B8, SVGA3D_SURFACE_VOLUME, 0u, false),
+                  "explicit VOLUME surface must be ineligible");
+            CHECK(T, !vmsvga3d_d3d9_mob_color_coherence_eligible(
+                         true, SVGA3D_A8R8G8B8, vol_flags, 0u, false),
+                  "normalized implicit VOLUME surface must be ineligible");
+            vmsvga3d_d3d9_mob_stale_mark_subresource(
+                &stale, true, SVGA3D_A8R8G8B8, vol_flags, 0u, false, 0u, 4u);
+            CHECK(T, stale == 0ULL, "VOLUME surface must never be marked stale");
+            CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                         1ULL, true, SVGA3D_A8R8G8B8, vol_flags, 0u, false,
+                         4u, true, 0u) == 0ULL,
+                  "VOLUME surface must never flush on invalidate");
+        }
+
+        /* BIND_GB_SURFACE / COND_BIND_GB_SURFACE MOB changes must drop stale
+         * tracking from the previous MOB so a following INVALIDATE_GB_* cannot
+         * overwrite a newly bound MOB with old GPU contents. */
+        {
+            uint64_t bind_stale = (1ULL << 0) | (1ULL << 2);
+            /* Re-binding the exact same MOB preserves stale bits. */
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(&bind_stale, 42u, 42u);
+            CHECK(T, bind_stale == ((1ULL << 0) | (1ULL << 2)),
+                  "same-MOB rebind must preserve stale mask");
+            /* Re-binding to a different MOB clears stale bits. */
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(&bind_stale, 42u, 99u);
+            CHECK(T, bind_stale == 0ULL,
+                  "different-MOB rebind must clear stale mask");
+            CHECK(T, vmsvga3d_d3d9_mob_invalidate_flush_mask(
+                         bind_stale, true, SVGA3D_A8R8G8B8, 0u, 0u, false,
+                         4u, true, 0u) == 0ULL,
+                  "invalidate after rebind must not flush into new MOB");
+            /* Unbinding to SVGA3D_INVALID_ID clears stale bits. */
+            bind_stale = (1ULL << 0);
+            vmsvga3d_d3d9_mob_stale_on_gb_bind(&bind_stale, 99u, SVGA3D_INVALID_ID);
+            CHECK(T, bind_stale == 0ULL,
+                  "unbind to SVGA3D_INVALID_ID must clear stale mask");
+        }
     }
 
     /*
@@ -1949,6 +1995,283 @@ static void test_d3d9_gb_invalidate_mob_coherence(void)
     }
 }
 
+
+static void test_cubemap_volume_dirty_mark_and_implicit_volume(void)
+{
+    const char *T = "cubemap_volume_dirty_and_implicit_volume";
+
+    /*
+     * 1. vGPU9 implicit 3D volume texture (Call of Duty 2 D3D9 modelLighting):
+     *    Windows XP vmx_fb.dll defines D3D9 CreateVolumeTexture surfaces with
+     *    base.depth > 1 without setting SVGA3D_SURFACE_VOLUME (1 << 15).
+     */
+    {
+        const SVGA3dSurfaceAllFlags vgpu9_vol_flags =
+            SVGA3D_SURFACE_HINT_TEXTURE | SVGA3D_SURFACE_HINT_STATIC;
+        SVGA3dSurfaceAllFlags normalized;
+        VMSVGA3DD3D9SurfaceInfo sinfo;
+        VMSVGA3DD3D9ResourceCaps caps = { 0 };
+        VMSVGA3DD3D9ResourcePlan plan;
+
+        CHECK(T, vmsvga3d_surface_is_implicit_volume(
+                     vgpu9_vol_flags, SVGA3D_A8R8G8B8, 4u, 1u),
+              "vGPU9 depth>1 texture must be detected as implicit volume");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     vgpu9_vol_flags, SVGA3D_A8R8G8B8, 32u, 32u, 4u, 1u),
+              "vGPU9 implicit volume 32x32x4 must be accepted");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     vgpu9_vol_flags, SVGA3D_A8R8G8B8, 2048u, 2048u, 2048u, 1u),
+              "vGPU9 implicit volume at 2048^3 limit must be accepted");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     vgpu9_vol_flags, SVGA3D_A8R8G8B8, 2049u, 32u, 4u, 1u),
+              "vGPU9 implicit volume > 2048 width must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     vgpu9_vol_flags, SVGA3D_A8R8G8B8, 32u, 32u, 2049u, 1u),
+              "vGPU9 implicit volume > 2048 depth must be rejected");
+
+        normalized = vmsvga3d_surface_normalize_volume_flags(
+            vgpu9_vol_flags, SVGA3D_A8R8G8B8, 4u, 1u);
+        CHECK(T, (normalized & SVGA3D_SURFACE_VOLUME) != 0,
+              "normalized implicit volume must include SVGA3D_SURFACE_VOLUME");
+        CHECK(T, (normalized & vgpu9_vol_flags) == vgpu9_vol_flags,
+              "normalized implicit volume must preserve existing guest flags");
+
+        /* Resource planning must produce D3D9 VOLUME_TEXTURE + SYSTEMMEM bounce */
+        memset(&sinfo, 0, sizeof(sinfo));
+        memset(&plan, 0, sizeof(plan));
+        sinfo.surface_flags = (SVGA3dSurface1Flags)normalized;
+        sinfo.format = SVGA3D_A8R8G8B8;
+        sinfo.size.width = 32u;
+        sinfo.size.height = 32u;
+        sinfo.size.depth = 4u;
+        sinfo.mip_levels = 1u;
+        CHECK(T, vmsvga3d_d3d9_resource_plan(
+                     &sinfo, VMSVGA3D_D3D9_RESOURCE_USE_TEXTURE, &caps, &plan),
+              "D3D9 resource plan for normalized volume texture must succeed");
+        CHECK(T, plan.primary.resource_type == D3D9_RTYPE_VOLUME_TEXTURE,
+              "primary resource_type must be VOLUME_TEXTURE (got %u)",
+              plan.primary.resource_type);
+        CHECK(T, plan.has_bounce && plan.bounce.valid &&
+                     plan.bounce.resource_type == D3D9_RTYPE_VOLUME_TEXTURE &&
+                     plan.bounce.pool == D3D9_POOL_SYSTEMMEM &&
+                     plan.bounce.depth == 4u,
+              "volume texture plan must include SYSTEMMEM volume bounce");
+    }
+
+    /*
+     * 2. Explicit volume, 2D, 1D, buffer, and invalid combinations:
+     */
+    {
+        /* Explicit SVGA3D_SURFACE_VOLUME with depth == 1 or depth > 1 */
+        CHECK(T, !vmsvga3d_surface_is_implicit_volume(
+                     SVGA3D_SURFACE_VOLUME, SVGA3D_A8R8G8B8, 1u, 1u),
+              "depth==1 is not implicit volume");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_VOLUME, SVGA3D_A8R8G8B8, 16u, 16u, 1u, 1u),
+              "explicit volume with depth==1 must be valid");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_VOLUME, SVGA3D_A8R8G8B8, 16u, 16u, 16u, 1u),
+              "explicit volume with depth==16 must be valid");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_VOLUME, SVGA3D_A8R8G8B8, 16u, 2049u, 4u, 1u),
+              "explicit volume > 2048 height must be rejected");
+
+        /* Incompatible flags with depth > 1 or SVGA3D_SURFACE_VOLUME */
+        CHECK(T, !vmsvga3d_surface_is_implicit_volume(
+                     SVGA3D_SURFACE_CUBEMAP, SVGA3D_A8R8G8B8, 4u, 1u),
+              "cubemap must not be implicit volume");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_CUBEMAP, SVGA3D_A8R8G8B8, 64u, 64u, 4u, 6u),
+              "cubemap with depth>1 must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_1D, SVGA3D_A8R8G8B8, 64u, 1u, 4u, 1u),
+              "1D surface with depth>1 must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_ARRAY, SVGA3D_A8R8G8B8, 64u, 64u, 4u, 2u),
+              "array surface with depth>1 must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_HINT_TEXTURE, SVGA3D_A8R8G8B8, 64u, 64u, 4u, 2u),
+              "multi-element array with depth>1 must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_SCREENTARGET, SVGA3D_X8R8G8B8, 64u, 64u, 4u, 1u),
+              "screentarget with depth>1 must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_VOLUME | SVGA3D_SURFACE_CUBEMAP,
+                     SVGA3D_A8R8G8B8, 64u, 64u, 4u, 1u),
+              "volume+cubemap must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_VOLUME, SVGA3D_A8R8G8B8, 64u, 64u, 4u, 2u),
+              "volume with array_elements>1 must be rejected");
+
+        /* Normal 2D, 1D, zero dims, and SVGA3D_BUFFER */
+        CHECK(T, vmsvga3d_surface_normalize_volume_flags(
+                     SVGA3D_SURFACE_HINT_TEXTURE, SVGA3D_A8R8G8B8, 1u, 1u) ==
+                     SVGA3D_SURFACE_HINT_TEXTURE,
+              "2D depth==1 surface flags must stay unchanged");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_HINT_TEXTURE, SVGA3D_A8R8G8B8,
+                     16384u, 16384u, 1u, 1u),
+              "2D texture at 16384x16384x1 must be valid");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_HINT_TEXTURE, SVGA3D_A8R8G8B8,
+                     16385u, 64u, 1u, 1u),
+              "2D texture > 16384 width must be rejected");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_1D, SVGA3D_A8R8G8B8, 4096u, 1u, 1u, 1u),
+              "1D texture 4096x1x1 must be valid");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_1D, SVGA3D_A8R8G8B8, 4096u, 2u, 1u, 1u),
+              "1D texture height>1 must be rejected");
+        CHECK(T, !vmsvga3d_surface_base_size_valid(
+                     0u, SVGA3D_A8R8G8B8, 0u, 64u, 1u, 1u) &&
+                     !vmsvga3d_surface_base_size_valid(
+                         0u, SVGA3D_A8R8G8B8, 64u, 0u, 1u, 1u) &&
+                     !vmsvga3d_surface_base_size_valid(
+                         0u, SVGA3D_A8R8G8B8, 64u, 64u, 0u, 1u),
+              "zero dimension must be rejected");
+        CHECK(T, !vmsvga3d_surface_is_implicit_volume(
+                     SVGA3D_SURFACE_HINT_VERTEXBUFFER, SVGA3D_BUFFER, 4u, 1u),
+              "SVGA3D_BUFFER must never be treated as implicit volume");
+        CHECK(T, vmsvga3d_surface_base_size_valid(
+                     SVGA3D_SURFACE_HINT_VERTEXBUFFER, SVGA3D_BUFFER,
+                     4194304u, 1u, 1u, 1u),
+              "SVGA3D_BUFFER large byte width must be valid");
+    }
+
+    /*
+     * 3. Cubemap & volume SYSTEMMEM dirty-mark policy (CoD2 1024x1024 11-mip
+     *    DXT1 skybox cubemap + multi-mip volume textures):
+     */
+    {
+        uint32_t level;
+        uint32_t face = 99u;
+        uint32_t mip = 99u;
+
+        /* 11-mip cubemap (66 subresources, exact CoD2 skybox geometry) */
+        for (level = 0u; level < 66u; level++) {
+            uint32_t exp_face = level / 11u;
+            uint32_t exp_mip = level % 11u;
+            bool need = vmsvga3d_d3d9_upload_requires_dirty_mark(
+                VMSVGA3D_D3D9_HOST_RESOURCE_CUBE_TEXTURE, 11u, level,
+                &face, &mip);
+            CHECK(T, face == exp_face && mip == exp_mip,
+                  "cube11 level=%u decoded (%u,%u) expected (%u,%u)",
+                  level, face, mip, exp_face, exp_mip);
+            CHECK(T, need == (exp_mip > 0u),
+                  "cube11 level=%u (face=%u mip=%u) dirty=%d expected=%d",
+                  level, exp_face, exp_mip, need ? 1 : 0,
+                  exp_mip > 0u ? 1 : 0);
+        }
+        /* Out-of-range cubemap subresource and zero mip levels */
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_CUBE_TEXTURE, 11u, 66u,
+                     &face, &mip),
+              "cube11 out-of-range level=66 must return false");
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_CUBE_TEXTURE, 0u, 0u,
+                     &face, &mip),
+              "cube d3d9_levels==0 must return false");
+
+        /* Single-mip cubemap (6 subresources): mip is always 0 */
+        for (level = 0u; level < 6u; level++) {
+            CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                         VMSVGA3D_D3D9_HOST_RESOURCE_CUBE_TEXTURE, 1u, level,
+                         &face, &mip),
+                  "1-mip cubemap face=%u should not require extra dirty mark",
+                  level);
+            CHECK(T, face == level && mip == 0u,
+                  "1-mip cubemap decoded (%u,%u) expected (%u,0)",
+                  face, mip, level);
+        }
+
+        /* 5-mip volume texture */
+        for (level = 0u; level < 5u; level++) {
+            bool need = vmsvga3d_d3d9_upload_requires_dirty_mark(
+                VMSVGA3D_D3D9_HOST_RESOURCE_VOLUME_TEXTURE, 5u, level,
+                &face, &mip);
+            CHECK(T, face == 0u && mip == level,
+                  "vol5 level=%u decoded (%u,%u)", level, face, mip);
+            CHECK(T, need == (level > 0u),
+                  "vol5 level=%u dirty=%d expected=%d",
+                  level, need ? 1 : 0, level > 0u ? 1 : 0);
+        }
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_VOLUME_TEXTURE, 5u, 5u,
+                     NULL, NULL),
+              "vol5 out-of-range level=5 must return false");
+
+        /* Non-UpdateTexture resource types never need dirty marks */
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_TEXTURE, 11u, 3u, NULL, NULL),
+              "2D texture (UpdateSurface) must not request dirty mark");
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_SURFACE, 1u, 0u, NULL, NULL),
+              "surface must not request dirty mark");
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_VERTEX_BUFFER, 1u, 0u,
+                     NULL, NULL),
+              "vertex buffer must not request dirty mark");
+        CHECK(T, !vmsvga3d_d3d9_upload_requires_dirty_mark(
+                     VMSVGA3D_D3D9_HOST_RESOURCE_INDEX_BUFFER, 1u, 0u,
+                     NULL, NULL),
+              "index buffer must not request dirty mark");
+    }
+
+    /*
+     * 4. Randomized invariant stress test across surface flags/dims/levels:
+     */
+    {
+        uint64_t rng = g_seed ^ 0xC0D2C0BE02ULL;
+        const SVGA3dSurfaceAllFlags flag_pool[] = {
+            0u,
+            SVGA3D_SURFACE_HINT_TEXTURE,
+            SVGA3D_SURFACE_HINT_TEXTURE | SVGA3D_SURFACE_HINT_STATIC,
+            SVGA3D_SURFACE_VOLUME,
+            SVGA3D_SURFACE_VOLUME | SVGA3D_SURFACE_HINT_TEXTURE,
+            SVGA3D_SURFACE_CUBEMAP,
+            SVGA3D_SURFACE_1D,
+            SVGA3D_SURFACE_ARRAY,
+            SVGA3D_SURFACE_SCREENTARGET,
+        };
+        uint32_t iter;
+
+        for (iter = 0u; iter < 2000u; iter++) {
+            SVGA3dSurfaceAllFlags fl =
+                flag_pool[xorshift64(&rng) % (sizeof(flag_pool) / sizeof(flag_pool[0]))];
+            SVGA3dSurfaceFormat fmt =
+                (xorshift64(&rng) & 7u) == 0u ? SVGA3D_BUFFER : SVGA3D_A8R8G8B8;
+            uint32_t w = (uint32_t)(xorshift64(&rng) % 2100u);
+            uint32_t h = (uint32_t)(xorshift64(&rng) % 2100u);
+            uint32_t d = (uint32_t)(xorshift64(&rng) % 2100u);
+            uint32_t arr = (uint32_t)(1u + (xorshift64(&rng) % 3u));
+            bool implicit = vmsvga3d_surface_is_implicit_volume(fl, fmt, d, arr);
+            SVGA3dSurfaceAllFlags norm =
+                vmsvga3d_surface_normalize_volume_flags(fl, fmt, d, arr);
+            bool valid_raw =
+                vmsvga3d_surface_base_size_valid(fl, fmt, w, h, d, arr);
+            bool valid_norm =
+                vmsvga3d_surface_base_size_valid(norm, fmt, w, h, d, arr);
+
+            /* Normalization must be idempotent and preserve validity */
+            CHECK(T, valid_raw == valid_norm,
+                  "iter=%u: normalization changed base-size validity", iter);
+            CHECK(T, vmsvga3d_surface_normalize_volume_flags(norm, fmt, d, arr) == norm,
+                  "iter=%u: volume flag normalization must be idempotent", iter);
+            if (implicit) {
+                CHECK(T, (norm & SVGA3D_SURFACE_VOLUME) != 0 && d > 1u &&
+                             arr == 1u && fmt != SVGA3D_BUFFER,
+                      "iter=%u: implicit volume invariant violated", iter);
+            }
+            if (valid_raw && fmt != SVGA3D_BUFFER && d > 1u) {
+                CHECK(T, (norm & SVGA3D_SURFACE_VOLUME) != 0 && arr == 1u &&
+                             w <= 2048u && h <= 2048u && d <= 2048u,
+                      "iter=%u: valid depth>1 non-buffer must be normalized volume <=2048",
+                      iter);
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1967,6 +2290,7 @@ int main(int argc, char **argv)
     test_diag_texture_mip0_stats();
     test_diag_vertex_sampling();
     test_d3d9_gb_invalidate_mob_coherence();
+    test_cubemap_volume_dirty_mark_and_implicit_volume();
 
     if (g_failures != 0u) {
         fprintf(stderr, "test_vmsvga_vgpu9_legacy: %u failure(s) (seed=0x%"
