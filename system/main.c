@@ -284,6 +284,8 @@ int main(int argc, char **argv)
             product_argv[product_argc++] = (char *)"sdl,id=audio0,in.voices=0";
             product_argv[product_argc++] = (char *)"-device";
             product_argv[product_argc++] = (char *)"AC97,audiodev=audio0";
+            product_argv[product_argc++] = (char *)"-rtc";
+            product_argv[product_argc++] = (char *)"clock=vm,driftfix=slew";
             product_argv[product_argc++] = (char *)"-netdev";
             product_argv[product_argc++] = (char *)"user,id=net0";
             product_argv[product_argc++] = (char *)"-device";
