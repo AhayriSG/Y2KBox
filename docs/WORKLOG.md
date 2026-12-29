@@ -3814,3 +3814,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Verification:**
   - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
   - Full QEMU CI builds and Windows XP re-test are pending. If Windows `d3d9.dll` still rejects canonical `dcl`-first, `_pp`-free `shid=306` with `0x8876086c`, next step is inspecting host `d3d9.dll`/driver caps and `CreatePixelShader` environment rather than bytecode modifiers.
+
+### Follow-up: `0a5adac` *Battlefield 2* capture (`031312`) & one-shot `ps_2_0` diagnostic probe
+
+- **Post-fix capture (`Battlefield 2/0a5adac`, `y2kbox-log-20261229-031312.log.gz` / `.png`, max settings, 5,000 ms):**
+  - `2,174 / 25,337` dropped draws (`8.6%`, all `stage=apply-shaders`) across 6 failing `ps_2_0` shaders (`509, 3032, 3126, 3128, 65, 63`), ALL returning `raw_hr=0x8876086c norm_tried=1 norm_hr=0x8876086c`.
+  - Breakdown by bound `ps` from `STATE-SNAPSHOT`: `65` (`333`), `63` (`218`), `3128` (`140`), `3126` (`70`), `509` (`69`), `3032` (`9`), `none` (`1,335`).
+  - `vmvga.gb_update_preserve` remained `0` calls / `0 us`.
+  - Unrelated `CreateTexturePrimary` failures also seen: `sid=2181` (`128x128`) and `sid=2182` (`128x64`), `format=26`, `usage=0x1`, `hr=0x8876086c`.
+  - Remaining CPU/TCG profile: `jit=53.1%` (`cpl3=44.0%`, `cpl0=9.0%`), `qemu_c=17.4%`, `os_dll=29.5%` (`memset+0x3300` `24.84%`, `RtlAcquireSRWLockExclusive` `1.60%`, `RtlWaitOnAddress+0x400` `1.28%`, `NtWaitForAlertByThreadId` `1.20%`). `dxvk.d3d9_shader_create`: `4,356` calls / `98.2 ms` (`max_us=55`).
+- **Bytecode hypotheses ruled out:**
+  - Verified all 6 `norm` bytecodes logged in `031312` have `pp_norm_dst=0`, strict `dcl`-before-`def` ordering, and pass strict SM 2.0 validation with `errs=[]`.
+  - Rather than making another speculative bytecode change, added a zero-risk one-shot runtime diagnostic probe to PR #68.
+- **Changes (added to PR #68):**
+  - `hw/display/include/vmware_vga_dxvk.h`, `hw/display/vmware_vga_dxvk.c`: added `vmsvga3d_dxvk_d3d9_library_path()` (using `GetModuleFileNameA` on `CONFIG_WIN32`, `VMSVGA3D_DXVK_D3D9_SONAME` otherwise).
+  - `hw/display/vmware_vga_vgpu9.c`: track successful pixel shader creations by SM bucket (`1x/20/2x/30`) and, once per process on the first traced pixel shader create failure, emit `VMVGA-D3D9-SHADER probe-env` (`d3d9_lib`, `sw_vp`, `ok_ps`) plus `probe-hr-a`/`probe-hr-b` for 13 minimal `ps_1_4`/`ps_2_0`/`ps_2_a`/`ps_3_0` test shaders (immediately destroying any created handles).
+- **Verification:**
+  - Compiled and ran `test_vmsvga_vgpu9_legacy` locally under `gcc -std=c11 -O2 -Wall -Wextra -Werror` and `-fsanitize=address,undefined` (all passed).
+  - Full QEMU CI builds and one 5-second Windows XP capture on the new build are pending.
