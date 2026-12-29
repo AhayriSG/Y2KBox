@@ -3849,3 +3849,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Verification:**
   - `test_vmsvga_vgpu9_legacy` and a standalone ASan/UBSan harness for `vmsvga3d_dxvk_trace_ps_probes()` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror`.
   - Full QEMU CI builds and one 5-second Windows XP capture on the new build are pending.
+
+### Follow-up: `3513758` root cause found (`ps_2_0` arbitrary swizzles) & `ps_2_a` upgrade
+
+- **Bisection capture (`Battlefield 2/3513758`, `y2kbox-log-20261229-042928.log.gz` / `.png`, max settings, 5,000 ms):**
+  - `probe-env`: `d3d9_lib="C:\Windows\SYSTEM32\d3d9.dll" sw_vp=0 ok_ps=1x:58,20:52,2x:0,30:0`.
+  - All 6 failing shaders (`3030, 3124, 3126, 60, 62, 3028`; `1,808 / 24,504` dropped draws, `7.4%`) returned **`r2a=0x00000000` and `n2a=0x00000000`** when re-tagged as **`ps_2_a` (`0xffff0201`)**, while `ps_2_b` (`0xffff0202`) and `ps_3_0` (`0xffff0300`) still returned `0x8876086c`.
+  - Exact `bisect-k` smoking gun matched **100%** to the instruction using arbitrary source swizzles (forbidden in strict D3D9 `ps_2_0`, allowed in `ps_2_a` via `D3DPS20CAPS_ARBITRARYSWIZZLE`):
+    - `3030, 3124, 3126, 3028`: `fail_k=17` (`mad r0.xy, c6.zzzz, r0.yyyy, t1.xzzw` — `.xzzw`).
+    - `60, 62`: `fail_k=0` (`mov r0/r1.xy, t0.wzzw` — `.wzzw`; `60` also has `t3.wzzw`, `t6.wzzw`).
+    - (`507` from `033938` also has `c7.wzzw`.)
+  - `vmvga.gb_update_preserve` remained `0` calls / `0 us`.
+- **Fix (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: in `vmsvga3d_d3d9_normalize_legacy_shader_bytecode()`, detect arbitrary source swizzles (anything other than `.xyzw` or replicate `.xxxx`/`.yyyy`/`.zzzz`/`.wwww`) on `ps_2_0` (`major == 2u && minor == 0u`) pixel shader source operands (`k >= 1u`) and upgrade the emitted version token from `0xffff0200u` to `0xffff0201u` (`ps_2_a`). Leaves clean `ps_2_0`, `ps_2_a`, `ps_2_b`, `ps_3_0`, `ps_1_x`, and vertex shaders untouched; preserves `dcl`-before-`def` and `_pp` stripping as fallback normalization.
+  - Replaced the temporary per-shader `bisect-ver`/`bisect-k` loop with a lightweight one-shot `probe-env` log (`vmsvga3d_dxvk_trace_ps_env_once()`).
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: updated `test_bf2_ps20_oc0_partial_precision()` to assert `ps_2_0 -> ps_2_a` upgrade on `shid=60`, `shid=507`, and `shid=3126`, `ps_2_0` preservation on `shid=306` and replicate swizzles, idempotency, and `ps_2_b` non-downgrade.
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
+  - Full QEMU CI builds and Windows XP max-settings *Battlefield 2* re-test are pending.
