@@ -5948,6 +5948,193 @@ static void vmsvga3d_dxvk_trace_shader_bytecode(
     }
 }
 
+static uint32_t vmsvga3d_d3d9_ps_ok_count[4];
+
+static void vmsvga3d_dxvk_record_ps_ok(uint32_t ver_token)
+{
+    uint32_t maj = (ver_token >> 8) & 0xffu;
+    uint32_t min = ver_token & 0xffu;
+
+    if (maj == 1u) {
+        vmsvga3d_d3d9_ps_ok_count[0]++;
+    } else if (maj == 2u && min == 0u) {
+        vmsvga3d_d3d9_ps_ok_count[1]++;
+    } else if (maj == 2u) {
+        vmsvga3d_d3d9_ps_ok_count[2]++;
+    } else if (maj >= 3u) {
+        vmsvga3d_d3d9_ps_ok_count[3]++;
+    }
+}
+
+static void vmsvga3d_dxvk_trace_ps_probes(VMSVGA3DDxvk *dxvk)
+{
+    static const uint32_t ps14_mov[] = {
+        0xffff0104u, 0x00000001u, 0x800f0000u, 0xa0e40000u, 0x0000ffffu
+    };
+    static const uint32_t ps20_min[] = {
+        0xffff0200u,
+        0x05000051u, 0xa00f0000u, 0x3f800000u, 0x00000000u,
+        0x00000000u, 0x3f800000u,
+        0x02000001u, 0x800f0800u, 0xa0e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_nodef[] = {
+        0xffff0200u, 0x02000001u, 0x800f0800u, 0xa0e40000u, 0x0000ffffu
+    };
+    static const uint32_t ps20_dcl_t[] = {
+        0xffff0200u,
+        0x0200001fu, 0x80000000u, 0xb00f0000u,
+        0x02000001u, 0x800f0800u, 0xb0e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_tex[] = {
+        0xffff0200u,
+        0x0200001fu, 0x80000000u, 0xb0030000u,
+        0x0200001fu, 0x90000000u, 0xa00f0800u,
+        0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40800u,
+        0x02000001u, 0x800f0800u, 0x80e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_def_tex[] = {
+        0xffff0200u,
+        0x05000051u, 0xa00f0000u, 0x3f800000u, 0x3f800000u,
+        0x3f800000u, 0x3f800000u,
+        0x0200001fu, 0x80000000u, 0xb0030000u,
+        0x0200001fu, 0x90000000u, 0xa00f0800u,
+        0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40800u,
+        0x02000001u, 0x800f0800u, 0x80e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_def_dcl[] = {
+        0xffff0200u,
+        0x05000051u, 0xa00f0000u, 0x3f800000u, 0x00000000u,
+        0x00000000u, 0x3f800000u,
+        0x0200001fu, 0x80000000u, 0xb00f0000u,
+        0x02000001u, 0x800f0800u, 0xb0e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_add_tc[] = {
+        0xffff0200u,
+        0x0200001fu, 0x80000000u, 0xb0030000u,
+        0x0200001fu, 0x90000000u, 0xa00f0800u,
+        0x05000051u, 0xa00f0010u, 0x00000000u, 0x00000000u,
+        0x00000000u, 0x00000000u,
+        0x03000002u, 0x80030000u, 0xb0e40000u, 0xa0e40010u,
+        0x03000042u, 0x800f0001u, 0x80e40000u, 0xa0e40800u,
+        0x02000001u, 0x800f0800u, 0x80e40001u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_pp[] = {
+        0xffff0200u,
+        0x0200001fu, 0x80000000u, 0xb0230000u,
+        0x0200001fu, 0x90000000u, 0xa00f0800u,
+        0x03000042u, 0x802f0000u, 0xb0e40000u, 0xa0e40800u,
+        0x02000001u, 0x802f0800u, 0x80e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_1tap[] = {
+        0xffff0200u,
+        0x0200001fu, 0x80000000u, 0xb0030000u,
+        0x0200001fu, 0x90000000u, 0xa00f0800u,
+        0x05000051u, 0xa00f0010u, 0x00000000u, 0x00000000u,
+        0x00000000u, 0x00000000u,
+        0x03000002u, 0x80030000u, 0xb0e40000u, 0xa0e40010u,
+        0x03000042u, 0x800f0000u, 0x80e40000u, 0xa0e40800u,
+        0x02000001u, 0x800f0800u, 0x80e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps20_high_c[] = {
+        0xffff0200u,
+        0x05000051u, 0xa00f001fu, 0x3f800000u, 0x00000000u,
+        0x00000000u, 0x3f800000u,
+        0x02000001u, 0x800f0800u, 0xa0e4001fu,
+        0x0000ffffu
+    };
+    static const uint32_t ps2a_min[] = {
+        0xffff0201u,
+        0x05000051u, 0xa00f0000u, 0x3f800000u, 0x00000000u,
+        0x00000000u, 0x3f800000u,
+        0x02000001u, 0x800f0800u, 0xa0e40000u,
+        0x0000ffffu
+    };
+    static const uint32_t ps30_min[] = {
+        0xffff0300u,
+        0x05000051u, 0xa00f0000u, 0x3f800000u, 0x00000000u,
+        0x00000000u, 0x3f800000u,
+        0x02000001u, 0x800f0800u, 0xa0e40000u,
+        0x0000ffffu
+    };
+    static const struct {
+        const char *name;
+        const uint32_t *code;
+    } probes[] = {
+        { "ps14_mov", ps14_mov },
+        { "ps20_min", ps20_min },
+        { "ps20_nodef", ps20_nodef },
+        { "ps20_dcl_t", ps20_dcl_t },
+        { "ps20_tex", ps20_tex },
+        { "ps20_def_tex", ps20_def_tex },
+        { "ps20_def_dcl", ps20_def_dcl },
+        { "ps20_add_tc", ps20_add_tc },
+        { "ps20_pp", ps20_pp },
+        { "ps20_1tap", ps20_1tap },
+        { "ps20_high_c", ps20_high_c },
+        { "ps2a_min", ps2a_min },
+        { "ps30_min", ps30_min },
+    };
+    static bool probed;
+    int32_t hrs[13];
+    char lib_path[512];
+    uint32_t i;
+
+    if (probed) {
+        return;
+    }
+    probed = true;
+
+    if (!vmsvga3d_dxvk_d3d9_library_path(dxvk, lib_path, sizeof(lib_path))) {
+        snprintf(lib_path, sizeof(lib_path), "unknown");
+    }
+
+    y2kbox_diag_log_printf_guaranteed(
+        "VMVGA-D3D9-SHADER probe-env d3d9_lib=\"%s\" sw_vp=%u "
+        "ok_ps=1x:%u,20:%u,2x:%u,30:%u\n",
+        lib_path, (uint32_t)vmsvga3d_dxvk_d3d9_software_vp(dxvk),
+        vmsvga3d_d3d9_ps_ok_count[0], vmsvga3d_d3d9_ps_ok_count[1],
+        vmsvga3d_d3d9_ps_ok_count[2], vmsvga3d_d3d9_ps_ok_count[3]);
+
+    for (i = 0; i < (uint32_t)(sizeof(probes) / sizeof(probes[0])); i++) {
+        int32_t hr = 0;
+        void *h = vmsvga3d_dxvk_shader_create_with_hr(
+            dxvk, VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, probes[i].code, &hr);
+
+        if (h != NULL) {
+            vmsvga3d_dxvk_shader_destroy(h);
+        }
+        hrs[i] = hr;
+    }
+
+    y2kbox_diag_log_printf_guaranteed(
+        "VMVGA-D3D9-SHADER probe-hr-a %s=0x%08x %s=0x%08x %s=0x%08x "
+        "%s=0x%08x %s=0x%08x %s=0x%08x %s=0x%08x\n",
+        probes[0].name, (uint32_t)hrs[0],
+        probes[1].name, (uint32_t)hrs[1],
+        probes[2].name, (uint32_t)hrs[2],
+        probes[3].name, (uint32_t)hrs[3],
+        probes[4].name, (uint32_t)hrs[4],
+        probes[5].name, (uint32_t)hrs[5],
+        probes[6].name, (uint32_t)hrs[6]);
+    y2kbox_diag_log_printf_guaranteed(
+        "VMVGA-D3D9-SHADER probe-hr-b %s=0x%08x %s=0x%08x %s=0x%08x "
+        "%s=0x%08x %s=0x%08x %s=0x%08x\n",
+        probes[7].name, (uint32_t)hrs[7],
+        probes[8].name, (uint32_t)hrs[8],
+        probes[9].name, (uint32_t)hrs[9],
+        probes[10].name, (uint32_t)hrs[10],
+        probes[11].name, (uint32_t)hrs[11],
+        probes[12].name, (uint32_t)hrs[12]);
+}
+
 static bool vmsvga3d_dxvk_apply_context_shaders(
     struct vmsvga_state_s *s, VMSVGA3DContext *context, uint32_t cid,
     const SVGA3dVertexDecl *vertex_decls, uint32_t vertex_decl_count,
@@ -6091,9 +6278,16 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
                                 vmsvga3d_dxvk_trace_shader_bytecode(
                                     "norm", normalized, norm_dwords, 512u);
                             }
+                            if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL) {
+                                vmsvga3d_dxvk_trace_ps_probes(s->dxvk);
+                            }
                         }
                         g_free(normalized);
                         return false;
+                    }
+                    if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL) {
+                        vmsvga3d_dxvk_record_ps_ok(
+                            src_dwords != 0u ? shader->bytecode[0] : 0u);
                     }
                     g_free(normalized);
                 }
