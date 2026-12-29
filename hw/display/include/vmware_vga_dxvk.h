@@ -651,6 +651,8 @@ typedef enum VMSVGA3DDxvkBufferFlushReason {
 } VMSVGA3DDxvkBufferFlushReason;
 
 bool vmsvga3d_dxvk_d3d9_software_vp(const VMSVGA3DDxvk *dxvk);
+bool vmsvga3d_dxvk_d3d9_library_path(const VMSVGA3DDxvk *dxvk, char *out,
+                                     size_t out_size);
 void vmsvga3d_dxvk_surface_invalidate_buffer(VMSVGA3DDxvkSurface *surface);
 void vmsvga3d_dxvk_surface_mark_buffer_drawn_range(
     VMSVGA3DDxvkSurface *surface, uint32_t offset, uint32_t size);

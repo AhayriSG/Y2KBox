@@ -2675,6 +2675,7 @@ enum {
     D3D9_SHADER_REG_INPUT = 1u,
     D3D9_SHADER_REG_ADDR = 3u,
     D3D9_SHADER_REG_RASTOUT = 4u,
+    D3D9_SHADER_REG_COLOROUT = 8u,
     D3D9_SHADER_REG_SAMPLER = 10u,
     D3D9_SHADER_RASTOUT_FOG = 1u,
     D3D9_SHADER_RASTOUT_PTS = 2u,
@@ -2688,6 +2689,7 @@ enum {
     D3D9_SHADER_WRITEMASK_XY = 0x00030000u,
     D3D9_SHADER_WRITEMASK_XYZ = 0x00070000u,
     D3D9_SHADER_WRITEMASK_ALL = 0x000F0000u,
+    D3D9_SHADER_DSTMOD_PARTIALPRECISION = 0x00200000u,
     D3D9_SHADER_SWIZZLE_SHIFT = 16u,
     D3D9_SHADER_SWIZZLE_MASK = 0x00FF0000u,
     D3D9_SHADER_SWIZZLE_NONE = 0xE4u,
@@ -2963,6 +2965,7 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     uint32_t used_inputs_mask = 0;
     uint32_t declared_inputs_mask = 0;
     uint32_t used_temps_mask = 0;
+    bool ps20_needs_2a = false;
     uint32_t missing_inputs;
     uint16_t used_semantics[16];
     uint8_t synth_usage[D3D9_SHADER_MAX_VS_INPUTS];
@@ -3221,6 +3224,123 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
 
     /* Pass 2: emit normalized instructions up to END. */
     pos = 1u;
+    if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL && major >= 2u) {
+        uint32_t preamble_end = 1u;
+        bool saw_def = false;
+        bool reorder_ps_preamble = false;
+
+        while (preamble_end < end_pos) {
+            uint32_t inst = src[preamble_end];
+            uint32_t op = inst & 0xFFFFu;
+            uint32_t param_count;
+
+            if (op == D3D9_SHADER_OP_COMMENT) {
+                preamble_end += 1u + ((inst >> 16) & 0x7FFFu);
+                continue;
+            }
+            if (op != D3D9_SHADER_OP_DCL && op != D3D9_SHADER_OP_DEF &&
+                op != D3D9_SHADER_OP_DEFI && op != D3D9_SHADER_OP_DEFB) {
+                break;
+            }
+            param_count = vmsvga3d_d3d9_shader_inst_params(
+                src, end_pos, preamble_end, major, inst);
+            if (param_count > end_pos - preamble_end - 1u) {
+                return false;
+            }
+            if (op == D3D9_SHADER_OP_DCL) {
+                if (saw_def) {
+                    reorder_ps_preamble = true;
+                }
+            } else {
+                saw_def = true;
+            }
+            preamble_end += 1u + param_count;
+        }
+
+        if (reorder_ps_preamble) {
+            uint32_t phase;
+
+            /*
+             * Some strict D3D9 validators reject ps_2_0+ shaders that place
+             * def/defi/defb before dcl.  Emit all preamble dcl instructions
+             * first, then comments/defs, preserving relative order.
+             */
+            for (phase = 0; phase < 2u; phase++) {
+                uint32_t scan = 1u;
+
+                while (scan < preamble_end) {
+                    uint32_t inst = src[scan];
+                    uint32_t op = inst & 0xFFFFu;
+                    uint32_t param_count;
+                    uint32_t total;
+                    uint32_t k;
+
+                    if (op == D3D9_SHADER_OP_COMMENT) {
+                        total = 1u + ((inst >> 16) & 0x7FFFu);
+                        if (phase == 1u) {
+                            if (out_len + total >= dst_capacity) {
+                                return false;
+                            }
+                            memcpy(&dst[out_len], &src[scan],
+                                   (size_t)total * sizeof(uint32_t));
+                            out_len += total;
+                        }
+                        scan += total;
+                        continue;
+                    }
+
+                    param_count = vmsvga3d_d3d9_shader_inst_params(
+                        src, preamble_end, scan, major, inst);
+                    if (param_count > preamble_end - scan - 1u) {
+                        return false;
+                    }
+                    total = 1u + param_count;
+
+                    if (phase == 0u && op == D3D9_SHADER_OP_DCL) {
+                        if (out_len + total >= dst_capacity) {
+                            return false;
+                        }
+                        dst[out_len++] = inst;
+                        if (param_count >= 2u) {
+                            uint32_t semantic = src[scan + 1u] |
+                                                D3D9_SHADER_PARAM_BIT;
+                            uint32_t dest = src[scan + 2u] |
+                                            D3D9_SHADER_PARAM_BIT;
+                            uint32_t reg_type =
+                                vmsvga3d_d3d9_shader_reg_type(dest);
+
+                            if (reg_type == D3D9_SHADER_REG_SAMPLER &&
+                                ((semantic >> 27) & 0xFu) ==
+                                    D3D9_SHADER_SAMP_2D_SHADOW) {
+                                semantic = (semantic & ~(0xFu << 27)) |
+                                           (D3D9_SHADER_SAMP_2D << 27);
+                            }
+                            dest &= ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
+                            dst[out_len++] = semantic;
+                            dst[out_len++] = dest;
+                            for (k = 2u; k < param_count; k++) {
+                                dst[out_len++] = src[scan + 1u + k];
+                            }
+                        } else {
+                            memcpy(&dst[out_len], &src[scan + 1u],
+                                   (size_t)param_count * sizeof(uint32_t));
+                            out_len += param_count;
+                        }
+                    } else if (phase == 1u && op != D3D9_SHADER_OP_DCL) {
+                        if (out_len + total >= dst_capacity) {
+                            return false;
+                        }
+                        memcpy(&dst[out_len], &src[scan],
+                               (size_t)total * sizeof(uint32_t));
+                        out_len += total;
+                    }
+                    scan += total;
+                }
+            }
+
+            pos = preamble_end;
+        }
+    }
     while (pos < end_pos) {
         uint32_t inst = src[pos];
         uint32_t op = inst & 0xFFFFu;
@@ -3332,6 +3452,9 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                            D3D9_SHADER_SAMP_2D_SHADOW) {
                 semantic = (semantic & ~(0xFu << 27)) |
                            (D3D9_SHADER_SAMP_2D << 27);
+            }
+            if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL && major >= 2u) {
+                dest &= ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
             }
 
             dst[out_len++] = semantic;
@@ -3451,12 +3574,48 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                         D3D9_SHADER_REG_ADDR) {
                     k++;
                 }
+            } else if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL &&
+                       major >= 2u && k == 0u &&
+                       (vmsvga3d_d3d9_shader_reg_type(tok) ==
+                            D3D9_SHADER_REG_COLOROUT ||
+                        vmsvga3d_d3d9_shader_reg_type(tok) ==
+                            D3D9_SHADER_REG_TEMP) &&
+                       (tok & D3D9_SHADER_DSTMOD_PARTIALPRECISION) != 0u) {
+                /*
+                 * D3D9 SM 2.0+ forbids destination modifiers (including _pp)
+                 * on output color registers oC#, and some validators/drivers
+                 * also reject _pp on pixel shader temps and declarations.
+                 * _pp is an ignorable precision hint, so stripping it
+                 * preserves exact semantics.
+                 */
+                dst[out_len++] = tok & ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
+            } else if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL &&
+                       major == 2u && minor == 0u && k >= 1u) {
+                uint32_t swiz = (tok & D3D9_SHADER_SWIZZLE_MASK) >>
+                                D3D9_SHADER_SWIZZLE_SHIFT;
+
+                if (swiz != D3D9_SHADER_SWIZZLE_NONE &&
+                    !vmsvga3d_d3d9_shader_swizzle_is_replicate(swiz)) {
+                    ps20_needs_2a = true;
+                }
+                dst[out_len++] = tok;
             } else {
                 dst[out_len++] = tok;
             }
         }
 
         pos += 1u + param_count;
+    }
+
+    if (ps20_needs_2a) {
+        /*
+         * Battlefield 2 emits ps_2_0 shaders using arbitrary source swizzles
+         * (e.g. t1.xzzw, t0.wzzw, c7.wzzw), which strict D3D9 ps_2_0
+         * validation rejects with D3DERR_INVALIDCALL (0x8876086c).  Upgrading
+         * to ps_2_a (0xffff0201) enables D3DPS20CAPS_ARBITRARYSWIZZLE with
+         * bit-exact semantics.
+         */
+        dst[0] = ((uint32_t)D3D9_SHADER_PS_TYPE << 16) | 0x0201u;
     }
 
     if (out_len >= dst_capacity) {
@@ -3943,6 +4102,26 @@ uint64_t vmsvga3d_d3d9_mob_invalidate_flush_mask(
     }
 
     return stale_mask & (UINT64_C(1) << subresource);
+}
+
+bool vmsvga3d_d3d9_gb_update_needs_preserve(
+    uint64_t stale_mask, bool guest_backed, SVGA3dSurfaceFormat format,
+    SVGA3dSurfaceAllFlags surface_flags, uint32_t multisample_count,
+    bool d3d11_resident, uint32_t mip_count, uint32_t subresource,
+    bool full_image_update)
+{
+    if (full_image_update) {
+        return false;
+    }
+
+    if (!vmsvga3d_d3d9_mob_color_coherence_eligible(
+            guest_backed, format, surface_flags, multisample_count,
+            d3d11_resident) ||
+        subresource >= 64u || subresource >= mip_count) {
+        return true;
+    }
+
+    return (stale_mask & (UINT64_C(1) << subresource)) != 0u;
 }
 
 bool vmsvga3d_surface_is_implicit_volume(
@@ -5791,6 +5970,44 @@ static void vmsvga3d_dxvk_trace_shader_bytecode(
     }
 }
 
+static uint32_t vmsvga3d_d3d9_ps_ok_count[4];
+
+static void vmsvga3d_dxvk_record_ps_ok(uint32_t ver_token)
+{
+    uint32_t maj = (ver_token >> 8) & 0xffu;
+    uint32_t min = ver_token & 0xffu;
+
+    if (maj == 1u) {
+        vmsvga3d_d3d9_ps_ok_count[0]++;
+    } else if (maj == 2u && min == 0u) {
+        vmsvga3d_d3d9_ps_ok_count[1]++;
+    } else if (maj == 2u) {
+        vmsvga3d_d3d9_ps_ok_count[2]++;
+    } else if (maj >= 3u) {
+        vmsvga3d_d3d9_ps_ok_count[3]++;
+    }
+}
+
+static void vmsvga3d_dxvk_trace_ps_env_once(VMSVGA3DDxvk *dxvk)
+{
+    static bool env_logged;
+    char lib_path[512];
+
+    if (env_logged) {
+        return;
+    }
+    env_logged = true;
+    if (!vmsvga3d_dxvk_d3d9_library_path(dxvk, lib_path, sizeof(lib_path))) {
+        snprintf(lib_path, sizeof(lib_path), "unknown");
+    }
+    y2kbox_diag_log_printf_guaranteed(
+        "VMVGA-D3D9-SHADER probe-env d3d9_lib=\"%s\" sw_vp=%u "
+        "ok_ps=1x:%u,20:%u,2x:%u,30:%u\n",
+        lib_path, (uint32_t)vmsvga3d_dxvk_d3d9_software_vp(dxvk),
+        vmsvga3d_d3d9_ps_ok_count[0], vmsvga3d_d3d9_ps_ok_count[1],
+        vmsvga3d_d3d9_ps_ok_count[2], vmsvga3d_d3d9_ps_ok_count[3]);
+}
+
 static bool vmsvga3d_dxvk_apply_context_shaders(
     struct vmsvga_state_s *s, VMSVGA3DContext *context, uint32_t cid,
     const SVGA3dVertexDecl *vertex_decls, uint32_t vertex_decl_count,
@@ -5934,9 +6151,16 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
                                 vmsvga3d_dxvk_trace_shader_bytecode(
                                     "norm", normalized, norm_dwords, 512u);
                             }
+                            if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL) {
+                                vmsvga3d_dxvk_trace_ps_env_once(s->dxvk);
+                            }
                         }
                         g_free(normalized);
                         return false;
+                    }
+                    if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL) {
+                        vmsvga3d_dxvk_record_ps_ok(
+                            src_dwords != 0u ? shader->bytecode[0] : 0u);
                     }
                     g_free(normalized);
                 }

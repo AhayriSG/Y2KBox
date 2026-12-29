@@ -3750,3 +3750,122 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `hw/intc/i8259.c`: report unmasked `0->1` IRR transitions via `kvm_report_irq_delivered(1)` (excluding masked lines and master cascade IRQ 2) so `driftfix=slew` cannot accumulate `irq_coalesced` unboundedly on PIC-only (`hal.dll`/`halacpi.dll`) guests. APIC guests already call `kvm_report_irq_delivered()` in `hw/intc/apic.c`.
 - **Follow-up lead (intentionally unchanged for clean A/B):** `audio/audio-mixeng-be.c` re-arms its mixing timer relative to `qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->period_ticks`, causing `audio.mix_out` to slip from `~99/s` (BF2) to `~87/s` (`cod2_619d10c` D3D7, `max_us=19,241`). Left untouched here since SDL's buffer absorbed it in captured logs; revisit if *Battlefield 2* heavy-firefight audio desync persists after this fix.
 - **Runtime status:** Pending GitHub Actions CI build and owner Windows XP re-test (*Call of Duty 2* Commissar Letlev dialogue/animation sync, plus *Battlefield 2* firefight and *Hitman 2* Sicily intro if symptoms persist).
+
+## Session 226 — Battlefield 2 & Hitman 2 post-PR #67 capture audit and skip redundant D3D9 partial GB-update preserve readbacks
+- **Trigger:** Post-PR #67 (`82040c8`) owner captures in `AhayriSG/Y2KBox-logs`:
+  - *Battlefield 2* (`Battlefield 2/82040c8/y2kbox-log-20261229-002119.log.gz`, `4447 ms`, `44` frames / `9.9 FPS`): firing allowed while reload animation is still playing during single-digit FPS moments.
+  - *Hitman 2: Silent Assassin* (`Hitman 2 - Silent Assassin/82040c8/y2kbox-log-20261229-003607.log.gz`, `5001 ms`, `6707` frames / `1341 FPS`): Sicily intro text fades in slowly after aggressively pressing Esc to skip dev logos (`AhayriSG/Y2KBox-Compatibility#24`).
+- **PR #67 verification & correlation finding:**
+  - **PR #67 eliminated RTC tick loss in both captures:**
+    - *Battlefield 2* (`82040c8`): `0x0070`/`0x0071=9,108` in `4447 ms` (**`2,048.1/s`**, exact `1,024 Hz x 2`, 0% lost).
+    - *Hitman 2* (`82040c8`): `0x0070`/`0x0071=640` in `5001 ms` (**`128.0/s`**, exact `64 Hz x 2`, 0% lost).
+    - SDL audio runs steadily at host real time in both (`86.1/s` BF2, `86.0/s` HM2); ACPI PM timer (`0x0608`), PIT, and LAPIC timer run on `QEMU_CLOCK_VIRTUAL`.
+  - **Not correlated by a shared host timer/sync bug:**
+    - *Battlefield 2* is CPU/TCG/lock-bound at **9.9 FPS** (`~101 ms/frame`, `jit=57.7%`, `qemu_c=22.7%`, `os_dll=19.6%` with `ntdll.dll!memset+0x3300` `12.41%` and `NtWaitForAlertByThreadId` `5.42%`). The reload-vs-fire mismatch is consistent with low-FPS frame pacing allowing the weapon state timer to complete before the visual reload animation finishes rendering.
+    - *Hitman 2* is an unthrottled 3-draw fade loop at **1,341 FPS** (`0.745 ms/frame`, `vmvga.fifo_run=1,794 ms`, `NtWaitForAlertByThreadId=36.18%`, `0x0608=25,874` reads, `target_i386_helper_rdtsc=0.28%`, `retired-ready=537`).
+- **Concrete host-side bug fixed (`vmvga.gb_update_preserve`):**
+  - `vmsvga3d_d3d10_update_subresource_live()` (`hw/display/vmware_vga_vgpu10.c`) unconditionally triggered a full-surface synchronous D3D9 GPU readback on every partial `UPDATE_GB_IMAGE`, ignoring `surface->d3d9_color_mob_stale_mask`.
+  - In *Battlefield 2* `82040c8`, all **87** calls (`172.6 ms`, ~`2.0 ms/call`, `3.9%` of capture wall time) hit non-render-target `512x1024` HUD textures `sid=28` (`80`) and `sid=30` (`7`) on tiny partial glyph updates (e.g. `2x11`, `6x11`, `8x11`). Neither surface was ever bound as a render target (`rt0` was only `25, 1, 5, 2`).
+- **Changes:**
+  - `hw/display/include/vmware_vga_vgpu9.h`, `hw/display/vmware_vga_vgpu9.c`: added pure helper `vmsvga3d_d3d9_gb_update_needs_preserve()`. Returns `false` for full-image updates; conservatively returns `true` for ineligible surfaces (non-GB, MSAA, volume, depth/stencil, D3D11) or `subresource >= 64 / >= mip_count`; otherwise checks `(stale_mask & (1ULL << subresource)) != 0`.
+  - `hw/display/vmware_vga_vgpu10.c`: gated `vmvga.gb_update_preserve` readback on `vmsvga3d_d3d9_gb_update_needs_preserve()`.
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: added `test_d3d9_gb_update_preserve_policy()` covering clean textures, full-image updates, per-subresource stale tracking, partial vs full updates, MOB rebind, conservative exclusions/bounds, and a 2,000-iteration differential property check.
+- **Verification:**
+  - Compiled and ran `test_vmsvga_vgpu9_legacy` locally under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`): all passed.
+  - Full QEMU Linux/Windows builds remain on GitHub Actions CI.
+- **Follow-up notes:**
+  - Eliminating redundant `gb_update_preserve` readbacks saves ~`172.6 ms` per `4.45 s` (~`3.9%`) in *Battlefield 2*, but will not by itself eliminate single-digit FPS or the reload-vs-fire mismatch (larger remaining costs are guest TCG `57.7%` and `ntdll` SRWLock contention `17.8%` across `qemu_mutex_lock_impl` / `tb_invalidate_phys_range_fast`).
+  - *Hitman 2* Sicily intro fade (`#24`) remains an unrelated unthrottled `1,341 FPS` case; revisit separately if needed.
+
+### Follow-up: `83b5b63` *Battlefield 2* max-settings capture & `ps_2_0` `oC0_pp` shader rejection
+
+- **Post-fix capture (`Battlefield 2/83b5b63`, `y2kbox-log-20261229-014659.log.gz` / `.png`, MAX settings incl. Terrain = Max, 5,000 ms, ~8.8 FPS / 44 frames):**
+  - **PR #68 `gb_update_preserve` fix verified effective:** `vmvga.gb_update_preserve` dropped from `87` calls / `172.6 ms` (`82040c8`) to **`0` calls / `0 us`**; `SVGA_3D_CMD_UPDATE_GB_IMAGE` dropped from `180.5 ms` (`max_us=2261`) to **`5.27 ms` (`max_us=89`)**.
+  - **PR #67 RTC fix verified effective:** `0x0070/0x0071` = `10,242` in `5,000 ms` (`2,048.4/s`, exact `1,024 Hz x 2`).
+  - **Remaining CPU/TCG profile:** `jit=72.5%` (`cpl3=64.2%`, `cpl0=8.3%`), `qemu_c=17.1%`, `os_dll=10.4%` (`memset+0x3300` `8.74%`, `NtWaitForAlertByThreadId` `0.68%`). `audio.mix_out`: `490` (`max_gap=15.15 ms`), `audio.sdl_callback_out`: `431` (`max_gap=20.01 ms`).
+- **Root cause of black terrain/models & missing enemy at MAX settings (`Y2KBox-Compatibility#1`):**
+  - Low-settings capture `82040c8` had `0` shader failures and `0` dropped draws.
+  - Max-settings capture `83b5b63` (`1024x768`: `36.7%` black pixels overall, `69.2%` black in bottom half) dropped **`1,274 / 15,791` draws (`8.1%`)**, all with `VMVGA-D3D9-DRAW fail cid=1 stage=apply-shaders`.
+  - All 7 failing shaders are `ps_2_0` (`ver=0xffff0200`, `stage=2`), returning `raw_hr=0x8876086c` (`D3DERR_INVALIDCALL`) with `norm_tried=0`: `shid=63` (`219` dwords, terrain splat), `shid=65` (`185`, terrain splat), `shid=509` (`174`), `shid=3030` (`210`), `shid=3032` (`210`), `shid=3126` (`245`, shadow-mapped object/character shader), and `shid=3128` (`245`).
+  - Bytecode audit confirmed all 7 shaders satisfy SM 2.0 instruction/register/constant/sampler limits and end with `0x02000001, 0x802f0800, 0x80e40000` (`mov oC0_pp, r0`), setting `D3DSPDM_PARTIALPRECISION` (`0x00200000`) on `D3DSPR_COLOROUT` (`oC0`, reg type `8`). D3D9 SM 2.0+ forbids destination modifiers on `oC#` output color registers, and `_pp` is an ignorable precision hint.
+- **Changes (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: added `D3D9_SHADER_REG_COLOROUT` (`8u`) and `D3D9_SHADER_DSTMOD_PARTIALPRECISION` (`0x00200000u`); in `vmsvga3d_d3d9_normalize_legacy_shader_bytecode()`, stripped `_pp` on `oC#` destination operands for SM 2.0+ pixel shaders (`major >= 2u`). Leaves `r#_pp`, `dcl t#_pp`, `_sat`, and `ps_1_x` untouched. Because normalization only runs after raw `CreatePixelShader()` fails, if native Windows `d3d9.dll` still rejects any shader after stripping `oC0_pp`, existing diagnostics will log `norm_tried=1 norm_hr=0x...` plus both raw and normalized bytecode.
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: added `test_bf2_ps20_oc0_partial_precision()` with verbatim captured `shid=63`, `shid=509`, and `shid=3126` bytecode, idempotency checks, and edge cases (`oC0` clean, `oC0_sat`, `oC0_sat_pp`, `oC1_pp`, `r0_pp`, `ps_1_4 oC0_pp`).
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
+  - Full QEMU CI builds and Windows XP re-test on *Battlefield 2* max settings are pending.
+- **Remaining separate issue:**
+  - The reload-vs-fire animation mismatch persists on `83b5b63` and remains tied to single-digit FPS CPU/TCG pacing (`~8.8 FPS`, `72.5%` JIT); this shader fix targets the dropped terrain/model/enemy draws and does not claim to resolve the reload-vs-fire mismatch.
+
+### Follow-up: `9cad4bd` *Battlefield 2* captures (`021937` / `021955`) — `oC0_pp` alone insufficient
+
+- **Post-fix captures (`Battlefield 2/9cad4bd`, max settings):**
+  - `y2kbox-log-20261229-021937.log.gz` (5,000 ms): `1,783 / 20,329` dropped draws (`8.8%`, all `stage=apply-shaders`), 7 failing `ps_2_0` shaders (`60, 62, 507, 3028, 3030, 3124, 3126`), **`norm_tried=1 norm_hr=0x8876086c`**. `vmvga.gb_update_preserve` = `0 / 0 us`.
+  - `y2kbox-log-20261229-021955.log.gz` (5,000 ms): `1,438 / 18,194` dropped draws (`7.9%`, all `stage=apply-shaders`), 8 failing `ps_2_0` shaders (same 7 plus new **`shid=306`**, `209` dwords, `decls=2`), **`norm_tried=1 norm_hr=0x8876086c`**. `vmvga.gb_update_preserve` = `0 / 0 us`.
+  - Diffs between raw and normalized bytecode confirmed `9cad4bd` stripped `0x802f0800 -> 0x800f0800` (`oC0_pp -> oC0`) on all 8 shaders, proving stripping only `oC0_pp` did not satisfy the Windows `d3d9.dll` validator/driver.
+- **Root-cause narrowing from `shid=306`:**
+  - `shid=306` is a trivial 16-tap blur (`def c16`, `dcl_pp t0.xy`, `dcl_2d s0`, `add`, `texld`, `mul`, `mov`, `end`) with zero `v0`, zero `nrm`/`pow`/`lrp`/`texldp`, zero `_sat`, zero source modifiers, and `bad_bits=[]`.
+  - Across all 8 failing shaders (`306, 60, 62, 507, 3028, 3030, 3124, 3126`), the only remaining non-canonical features shared by all 8 are:
+    1. `def` emitted before `dcl` in the preamble (`first_def=1`, `first_dcl=7/13/19`, `late_decl=[]`).
+    2. `D3DSPDM_PARTIALPRECISION` (`0x00200000`) set on `dcl t#` declarations (`dcl_pp`) and `r#` instruction destinations (`31–48` per shader).
+- **Changes (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: in `vmsvga3d_d3d9_normalize_legacy_shader_bytecode()` for SM 2.0+ pixel shaders (`major >= 2u`), reorder preamble `dcl` instructions before `def`/`defi`/`defb`/comments (preserving relative order within each group, only when a `def` precedes a `dcl` in the preamble), and strip `D3DSPDM_PARTIALPRECISION` (`0x00200000u`) on `dcl` destinations plus `r#`/`oC#` instruction destinations. Preserves `_sat`, `def` constants, source operands, clean `dcl`-before-`def` shaders with comments, and `ps_1_x`.
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: updated `test_bf2_ps20_oc0_partial_precision()` with verbatim `shid=306`, `shid=60`, `shid=507`, and `shid=3126` bytecode from `9cad4bd`, verifying strict `dcl`-before-`def` ordering, zero remaining `_pp` bits, idempotency, `_sat` preservation, leading-comment clean-shader no-op, and `ps_1_4` exclusion.
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
+  - Full QEMU CI builds and Windows XP re-test are pending. If Windows `d3d9.dll` still rejects canonical `dcl`-first, `_pp`-free `shid=306` with `0x8876086c`, next step is inspecting host `d3d9.dll`/driver caps and `CreatePixelShader` environment rather than bytecode modifiers.
+
+### Follow-up: `0a5adac` *Battlefield 2* capture (`031312`) & one-shot `ps_2_0` diagnostic probe
+
+- **Post-fix capture (`Battlefield 2/0a5adac`, `y2kbox-log-20261229-031312.log.gz` / `.png`, max settings, 5,000 ms):**
+  - `2,174 / 25,337` dropped draws (`8.6%`, all `stage=apply-shaders`) across 6 failing `ps_2_0` shaders (`509, 3032, 3126, 3128, 65, 63`), ALL returning `raw_hr=0x8876086c norm_tried=1 norm_hr=0x8876086c`.
+  - Breakdown by bound `ps` from `STATE-SNAPSHOT`: `65` (`333`), `63` (`218`), `3128` (`140`), `3126` (`70`), `509` (`69`), `3032` (`9`), `none` (`1,335`).
+  - `vmvga.gb_update_preserve` remained `0` calls / `0 us`.
+  - Unrelated `CreateTexturePrimary` failures also seen: `sid=2181` (`128x128`) and `sid=2182` (`128x64`), `format=26`, `usage=0x1`, `hr=0x8876086c`.
+  - Remaining CPU/TCG profile: `jit=53.1%` (`cpl3=44.0%`, `cpl0=9.0%`), `qemu_c=17.4%`, `os_dll=29.5%` (`memset+0x3300` `24.84%`, `RtlAcquireSRWLockExclusive` `1.60%`, `RtlWaitOnAddress+0x400` `1.28%`, `NtWaitForAlertByThreadId` `1.20%`). `dxvk.d3d9_shader_create`: `4,356` calls / `98.2 ms` (`max_us=55`).
+- **Bytecode hypotheses ruled out:**
+  - Verified all 6 `norm` bytecodes logged in `031312` have `pp_norm_dst=0`, strict `dcl`-before-`def` ordering, and pass strict SM 2.0 validation with `errs=[]`.
+  - Rather than making another speculative bytecode change, added a zero-risk one-shot runtime diagnostic probe to PR #68.
+- **Changes (added to PR #68):**
+  - `hw/display/include/vmware_vga_dxvk.h`, `hw/display/vmware_vga_dxvk.c`: added `vmsvga3d_dxvk_d3d9_library_path()` (using `GetModuleFileNameA` on `CONFIG_WIN32`, `VMSVGA3D_DXVK_D3D9_SONAME` otherwise).
+  - `hw/display/vmware_vga_vgpu9.c`: track successful pixel shader creations by SM bucket (`1x/20/2x/30`) and, once per process on the first traced pixel shader create failure, emit `VMVGA-D3D9-SHADER probe-env` (`d3d9_lib`, `sw_vp`, `ok_ps`) plus `probe-hr-a`/`probe-hr-b` for 13 minimal `ps_1_4`/`ps_2_0`/`ps_2_a`/`ps_3_0` test shaders (immediately destroying any created handles).
+- **Verification:**
+  - Compiled and ran `test_vmsvga_vgpu9_legacy` locally under `gcc -std=c11 -O2 -Wall -Wextra -Werror` and `-fsanitize=address,undefined` (all passed).
+  - Full QEMU CI builds and one 5-second Windows XP capture on the new build are pending.
+
+### Follow-up: `92a3f18` *Battlefield 2* probe results (`033938`) & per-shader instruction bisection
+
+- **Probe capture (`Battlefield 2/92a3f18`, `y2kbox-log-20261229-033938.log.gz` / `.png`, max settings, 5,000 ms):**
+  - `probe-env`: `d3d9_lib="C:\Windows\SYSTEM32\d3d9.dll" sw_vp=0 ok_ps=1x:50,20:35,2x:0,30:0`.
+  - **All 13 minimal probe shaders succeeded (`0x00000000`):** `ps14_mov`, `ps20_min`, `ps20_nodef`, `ps20_dcl_t`, `ps20_tex`, `ps20_def_tex`, `ps20_def_dcl`, `ps20_add_tc`, `ps20_pp`, `ps20_1tap`, `ps20_high_c`, `ps2a_min`, `ps30_min`.
+  - `1,820 / 23,255` dropped draws (`7.8%`, all `stage=apply-shaders`) across 6 failing `ps_2_0` shaders (`507, 3030, 3124, 3126, 60, 62`), ALL `raw_hr=0x8876086c norm_tried=1 norm_hr=0x8876086c`.
+  - `vmvga.gb_update_preserve` remained `0` calls / `0 us`; `dxvk.d3d9_shader_create`: `3,655` calls / `79.1 ms` (`max_us=187`).
+- **Key observation:**
+  - All 6 failing shaders in `033938` (`507`: 33 inst, `3030`: 40, `3124`: 47, `3126`: 47, `60`: 40, `62`: 33) plus `306` from `021955` (49 inst) pass strict SM 2.0 validation with zero uninitialized reads and have `>= 33` instructions (and >= 1 `texld` reading `r#`), while 35 other `ps_2_0` shaders and all 13 probes pass on `C:\Windows\SYSTEM32\d3d9.dll`.
+- **Changes (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: replaced the 13 static minimal probes in `vmsvga3d_dxvk_trace_ps_probes()` (keeping `probe-env`) with per-shader `CreatePixelShader` diagnostics (capped at 8 shaders, zero leaks):
+    - Retag `norm` to `ps_2_a` (`0xffff0201`), `ps_2_b` (`0xffff0202`), `ps_3_0` (`0xffff0300`) and `raw` to `ps_2_a`/`ps_2_b` (`bisect-ver`).
+    - Test `dcl`-only and `dcl+def` preambles, then prefix lengths `1..n_inst` (appending `mov oC0, c0; end`), emitting the full pass/fail map (`P`/`F`), `fail_k`, `fail_tok`, and `fail_hr` (`bisect-k`).
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` and a standalone ASan/UBSan harness for `vmsvga3d_dxvk_trace_ps_probes()` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror`.
+  - Full QEMU CI builds and one 5-second Windows XP capture on the new build are pending.
+
+### Follow-up: `3513758` root cause found (`ps_2_0` arbitrary swizzles) & `ps_2_a` upgrade
+
+- **Bisection capture (`Battlefield 2/3513758`, `y2kbox-log-20261229-042928.log.gz` / `.png`, max settings, 5,000 ms):**
+  - `probe-env`: `d3d9_lib="C:\Windows\SYSTEM32\d3d9.dll" sw_vp=0 ok_ps=1x:58,20:52,2x:0,30:0`.
+  - All 6 failing shaders (`3030, 3124, 3126, 60, 62, 3028`; `1,808 / 24,504` dropped draws, `7.4%`) returned **`r2a=0x00000000` and `n2a=0x00000000`** when re-tagged as **`ps_2_a` (`0xffff0201`)**, while `ps_2_b` (`0xffff0202`) and `ps_3_0` (`0xffff0300`) still returned `0x8876086c`.
+  - Exact `bisect-k` smoking gun matched **100%** to the instruction using arbitrary source swizzles (forbidden in strict D3D9 `ps_2_0`, allowed in `ps_2_a` via `D3DPS20CAPS_ARBITRARYSWIZZLE`):
+    - `3030, 3124, 3126, 3028`: `fail_k=17` (`mad r0.xy, c6.zzzz, r0.yyyy, t1.xzzw` — `.xzzw`).
+    - `60, 62`: `fail_k=0` (`mov r0/r1.xy, t0.wzzw` — `.wzzw`; `60` also has `t3.wzzw`, `t6.wzzw`).
+    - (`507` from `033938` also has `c7.wzzw`.)
+  - `vmvga.gb_update_preserve` remained `0` calls / `0 us`.
+- **Fix (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: in `vmsvga3d_d3d9_normalize_legacy_shader_bytecode()`, detect arbitrary source swizzles (anything other than `.xyzw` or replicate `.xxxx`/`.yyyy`/`.zzzz`/`.wwww`) on `ps_2_0` (`major == 2u && minor == 0u`) pixel shader source operands (`k >= 1u`) and upgrade the emitted version token from `0xffff0200u` to `0xffff0201u` (`ps_2_a`). Leaves clean `ps_2_0`, `ps_2_a`, `ps_2_b`, `ps_3_0`, `ps_1_x`, and vertex shaders untouched; preserves `dcl`-before-`def` and `_pp` stripping as fallback normalization.
+  - Replaced the temporary per-shader `bisect-ver`/`bisect-k` loop with a lightweight one-shot `probe-env` log (`vmsvga3d_dxvk_trace_ps_env_once()`).
+  - `xp/bench/test_vmsvga_vgpu9_legacy.c`: updated `test_bf2_ps20_oc0_partial_precision()` to assert `ps_2_0 -> ps_2_a` upgrade on `shid=60`, `shid=507`, and `shid=3126`, `ps_2_0` preservation on `shid=306` and replicate swizzles, idempotency, and `ps_2_b` non-downgrade.
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
+  - CI runs `52426620219` and `52426612200` on `588bc05` both succeeded.
+  - **Confirmed fixed on Windows XP (`d64cfdf`):** owner confirmed *Battlefield 2* max-settings black terrain, missing models, and missing soldiers (`Y2KBox-Compatibility#1`) are resolved (PR #68 merged).
+  - Separate remaining issue: the *Battlefield 2* reload-vs-fire animation mismatch remains tied to single-digit FPS CPU/TCG pacing and is out of scope for PR #68.

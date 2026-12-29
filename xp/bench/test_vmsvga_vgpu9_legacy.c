@@ -2272,6 +2272,464 @@ static void test_cubemap_volume_dirty_mark_and_implicit_volume(void)
     }
 }
 
+static void test_d3d9_gb_update_preserve_policy(void)
+{
+    static const char T[] = "d3d9_gb_update_preserve";
+    const SVGA3dSurfaceAllFlags k_tex_flags = SVGA3D_SURFACE_HINT_TEXTURE;
+    const SVGA3dSurfaceAllFlags k_rt_flags =
+        SVGA3D_SURFACE_HINT_TEXTURE | SVGA3D_SURFACE_HINT_RENDERTARGET;
+    const SVGA3dSurfaceAllFlags k_ds_flags =
+        SVGA3D_SURFACE_HINT_DEPTHSTENCIL | SVGA3D_SURFACE_BIND_DEPTH_STENCIL;
+    uint64_t stale = 0u;
+    uint32_t iter;
+
+    /* Non-GPU-written texture (e.g. Battlefield 2 dynamic HUD font atlas):
+     * partial updates must skip full-surface preserve readbacks. */
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 1u, 0u, false),
+          "clean partial texture update must not require preserve");
+
+    /* Full-image update never requires preserve, even when stale or ineligible. */
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 UINT64_MAX, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 1u, 0u, true),
+          "full-image stale RT update must not require preserve");
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_rt_flags, 4u, false,
+                 1u, 0u, true),
+          "full-image MSAA update must not require preserve");
+
+    /* GPU color write marks subresource stale: partial update MUST preserve,
+     * and unrelated subresources remain preserve-free. */
+    vmsvga3d_d3d9_mob_stale_mark_subresource(
+        &stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false, 1u, 4u);
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 0u, false),
+          "clean mip 0 must not require preserve when only mip 1 is stale");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 1u, false),
+          "stale mip 1 must require preserve on partial update");
+
+    /* Partial update keeps stale bit set; full update or readback clears it. */
+    vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, 1u, false);
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 1u, false),
+          "partial update must keep stale bit set");
+    vmsvga3d_d3d9_mob_stale_on_gb_update(&stale, 1u, true);
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 4u, 1u, false),
+          "full update must clear stale bit and drop preserve requirement");
+
+    /* MOB rebind clears stale mask so old-MOB pixels are not preserved. */
+    vmsvga3d_d3d9_mob_stale_mark_subresource(
+        &stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false, 0u, 1u);
+    vmsvga3d_d3d9_mob_stale_on_gb_bind(&stale, 10u, 11u);
+    CHECK(T, !vmsvga3d_d3d9_gb_update_needs_preserve(
+                 stale, true, SVGA3D_X8R8G8B8, k_rt_flags, 0u, false,
+                 1u, 0u, false),
+          "MOB rebind must clear stale mask");
+
+    /* Ineligible / out-of-range subresources must preserve conservatively. */
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, false, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 1u, 0u, false),
+          "non-guest-backed partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags, 4u, false,
+                 1u, 0u, false),
+          "MSAA partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_Z_D24S8, k_ds_flags, 0u, false,
+                 1u, 0u, false),
+          "depth-stencil partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags | SVGA3D_SURFACE_VOLUME,
+                 0u, false, 1u, 0u, false),
+          "volume partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 66u, 64u, false),
+          "subresource >= 64 partial update must preserve conservatively");
+    CHECK(T, vmsvga3d_d3d9_gb_update_needs_preserve(
+                 0u, true, SVGA3D_X8R8G8B8, k_tex_flags, 0u, false,
+                 2u, 2u, false),
+          "subresource >= mip_count partial update must preserve conservatively");
+
+    /* Differential property check across 2,000 random surface states. */
+    {
+        uint64_t rng = g_seed ^ UINT64_C(0x9e3779b97f4a7c15);
+        for (iter = 0u; iter < 2000u; iter++) {
+            bool gb = (xorshift64(&rng) & 1u) != 0u;
+            bool d3d11 = (xorshift64(&rng) & 7u) == 0u;
+            bool full = (xorshift64(&rng) & 3u) == 0u;
+            uint32_t msaa = (xorshift64(&rng) & 3u) == 0u ? 4u : 0u;
+            uint32_t mips = 1u + (uint32_t)(xorshift64(&rng) % 70u);
+            uint32_t sub = (uint32_t)(xorshift64(&rng) % (mips + 2u));
+            uint64_t mask = xorshift64(&rng);
+            SVGA3dSurfaceAllFlags flags =
+                (xorshift64(&rng) & 3u) == 0u
+                    ? (k_tex_flags | SVGA3D_SURFACE_VOLUME)
+                    : k_tex_flags;
+            bool got = vmsvga3d_d3d9_gb_update_needs_preserve(
+                mask, gb, SVGA3D_X8R8G8B8, flags, msaa, d3d11, mips, sub, full);
+            bool eligible = vmsvga3d_d3d9_mob_color_coherence_eligible(
+                gb, SVGA3D_X8R8G8B8, flags, msaa, d3d11);
+            bool expected = !full &&
+                (!eligible || sub >= 64u || sub >= mips ||
+                 ((mask >> sub) & 1ULL) != 0ULL);
+            CHECK(T, got == expected,
+                  "iter=%u: preserve mismatch got=%d expected=%d",
+                  iter, (int)got, (int)expected);
+        }
+    }
+}
+
+/*
+ * Verbatim Battlefield 2 (max settings, build 9cad4bd) ps_2_0 shaders still
+ * rejected by native Windows d3d9.dll with D3DERR_INVALIDCALL (0x8876086c)
+ * after stripping only oC0_pp.  All 8 failing shaders place def before dcl
+ * and set D3DSPDM_PARTIALPRECISION (_pp) on dcl t#, r#, and oC0.
+ */
+static void test_bf2_ps20_oc0_partial_precision(void)
+{
+    static const char *T = "bf2_ps20_oc0_partial_precision";
+    static const uint32_t bf2_ps_306[] = {
+        0xffff0200u, 0x05000051u, 0xa00f0010u, 0x3d800000u, 0x00000000u, 0x00000000u,
+        0x00000000u, 0x0200001fu, 0x80000000u, 0xb0230000u, 0x0200001fu, 0x90000000u,
+        0xa00f0800u, 0x03000002u, 0x80230000u, 0xb0e40000u, 0xa0e40000u, 0x03000002u,
+        0x80230001u, 0xb0e40000u, 0xa0e40001u, 0x03000042u, 0x802f0000u, 0x80e40000u,
+        0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u, 0xa0e40800u, 0x03000002u,
+        0x802f0000u, 0x80e40000u, 0x80e40001u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40002u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40003u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40004u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40005u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40006u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40007u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e40008u, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e40009u, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e4000au, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e4000bu, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e4000cu, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e4000du, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000002u, 0x80230002u, 0xb0e40000u,
+        0xa0e4000eu, 0x03000002u, 0x80230001u, 0xb0e40000u, 0xa0e4000fu, 0x03000042u,
+        0x802f0003u, 0x80e40002u, 0xa0e40800u, 0x03000042u, 0x802f0001u, 0x80e40001u,
+        0xa0e40800u, 0x03000002u, 0x802f0000u, 0x80e40000u, 0x80e40003u, 0x03000002u,
+        0x802f0000u, 0x80e40001u, 0x80e40000u, 0x03000005u, 0x802f0000u, 0x80e40000u,
+        0xa0000010u, 0x02000001u, 0x802f0800u, 0x80e40000u, 0x0000ffffu,
+    };
+    static const uint32_t bf2_ps_60[] = {
+        0xffff0200u, 0x05000051u, 0xa00f0003u, 0xbf000000u, 0x3f000000u, 0x40800000u,
+        0x40000000u, 0x0200001fu, 0x80000000u, 0xb02f0000u, 0x0200001fu, 0x80000000u,
+        0xb02f0001u, 0x0200001fu, 0x80000000u, 0xb02f0002u, 0x0200001fu, 0x80000000u,
+        0xb02f0006u, 0x0200001fu, 0x80000000u, 0xb0230005u, 0x0200001fu, 0x80000000u,
+        0xb02f0003u, 0x0200001fu, 0x80000000u, 0xb0230004u, 0x0200001fu, 0x80000000u,
+        0x90030000u, 0x0200001fu, 0x90000000u, 0xa00f0800u, 0x0200001fu, 0x90000000u,
+        0xa00f0801u, 0x0200001fu, 0x90000000u, 0xa00f0802u, 0x0200001fu, 0x90000000u,
+        0xa00f0803u, 0x0200001fu, 0x90000000u, 0xa00f0804u, 0x0200001fu, 0x90000000u,
+        0xa00f0805u, 0x0200001fu, 0x90000000u, 0xa00f0806u, 0x02000001u, 0x80230000u,
+        0xb0eb0000u, 0x03000042u, 0x802f0001u, 0xb0e40003u, 0xa0e40805u, 0x03000042u,
+        0x802f0000u, 0x80e40000u, 0xa0e40806u, 0x03000005u, 0x80270001u, 0x80e40001u,
+        0xb0550002u, 0x04000004u, 0x80270005u, 0x80e40000u, 0xb0000002u, 0x80e40001u,
+        0x02000001u, 0x80230001u, 0xb0eb0003u, 0x02000001u, 0x80230000u, 0xb0eb0006u,
+        0x03000042u, 0x802f0002u, 0x80e40001u, 0xa0e40806u, 0x03000042u, 0x802f0001u,
+        0x80e40000u, 0xa0e40804u, 0x03000042u, 0x802f0000u, 0xb0e40005u, 0xa0e40804u,
+        0x03000042u, 0x802f0003u, 0xb0e40006u, 0xa0e40804u, 0x03000005u, 0x80280000u,
+        0x80000000u, 0xb0550002u, 0x04000004u, 0x80280000u, 0x80550003u, 0xb0000002u,
+        0x80ff0000u, 0x04000004u, 0x80270002u, 0x80e40002u, 0xb0aa0002u, 0x80e40005u,
+        0x04000004u, 0x80280000u, 0x80550001u, 0xb0aa0002u, 0x80ff0000u, 0x03000002u,
+        0x80280003u, 0x80aa0000u, 0xa0000003u, 0x03000002u, 0x80280002u, 0x80ff0000u,
+        0xa0000003u, 0x03000042u, 0x802f0000u, 0xb0e40000u, 0xa0e40800u, 0x03000042u,
+        0x802f0001u, 0xb0e40004u, 0xa0e40803u, 0x03000005u, 0x80280000u, 0x80000001u,
+        0x90550000u, 0x04000004u, 0x80280001u, 0x80aa0001u, 0x80ff0002u, 0xa0550003u,
+        0x04000004u, 0x80280000u, 0x80ff0000u, 0x80ff0003u, 0xa0550003u, 0x03000005u,
+        0x80280001u, 0x80ff0001u, 0x80ff0000u, 0x03000005u, 0x80240001u, 0x80ff0001u,
+        0xa0aa0003u, 0x03000005u, 0x80270001u, 0x80e40002u, 0x80aa0001u, 0x03000002u,
+        0x80270002u, 0x80e40001u, 0x80e40001u, 0x04000004u, 0x80270001u, 0x80ff0001u,
+        0xa0aa0003u, 0x81e40002u, 0x04000004u, 0x80270001u, 0xb0ff0002u, 0x80e40001u,
+        0x80e40002u, 0x03000005u, 0x80270002u, 0x80e40000u, 0x80e40001u, 0x03000042u,
+        0x802f0000u, 0xb0e40004u, 0xa0e40802u, 0x03010042u, 0x802f0001u, 0xb0e40001u,
+        0xa0e40801u, 0x03000002u, 0x80280000u, 0x80ff0001u, 0x80ff0001u, 0x04000004u,
+        0x80270001u, 0x80ff0000u, 0xa0e40002u, 0x80e40001u, 0x03000005u, 0x80270001u,
+        0x80e40002u, 0x80e40001u, 0x02000001u, 0x80280000u, 0xa0ff0003u, 0x04000004u,
+        0x80270001u, 0x80ff0000u, 0x80e40001u, 0xa1e40000u, 0x04000004u, 0x80270001u,
+        0x90000000u, 0x80e40001u, 0xa0e40000u, 0x03000008u, 0x80280000u, 0xa0e40001u,
+        0x80e40000u, 0x03000005u, 0x80270000u, 0x80e40001u, 0x80ff0000u, 0x02000001u,
+        0x802f0800u, 0x80e40000u, 0x0000ffffu,
+    };
+    static const uint32_t bf2_ps_507[] = {
+        0xffff0200u, 0x05000051u, 0xa00f0008u, 0x3f800000u, 0xbf800000u, 0x40000000u,
+        0x42000000u, 0x05000051u, 0xa00f0009u, 0x3f47ae14u, 0x3f051eb8u, 0x3f266666u,
+        0x00000000u, 0x0200001fu, 0x80000000u, 0xb0270000u, 0x0200001fu, 0x80000000u,
+        0xb0270001u, 0x0200001fu, 0x80000000u, 0xb0230002u, 0x0200001fu, 0x80000000u,
+        0xb0230003u, 0x0200001fu, 0x80000000u, 0xb0230004u, 0x0200001fu, 0x90000000u,
+        0xa00f0800u, 0x0200001fu, 0x90000000u, 0xa00f0801u, 0x0200001fu, 0x90000000u,
+        0xa00f0802u, 0x0200001fu, 0x90000000u, 0xa00f0803u, 0x03000008u, 0x80280000u,
+        0xb0e40000u, 0xb0e40000u, 0x02000007u, 0x80280001u, 0x80ff0000u, 0x03000005u,
+        0x80270003u, 0x80ff0001u, 0xb0e40000u, 0x03000042u, 0x802f0000u, 0xb0e40004u,
+        0xa0e40803u, 0x02000024u, 0x80270000u, 0xb0e40001u, 0x04000004u, 0x80230001u,
+        0x80ff0000u, 0xa0e40007u, 0xa0eb0007u, 0x03000005u, 0x80230002u, 0x80e40000u,
+        0xa0e40008u, 0x04000004u, 0x80270006u, 0xb0e40000u, 0x80ff0001u, 0x80e40000u,
+        0x04000004u, 0x80030000u, 0x80e40001u, 0x80e40002u, 0xb0e40004u, 0x03000042u,
+        0x802f0001u, 0x80e40000u, 0xa0e40801u, 0x03000042u, 0x802f0000u, 0x80e40000u,
+        0xa0e40803u, 0x04000004u, 0x80270000u, 0xa0aa0008u, 0x80e40000u, 0xa0550008u,
+        0x02000024u, 0x80270004u, 0x80e40000u, 0x03000008u, 0x80380000u, 0x80e40004u,
+        0x80e40003u, 0x03000005u, 0x80270003u, 0x80ff0000u, 0xa0e40002u, 0x03000042u,
+        0x802f0000u, 0xb0e40002u, 0xa0e40802u, 0x03000042u, 0x802f0002u, 0xb0e40003u,
+        0xa0e40800u, 0x03000008u, 0x80280003u, 0x80e40004u, 0xa0e40009u, 0x03000005u,
+        0x80270003u, 0x80e40003u, 0x80550002u, 0x03000005u, 0x80280000u, 0x80aa0002u,
+        0x80ff0003u, 0x04000004u, 0x80270003u, 0x80ff0000u, 0xa0e40004u, 0x80e40003u,
+        0x04000004u, 0x80270003u, 0x80000002u, 0xa0e40006u, 0x80e40003u, 0x03000005u,
+        0x80280001u, 0x80ff0001u, 0x80550002u, 0x02000024u, 0x80270005u, 0x80e40006u,
+        0x03000005u, 0x80270000u, 0x80e40001u, 0x80e40000u, 0x03000008u, 0x80340001u,
+        0x80e40004u, 0x80e40005u, 0x03000005u, 0x80270000u, 0x80e40003u, 0x80e40000u,
+        0x03000020u, 0x80280000u, 0x80aa0001u, 0xa0ff0008u, 0x03000002u, 0x80270000u,
+        0x80e40000u, 0x80e40000u, 0x03000005u, 0x80280001u, 0x80ff0001u, 0x80ff0000u,
+        0x04000004u, 0x80270000u, 0x80ff0001u, 0xa0e40005u, 0x80e40000u, 0x02000001u,
+        0x80280000u, 0xa0ff0003u, 0x02000001u, 0x802f0800u, 0x80e40000u, 0x0000ffffu,
+    };
+    static const uint32_t bf2_ps_3126[] = {
+        0xffff0200u, 0x05000051u, 0xa00f000bu, 0x3f800000u, 0xc0000000u, 0x3f4ccccdu,
+        0x80000000u, 0x05000051u, 0xa00f000cu, 0x40000000u, 0xbf800000u, 0x3f000000u,
+        0xbf000000u, 0x05000051u, 0xa00f000du, 0x3f666666u, 0x00000000u, 0x00000000u,
+        0x00000000u, 0x0200001fu, 0x80000000u, 0xb0230000u, 0x0200001fu, 0x80000000u,
+        0xb0270001u, 0x0200001fu, 0x80000000u, 0xb0270002u, 0x0200001fu, 0x80000000u,
+        0xb02f0004u, 0x0200001fu, 0x80000000u, 0xb02f0003u, 0x0200001fu, 0x80000000u,
+        0xb0270005u, 0x0200001fu, 0x80000000u, 0xb0270006u, 0x0200001fu, 0x80000000u,
+        0xb0270007u, 0x0200001fu, 0x90000000u, 0xa00f0800u, 0x0200001fu, 0x90000000u,
+        0xa00f0801u, 0x0200001fu, 0x90000000u, 0xa00f0802u, 0x0200001fu, 0x90000000u,
+        0xa00f0803u, 0x0200001fu, 0x90000000u, 0xa00f0804u, 0x02000001u, 0x80210000u,
+        0xa0ff0005u, 0x03000002u, 0x80280000u, 0x80000000u, 0xa0ff000cu, 0x03000002u,
+        0x80280000u, 0x81ff0000u, 0xb0550001u, 0x03000002u, 0x80240000u, 0x80ff0000u,
+        0xa000000au, 0x02000001u, 0x80280000u, 0xa000000bu, 0x03000002u, 0x80080000u,
+        0x80ff0000u, 0xa100000au, 0x03000002u, 0x80080002u, 0x80aa0000u, 0xa055000cu,
+        0x03000005u, 0x80080003u, 0x80ff0000u, 0xa055000bu, 0x03000042u, 0x802f0001u,
+        0xb0e40000u, 0xa0e40804u, 0x04000004u, 0x80270000u, 0xa000000cu, 0x80e40001u,
+        0xa055000cu, 0x0300000bu, 0x80080000u, 0x80ff0002u, 0x80ff0003u, 0x02000024u,
+        0x80270004u, 0x80e40000u, 0x0300000au, 0x80240001u, 0x80ff0000u, 0xa0aa000bu,
+        0x03000008u, 0x80280000u, 0xb0e40006u, 0x80e40004u, 0x03000002u, 0x80280000u,
+        0x80aa0001u, 0x80ff0000u, 0x04000004u, 0x80240001u, 0x80ff0000u, 0xa0aa000cu,
+        0xa0aa000cu, 0x02000001u, 0x80020000u, 0xa0aa000cu, 0x04000004u, 0x80230000u,
+        0xa0aa0006u, 0x80550000u, 0xb0e80001u, 0x03000008u, 0x80210001u, 0xb0e40005u,
+        0x80e40004u, 0x03000008u, 0x80220001u, 0xb0e40007u, 0x80e40004u, 0x0300000bu,
+        0x80280000u, 0x80aa0001u, 0xa0ff000bu, 0x03000002u, 0x80230000u, 0x80e40000u,
+        0x80e40001u, 0x03000002u, 0x80230000u, 0x80e40000u, 0xa1e40006u, 0x02000006u,
+        0x80240001u, 0xa0aa0006u, 0x03000005u, 0x80210000u, 0x80000000u, 0x80aa0001u,
+        0x04000004u, 0x80220000u, 0x80550000u, 0x81aa0001u, 0xa000000bu, 0x0300000au,
+        0x80280005u, 0x80ff0000u, 0xa000000du, 0x02000001u, 0x802b0003u, 0xb0e40004u,
+        0x02000001u, 0x80240003u, 0xb0ff0003u, 0x03000042u, 0x802f0002u, 0x80e40000u,
+        0xa0e40802u, 0x03000042u, 0x802f0000u, 0xb0e40000u, 0xa0e40803u, 0x04000012u,
+        0x80270001u, 0x80ff0005u, 0xa0e40009u, 0x80e40002u, 0x03010042u, 0x802f0002u,
+        0xb0e40004u, 0xa0e40800u, 0x03010042u, 0x802f0003u, 0x80e40003u, 0xa0e40801u,
+        0x02000024u, 0x80270005u, 0xb0e40003u, 0x03000008u, 0x80380003u, 0x80e40005u,
+        0x80e40004u, 0x03000005u, 0x80240002u, 0x80000002u, 0x80000003u, 0x03000020u,
+        0x80280002u, 0x80ff0003u, 0xa0000008u, 0x03000008u, 0x80380003u, 0xb0e40002u,
+        0x80e40004u, 0x03000005u, 0x80280001u, 0x80ff0001u, 0x80ff0002u, 0x03000005u,
+        0x80280002u, 0x80aa0002u, 0x80ff0003u, 0x03000005u, 0x80280001u, 0x80aa0002u,
+        0x80ff0001u, 0x04000004u, 0x80270001u, 0x80ff0002u, 0xa0e40002u, 0x80e40001u,
+        0x03000005u, 0x80070002u, 0x80ff0001u, 0xa0e40003u, 0x04000004u, 0x80270000u,
+        0x80e40001u, 0x80e40000u, 0x80e40002u, 0x03000005u, 0x80280000u, 0x80ff0000u,
+        0xa0ff0007u, 0x02000001u, 0x802f0800u, 0x80e40000u, 0x0000ffffu,
+    };
+    static const struct {
+        const char *name;
+        const uint32_t *code;
+        uint32_t dwords;
+        uint32_t expected_ver;
+    } cases[] = {
+        { "shid=306", bf2_ps_306, (uint32_t)(sizeof(bf2_ps_306) / 4u),
+          0xffff0200u },
+        { "shid=60", bf2_ps_60, (uint32_t)(sizeof(bf2_ps_60) / 4u),
+          0xffff0201u },
+        { "shid=507", bf2_ps_507, (uint32_t)(sizeof(bf2_ps_507) / 4u),
+          0xffff0201u },
+        { "shid=3126", bf2_ps_3126, (uint32_t)(sizeof(bf2_ps_3126) / 4u),
+          0xffff0201u },
+    };
+    uint32_t i;
+
+    for (i = 0; i < (uint32_t)(sizeof(cases) / sizeof(cases[0])); i++) {
+        uint32_t out[512];
+        uint32_t out2[512];
+        uint32_t out_dwords = 0;
+        uint32_t out2_dwords = 0;
+        uint32_t pos;
+        uint32_t dcl_count = 0;
+        uint32_t def_count = 0;
+        bool saw_def = false;
+        bool saw_exec = false;
+        bool changed;
+
+        changed = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, cases[i].code, cases[i].dwords,
+            NULL, 0, out, (uint32_t)(sizeof(out) / 4u), &out_dwords);
+        CHECK(T, changed, "%s expected normalization change", cases[i].name);
+        CHECK(T, out_dwords == cases[i].dwords,
+              "%s dwords mismatch got=%u expected=%u",
+              cases[i].name, out_dwords, cases[i].dwords);
+        CHECK(T, out[0] == cases[i].expected_ver &&
+              out[out_dwords - 1u] == 0x0000ffffu,
+              "%s version/end token mismatch got=0x%08x expected=0x%08x",
+              cases[i].name, out[0], cases[i].expected_ver);
+
+        pos = 1u;
+        while (pos < out_dwords) {
+            uint32_t inst = out[pos];
+            uint32_t op = inst & 0xFFFFu;
+            uint32_t sz = (inst >> 24) & 0xFu;
+
+            if (op == D3D9_SHADER_OP_END) {
+                CHECK(T, pos == out_dwords - 1u,
+                      "%s premature end at %u", cases[i].name, pos);
+                break;
+            }
+            if (op == D3D9_SHADER_OP_DCL) {
+                CHECK(T, !saw_def && !saw_exec,
+                      "%s dcl at %u out of order (def=%d exec=%d)",
+                      cases[i].name, pos, (int)saw_def, (int)saw_exec);
+                CHECK(T, (out[pos + 2u] & D3D9_SHADER_DSTMOD_PARTIALPRECISION) == 0u,
+                      "%s dcl at %u retained _pp (0x%08x)",
+                      cases[i].name, pos, out[pos + 2u]);
+                dcl_count++;
+            } else if (op == D3D9_SHADER_OP_DEF ||
+                       op == D3D9_SHADER_OP_DEFI ||
+                       op == D3D9_SHADER_OP_DEFB) {
+                CHECK(T, !saw_exec, "%s def at %u after exec",
+                      cases[i].name, pos);
+                saw_def = true;
+                def_count++;
+            } else {
+                saw_exec = true;
+                CHECK(T, (out[pos + 1u] & D3D9_SHADER_DSTMOD_PARTIALPRECISION) == 0u,
+                      "%s op 0x%x at %u retained _pp (0x%08x)",
+                      cases[i].name, op, pos, out[pos + 1u]);
+            }
+            pos += 1u + sz;
+        }
+        CHECK(T, dcl_count > 0u && def_count > 0u,
+              "%s lost dcl/def (%u/%u)", cases[i].name, dcl_count, def_count);
+
+        /* Idempotency: normalized shader must not change on second pass. */
+        changed = vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, out, out_dwords,
+            NULL, 0, out2, (uint32_t)(sizeof(out2) / 4u), &out2_dwords);
+        CHECK(T, !changed, "%s expected second pass to be a no-op",
+              cases[i].name);
+    }
+
+    /* Edge cases: preserve _sat, keep clean dcl-then-def + comment untouched,
+     * ignore ps_1_4. */
+    {
+        static const uint32_t ps20_clean_comment[] = {
+            0xffff0200u,
+            0x0001fffeu, 0x12345678u,
+            0x0200001fu, 0x80000000u, 0xb0030000u,
+            0x0200001fu, 0x90000000u, 0xa00f0800u,
+            0x05000051u, 0xa00f0000u, 0x3f800000u, 0u, 0u, 0u,
+            0x02000001u, 0x800f0800u, 0x80e40000u,
+            0x0000ffffu
+        };
+        static const uint32_t ps20_oc0_sat[] = {
+            0xffff0200u, 0x02000001u, 0x801f0800u, 0x80e40000u, 0x0000ffffu
+        };
+        static const uint32_t ps20_oc0_sat_pp[] = {
+            0xffff0200u, 0x02000001u, 0x803f0800u, 0x80e40000u, 0x0000ffffu
+        };
+        static const uint32_t ps20_oc1_pp[] = {
+            0xffff0200u, 0x02000001u, 0x802f0801u, 0x80e40000u, 0x0000ffffu
+        };
+        static const uint32_t ps20_r0_sat_pp[] = {
+            0xffff0200u, 0x02000001u, 0x803f0000u, 0x80e40001u,
+            0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu
+        };
+        static const uint32_t ps14_oc0_pp[] = {
+            0xffff0104u, 0x00000001u, 0x802f0800u, 0x80e40000u, 0x0000ffffu
+        };
+        uint32_t out[32];
+        uint32_t out_dwords = 0;
+
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_clean_comment,
+            (uint32_t)(sizeof(ps20_clean_comment) / 4u),
+            NULL, 0, out, 32u, &out_dwords),
+            "clean dcl-before-def with comment should not change");
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc0_sat, 5u,
+            NULL, 0, out, 32u, &out_dwords),
+            "oC0_sat must not be stripped");
+        CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc0_sat_pp, 5u,
+            NULL, 0, out, 32u, &out_dwords) &&
+            out_dwords == 5u && out[2] == 0x801f0800u,
+            "oC0_sat_pp should strip only _pp (got 0x%08x)", out[2]);
+        CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_oc1_pp, 5u,
+            NULL, 0, out, 32u, &out_dwords) &&
+            out_dwords == 5u && out[2] == 0x800f0801u,
+            "oC1_pp should strip _pp (got 0x%08x)", out[2]);
+        CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_r0_sat_pp, 8u,
+            NULL, 0, out, 32u, &out_dwords) &&
+            out_dwords == 8u && out[2] == 0x801f0000u,
+            "r0_sat_pp should strip only _pp (got 0x%08x)", out[2]);
+        static const uint32_t ps20_arb_swz[] = {
+            0xffff0200u,
+            0x0200001fu, 0x80000000u, 0xb00f0000u,
+            0x02000001u, 0x800f0800u, 0xb0eb0000u,
+            0x0000ffffu
+        };
+        static const uint32_t ps20_rep_swz[] = {
+            0xffff0200u,
+            0x0200001fu, 0x80000000u, 0xb00f0000u,
+            0x02000001u, 0x800f0800u, 0xb0000000u,
+            0x0000ffffu
+        };
+        static const uint32_t ps2b_arb_swz[] = {
+            0xffff0202u,
+            0x0200001fu, 0x80000000u, 0xb00f0000u,
+            0x02000001u, 0x800f0800u, 0xb0eb0000u,
+            0x0000ffffu
+        };
+
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps14_oc0_pp, 5u,
+            NULL, 0, out, 32u, &out_dwords),
+            "ps_1_4 oC0_pp must remain untouched");
+        CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_arb_swz, 8u,
+            NULL, 0, out, 32u, &out_dwords) &&
+            out_dwords == 8u && out[0] == 0xffff0201u &&
+            out[6] == 0xb0eb0000u,
+            "ps_2_0 arbitrary swizzle should upgrade to ps_2_a (got 0x%08x)",
+            out[0]);
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_rep_swz, 8u,
+            NULL, 0, out, 32u, &out_dwords),
+            "ps_2_0 replicate swizzle must stay ps_2_0");
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps2b_arb_swz, 8u,
+            NULL, 0, out, 32u, &out_dwords),
+            "ps_2_b shader must not be downgraded to ps_2_a");
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -2291,6 +2749,8 @@ int main(int argc, char **argv)
     test_diag_vertex_sampling();
     test_d3d9_gb_invalidate_mob_coherence();
     test_cubemap_volume_dirty_mark_and_implicit_volume();
+    test_d3d9_gb_update_preserve_policy();
+    test_bf2_ps20_oc0_partial_precision();
 
     if (g_failures != 0u) {
         fprintf(stderr, "test_vmsvga_vgpu9_legacy: %u failure(s) (seed=0x%"

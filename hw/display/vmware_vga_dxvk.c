@@ -16857,6 +16857,47 @@ bool vmsvga3d_dxvk_d3d9_software_vp(const VMSVGA3DDxvk *dxvk)
 #endif
 }
 
+bool vmsvga3d_dxvk_d3d9_library_path(const VMSVGA3DDxvk *dxvk, char *out,
+                                     size_t out_size)
+{
+    if (out == NULL || out_size == 0) {
+        return false;
+    }
+    out[0] = '\0';
+#if VMSVGA3D_DXVK_BACKEND_SUPPORTED
+    if (dxvk == NULL || dxvk->d3d9_library == NULL) {
+        return false;
+    }
+#if defined(CONFIG_WIN32)
+    {
+        DWORD cap = out_size > (size_t)0x7fffffffu ? 0x7fffffffu
+                                                   : (DWORD)out_size;
+        DWORD len = GetModuleFileNameA((HMODULE)dxvk->d3d9_library, out, cap);
+
+        if (len == 0 || (size_t)len >= out_size) {
+            out[0] = '\0';
+            return false;
+        }
+        out[len] = '\0';
+        return true;
+    }
+#else
+    {
+        int n = snprintf(out, out_size, "%s", VMSVGA3D_DXVK_D3D9_SONAME);
+
+        if (n < 0 || (size_t)n >= out_size) {
+            out[0] = '\0';
+            return false;
+        }
+        return true;
+    }
+#endif
+#else
+    (void)dxvk;
+    return false;
+#endif
+}
+
 void vmsvga3d_dxvk_surface_invalidate_buffer(VMSVGA3DDxvkSurface *surface)
 {
 #if VMSVGA3D_DXVK_BACKEND_SUPPORTED
