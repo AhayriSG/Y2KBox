@@ -3869,3 +3869,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - CI runs `52426620219` and `52426612200` on `588bc05` both succeeded.
   - **Confirmed fixed on Windows XP (`d64cfdf`):** owner confirmed *Battlefield 2* max-settings black terrain, missing models, and missing soldiers (`Y2KBox-Compatibility#1`) are resolved (PR #68 merged).
   - Separate remaining issue: the *Battlefield 2* reload-vs-fire animation mismatch remains tied to single-digit FPS CPU/TCG pacing and is out of scope for PR #68.
+
+## Session 227 — Fix stale TCG `mem_copy` across side-effecting x87/SSE JIT trampolines
+- **Trigger:** In `AhayriSG/Y2KBox-Compatibility#1` (*Battlefield 2*), the owner reported zero crashes when running with `Y2KBOX_NO_HX87_JIT=1` (with either `Y2KBOX_NO_HX87=0` or `Y2KBOX_NO_HX87=1` and `Y2KBOX_NO_SSE_FAST=0`), whereas default `Y2KBOX_NO_HX87_JIT=0` crashed intermittently (`memory.dll` bogus alloc sizes such as `0x03fa03fa` / `0x6aeb7d26`, random CTDs during `Geometries` loading or pressing `Esc`, and `ntdll.dll` read fault).
+- **Root cause (`tcg/optimize.c`):**
+  - The `default:` case in `tcg_optimize()` called `finish_folding(&ctx, op)` without checking `TCG_OPF_SIDE_EFFECTS`. `finish_folding()` only calls `reset_ts()` for explicit output temps and never calls `remove_mem_copy_all(&ctx)` or clears `ctx.prev_mb` (unlike `fold_call()`).
+  - All 11 target-specific x86 opcodes in `tcg/x86_64/tcg-target-opc.h.inc` (`x86_fnstsw`, `x86_hx87_m32`, `x86_hx87_m64`, `x86_hx87_reg`, `x86_hx87_op0`, `x86_hx87_to_i32`, `x86_hx87_to_i64`, `x86_hx87_fcomi`, `x86_hx87_try_fsts`, `x86_hx87_try_fstl`, `x86_hsse_try`) carry `TCG_OPF_INT | TCG_OPF_SIDE_EFFECTS` and fall into `default:`.
+  - Concrete silent miscompilation sequence within a single EBB: `gen_fnstsw()` (`target/i386/tcg/translate.c`) ends with `tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt))` right after `gen_set_label(l_merge_done)`, which `fold_tcg_ld_memcopy()` records in `ctx.mem_copy`. A subsequent popping `hx87` trampoline (`faddp`, `fmulp`, `fsubp`, `fsubrp`, `fdivp`, `fdivrp`, `fcomps`, `fcompl`, `ficompl`, `fcomp`, `fucomp`, `fcompp`, `fucompp`, `fcomip`, `fucomip`) updates `env->fpstt`, `env->fptags`, `env->fpregs`, and `env->fpus` directly in memory while leaving `ctx.mem_copy[ofs_fpstt]` stale. Any following `fld*`/`fild*`/`fxch`/`fchs`/`fabs`/`fst*`/`fist*` load of `fpstt` in the same EBB is then replaced with the stale pre-pop value, shifting the x87 stack or reading an emptied slot (e.g. writing NaN indefinite `0xffc00000` / `0x80000000` and double-popping).
+  - The same omission also leaves `env->xmm_regs` / `env->sse_status` `mem_copy` entries stale across `x86_hsse_try` after `ld_vec`/`st_vec` on `tcg_env`.
+  - With `Y2KBOX_NO_HX87_JIT=1`, those ops emit `INDEX_op_call`, which goes through `fold_call()` and already calls `remove_mem_copy_all(ctx)` and clears `ctx->prev_mb`.
+- **Trampoline audits ruled out (clean):**
+  - Audited `tcg/x86_64/tcg-target-hx87.c.inc`, `tcg/x86_64/tcg-target.c.inc`, `tcg/region.c`, `tcg/tcg.c`, `target/i386/tcg/translate.c`, `target/i386/tcg/emit.c.inc`, and `target/i386/tcg/fpu_helper.c`.
+  - Standalone ABI & register-preservation fuzzer (all 58 trampolines, fast + slow paths, 1,000 trials/op across 6 configs: `win64=1/0`, `avx=1/0`, `stats=1/0`): `fails=0` across all 6 configs (all 16 GPRs except explicit outputs, all 16 YMM/XMM regs, `rsp` 16-byte alignment and exact restore, arg passing, x87 tag word `0xffff`, and stats increments).
+  - Standalone semantic differential fuzzer across all 58 ops, `fpstt=0..7`, `st=0..7`, `fptags=0..3`, rounding/precision CWs, normals/denormals/unnormals/infs/zeros, dirty upper 32-bit `eax`, and `PE=0/1`: `fast_ok=66003 slow_ok=49997 fails=0`.
+- **Fix:**
+  - `tcg/optimize.c`: in the `default:` case of `tcg_optimize()`, call `remove_mem_copy_all(&ctx); ctx.prev_mb = NULL;` when `def->flags & TCG_OPF_SIDE_EFFECTS` before `finish_folding(&ctx, op)`.
+- **Verification & runtime status:**
+  - No local QEMU build run (per `AGENTS.md`); standalone trampoline ABI and semantic fuzzers passed with 0 failures.
+  - Pending GitHub Actions CI build and owner Windows XP re-test on *Battlefield 2* with default `Y2KBOX_NO_HX87_JIT=0`. If any crash persists after this fix, adding a `Y2KBOX_HX87_JIT_MASK` bisection knob is the next step.
