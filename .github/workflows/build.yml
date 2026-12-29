@@ -117,6 +117,7 @@ jobs:
           ./qemu-system-i386 -accel help | tee accel.txt
           grep -Eq '^kvm([[:space:]]|$)' accel.txt
           grep -qx tcg accel.txt
+          ! grep -qx whpx accel.txt
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
             if ./qemu-system-i386 -L pc-bios -display none -monitor none -serial none -nodefaults -S > kvm-required.out 2>&1; then
               echo "default launch unexpectedly succeeded without accessible /dev/kvm" >&2
@@ -377,6 +378,7 @@ jobs:
           cd build
           ./qemu-system-i386.exe -accel help | tee accel.txt
           grep -qx tcg accel.txt
+          grep -qx whpx accel.txt
           ! grep -qx kvm accel.txt
           ./qemu-system-i386.exe -vga help | tee vga.txt
           grep -Eq '^vmware[[:space:]].*\(default\)$' vga.txt
