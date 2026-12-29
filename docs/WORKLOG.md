@@ -3832,3 +3832,20 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Verification:**
   - Compiled and ran `test_vmsvga_vgpu9_legacy` locally under `gcc -std=c11 -O2 -Wall -Wextra -Werror` and `-fsanitize=address,undefined` (all passed).
   - Full QEMU CI builds and one 5-second Windows XP capture on the new build are pending.
+
+### Follow-up: `92a3f18` *Battlefield 2* probe results (`033938`) & per-shader instruction bisection
+
+- **Probe capture (`Battlefield 2/92a3f18`, `y2kbox-log-20261229-033938.log.gz` / `.png`, max settings, 5,000 ms):**
+  - `probe-env`: `d3d9_lib="C:\Windows\SYSTEM32\d3d9.dll" sw_vp=0 ok_ps=1x:50,20:35,2x:0,30:0`.
+  - **All 13 minimal probe shaders succeeded (`0x00000000`):** `ps14_mov`, `ps20_min`, `ps20_nodef`, `ps20_dcl_t`, `ps20_tex`, `ps20_def_tex`, `ps20_def_dcl`, `ps20_add_tc`, `ps20_pp`, `ps20_1tap`, `ps20_high_c`, `ps2a_min`, `ps30_min`.
+  - `1,820 / 23,255` dropped draws (`7.8%`, all `stage=apply-shaders`) across 6 failing `ps_2_0` shaders (`507, 3030, 3124, 3126, 60, 62`), ALL `raw_hr=0x8876086c norm_tried=1 norm_hr=0x8876086c`.
+  - `vmvga.gb_update_preserve` remained `0` calls / `0 us`; `dxvk.d3d9_shader_create`: `3,655` calls / `79.1 ms` (`max_us=187`).
+- **Key observation:**
+  - All 6 failing shaders in `033938` (`507`: 33 inst, `3030`: 40, `3124`: 47, `3126`: 47, `60`: 40, `62`: 33) plus `306` from `021955` (49 inst) pass strict SM 2.0 validation with zero uninitialized reads and have `>= 33` instructions (and >= 1 `texld` reading `r#`), while 35 other `ps_2_0` shaders and all 13 probes pass on `C:\Windows\SYSTEM32\d3d9.dll`.
+- **Changes (added to PR #68):**
+  - `hw/display/vmware_vga_vgpu9.c`: replaced the 13 static minimal probes in `vmsvga3d_dxvk_trace_ps_probes()` (keeping `probe-env`) with per-shader `CreatePixelShader` diagnostics (capped at 8 shaders, zero leaks):
+    - Retag `norm` to `ps_2_a` (`0xffff0201`), `ps_2_b` (`0xffff0202`), `ps_3_0` (`0xffff0300`) and `raw` to `ps_2_a`/`ps_2_b` (`bisect-ver`).
+    - Test `dcl`-only and `dcl+def` preambles, then prefix lengths `1..n_inst` (appending `mov oC0, c0; end`), emitting the full pass/fail map (`P`/`F`), `fail_k`, `fail_tok`, and `fail_hr` (`bisect-k`).
+- **Verification:**
+  - `test_vmsvga_vgpu9_legacy` and a standalone ASan/UBSan harness for `vmsvga3d_dxvk_trace_ps_probes()` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror`.
+  - Full QEMU CI builds and one 5-second Windows XP capture on the new build are pending.
