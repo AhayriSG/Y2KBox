@@ -363,21 +363,16 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
     [ -n "$SUMMARY_MD" ] && CMP2_ARGS+=(--summary-md "$SUMMARY_MD")
     "$HOST_BIN" "${CMP2_ARGS[@]}"
 
-    # Stage 2a: Per-Operation Native Host-x87 JIT Trampoline Gate (PR #50 + PR #53)
-    # Verifies every PR #50 (FI*L, FCOM*, FICOM*) and PR #53 (FTST, FCOMPP,
-    # FUCOM*, FCOMI*, FIST*, TRY_FST*) trampoline family individually against
-    # extracted SoftFloat results, failing CI if ANY trampoline silently drops
+    # Stage 2a: Per-Operation Native Host-x87 Arithmetic JIT Trampoline Gate
+    # Verifies the retained 36-op arithmetic trampoline families (m32/m64/reg/fi32)
+    # individually against extracted SoftFloat results, failing CI if ANY op drops
     # to 0 hx87_jit_fast hits, leaks sse_fast, or differs from SoftFloat.
     if [ -z "$CASE_ID" ]; then
         HX87_JIT_OPS=(
             fadd_m32 fsub_m64 fmul_m32 fdiv_m64
             fadd_st0_st1 fmul_st1_st0 fdivp_st1_st0
             fiadd_m32 fisub_m32 fisubr_m32 fimul_m32 fidiv_m32 fidivr_m32
-            fcom_m32 fcomp_m32 fcom_m64 fcomp_m64 ficom_m32 ficomp_m32
-            fcom_st1 fcomp_st1 ftst fcompp
-            fucom_st1 fucomp_st1 fucompp
-            fcomi_st1 fcomip_st1 fucomi_st1 fucomip_st1
-            fist_m16 fist_m32 fistp_m64 fst_m32 fst_m64 seq_fldcw_toggle_chain
+            seq_fldcw_toggle_chain
         )
         if [ -n "$OP_FILTER" ]; then
             FILTERED_X87_OPS=()
@@ -389,12 +384,12 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
             HX87_JIT_OPS=("${FILTERED_X87_OPS[@]}")
         fi
         if [ "${#HX87_JIT_OPS[@]}" -gt 0 ]; then
-            echo "=== [Stage 2a] Per-Operation Host-x87 JIT Trampoline Gate (PR #50 + PR #53: ${#HX87_JIT_OPS[@]} ops) ==="
+            echo "=== [Stage 2a] Per-Operation Host-x87 Arithmetic JIT Trampoline Gate (${#HX87_JIT_OPS[@]} ops) ==="
             printf "  %-24s %8s %10s %10s %12s\n" "OP" "CASES" "HX87_FAST" "HX87_JIT" "BIT_EXACT"
             printf "  %-24s %8s %10s %10s %12s\n" "------------------------" "--------" "----------" "----------" "------------"
             if [ -n "$SUMMARY_MD" ]; then
                 {
-                    echo "### Stage 2a: Per-Operation Host-x87 JIT Trampoline Gate (PR #50 + PR #53)"
+                    echo "### Stage 2a: Per-Operation Host-x87 Arithmetic JIT Trampoline Gate"
                     echo ""
                     echo "| Operation | Extracted Cases | \`hx87_fast\` | \`hx87_jit_fast\` | Bit-Exact |"
                     echo "|---|---:|---:|---:|---|"
@@ -456,7 +451,7 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "stage2" ]; then
                 echo "run_x87_verify: FAIL — Stage 2a per-operation host-x87 JIT trampoline gate failed!" >&2
                 exit 1
             fi
-            echo "hx87-jit-per-op: PASS — all ${#HX87_JIT_OPS[@]} PR #50 + PR #53 host-x87 JIT trampoline ops fired (hx87_jit_fast=$X87_TOT_JIT) and matched SoftFloat bit-for-bit"
+            echo "hx87-jit-per-op: PASS — all ${#HX87_JIT_OPS[@]} host-x87 arithmetic JIT trampoline ops fired (hx87_jit_fast=$X87_TOT_JIT) and matched SoftFloat bit-for-bit"
         fi
     fi
 

@@ -853,7 +853,6 @@ static int tcg_out_pool_finalize(TCGContext *s)
 #define C_N1O1_I1(O1, O2, I1)           C_PFX3(c_n1o1_i1_, O1, O2, I1),
 #define C_N2_I1(O1, O2, I1)             C_PFX3(c_n2_i1_, O1, O2, I1),
 
-#define C_O2_I0(O1, O2)                 C_PFX2(c_o2_i0_, O1, O2),
 #define C_O2_I1(O1, O2, I1)             C_PFX3(c_o2_i1_, O1, O2, I1),
 #define C_O2_I2(O1, O2, I1, I2)         C_PFX4(c_o2_i2_, O1, O2, I1, I2),
 #define C_O2_I3(O1, O2, I1, I2, I3)     C_PFX5(c_o2_i3_, O1, O2, I1, I2, I3),
@@ -881,7 +880,6 @@ static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode, TCGType, unsigned);
 #undef C_N1_I2
 #undef C_N1O1_I1
 #undef C_N2_I1
-#undef C_O2_I0
 #undef C_O2_I1
 #undef C_O2_I2
 #undef C_O2_I3
@@ -911,7 +909,6 @@ typedef struct TCGConstraintSet {
 #define C_N1O1_I1(O1, O2, I1)           { 2, 1, { "&" #O1, #O2, #I1 } },
 #define C_N2_I1(O1, O2, I1)             { 2, 1, { "&" #O1, "&" #O2, #I1 } },
 
-#define C_O2_I0(O1, O2)                 { 2, 0, { #O1, #O2 } },
 #define C_O2_I1(O1, O2, I1)             { 2, 1, { #O1, #O2, #I1 } },
 #define C_O2_I2(O1, O2, I1, I2)         { 2, 2, { #O1, #O2, #I1, #I2 } },
 #define C_O2_I3(O1, O2, I1, I2, I3)     { 2, 3, { #O1, #O2, #I1, #I2, #I3 } },
@@ -935,7 +932,6 @@ static const TCGConstraintSet constraint_sets[] = {
 #undef C_N1_I2
 #undef C_N1O1_I1
 #undef C_N2_I1
-#undef C_O2_I0
 #undef C_O2_I1
 #undef C_O2_I2
 #undef C_O2_I3
@@ -960,7 +956,6 @@ static const TCGConstraintSet constraint_sets[] = {
 #define C_N1O1_I1(O1, O2, I1)           C_PFX3(c_n1o1_i1_, O1, O2, I1)
 #define C_N2_I1(O1, O2, I1)             C_PFX3(c_n2_i1_, O1, O2, I1)
 
-#define C_O2_I0(O1, O2)                 C_PFX2(c_o2_i0_, O1, O2)
 #define C_O2_I1(O1, O2, I1)             C_PFX3(c_o2_i1_, O1, O2, I1)
 #define C_O2_I2(O1, O2, I1, I2)         C_PFX4(c_o2_i2_, O1, O2, I1, I2)
 #define C_O2_I3(O1, O2, I1, I2, I3)     C_PFX5(c_o2_i3_, O1, O2, I1, I2, I3)
@@ -5897,24 +5892,6 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         break;
     case INDEX_op_x86_hx87_reg:
         tcg_out_x86_hx87_reg(s, new_args[0], new_args[1]);
-        break;
-    case INDEX_op_x86_hx87_op0:
-        tcg_out_x86_hx87_op0(s, new_args[0]);
-        break;
-    case INDEX_op_x86_hx87_to_i32:
-    case INDEX_op_x86_hx87_to_i64:
-        tcg_out_x86_hx87_to_int(s, new_args[0], new_args[1]);
-        break;
-    case INDEX_op_x86_hx87_fcomi:
-        tcg_out_x86_hx87_fcomi(s, new_args[0], new_args[1], new_args[2]);
-        break;
-    case INDEX_op_x86_hx87_try_fsts:
-        tcg_out_x86_hx87_try_fst(s, new_args[0], new_args[1],
-                                 TCG_X86_HX87_TRY_FSTS);
-        break;
-    case INDEX_op_x86_hx87_try_fstl:
-        tcg_out_x86_hx87_try_fst(s, new_args[0], new_args[1],
-                                 TCG_X86_HX87_TRY_FSTL);
         break;
 #endif
 #ifdef TCG_TARGET_HAS_x86_hsse
