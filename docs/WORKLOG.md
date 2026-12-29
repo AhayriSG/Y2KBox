@@ -3866,4 +3866,6 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `xp/bench/test_vmsvga_vgpu9_legacy.c`: updated `test_bf2_ps20_oc0_partial_precision()` to assert `ps_2_0 -> ps_2_a` upgrade on `shid=60`, `shid=507`, and `shid=3126`, `ps_2_0` preservation on `shid=306` and replicate swizzles, idempotency, and `ps_2_b` non-downgrade.
 - **Verification:**
   - `test_vmsvga_vgpu9_legacy` compiled and passed under `gcc -std=c11 -O2 -Wall -Wextra -Werror` (`--seed 0x1001`, `--seed 0xdeadbeef`) and `-fsanitize=address,undefined` (`--seed 0x51a7c0de`).
-  - Full QEMU CI builds and Windows XP max-settings *Battlefield 2* re-test are pending.
+  - CI runs `52426620219` and `52426612200` on `588bc05` both succeeded.
+  - **Confirmed fixed on Windows XP (`d64cfdf`):** owner confirmed *Battlefield 2* max-settings black terrain, missing models, and missing soldiers (`Y2KBox-Compatibility#1`) are resolved (PR #68 merged).
+  - Separate remaining issue: the *Battlefield 2* reload-vs-fire animation mismatch remains tied to single-digit FPS CPU/TCG pacing and is out of scope for PR #68.
