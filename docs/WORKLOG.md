@@ -3895,3 +3895,20 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `0x001` M32, `0x002` M64, `0x004` FI32, `0x008` REG, `0x010` FCOM_M, `0x020` FCOM_REG, `0x040` OP0 (`ftst`/`fcompp`/`fucompp`), `0x080` FCOMI, `0x100` FIST, `0x200` TRY_FST.
   - `tcg_x86_hx87_init()` still runs when `Y2KBOX_NO_HX87_JIT=0`, so `Y2KBOX_HX87_JIT_MASK=0` isolates trampoline prologue allocation from emitted `x86_hx87_*` ops.
 - Next: owner runs a quick binary search (`0x000`, `0x00f`, `0x3f0`) on *Battlefield 2* to pinpoint the exact failing group.
+
+### Session 227 Update — `Y2KBOX_HX87_JIT_MASK` Bisection & `TRY_FST` Diagnostic Probe
+
+- Windows XP *Battlefield 2* bisection results on `76454beb` (4 attempts each: 2 runs, restart, 2 runs; `Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`):
+  - `0x000` (init/prologue only): no crashes (0/4).
+  - `0x00f` (`M32|M64|FI32|REG`): no crashes (0/4).
+  - `0x010` (`FCOM_M`), `0x020` (`FCOM_REG`), `0x040` (`OP0`): no crashes individually (0/4 each).
+  - `0x070` (`FCOM_M|FCOM_REG|OP0`): **crashes**.
+  - `0x080` (`FCOMI`): **crashes** (1/8 total; note one batch snippet had `set Y2KBOX_HX87_JIT_MASK=0x020` overwritten by `0x080`, which crashed on attempt 4, while a separate `0x080` run was 0/4).
+  - `0x100` (`FIST`): **crashes**.
+  - `0x200` (`TRY_FST`): **crashes** independently.
+  - `0x380` (`FCOMI|FIST|TRY_FST`): **crashes**.
+- Static re-audit of `hx87_emit_try_fst` (`w64.bin` disassembly), `hx87_emit_fist`, `hx87_emit_fcomi_reg`, `hx87_emit_slow_stub`, `tcg/tcg.c`, `tcg/optimize.c`, `target/i386/tcg/translate.c`, `target/i386/tcg/fpu_helper.c`, and `target/i386/tcg/tcg-cpu.c` found no encoding, stack/ABI, or offset bug.
+- Added temporary diagnostic knob `Y2KBOX_HX87_JIT_DIAG` (`8d413963`) to isolate `0x200` (`TRY_FST`):
+  - `1`: `try_fsts`/`try_fstl` trampoline returns immediate miss (`xor edx, edx; ret`) — tests TCG IR, regalloc, `tcg_out_branch`, and `brcondi` independently of trampoline execution.
+  - `2`: runs full `TRY_FST` trampoline, then calls `helper_fsts_mem`/`helper_fstl_mem` on the fast branch — separates trampoline execution from `l_fast` (`qemu_st`, `gen_fpop`, C1 update).
+  - `3`: runs full `TRY_FST` trampoline and compares `host_cw`/owner/epoch/`hx87_sw_dirty` and converted bits against SoftFloat before storing (capped at 32 stderr logs).
