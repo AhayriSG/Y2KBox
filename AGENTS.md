@@ -2,7 +2,8 @@
 
 Y2KBox is a downstream QEMU fork for 32-bit Windows XP guests on x86-64-v3
 Windows and Linux hosts. Linux product runtime is KVM-only; Windows product
-runtime is TCG-only. VMVGA is the sole display/3D path.
+runtime defaults to TCG, with an experimental WHPX opt-in for explicit A/B
+testing. VMVGA is the sole display/3D path.
 
 ## Source of truth
 

@@ -13,7 +13,7 @@
 ## Current project baseline
 
 - Repository: [`AhayriSG/Y2KBox`](https://github.com/AhayriSG/Y2KBox), primary branch `main`.
-- Windows XP guest target remains the fixed Pentium 4 Northwood-class, non-HT, one-vCPU contract. Linux product runtime is KVM-only; Windows product runtime is TCG-only.
+- Windows XP guest target remains the fixed Pentium 4 Northwood-class, non-HT, one-vCPU contract. Linux product runtime is KVM-only; Windows product runtime defaults to TCG, with an experimental WHPX opt-in for explicit A/B testing.
 - Performance work targets Windows TCG. Linux TCG timings are not a product-performance target.
 - The standard CI and CPU-verification coverage are described in `HANDOFF.md` and the relevant task entries. Do not infer game compatibility from a green unit test or CI run alone.
 - Follow `AGENTS.md` and `HANDOFF.md` for authorization, build/test, Git, branch, PR, and owner-validation rules. Do not start builds, benchmarks, or runtime tests without the required authorization.
@@ -21,6 +21,8 @@
 ## Current investigations and next actions
 
 The task queue is the source of truth. These are the current resume points, not a duplicate of each task's full scope.
+
+1. **T42 — Optional Windows WHPX accelerator for explicit TCG A/B testing (IN PROGRESS).** The WHPX backend and x86 support sources are being restored from the fork's pre-pruning source revision. Windows remains TCG by default; `y2kbox.exe -whpx` selects WHPX for that launch only. **Resume:** review Windows/Linux CI results, then owner-test matched TCG/WHPX workloads on the Windows host. Do not merge until the WHPX build and runtime behavior have been reviewed. See [T42](tasks/T42.md).
 
 1. **T40 — I.G.I.-2: Covert Strike performance (IN PROGRESS).** PR #53 is merged. The owner tested the core-code commit in Windows XP and reported no regressions in other games, but no new I.G.I.-2 FPS result or completed performance target is established. **Resume:** assess the merged build with a comparable I.G.I.-2 workload/capture. Guest-side D3D tracing is explicitly paused; do not add hooks or make API identification a completion requirement without new independent evidence. See [T40](tasks/T40.md) and [WORKLOG Sessions 214–217](WORKLOG.md#session-214--t37-igi-2-covert-strike-fps-optimization-dxvk-vbib-ring-sparse-advances-x87-jitfast-paths--d3d8-tracing-fix).
 

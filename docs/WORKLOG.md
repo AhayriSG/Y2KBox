@@ -3869,3 +3869,18 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - CI runs `52426620219` and `52426612200` on `588bc05` both succeeded.
   - **Confirmed fixed on Windows XP (`d64cfdf`):** owner confirmed *Battlefield 2* max-settings black terrain, missing models, and missing soldiers (`Y2KBox-Compatibility#1`) are resolved (PR #68 merged).
   - Separate remaining issue: the *Battlefield 2* reload-vs-fire animation mismatch remains tied to single-digit FPS CPU/TCG pacing and is out of scope for PR #68.
+
+
+## Session 227 — Restore optional Windows WHPX accelerator for explicit TCG A/B testing
+
+- **Request:** Restore WHPX and add a product-level `y2kbox.exe -whpx` switch so the owner can compare Windows WHPX with the normal TCG execution path.
+- **CI baseline:** Reviewed `main` at `a57008b9eb2b0e2d7ae9b81acc1c64f9f3491c29` and build run [52433195156](https://github.com/AhayriSG/Y2KBox/actions/runs/52433195156). Windows and Linux build jobs and the Windows Guest Tools job succeeded. Strict CPUBurn results were Linux TCG SoftFloat 90/90, combined TCG 90/90, KVM 90/90, and Windows TCG 90/90. Hardware-reference/provenance artifacts were present; no physical Northwood hardware run is claimed.
+- **Historical source audit:** WHPX had been removed by `c3bc2f679032d9508284f8f7ccd576e52844944f` (2026-11-13), whose parent `e9c3a249651b73340a8b648e1b897973ca4e4851` contains the fork's matching WHPX implementation. The current tree retained only shared WHPX headers/stubs; the accelerator and x86 emulation source directories had been deleted.
+- **Implementation on `experiment/restore-whpx-opt-in`:**
+  - Restored the WHPX accelerator, x86 WHPX backend, trace files, and the x86 instruction-emulation helpers from the pre-pruning fork revision.
+  - Restored Meson wiring and Windows WHPX auto-detection, and enabled the backend for `i386-softmmu` as well as the x86-64 system target.
+  - Restored WHPX host CPUID/MSR integration in `target/i386/cpu.c`.
+  - Added product-only `-whpx` parsing in `system/main.c`, mapping it to `-accel whpx` for that launch. It does not alter `preferences.ini`; non-Windows use and explicit `-accel` combinations are rejected.
+  - Added CI assertions that Windows advertises WHPX while Linux does not. Updated the README, handoff, T17, and task queue to make TCG the unchanged Windows default and WHPX an experimental opt-in.
+- **Verification status:** No local configure/build was run. The current branch has not yet completed GitHub Actions CI, and no Windows XP runtime test has been performed. WHPX availability, successful initialization, guest compatibility, and performance remain unverified pending CI and owner A/B testing.
+- **Important boundary:** This restores only WHPX; it does not restore HVF, NVMM, MSHV, Xen, or other removed accelerators. It does not modify TCG execution semantics or claim that WHPX is a supported default.

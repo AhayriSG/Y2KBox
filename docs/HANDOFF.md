@@ -104,14 +104,19 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
     `usb-mouse` or `usb-tablet` in product presets; their relative/absolute input behavior
     can cause tracking, camera-recentering, and legacy DirectInput compatibility problems.
     Keep shared USB HID support available for USB keyboards.
-  - no user-facing QEMU flags (-smp, -cpu, -m, -machine ...). Our own front end will only
-    ask for: qcow2 disk (made with qemu-img), floppy image, CD/ISO image.
+  - no user-facing low-level QEMU machine/CPU flags (`-smp`, `-cpu`, `-m`, `-machine`, ...).
+    The only documented accelerator override is the product-level, experimental Windows
+    `-whpx` switch for explicit A/B testing; it does not expose generic QEMU configuration.
+    The front end asks for: qcow2 disk (made with qemu-img), floppy image, CD/ISO image.
 * **Host accelerator policy (owner decision, 2026-11-19; clarified 2026-11-19):** Linux
   builds and runtime are KVM-only. KVM is mandatory: if `/dev/kvm` is missing or inaccessible,
   the launcher must stop with a clear message telling the user to enable KVM and grant the
-  required access. There is no supported Linux TCG runtime fallback. Windows builds are
-  TCG/MTTCG-only; WHPX and every other Windows hardware-accelerator path remain out of scope.
-  TCG performance development is exclusively for Windows. The XP guest/device target is unchanged.
+  required access. There is no supported Linux TCG runtime fallback. Windows product launches
+  default to TCG/MTTCG. An experimental, Windows-only WHPX backend is available only through
+  the explicit `y2kbox.exe -whpx` launch override for owner-directed TCG/WHPX A/B testing; it
+  does not change preferences, silently fall back, or change the default accelerator. See
+  [T42](tasks/T42.md). TCG performance development is exclusively for Windows. The XP
+  guest/device target is unchanged.
   * TCG optimization work is exclusively Windows-focused. Internal TCG-only Linux CI/
     development builds may be used when useful, but they are not supported Linux product
     builds or a runtime fallback; Linux TCG timings are not a product performance target.
@@ -132,7 +137,8 @@ For agent onboarding, task claims, repository workflow, and cross-agent continui
     documents two running XP game workloads with `perf kvm stat` profiling. The low
     frame rates in #29 are a separate guest/graphics performance issue, not a KVM
     runtime blocker. T17 is complete; Linux remains KVM-only and Windows remains
-    TCG/MTTCG-only. The `/dev/kvm` availability check and actionable no-fallback
+    TCG/MTTCG-default, with the separate experimental WHPX override tracked by T42.
+    The `/dev/kvm` availability check and actionable no-fallback
     launcher behavior remain product requirements; the negative-path UX was not
     established by these community runtime reports and should be validated separately
     if it is not already implemented.
