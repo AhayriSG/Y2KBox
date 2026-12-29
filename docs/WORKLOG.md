@@ -3912,3 +3912,12 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `1`: `try_fsts`/`try_fstl` trampoline returns immediate miss (`xor edx, edx; ret`) — tests TCG IR, regalloc, `tcg_out_branch`, and `brcondi` independently of trampoline execution.
   - `2`: runs full `TRY_FST` trampoline, then calls `helper_fsts_mem`/`helper_fstl_mem` on the fast branch — separates trampoline execution from `l_fast` (`qemu_st`, `gen_fpop`, C1 update).
   - `3`: runs full `TRY_FST` trampoline and compares `host_cw`/owner/epoch/`hx87_sw_dirty` and converted bits against SoftFloat before storing (capped at 32 stderr logs).
+
+### Session 227 Resolution — Revert to `60b3e1b`, keep `0x00f` arithmetic JIT, delete `0x3f0` groups
+
+- Based PR #69 cleanly on `60b3e1b` (replacing the earlier full-`hx87`-removal attempt `2e0591d`/`724ccc6` and the temporary `Y2KBOX_HX87_JIT_DIAG` knob `8d41396`).
+- Full `hx87` removal was rejected after the owner observed *FIFA 2003* launching slower (~6–7s on `2e0591d` vs ~2s on `8d41396` with `Y2KBOX_NO_HX87_JIT=1`) and *American Conquest: Divided Nation* hanging in the in-game editor at 97–100% guest CPU with `Y2KBOX_NO_HX87_JIT=1` / `2e0591d` (whereas `8d41396` default env worked).
+- Kept: `tcg/optimize.c` `TCG_OPF_SIDE_EFFECTS` `mem_copy` fix, shared `hx87` emitter helpers used by `tcg-target-hsse.c.inc`, `Y2KBOX_NO_HX87_JIT`, and the 36 crash-free arithmetic JIT trampolines (`0x00f`: `M32`, `M64`, `FI32`, `REG`).
+- Deleted: all `0x3f0` JIT groups (`FCOM_M`, `FCOM_REG`, `OP0`, `FCOMI`, `FIST`, `TRY_FST`), `Y2KBOX_HX87_JIT_MASK`, `Y2KBOX_HX87_JIT_DIAG`, `hx87_check_fst*`, `try_fst_force_miss`, `ofs_cc_src`, and unused `C_O2_I0`. Those instructions now use their existing C-helper and inline TCG paths.
+- Updated `xp/x87verify/run_x87_verify.sh` Stage 2a to gate the 13 retained arithmetic op names + `seq_fldcw_toggle_chain` (14 ops total).
+- Pending CI builds and owner Windows XP re-test on *Battlefield 2*, *American Conquest: Divided Nation* editor, and *FIFA 2003*.
