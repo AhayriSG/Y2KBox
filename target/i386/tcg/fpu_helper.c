@@ -515,6 +515,8 @@ static inline void fp_note_sse_soft(void)
 }
 
 static uint32_t hx87_jit_mask = HX87_JIT_GRP_ALL;
+static int hx87_jit_diag_mode;
+static uint32_t hx87_diag_logs;
 
 bool x86_hx87_jit_enabled(void)
 {
@@ -525,6 +527,11 @@ bool x86_hx87_jit_group_enabled(unsigned int group_bit)
 {
     return !hx87_off && !hx87_jit_off &&
            group_bit < 32 && (hx87_jit_mask & (1U << group_bit)) != 0;
+}
+
+int x86_hx87_jit_diag(void)
+{
+    return hx87_jit_diag_mode;
 }
 
 void x86_hx87_jit_set_active(bool active)
@@ -571,6 +578,7 @@ static void __attribute__((constructor)) hx87_init(void)
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
     const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
     const char *jit_mask_env = getenv("Y2KBOX_HX87_JIT_MASK");
+    const char *jit_diag_env = getenv("Y2KBOX_HX87_JIT_DIAG");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *no_hsse_jit = getenv("Y2KBOX_NO_HSSE_JIT");
     const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
@@ -593,6 +601,18 @@ static void __attribute__((constructor)) hx87_init(void)
         } else {
             fprintf(stderr, "y2kbox: ignoring invalid Y2KBOX_HX87_JIT_MASK=%s\n",
                     jit_mask_env);
+        }
+    }
+    if (jit_diag_env != NULL && jit_diag_env[0] != '\0') {
+        char *end = NULL;
+        unsigned long val = strtoul(jit_diag_env, &end, 0);
+        if (end != jit_diag_env && *end == '\0' && val <= 3) {
+            hx87_jit_diag_mode = (int)val;
+            fprintf(stderr, "y2kbox: Y2KBOX_HX87_JIT_DIAG=%d\n",
+                    hx87_jit_diag_mode);
+        } else {
+            fprintf(stderr, "y2kbox: ignoring invalid Y2KBOX_HX87_JIT_DIAG=%s\n",
+                    jit_diag_env);
         }
     }
     sse_fast_off = fp_env_flag_enabled(no_sse);
@@ -1463,6 +1483,89 @@ fx_store32_slow(CPUX86State *env, target_ulong ptr, int do_pop, uintptr_t ra)
     env->fpus &= ~0x0200; /* C1 = 0 */
     float_raise(new_flags & ~float_flag_round_up, &env->fp_status);
     fpu_raise_softfloat_flags(env, new_flags);
+}
+
+
+static void hx87_diag_check_state(CPUX86State *env, const char *opname,
+                                  const floatx80 *p)
+{
+#if defined(__x86_64__)
+    bool is_zero = ((p->high & 0x7fff) == 0 && p->low == 0);
+    uint16_t host_cw = 0;
+    uint16_t want_cw = (env->fpuc & 0xf00) | 0x3f;
+    if (is_zero) {
+        return;
+    }
+    asm volatile("fnstcw %0" : "=m"(host_cw));
+    if (unlikely(!env->hx87_sw_dirty || hx87.owner != env ||
+                 hx87.epoch != env->hx87_epoch || !hx87.cw_valid ||
+                 host_cw != want_cw || (env->fpuc & 0x3f) != 0x3f ||
+                 (env->fpuc & 0x300) == 0x100)) {
+        if (qatomic_fetch_inc(&hx87_diag_logs) < 32) {
+            fprintf(stderr,
+                    "y2kbox: HX87 DIAG %s state mismatch: dirty=%u owner_eq=%d "
+                    "ep_eq=%d cw_valid=%d host_cw=0x%04x want_cw=0x%04x "
+                    "fpuc=0x%04x fpus=0x%04x\n",
+                    opname, (unsigned)env->hx87_sw_dirty,
+                    (hx87.owner == env), (hx87.epoch == env->hx87_epoch),
+                    (int)hx87.cw_valid, host_cw, want_cw,
+                    env->fpuc, env->fpus);
+            fflush(stderr);
+        }
+    }
+#else
+    (void)env;
+    (void)opname;
+    (void)p;
+#endif
+}
+
+void HELPER(hx87_check_fsts)(CPUX86State *env, uint32_t res, uint32_t status)
+{
+    const floatx80 *p = &ST0;
+    float_status tmp_st = env->fp_status;
+    union {
+        float32 f;
+        uint32_t i;
+    } u;
+
+    hx87_diag_check_state(env, "fsts", p);
+    u.f = floatx80_to_float32(*p, &tmp_st);
+    if (unlikely(u.i != res)) {
+        if (qatomic_fetch_inc(&hx87_diag_logs) < 32) {
+            fprintf(stderr,
+                    "y2kbox: HX87 DIAG fsts bits mismatch: st0=%04x:%016" PRIx64
+                    " tag=%u fpuc=0x%04x fpus=0x%04x status=0x%08x "
+                    "jit=0x%08x soft=0x%08x\n",
+                    p->high, p->low, (unsigned)env->fptags[env->fpstt],
+                    env->fpuc, env->fpus, status, res, u.i);
+            fflush(stderr);
+        }
+    }
+}
+
+void HELPER(hx87_check_fstl)(CPUX86State *env, uint64_t res, uint32_t status)
+{
+    const floatx80 *p = &ST0;
+    float_status tmp_st = env->fp_status;
+    union {
+        float64 f;
+        uint64_t i;
+    } u;
+
+    hx87_diag_check_state(env, "fstl", p);
+    u.f = floatx80_to_float64(*p, &tmp_st);
+    if (unlikely(u.i != res)) {
+        if (qatomic_fetch_inc(&hx87_diag_logs) < 32) {
+            fprintf(stderr,
+                    "y2kbox: HX87 DIAG fstl bits mismatch: st0=%04x:%016" PRIx64
+                    " tag=%u fpuc=0x%04x fpus=0x%04x status=0x%08x "
+                    "jit=0x%016" PRIx64 " soft=0x%016" PRIx64 "\n",
+                    p->high, p->low, (unsigned)env->fptags[env->fpstt],
+                    env->fpuc, env->fpus, status, res, u.i);
+            fflush(stderr);
+        }
+    }
 }
 
 void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
