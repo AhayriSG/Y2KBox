@@ -514,9 +514,17 @@ static inline void fp_note_sse_soft(void)
     }
 }
 
+static uint32_t hx87_jit_mask = HX87_JIT_GRP_ALL;
+
 bool x86_hx87_jit_enabled(void)
 {
     return !hx87_off && !hx87_jit_off;
+}
+
+bool x86_hx87_jit_group_enabled(unsigned int group_bit)
+{
+    return !hx87_off && !hx87_jit_off &&
+           group_bit < 32 && (hx87_jit_mask & (1U << group_bit)) != 0;
 }
 
 void x86_hx87_jit_set_active(bool active)
@@ -562,6 +570,7 @@ static void __attribute__((constructor)) hx87_init(void)
 {
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
     const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
+    const char *jit_mask_env = getenv("Y2KBOX_HX87_JIT_MASK");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *no_hsse_jit = getenv("Y2KBOX_NO_HSSE_JIT");
     const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
@@ -574,6 +583,18 @@ static void __attribute__((constructor)) hx87_init(void)
         hx87_off = fp_env_flag_enabled(getenv("XPQEMU_NO_HX87"));
     }
     hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
+    if (jit_mask_env != NULL && jit_mask_env[0] != '\0') {
+        char *end = NULL;
+        unsigned long val = strtoul(jit_mask_env, &end, 0);
+        if (end != jit_mask_env && *end == '\0') {
+            hx87_jit_mask = (uint32_t)(val & HX87_JIT_GRP_ALL);
+            fprintf(stderr, "y2kbox: Y2KBOX_HX87_JIT_MASK=0x%03x\n",
+                    hx87_jit_mask);
+        } else {
+            fprintf(stderr, "y2kbox: ignoring invalid Y2KBOX_HX87_JIT_MASK=%s\n",
+                    jit_mask_env);
+        }
+    }
     sse_fast_off = fp_env_flag_enabled(no_sse);
     hsse_jit_off = fp_env_flag_enabled(no_hsse_jit);
     fp_path_stats_on = fp_env_flag_enabled(stats);
