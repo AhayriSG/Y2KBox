@@ -9,6 +9,7 @@ i386_ss.add(when: 'CONFIG_SEV', if_true: files())
 
 # x86 cpu type
 i386_ss.add(when: 'CONFIG_KVM', if_true: files('xsave_helper.c', 'host-cpu.c'))
+i386_ss.add(when: 'CONFIG_WHPX', if_true: files('xsave_helper.c', 'host-cpu.c'))
 i386_ss.add(when: 'CONFIG_HVF', if_true: files())
 i386_ss.add(when: 'CONFIG_WHPX', if_true: files())
 i386_ss.add(when: 'CONFIG_NVMM', if_true: files())
@@ -32,7 +33,9 @@ endif
 i386_user_ss = ss.source_set()
 
 subdir('kvm')
+subdir('whpx')
 subdir('tcg')
+subdir('emulate')
 
 target_arch += {'i386': i386_ss}
 target_system_arch += {'i386': i386_system_ss}
