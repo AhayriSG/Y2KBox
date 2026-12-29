@@ -116,6 +116,7 @@ int main(int argc, char **argv)
         bool custom_floppy2 = false;
         bool custom_cdrom = false;
         bool y2kbox_cli_option = false;
+        bool whpx_requested = false;
         bool atapi_trace = false;
         bool atapi_trace_cli = false;
         int diagnostic_mode = y2kbox_preferences_get_diagnostic_mode();
@@ -133,6 +134,11 @@ int main(int argc, char **argv)
             }
             if (!strcmp(argv[i], "-f")) {
                 y2kbox_preferences_set_start_fullscreen_override(true);
+                y2kbox_cli_option = true;
+                continue;
+            }
+            if (!strcmp(argv[i], "-whpx")) {
+                whpx_requested = true;
                 y2kbox_cli_option = true;
                 continue;
             }
@@ -196,6 +202,33 @@ int main(int argc, char **argv)
                     floppy2_enabled = true;
                 } else {
                     custom_floppy = true;
+                }
+            }
+        }
+
+#ifndef CONFIG_WIN32
+        if (whpx_requested) {
+            fprintf(stderr, "Y2KBox: -whpx is available only on Windows hosts.\\n");
+            g_free(hdd_image);
+            g_free(floppy_image);
+            g_free(cdrom_image);
+            g_free(hdd2_image);
+            g_free(floppy2_image);
+            g_free(host_transfer_directory);
+            return 1;
+        }
+#endif
+        if (whpx_requested) {
+            for (i = 1; i < argc; i++) {
+                if (!strcmp(argv[i], "-accel")) {
+                    fprintf(stderr, "Y2KBox: do not combine -whpx with an explicit -accel option.\\n");
+                    g_free(hdd_image);
+                    g_free(floppy_image);
+                    g_free(cdrom_image);
+                    g_free(hdd2_image);
+                    g_free(floppy2_image);
+                    g_free(host_transfer_directory);
+                    return 1;
                 }
             }
         }
@@ -290,6 +323,11 @@ int main(int argc, char **argv)
             product_argv[product_argc++] = (char *)"user,id=net0";
             product_argv[product_argc++] = (char *)"-device";
             product_argv[product_argc++] = (char *)"virtio-net-pci,netdev=net0";
+
+            if (whpx_requested) {
+                product_argv[product_argc++] = (char *)"-accel";
+                product_argv[product_argc++] = (char *)"whpx";
+            }
 
             if (atapi_trace) {
                 char *base_path;
@@ -452,6 +490,8 @@ int main(int argc, char **argv)
                 if (!strcmp(argv[i], "-cdvd") || !strcmp(argv[i], "-fd") ||
                     !strcmp(argv[i], "-fd2")) {
                     i++;
+                } else if (!strcmp(argv[i], "-whpx")) {
+                    /* Translated to -accel whpx above. */
                 } else if (!strcmp(argv[i], "-atapi-trace") ||
                            !strcmp(argv[i], "-f")) {
                     /* Consumed above; do not pass frontend switches to QEMU. */
