@@ -3887,3 +3887,11 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Verification & runtime status:**
   - No local QEMU build run (per `AGENTS.md`); standalone trampoline ABI and semantic fuzzers passed with 0 failures.
   - Pending GitHub Actions CI build and owner Windows XP re-test on *Battlefield 2* with default `Y2KBOX_NO_HX87_JIT=0`. If any crash persists after this fix, adding a `Y2KBOX_HX87_JIT_MASK` bisection knob is the next step.
+
+### Follow-up: `ee344ff` still crashes on Windows XP; added `Y2KBOX_HX87_JIT_MASK` bisection knob
+- Owner confirmed *Battlefield 2* still crashes on `ee344ff` (with the `tcg/optimize.c` `mem_copy` fix active; both CI builds passed). Keeping the `tcg/optimize.c` fix because it fixes a genuine stale `mem_copy` bug on side-effecting target opcodes.
+- Re-audited `tcg/x86_64/tcg-target-hx87.c.inc` (disassembled full `win64_abi=1, use_avx=1` output: 0 bad instructions, exact `slow_stub` frame/arg offsets), `tcg/tcg.c` (`liveness_pass_1`, `tcg_reg_alloc_op`, `tcg_gen_code`), `tcg/region.c` (`tcg_region_prologue_extend`), `target/i386/tcg/translate.c` (all 18 call sites & `hx87_cfg`), and `target/i386/tcg/fpu_helper.c` (all 58 helpers, no unexpected `cpu_loop_exit`/`raise_exception_ra`).
+- Added opt-in `Y2KBOX_HX87_JIT_MASK` (`0x3ff` default, all 10 groups enabled) in `target/i386/tcg/helper-tcg.h`, `fpu_helper.c`, and `translate.c`:
+  - `0x001` M32, `0x002` M64, `0x004` FI32, `0x008` REG, `0x010` FCOM_M, `0x020` FCOM_REG, `0x040` OP0 (`ftst`/`fcompp`/`fucompp`), `0x080` FCOMI, `0x100` FIST, `0x200` TRY_FST.
+  - `tcg_x86_hx87_init()` still runs when `Y2KBOX_NO_HX87_JIT=0`, so `Y2KBOX_HX87_JIT_MASK=0` isolates trampoline prologue allocation from emitted `x86_hx87_*` ops.
+- Next: owner runs a quick binary search (`0x000`, `0x00f`, `0x3f0`) on *Battlefield 2* to pinpoint the exact failing group.
