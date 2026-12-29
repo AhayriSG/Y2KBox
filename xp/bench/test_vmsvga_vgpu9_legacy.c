@@ -2552,11 +2552,16 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         const char *name;
         const uint32_t *code;
         uint32_t dwords;
+        uint32_t expected_ver;
     } cases[] = {
-        { "shid=306", bf2_ps_306, (uint32_t)(sizeof(bf2_ps_306) / 4u) },
-        { "shid=60", bf2_ps_60, (uint32_t)(sizeof(bf2_ps_60) / 4u) },
-        { "shid=507", bf2_ps_507, (uint32_t)(sizeof(bf2_ps_507) / 4u) },
-        { "shid=3126", bf2_ps_3126, (uint32_t)(sizeof(bf2_ps_3126) / 4u) },
+        { "shid=306", bf2_ps_306, (uint32_t)(sizeof(bf2_ps_306) / 4u),
+          0xffff0200u },
+        { "shid=60", bf2_ps_60, (uint32_t)(sizeof(bf2_ps_60) / 4u),
+          0xffff0201u },
+        { "shid=507", bf2_ps_507, (uint32_t)(sizeof(bf2_ps_507) / 4u),
+          0xffff0201u },
+        { "shid=3126", bf2_ps_3126, (uint32_t)(sizeof(bf2_ps_3126) / 4u),
+          0xffff0201u },
     };
     uint32_t i;
 
@@ -2579,8 +2584,10 @@ static void test_bf2_ps20_oc0_partial_precision(void)
         CHECK(T, out_dwords == cases[i].dwords,
               "%s dwords mismatch got=%u expected=%u",
               cases[i].name, out_dwords, cases[i].dwords);
-        CHECK(T, out[0] == 0xffff0200u && out[out_dwords - 1u] == 0x0000ffffu,
-              "%s version/end token corrupted", cases[i].name);
+        CHECK(T, out[0] == cases[i].expected_ver &&
+              out[out_dwords - 1u] == 0x0000ffffu,
+              "%s version/end token mismatch got=0x%08x expected=0x%08x",
+              cases[i].name, out[0], cases[i].expected_ver);
 
         pos = 1u;
         while (pos < out_dwords) {
@@ -2682,10 +2689,44 @@ static void test_bf2_ps20_oc0_partial_precision(void)
             NULL, 0, out, 32u, &out_dwords) &&
             out_dwords == 8u && out[2] == 0x801f0000u,
             "r0_sat_pp should strip only _pp (got 0x%08x)", out[2]);
+        static const uint32_t ps20_arb_swz[] = {
+            0xffff0200u,
+            0x0200001fu, 0x80000000u, 0xb00f0000u,
+            0x02000001u, 0x800f0800u, 0xb0eb0000u,
+            0x0000ffffu
+        };
+        static const uint32_t ps20_rep_swz[] = {
+            0xffff0200u,
+            0x0200001fu, 0x80000000u, 0xb00f0000u,
+            0x02000001u, 0x800f0800u, 0xb0000000u,
+            0x0000ffffu
+        };
+        static const uint32_t ps2b_arb_swz[] = {
+            0xffff0202u,
+            0x0200001fu, 0x80000000u, 0xb00f0000u,
+            0x02000001u, 0x800f0800u, 0xb0eb0000u,
+            0x0000ffffu
+        };
+
         CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
             VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps14_oc0_pp, 5u,
             NULL, 0, out, 32u, &out_dwords),
             "ps_1_4 oC0_pp must remain untouched");
+        CHECK(T, vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_arb_swz, 8u,
+            NULL, 0, out, 32u, &out_dwords) &&
+            out_dwords == 8u && out[0] == 0xffff0201u &&
+            out[6] == 0xb0eb0000u,
+            "ps_2_0 arbitrary swizzle should upgrade to ps_2_a (got 0x%08x)",
+            out[0]);
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps20_rep_swz, 8u,
+            NULL, 0, out, 32u, &out_dwords),
+            "ps_2_0 replicate swizzle must stay ps_2_0");
+        CHECK(T, !vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
+            VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, ps2b_arb_swz, 8u,
+            NULL, 0, out, 32u, &out_dwords),
+            "ps_2_b shader must not be downgraded to ps_2_a");
     }
 }
 

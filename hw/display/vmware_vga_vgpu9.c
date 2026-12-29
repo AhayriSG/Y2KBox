@@ -2965,6 +2965,7 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
     uint32_t used_inputs_mask = 0;
     uint32_t declared_inputs_mask = 0;
     uint32_t used_temps_mask = 0;
+    bool ps20_needs_2a = false;
     uint32_t missing_inputs;
     uint16_t used_semantics[16];
     uint8_t synth_usage[D3D9_SHADER_MAX_VS_INPUTS];
@@ -3588,12 +3589,33 @@ bool vmsvga3d_d3d9_normalize_legacy_shader_bytecode(
                  * preserves exact semantics.
                  */
                 dst[out_len++] = tok & ~D3D9_SHADER_DSTMOD_PARTIALPRECISION;
+            } else if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL &&
+                       major == 2u && minor == 0u && k >= 1u) {
+                uint32_t swiz = (tok & D3D9_SHADER_SWIZZLE_MASK) >>
+                                D3D9_SHADER_SWIZZLE_SHIFT;
+
+                if (swiz != D3D9_SHADER_SWIZZLE_NONE &&
+                    !vmsvga3d_d3d9_shader_swizzle_is_replicate(swiz)) {
+                    ps20_needs_2a = true;
+                }
+                dst[out_len++] = tok;
             } else {
                 dst[out_len++] = tok;
             }
         }
 
         pos += 1u + param_count;
+    }
+
+    if (ps20_needs_2a) {
+        /*
+         * Battlefield 2 emits ps_2_0 shaders using arbitrary source swizzles
+         * (e.g. t1.xzzw, t0.wzzw, c7.wzzw), which strict D3D9 ps_2_0
+         * validation rejects with D3DERR_INVALIDCALL (0x8876086c).  Upgrading
+         * to ps_2_a (0xffff0201) enables D3DPS20CAPS_ARBITRARYSWIZZLE with
+         * bit-exact semantics.
+         */
+        dst[0] = ((uint32_t)D3D9_SHADER_PS_TYPE << 16) | 0x0201u;
     }
 
     if (out_len >= dst_capacity) {
@@ -5966,199 +5988,24 @@ static void vmsvga3d_dxvk_record_ps_ok(uint32_t ver_token)
     }
 }
 
-static int32_t vmsvga3d_dxvk_probe_create_ps(VMSVGA3DDxvk *dxvk,
-                                             const uint32_t *code)
-{
-    int32_t hr = -1;
-    void *h = vmsvga3d_dxvk_shader_create_with_hr(
-        dxvk, VMSVGA3D_D3D9_SHADER_STAGE_PIXEL, code, &hr);
-
-    if (h != NULL) {
-        vmsvga3d_dxvk_shader_destroy(h);
-    }
-    return hr;
-}
-
-static int32_t vmsvga3d_dxvk_probe_retag_ps(VMSVGA3DDxvk *dxvk,
-                                            const uint32_t *src,
-                                            uint32_t src_dwords,
-                                            uint32_t new_ver,
-                                            uint32_t *scratch,
-                                            uint32_t scratch_cap)
-{
-    if (src == NULL || src_dwords < 2u || src_dwords > scratch_cap) {
-        return -1;
-    }
-    memcpy(scratch, src, (size_t)src_dwords * sizeof(uint32_t));
-    scratch[0] = new_ver;
-    return vmsvga3d_dxvk_probe_create_ps(dxvk, scratch);
-}
-
-static void vmsvga3d_dxvk_trace_ps_probes(VMSVGA3DDxvk *dxvk, uint32_t cid,
-                                          uint32_t shid,
-                                          const uint32_t *raw_words,
-                                          uint32_t raw_dwords,
-                                          const uint32_t *norm_words,
-                                          uint32_t norm_dwords)
+static void vmsvga3d_dxvk_trace_ps_env_once(VMSVGA3DDxvk *dxvk)
 {
     static bool env_logged;
-    static uint32_t bisect_count;
-    const uint32_t *use_words = (norm_words != NULL && norm_dwords >= 2u)
-                                    ? norm_words
-                                    : raw_words;
-    uint32_t use_dwords = (norm_words != NULL && norm_dwords >= 2u)
-                              ? norm_dwords
-                              : raw_dwords;
-    uint32_t scratch_cap;
-    uint32_t *scratch;
-    uint32_t inst_off[128];
-    uint32_t inst_len[128];
-    uint32_t n_inst = 0u;
-    uint32_t dcl_end = 1u;
-    uint32_t preamble_end = 1u;
-    uint32_t pos = 1u;
-    int32_t norm_2a, norm_2b, norm_30, raw_2a, raw_2b;
-    int32_t hr_dcl_only, hr_preamble;
-    int32_t first_fail_k = -1;
-    uint32_t first_fail_tok = 0u;
-    int32_t first_fail_hr = 0;
-    char kmap[130];
-    uint32_t k;
+    char lib_path[512];
 
-    if (!env_logged) {
-        char lib_path[512];
-
-        env_logged = true;
-        if (!vmsvga3d_dxvk_d3d9_library_path(dxvk, lib_path,
-                                             sizeof(lib_path))) {
-            snprintf(lib_path, sizeof(lib_path), "unknown");
-        }
-        y2kbox_diag_log_printf_guaranteed(
-            "VMVGA-D3D9-SHADER probe-env d3d9_lib=\"%s\" sw_vp=%u "
-            "ok_ps=1x:%u,20:%u,2x:%u,30:%u\n",
-            lib_path, (uint32_t)vmsvga3d_dxvk_d3d9_software_vp(dxvk),
-            vmsvga3d_d3d9_ps_ok_count[0], vmsvga3d_d3d9_ps_ok_count[1],
-            vmsvga3d_d3d9_ps_ok_count[2], vmsvga3d_d3d9_ps_ok_count[3]);
-    }
-
-    if (bisect_count >= 8u || use_words == NULL || use_dwords < 2u ||
-        (use_words[0] & 0xffff0000u) != 0xffff0000u ||
-        ((use_words[0] >> 8) & 0xffu) < 2u) {
+    if (env_logged) {
         return;
     }
-    bisect_count++;
-
-    scratch_cap = (raw_dwords > norm_dwords ? raw_dwords : norm_dwords) + 16u;
-    scratch = g_try_malloc((size_t)scratch_cap * sizeof(uint32_t));
-    if (scratch == NULL) {
-        return;
+    env_logged = true;
+    if (!vmsvga3d_dxvk_d3d9_library_path(dxvk, lib_path, sizeof(lib_path))) {
+        snprintf(lib_path, sizeof(lib_path), "unknown");
     }
-
-    norm_2a = vmsvga3d_dxvk_probe_retag_ps(dxvk, use_words, use_dwords,
-                                           0xffff0201u, scratch, scratch_cap);
-    norm_2b = vmsvga3d_dxvk_probe_retag_ps(dxvk, use_words, use_dwords,
-                                           0xffff0202u, scratch, scratch_cap);
-    norm_30 = vmsvga3d_dxvk_probe_retag_ps(dxvk, use_words, use_dwords,
-                                           0xffff0300u, scratch, scratch_cap);
-    raw_2a = vmsvga3d_dxvk_probe_retag_ps(dxvk, raw_words, raw_dwords,
-                                          0xffff0201u, scratch, scratch_cap);
-    raw_2b = vmsvga3d_dxvk_probe_retag_ps(dxvk, raw_words, raw_dwords,
-                                          0xffff0202u, scratch, scratch_cap);
-
-    while (pos < use_dwords && use_words[pos] != 0x0000ffffu) {
-        uint32_t tok = use_words[pos];
-        uint32_t op = tok & 0xffffu;
-        uint32_t ln = ((tok >> 24) & 0xfu) + 1u;
-
-        if (pos + ln > use_dwords) {
-            break;
-        }
-        if (op == 0x1fu) {
-            if (preamble_end == pos) {
-                preamble_end = pos + ln;
-            }
-            if (dcl_end == pos) {
-                dcl_end = pos + ln;
-            }
-        } else if (op == 0x51u || op == 0x5bu || op == 0x5cu ||
-                   (tok & 0xffffu) == 0xfffeu) {
-            if (op == 0xfffeu) {
-                ln = ((tok >> 16) & 0x7fffu) + 1u;
-                if (pos + ln > use_dwords) {
-                    break;
-                }
-            }
-            if (preamble_end == pos) {
-                preamble_end = pos + ln;
-            }
-        } else {
-            if (n_inst < 128u) {
-                inst_off[n_inst] = pos;
-                inst_len[n_inst] = ln;
-                n_inst++;
-            }
-        }
-        pos += ln;
-    }
-
-    /* Test dcl-only + mov oC0, c0; end */
-    hr_dcl_only = -1;
-    if (dcl_end + 4u <= scratch_cap) {
-        memcpy(scratch, use_words, (size_t)dcl_end * sizeof(uint32_t));
-        scratch[dcl_end + 0u] = 0x02000001u;
-        scratch[dcl_end + 1u] = 0x800f0800u;
-        scratch[dcl_end + 2u] = 0xa0e40000u;
-        scratch[dcl_end + 3u] = 0x0000ffffu;
-        hr_dcl_only = vmsvga3d_dxvk_probe_create_ps(dxvk, scratch);
-    }
-
-    /* Test dcl+def preamble + mov oC0, c0; end */
-    hr_preamble = -1;
-    if (preamble_end + 4u <= scratch_cap) {
-        memcpy(scratch, use_words, (size_t)preamble_end * sizeof(uint32_t));
-        scratch[preamble_end + 0u] = 0x02000001u;
-        scratch[preamble_end + 1u] = 0x800f0800u;
-        scratch[preamble_end + 2u] = 0xa0e40000u;
-        scratch[preamble_end + 3u] = 0x0000ffffu;
-        hr_preamble = vmsvga3d_dxvk_probe_create_ps(dxvk, scratch);
-    }
-
-    /* Scan prefix lengths 1..n_inst (append mov oC0, c0; end) */
-    for (k = 0u; k < n_inst; k++) {
-        uint32_t end_pos = inst_off[k] + inst_len[k];
-        int32_t hr = -1;
-
-        if (end_pos + 4u <= scratch_cap) {
-            memcpy(scratch, use_words, (size_t)end_pos * sizeof(uint32_t));
-            scratch[end_pos + 0u] = 0x02000001u;
-            scratch[end_pos + 1u] = 0x800f0800u;
-            scratch[end_pos + 2u] = 0xa0e40000u;
-            scratch[end_pos + 3u] = 0x0000ffffu;
-            hr = vmsvga3d_dxvk_probe_create_ps(dxvk, scratch);
-        }
-        kmap[k] = (hr >= 0) ? 'P' : 'F';
-        if (hr < 0 && first_fail_k < 0) {
-            first_fail_k = (int32_t)k;
-            first_fail_tok = use_words[inst_off[k]];
-            first_fail_hr = hr;
-        }
-    }
-    kmap[n_inst] = '\0';
-
     y2kbox_diag_log_printf_guaranteed(
-        "VMVGA-D3D9-SHADER bisect-ver cid=%u shid=%u n_inst=%u "
-        "n2a=0x%08x n2b=0x%08x n30=0x%08x r2a=0x%08x r2b=0x%08x "
-        "dcl=0x%08x pre=0x%08x\n",
-        cid, shid, n_inst, (uint32_t)norm_2a, (uint32_t)norm_2b,
-        (uint32_t)norm_30, (uint32_t)raw_2a, (uint32_t)raw_2b,
-        (uint32_t)hr_dcl_only, (uint32_t)hr_preamble);
-    y2kbox_diag_log_printf_guaranteed(
-        "VMVGA-D3D9-SHADER bisect-k cid=%u shid=%u fail_k=%d "
-        "fail_tok=0x%08x fail_hr=0x%08x map=%s\n",
-        cid, shid, first_fail_k, first_fail_tok, (uint32_t)first_fail_hr,
-        kmap);
-
-    g_free(scratch);
+        "VMVGA-D3D9-SHADER probe-env d3d9_lib=\"%s\" sw_vp=%u "
+        "ok_ps=1x:%u,20:%u,2x:%u,30:%u\n",
+        lib_path, (uint32_t)vmsvga3d_dxvk_d3d9_software_vp(dxvk),
+        vmsvga3d_d3d9_ps_ok_count[0], vmsvga3d_d3d9_ps_ok_count[1],
+        vmsvga3d_d3d9_ps_ok_count[2], vmsvga3d_d3d9_ps_ok_count[3]);
 }
 
 static bool vmsvga3d_dxvk_apply_context_shaders(
@@ -6305,11 +6152,7 @@ static bool vmsvga3d_dxvk_apply_context_shaders(
                                     "norm", normalized, norm_dwords, 512u);
                             }
                             if (stage == VMSVGA3D_D3D9_SHADER_STAGE_PIXEL) {
-                                vmsvga3d_dxvk_trace_ps_probes(
-                                    s->dxvk, cid, shid, shader->bytecode,
-                                    src_dwords,
-                                    norm_tried ? normalized : NULL,
-                                    norm_tried ? norm_dwords : 0u);
+                                vmsvga3d_dxvk_trace_ps_env_once(s->dxvk);
                             }
                         }
                         g_free(normalized);
