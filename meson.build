@@ -3551,6 +3551,7 @@ if have_system or have_user
     'accel/tcg',
     'hw/core',
     'target/i386',
+    'target/i386/whpx',
   ]
 endif
 
