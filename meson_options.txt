@@ -77,7 +77,7 @@ option('kvm', type: 'feature', value: 'disabled',
        description: 'KVM acceleration support')
 option('mshv', type: 'feature', value: 'disabled',
        description: 'MSHV acceleration support')
-option('whpx', type: 'feature', value: 'disabled',
+option('whpx', type: 'feature', value: 'auto',
        description: 'WHPX acceleration support')
 option('hvf', type: 'feature', value: 'disabled',
        description: 'HVF acceleration support')
