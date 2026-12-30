@@ -116,3 +116,15 @@ For bounded DISCARD investigation, additionally create `C:\\y2kbox_discard_probe
 These checks run strictly while Detailed capture is active and do not alter rendering behavior.
 
 **Advanced graphics diagnostics:** Developers investigating VMware SVGA graphics issues can optionally enable `VMVGA_TRACE_DEEP_GB_UPDATE` at compile time to capture detailed successful GB-UPDATE operations. This trace is **disabled by default** because it can generate substantial logging volume. It is intended for targeted graphics investigations, not ordinary tester logging; the regular Detailed capture hotkey does not require it.
+
+## Isolating host-x87 / host-SSE JIT issues
+
+When a game crashes, hangs, or produces wrong math/rendering on Windows/TCG and a host-x87 or host-SSE fast path is suspected, start by toggling the built-in runtime switches (all default to off / `0`):
+
+- `Y2KBOX_NO_HX87=1` — disables native host-x87 fast paths (legacy `XPQEMU_NO_HX87=1` is honored only when `Y2KBOX_NO_HX87` is unset).
+- `Y2KBOX_NO_HX87_JIT=1` — disables only the host-x87 JIT trampolines while leaving C-helper host-x87 and SSE2 fast paths active.
+- `Y2KBOX_NO_SSE_FAST=1` — disables native host-SSE2 fast paths only.
+- `Y2KBOX_NO_HSSE_JIT=1` — disables only the host-SSE JIT trampolines.
+- `Y2KBOX_FP_PATH_STATS=1` — prints execution-path counters to `stderr` on exit.
+
+For deeper, per-group isolation when a single coarse switch changes behavior (for example, to avoid disabling the entire host-x87 JIT), developers can temporarily reintroduce a bitmask/probe pattern like the removed `Y2KBOX_HX87_JIT_MASK` and `Y2KBOX_TRY_FST_DIAG` probes documented in PR #71 and `docs/WORKLOG.md` (which isolated the *Battlefield 2* and *American Conquest: Divided Nation* regressions down to the `target/i386/tcg/access.c:access_ptr()` unsigned-underflow bug). Those temporary probes are not present in normal builds and should be removed again once the root cause is fixed.
