@@ -28,10 +28,7 @@
 #include "cpu.h"
 #include "tcg-cpu.h"
 #include "exec/cputlb.h"
-#include "exec/tlb-flags.h"
 #include "accel/tcg/cpu-ldst.h"
-#include "accel/tcg/probe.h"
-#include "exec/target_page.h"
 #include "exec/helper-proto.h"
 #include "fpu/softfloat.h"
 #include "fpu/softfloat-macros.h"
@@ -517,29 +514,9 @@ static inline void fp_note_sse_soft(void)
     }
 }
 
-static uint32_t hx87_jit_mask = HX87_JIT_GRP_ALL;
-static int try_fst_diag_mode;
-static int try_fst_diag_logs;
-#if !defined(CONFIG_USER_ONLY)
-static int fstl_store_diag_logs;
-static int fstl_mmio_diag_logs;
-static int fstl_xpage_diag_logs;
-#endif
-
 bool x86_hx87_jit_enabled(void)
 {
     return !hx87_off && !hx87_jit_off;
-}
-
-bool x86_hx87_jit_group_enabled(unsigned int group_bit)
-{
-    return !hx87_off && !hx87_jit_off &&
-           group_bit < 32 && (hx87_jit_mask & (1U << group_bit)) != 0;
-}
-
-int x86_try_fst_diag(void)
-{
-    return try_fst_diag_mode;
 }
 
 void x86_hx87_jit_set_active(bool active)
@@ -585,8 +562,6 @@ static void __attribute__((constructor)) hx87_init(void)
 {
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
     const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
-    const char *jit_mask_env = getenv("Y2KBOX_HX87_JIT_MASK");
-    const char *try_fst_diag_env = getenv("Y2KBOX_TRY_FST_DIAG");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *no_hsse_jit = getenv("Y2KBOX_NO_HSSE_JIT");
     const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
@@ -599,30 +574,6 @@ static void __attribute__((constructor)) hx87_init(void)
         hx87_off = fp_env_flag_enabled(getenv("XPQEMU_NO_HX87"));
     }
     hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
-    if (jit_mask_env != NULL && jit_mask_env[0] != '\0') {
-        char *end = NULL;
-        unsigned long val = strtoul(jit_mask_env, &end, 0);
-        if (end != jit_mask_env && *end == '\0') {
-            hx87_jit_mask = (uint32_t)(val & HX87_JIT_GRP_ALL);
-            fprintf(stderr, "y2kbox: Y2KBOX_HX87_JIT_MASK=0x%03x\n",
-                    hx87_jit_mask);
-        } else {
-            fprintf(stderr, "y2kbox: ignoring invalid Y2KBOX_HX87_JIT_MASK=%s\n",
-                    jit_mask_env);
-        }
-    }
-    if (try_fst_diag_env != NULL && try_fst_diag_env[0] != '\0') {
-        char *end = NULL;
-        unsigned long val = strtoul(try_fst_diag_env, &end, 0);
-        if (end != try_fst_diag_env && *end == '\0' && val <= 19) {
-            try_fst_diag_mode = (int)val;
-            fprintf(stderr, "y2kbox: Y2KBOX_TRY_FST_DIAG=%d\n",
-                    try_fst_diag_mode);
-        } else {
-            fprintf(stderr, "y2kbox: ignoring invalid Y2KBOX_TRY_FST_DIAG=%s\n",
-                    try_fst_diag_env);
-        }
-    }
     sse_fast_off = fp_env_flag_enabled(no_sse);
     hsse_jit_off = fp_env_flag_enabled(no_hsse_jit);
     fp_path_stats_on = fp_env_flag_enabled(stats);
@@ -1491,262 +1442,6 @@ fx_store32_slow(CPUX86State *env, target_ulong ptr, int do_pop, uintptr_t ra)
     env->fpus &= ~0x0200; /* C1 = 0 */
     float_raise(new_flags & ~float_flag_round_up, &env->fp_status);
     fpu_raise_softfloat_flags(env, new_flags);
-}
-
-static void hx87_diag_check_state(CPUX86State *env, const char *name,
-                                  uint32_t status, uint64_t got,
-                                  uint64_t exp, bool bits_mismatch)
-{
-    unsigned int stt = env->fpstt & 7;
-    const floatx80 *st0 = &env->fpregs[stt].d;
-    bool is_zero = ((st0->high & 0x7fff) == 0 && st0->low == 0);
-    uint16_t want_cw = (env->fpuc & 0xf00) | 0x3f;
-    uint16_t host_cw = want_cw;
-    bool bad_status = (status & ~0x0200U) != 0x10000U;
-    bool bad_tag = env->fptags[stt] != 0;
-    bool bad_fpuc = ((env->fpuc & 0x3f) != 0x3f) ||
-                    ((env->fpuc & 0x300) == 0x100);
-    bool bad_state;
-
-#if defined(__x86_64__)
-    asm volatile("fnstcw %0" : "=m"(host_cw));
-#endif
-    if (is_zero) {
-        bad_state = bad_tag || bad_status;
-    } else {
-        bad_state = !env->hx87_sw_dirty || !hx87.sw_dirty ||
-                    hx87.owner != env || hx87.epoch != env->hx87_epoch ||
-                    !hx87.cw_valid || hx87.cw != want_cw ||
-                    host_cw != want_cw || bad_fpuc || bad_tag || bad_status;
-    }
-
-    if (unlikely(bad_state || bits_mismatch)) {
-        int n = qatomic_fetch_inc(&try_fst_diag_logs);
-        if (n < 32) {
-            const floatx80 *p = &env->fpregs[stt].d;
-            fprintf(stderr,
-                    "y2kbox: TRY_FST_DIAG %s mismatch #%d: "
-                    "bits=%d state=%d got=0x%016" PRIx64 " exp=0x%016" PRIx64 " "
-                    "st0=%04x:%016" PRIx64 " tag=%u status=0x%x "
-                    "fpuc=0x%04x want_cw=0x%04x cached_cw=0x%04x host_cw=0x%04x "
-                    "env_dirty=%u tls_dirty=%d owner_ok=%d epoch_ok=%d cw_valid=%d\n",
-                    name, n + 1, bits_mismatch ? 1 : 0, bad_state ? 1 : 0,
-                    got, exp, (unsigned)p->high, p->low,
-                    (unsigned)env->fptags[stt], status,
-                    (unsigned)env->fpuc, (unsigned)want_cw,
-                    (unsigned)hx87.cw, (unsigned)host_cw,
-                    (unsigned)env->hx87_sw_dirty, hx87.sw_dirty ? 1 : 0,
-                    hx87.owner == env ? 1 : 0,
-                    hx87.epoch == env->hx87_epoch ? 1 : 0,
-                    hx87.cw_valid ? 1 : 0);
-            fflush(stderr);
-        }
-    }
-}
-
-void HELPER(hx87_check_fsts)(CPUX86State *env, uint32_t got, uint32_t status)
-{
-    unsigned int stt = env->fpstt & 7;
-    int old_flags = get_float_exception_flags(&env->fp_status);
-    union {
-        float32 f;
-        uint32_t i;
-    } u;
-
-    u.f = floatx80_to_float32(env->fpregs[stt].d, &env->fp_status);
-    set_float_exception_flags(old_flags, &env->fp_status);
-    hx87_diag_check_state(env, "fsts", status, got, u.i, got != u.i);
-}
-
-void HELPER(hx87_check_fstl)(CPUX86State *env, uint64_t got, uint32_t status)
-{
-    unsigned int stt = env->fpstt & 7;
-    int old_flags = get_float_exception_flags(&env->fp_status);
-    union {
-        float64 f;
-        uint64_t i;
-    } u;
-
-    u.f = floatx80_to_float64(env->fpregs[stt].d, &env->fp_status);
-    set_float_exception_flags(old_flags, &env->fp_status);
-    hx87_diag_check_state(env, "fstl", status, got, u.i, got != u.i);
-}
-
-void HELPER(hx87_fstl_finish)(CPUX86State *env, uint32_t status, int do_pop)
-{
-    if (do_pop) {
-        fpop(env);
-    }
-    env->fpus = (env->fpus & ~0x0200) | (status & 0x0200);
-}
-
-void HELPER(hx87_fstl_store)(CPUX86State *env, target_ulong ptr, uint64_t res)
-{
-    X86Access ac;
-
-    access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, GETPC());
-    access_stq(&ac, ptr, res);
-}
-
-void HELPER(hx87_fstl_commit)(CPUX86State *env, target_ulong ptr, uint64_t res,
-                              uint32_t status, int do_pop)
-{
-    X86Access ac;
-
-    access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, GETPC());
-    access_stq(&ac, ptr, res);
-    if (do_pop) {
-        fpop(env);
-    }
-    env->fpus = (env->fpus & ~0x0200) | (status & 0x0200);
-}
-
-void HELPER(hx87_fstl_verify_store)(CPUX86State *env, target_ulong ptr,
-                                    uint64_t exp, int mem_index)
-{
-#if !defined(CONFIG_USER_ONLY)
-    int cur_mmu = cpu_mmu_index(env_cpu(env), false);
-    vaddr rem = -(ptr | TARGET_PAGE_MASK);
-
-    if (unlikely(cur_mmu != mem_index)) {
-        int n = qatomic_fetch_inc(&fstl_store_diag_logs);
-        if (n < 32) {
-            fprintf(stderr,
-                    "y2kbox: FSTL_STORE_DIAG #%d MMU mismatch ptr=0x%08" PRIx64
-                    " exp=0x%016" PRIx64 " tb_mmu=%d cur_mmu=%d eip=0x%08" PRIx64 "\n",
-                    n + 1, (uint64_t)ptr, exp, mem_index, cur_mmu,
-                    (uint64_t)env->eip);
-            fflush(stderr);
-        }
-        return;
-    }
-
-    if (unlikely(rem < 8)) {
-        int n = qatomic_fetch_inc(&fstl_xpage_diag_logs);
-        if (n < 8) {
-            fprintf(stderr,
-                    "y2kbox: FSTL_STORE_DIAG xpage #%d ptr=0x%08" PRIx64
-                    " rem=%" PRIu64 " exp=0x%016" PRIx64 " eip=0x%08" PRIx64 "\n",
-                    n + 1, (uint64_t)ptr, (uint64_t)rem, exp,
-                    (uint64_t)env->eip);
-            fflush(stderr);
-        }
-        return;
-    }
-
-    {
-        void *host = NULL;
-        int flags = probe_access_flags(env, ptr, 8, MMU_DATA_LOAD, mem_index,
-                                       true, &host, 0);
-        if (unlikely(flags & (TLB_MMIO | TLB_DISCARD_WRITE))) {
-            int n = qatomic_fetch_inc(&fstl_mmio_diag_logs);
-            if (n < 16) {
-                fprintf(stderr,
-                        "y2kbox: FSTL_STORE_DIAG special #%d ptr=0x%08" PRIx64
-                        " flags=0x%x exp=0x%016" PRIx64 " eip=0x%08" PRIx64 "\n",
-                        n + 1, (uint64_t)ptr, flags, exp, (uint64_t)env->eip);
-                fflush(stderr);
-            }
-        } else if (likely(host != NULL && !(flags & TLB_INVALID_MASK))) {
-            uint64_t got = ldq_le_p(host);
-            if (unlikely(got != exp)) {
-                int n = qatomic_fetch_inc(&fstl_store_diag_logs);
-                if (n < 32) {
-                    fprintf(stderr,
-                            "y2kbox: FSTL_STORE_DIAG #%d VALUE mismatch ptr=0x%08" PRIx64
-                            " exp=0x%016" PRIx64 " got=0x%016" PRIx64
-                            " flags=0x%x mmu=%d eip=0x%08" PRIx64 "\n",
-                            n + 1, (uint64_t)ptr, exp, got, flags, mem_index,
-                            (uint64_t)env->eip);
-                    fflush(stderr);
-                }
-            }
-        }
-    }
-#endif
-}
-
-void HELPER(hx87_fstl_store_raw)(CPUX86State *env, target_ulong ptr,
-                                 uint64_t res, int mem_index)
-{
-    cpu_stq_le_mmuidx_ra(env, ptr, res, mem_index, GETPC());
-}
-
-void HELPER(hx87_fstl_store_mmuidx)(CPUX86State *env, target_ulong ptr,
-                                    uint64_t res, int mem_index)
-{
-    X86Access ac;
-#if !defined(CONFIG_USER_ONLY)
-    int cur_mmu = cpu_mmu_index(env_cpu(env), false);
-
-    if (unlikely(cur_mmu != mem_index)) {
-        int n = qatomic_fetch_inc(&fstl_store_diag_logs);
-        if (n < 32) {
-            fprintf(stderr,
-                    "y2kbox: FSTL_MMU_DIAG #%d ptr=0x%08" PRIx64
-                    " tb_mmu=%d cur_mmu=%d eip=0x%08" PRIx64 "\n",
-                    n + 1, (uint64_t)ptr, mem_index, cur_mmu,
-                    (uint64_t)env->eip);
-            fflush(stderr);
-        }
-    }
-#endif
-    access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, GETPC());
-    access_stq(&ac, ptr, res);
-}
-
-void HELPER(hx87_fstl_store_split)(CPUX86State *env, target_ulong ptr,
-                                   uint64_t res, int mem_index)
-{
-    uintptr_t ra = GETPC();
-#if !defined(CONFIG_USER_ONLY)
-    vaddr rem = -(ptr | TARGET_PAGE_MASK);
-
-    if (unlikely(rem < 8)) {
-        int n = qatomic_fetch_inc(&fstl_xpage_diag_logs);
-        if (n < 8) {
-            fprintf(stderr,
-                    "y2kbox: FSTL_SPLIT_DIAG xpage #%d ptr=0x%08" PRIx64
-                    " rem=%" PRIu64 " exp=0x%016" PRIx64
-                    " eip=0x%08" PRIx64 "\n",
-                    n + 1, (uint64_t)ptr, (uint64_t)rem, res,
-                    (uint64_t)env->eip);
-            fflush(stderr);
-        }
-        cpu_stq_le_mmuidx_ra(env, ptr, res, mem_index, ra);
-        return;
-    }
-#endif
-    {
-        X86Access ac;
-
-        access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, ra);
-        access_stq(&ac, ptr, res);
-    }
-}
-
-void HELPER(hx87_fstl_store_xlog)(CPUX86State *env, target_ulong ptr,
-                                  uint64_t res, int mem_index)
-{
-    X86Access ac;
-    uintptr_t ra = GETPC();
-
-    access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, ra);
-#if !defined(CONFIG_USER_ONLY)
-    if (unlikely(-(ptr | TARGET_PAGE_MASK) < 8 && ac.size1 != 8)) {
-        int n = qatomic_fetch_inc(&fstl_xpage_diag_logs);
-        if (n < 16) {
-            fprintf(stderr,
-                    "y2kbox: FSTL_XPAGE_NONCONTIG #%d ptr=0x%08" PRIx64
-                    " size1=%u h1=%p h2=%p exp=0x%016" PRIx64
-                    " eip=0x%08" PRIx64 "\n",
-                    n + 1, (uint64_t)ptr, (unsigned)ac.size1,
-                    ac.haddr1, ac.haddr2, res, (uint64_t)env->eip);
-            fflush(stderr);
-        }
-    }
-#endif
-    access_stq(&ac, ptr, res);
 }
 
 void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)

@@ -447,7 +447,6 @@ typedef struct TCGX86Hx87Config {
     size_t ofs_cc_src;
     uint64_t *fast_hits_ptr;
     uint64_t *jit_fast_hits_ptr;
-    bool try_fst_force_miss;
     void *helpers[TCG_X86_HX87_OP_COUNT];
 } TCGX86Hx87Config;
 

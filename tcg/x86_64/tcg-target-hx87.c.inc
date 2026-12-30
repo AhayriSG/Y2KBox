@@ -1825,13 +1825,6 @@ static uint8_t *hx87_emit_try_fst(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
     hx87_align16(b);
     entry = b->ptr;
 
-    if (cfg->try_fst_force_miss) {
-        hx87_e8(b, 0x31);
-        hx87_e8(b, 0xd2); /* xor edx, edx */
-        hx87_e8(b, 0xc3); /* ret */
-        return entry;
-    }
-
     hx87_push(b, HX87_RCX);
 
     /* eax = env->fpstt & 7 */

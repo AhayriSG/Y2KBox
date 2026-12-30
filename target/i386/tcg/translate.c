@@ -2000,10 +2000,7 @@ static void gen_fldl_ST0(TCGv_i64 val)
 static void gen_fsts_mem(DisasContext *s, bool do_pop)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST) &&
-        x86_try_fst_diag() != 2 && x86_try_fst_diag() < 6) {
-        int diag = x86_try_fst_diag();
+    if (tcg_x86_hx87_enabled()) {
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
         TCGv_i32 res = tcg_temp_new_i32();
@@ -2013,25 +2010,17 @@ static void gen_fsts_mem(DisasContext *s, bool do_pop)
         tcg_gen_x86_hx87_try_fsts(res, status);
         tcg_gen_brcondi_i32(TCG_COND_EQ, status, 0, l_slow);
 
-        if (diag == 3) {
-            gen_helper_fsts_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else {
-            if (diag == 5) {
-                gen_helper_hx87_check_fsts(tcg_env, res, status);
-            }
-            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
-            tcg_gen_qemu_st_i32(res, s->A0, s->mem_index, MO_LEUL);
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status, status, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
+        /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
+        tcg_gen_qemu_st_i32(res, s->A0, s->mem_index, MO_LEUL);
+        if (do_pop) {
+            gen_fpop();
         }
+        tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+        tcg_gen_andi_i32(fpus, fpus, ~0x0200);
+        tcg_gen_andi_i32(status, status, 0x0200);
+        tcg_gen_or_i32(fpus, fpus, status);
+        tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+        tcg_gen_br(l_done);
 
         gen_set_label(l_slow);
         gen_helper_fsts_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
@@ -2105,13 +2094,7 @@ static void gen_fsts_mem(DisasContext *s, bool do_pop)
 static void gen_fstl_mem(DisasContext *s, bool do_pop)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST) &&
-        x86_try_fst_diag() != 1 &&
-        !(x86_try_fst_diag() == 6 && do_pop) &&
-        !(x86_try_fst_diag() == 7 && !do_pop) &&
-        !(x86_try_fst_diag() >= 11 && !do_pop)) {
-        int diag = x86_try_fst_diag();
+    if (tcg_x86_hx87_enabled()) {
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
         TCGv_i64 res = tcg_temp_new_i64();
@@ -2122,154 +2105,18 @@ static void gen_fstl_mem(DisasContext *s, bool do_pop)
         tcg_gen_x86_hx87_try_fstl(res, status);
         tcg_gen_brcondi_i64(TCG_COND_EQ, status, 0, l_slow);
 
-        if (diag == 3) {
-            gen_helper_fstl_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 8) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
-            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
-            gen_helper_hx87_fstl_finish(tcg_env, status32,
-                                        tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 9) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_store(tcg_env, s->A0, res);
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
-        } else if (diag == 10) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_commit(tcg_env, s->A0, res, status32,
-                                        tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 11) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
-            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
-            gen_helper_hx87_fstl_verify_store(tcg_env, s->A0, res,
-                                              tcg_constant_i32(s->mem_index));
-            gen_helper_hx87_fstl_finish(tcg_env, status32,
-                                        tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 12) {
-            TCGv_i32 lo = tcg_temp_new_i32();
-            TCGv_i32 hi = tcg_temp_new_i32();
-            TCGv_i64 hi64 = tcg_temp_new_i64();
-            TCGv addr4 = tcg_temp_new();
-
-            tcg_gen_extrl_i64_i32(status32, status);
-            tcg_gen_extrl_i64_i32(lo, res);
-            tcg_gen_shri_i64(hi64, res, 32);
-            tcg_gen_extrl_i64_i32(hi, hi64);
-            tcg_gen_addi_tl(addr4, s->A0, 4);
-            tcg_gen_qemu_st_i32(lo, s->A0, s->mem_index, MO_LEUL);
-            tcg_gen_qemu_st_i32(hi, addr4, s->mem_index, MO_LEUL);
-            gen_helper_hx87_fstl_finish(tcg_env, status32,
-                                        tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 13) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_store_raw(tcg_env, s->A0, res,
-                                           tcg_constant_i32(s->mem_index));
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
-        } else if (diag == 14) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC);
-            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
-            gen_helper_hx87_fstl_finish(tcg_env, status32,
-                                        tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 15) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_store(tcg_env, s->A0, res);
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
-        } else if (diag == 16) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_store_mmuidx(tcg_env, s->A0, res,
-                                              tcg_constant_i32(s->mem_index));
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
-        } else if (diag == 17) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_store_split(tcg_env, s->A0, res,
-                                             tcg_constant_i32(s->mem_index));
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
-        } else if (diag == 18) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC);
-            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
-            tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC);
-            gen_helper_hx87_fstl_finish(tcg_env, status32,
-                                        tcg_constant_i32(do_pop));
-            tcg_gen_br(l_done);
-        } else if (diag == 19) {
-            tcg_gen_extrl_i64_i32(status32, status);
-            gen_helper_hx87_fstl_store_xlog(tcg_env, s->A0, res,
-                                            tcg_constant_i32(s->mem_index));
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
-        } else {
-            tcg_gen_extrl_i64_i32(status32, status);
-            if (diag == 5) {
-                gen_helper_hx87_check_fstl(tcg_env, res, status32);
-            }
-            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
-            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
-            if (do_pop) {
-                gen_fpop();
-            }
-            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-            tcg_gen_andi_i32(status32, status32, 0x0200);
-            tcg_gen_or_i32(fpus, fpus, status32);
-            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-            tcg_gen_br(l_done);
+        /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
+        tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
+        if (do_pop) {
+            gen_fpop();
         }
+        tcg_gen_extrl_i64_i32(status32, status);
+        tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+        tcg_gen_andi_i32(fpus, fpus, ~0x0200);
+        tcg_gen_andi_i32(status32, status32, 0x0200);
+        tcg_gen_or_i32(fpus, fpus, status32);
+        tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+        tcg_gen_br(l_done);
 
         gen_set_label(l_slow);
         gen_helper_fstl_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
@@ -2743,10 +2590,7 @@ static void gen_fwait(void)
 static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled((op == 2 || op == 3)
-                                   ? HX87_JIT_GRP_FCOM_M
-                                   : HX87_JIT_GRP_M32)) {
+    if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_m32(TCG_X86_HX87_FADDS, val);
@@ -2806,10 +2650,7 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 static void gen_helper_fp_arith_ST0_i32(int op, TCGv_i32 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled((op == 2 || op == 3)
-                                   ? HX87_JIT_GRP_FCOM_M
-                                   : HX87_JIT_GRP_FI32)) {
+    if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_m32(TCG_X86_HX87_FIADDL, val);
@@ -2845,10 +2686,7 @@ static void gen_helper_fp_arith_ST0_i32(int op, TCGv_i32 val)
 static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled((op == 2 || op == 3)
-                                   ? HX87_JIT_GRP_FCOM_M
-                                   : HX87_JIT_GRP_M64)) {
+    if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_m64(TCG_X86_HX87_FADDL, val);
@@ -2909,10 +2747,7 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 {
     TCGv_i32 tmp;
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled((op == 2 || op == 3)
-                                   ? HX87_JIT_GRP_FCOM_REG
-                                   : HX87_JIT_GRP_REG)) {
+    if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADD_ST0_STN, opreg);
@@ -2976,8 +2811,7 @@ static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 {
     TCGv_i32 tmp;
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled(HX87_JIT_GRP_REG)) {
+    if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADD_STN_ST0, opreg);
@@ -3029,8 +2863,7 @@ static void gen_helper_fp_arith_STN_ST0_pop(int op, int opreg)
 {
     TCGv_i32 tmp;
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled(HX87_JIT_GRP_REG)) {
+    if (tcg_x86_hx87_enabled()) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADDP_STN_ST0, opreg);
@@ -4007,8 +3840,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 gen_brcond_st0_empty(l_empty);
                 t32 = tcg_temp_new_i32();
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled() &&
-                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_FIST)) {
+                if (tcg_x86_hx87_enabled()) {
                     tcg_gen_x86_hx87_to_i32(t32, TCG_X86_HX87_FISTL);
                 } else
 #endif
@@ -4052,8 +3884,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 gen_brcond_st0_empty(l_empty);
                 t32 = tcg_temp_new_i32();
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled() &&
-                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_FIST)) {
+                if (tcg_x86_hx87_enabled()) {
                     tcg_gen_x86_hx87_to_i32(t32, TCG_X86_HX87_FIST);
                 } else
 #endif
@@ -4163,8 +3994,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 gen_brcond_st0_empty(l_empty);
                 t64 = tcg_temp_new_i64();
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled() &&
-                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_FIST)) {
+                if (tcg_x86_hx87_enabled()) {
                     tcg_gen_x86_hx87_to_i64(t64, TCG_X86_HX87_FISTLL);
                 } else
 #endif
@@ -4237,8 +4067,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 break;
             case 4: /* ftst */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled() &&
-                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_OP0)) {
+                if (tcg_x86_hx87_enabled()) {
                     tcg_gen_x86_hx87_op0(TCG_X86_HX87_FTST);
                 } else
 #endif
@@ -4356,8 +4185,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             switch (rm) {
             case 1: /* fucompp */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled() &&
-                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_OP0)) {
+                if (tcg_x86_hx87_enabled()) {
                     tcg_gen_x86_hx87_op0(TCG_X86_HX87_FUCOMPP);
                 } else
 #endif
@@ -4395,8 +4223,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 goto illegal_op;
             }
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled() &&
-                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOMI)) {
+            if (tcg_x86_hx87_enabled()) {
                 TCGv_i32 cc = tcg_temp_new_i32();
                 tcg_gen_x86_hx87_fcomi(cc,
                     op >= 0x30 ? TCG_X86_HX87_FUCOMIP_ST0_STN
@@ -4421,8 +4248,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 goto illegal_op;
             }
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled() &&
-                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOMI)) {
+            if (tcg_x86_hx87_enabled()) {
                 TCGv_i32 cc = tcg_temp_new_i32();
                 tcg_gen_x86_hx87_fcomi(cc,
                     op >= 0x30 ? TCG_X86_HX87_FCOMIP_ST0_STN
@@ -4457,8 +4283,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x2c: /* fucom st(i) */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled() &&
-                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOM_REG)) {
+            if (tcg_x86_hx87_enabled()) {
                 tcg_gen_x86_hx87_reg(TCG_X86_HX87_FUCOM_ST0_STN, opreg);
             } else
 #endif
@@ -4468,8 +4293,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x2d: /* fucomp st(i) */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled() &&
-                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOM_REG)) {
+            if (tcg_x86_hx87_enabled()) {
                 tcg_gen_x86_hx87_reg(TCG_X86_HX87_FUCOMP_ST0_STN, opreg);
             } else
 #endif
@@ -4486,8 +4310,7 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             switch (rm) {
             case 1: /* fcompp */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled() &&
-                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_OP0)) {
+                if (tcg_x86_hx87_enabled()) {
                     tcg_gen_x86_hx87_op0(TCG_X86_HX87_FCOMPP);
                 } else
 #endif
@@ -5315,7 +5138,6 @@ void tcg_x86_init(void)
             .ofs_fpregs = offsetof(CPUX86State, fpregs),
             .ofs_fptags = offsetof(CPUX86State, fptags),
             .ofs_cc_src = offsetof(CPUX86State, cc_src),
-            .try_fst_force_miss = (x86_try_fst_diag() == 4),
             .helpers = {
                 [TCG_X86_HX87_FADDS] = (void *)HELPER(fadds_ST0),
                 [TCG_X86_HX87_FMULS] = (void *)HELPER(fmuls_ST0),

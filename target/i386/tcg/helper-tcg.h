@@ -127,23 +127,7 @@ static inline void do_end_instruction(CPUX86State *env)
     env->eflags &= ~HF_RF_MASK;
 }
 /* fpu_helper.c (host-x87 & host-SSE2 JIT trampoline controls & stats) */
-enum {
-    HX87_JIT_GRP_M32      = 0,  /* fadds/fmuls/fsubs/fsubrs/fdivs/fdivrs */
-    HX87_JIT_GRP_M64      = 1,  /* faddl/fmull/fsubl/fsubrl/fdivl/fdivrl */
-    HX87_JIT_GRP_FI32     = 2,  /* fiaddl/fimull/fisubl/fisubrl/fidivl/fidivrl */
-    HX87_JIT_GRP_REG      = 3,  /* fadd/fmul/fsub/fsubr/fdiv/fdivr ST0/STN/P */
-    HX87_JIT_GRP_FCOM_M   = 4,  /* fcoms/fcomps/fcoml/fcompl/ficoml/ficompl */
-    HX87_JIT_GRP_FCOM_REG = 5,  /* fcom/fcomp/fucom/fucomp ST0,STN */
-    HX87_JIT_GRP_OP0      = 6,  /* ftst/fcompp/fucompp */
-    HX87_JIT_GRP_FCOMI    = 7,  /* fcomi/fcomip/fucomi/fucomip */
-    HX87_JIT_GRP_FIST     = 8,  /* fist/fistl/fistll */
-    HX87_JIT_GRP_TRY_FST  = 9,  /* try_fsts/try_fstl */
-};
-#define HX87_JIT_GRP_ALL 0x3ffU
-
 bool x86_hx87_jit_enabled(void);
-bool x86_hx87_jit_group_enabled(unsigned int group_bit);
-int x86_try_fst_diag(void);
 void x86_hx87_jit_set_active(bool active);
 void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
                                  uint64_t **jit_fast_hits_ptr);
