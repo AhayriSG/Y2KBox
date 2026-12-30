@@ -129,6 +129,13 @@ Additional Direct3D 8 compatibility:
   Soccer 3. The fix applies to eligible VMware SVGA HAL devices; it is not a
   game-specific patch or a replacement for the VMware display driver.
 
+Additional Direct3D 6 color-keyed texture compatibility:
+- On eligible VMware SVGA DirectDraw HAL adapters, the helper handles
+  color-keyed managed textures used by Direct3D 6 games. It preserves the
+  guest-facing R5G6B5 format and color-key metadata while using compatible
+  A1R5G5B5 backing and alpha testing so affected textures can be rendered
+  correctly by the VMware SVGA3D path.
+
 Additional DirectDraw 8-bpp compatibility:
 - On active VMware SVGA DirectDraw HAL adapters in 8-bpp palettized modes, the
   helper also backs non-3D flipping primary chains with a single-buffered
