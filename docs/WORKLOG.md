@@ -3989,3 +3989,15 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - Contiguous RAM fast-path merge and full `TARGET_PAGE_SIZE` cross-page accesses.
 - Negative-tested locally against all three reverted PR #71 guards (`len <= ac->size1 &&` -> SIGSEGV exit 139, `haddr1 &&` -> abort exit 134, `&& ac->haddr2` -> SIGSEGV exit 139); fixed `main` passes both `-O2` and ASan+UBSan.
 - Wired `bash xp/bench/run_access_verify.sh` into `.github/workflows/build.yml` (`linux` job, before `Configure`) so regressions fail PR checks immediately.
+
+
+## Session 229 — Explain QEMU VVFAT FAT16 capacity failures at startup
+
+- **Baseline review (`main` = `5e0e159d`):**
+  - The latest main-branch build run (`52816056239`) was still in progress during this review and is not counted as passing.
+  - The latest completed full build/verification run inspected for the baseline was PR #71 run `52797154334` (success). Linux and Windows build/package/smoke checks, concurrency verification, x87/FPU, SSE/SSE2, MMX, unified FPU, and strict CPUBurn verification jobs completed successfully. The uploaded platform and verification artifacts were present; no CPU/FPU code is changed by this work.
+  - PR #76 remains a separate open TCG optimizer change and is not part of this branch.
+- **Root cause:** QEMU's `vvfat_open()` fails while QEMU is creating the configured host-transfer drive, before `qemu_init_displays()` initializes SDL and the Dear ImGui frontend. Its `init_directories()` reports `Directory does not fit in FAT16 (capacity %.2f MB)` when the scanned directory needs more clusters than the fixed FAT16 image provides.
+- **Change:** Added an optional fatal-error callback to QEMU's error API. The Y2KBox product registers a callback before `qemu_init()`; it matches only the exact VVFAT FAT16 capacity error and opens an SDL native error dialog with the QEMU-reported capacity and recovery steps for `[System] HostTransferDirectory`. All other fatal errors retain their existing reporting and exit behavior. The original QEMU error is still written to stderr.
+- **User guidance:** Updated the Usage Guide and T20b documentation to explain the approximate 504 MiB image capacity and how to recover by selecting a smaller directory or removing files.
+- **Verification:** No local QEMU build or runtime test was run. Hosted CI and owner Windows XP/Windows host startup validation remain pending; do not treat them as passed.

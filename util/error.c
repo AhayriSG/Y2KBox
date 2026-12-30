@@ -20,6 +20,13 @@
 Error *error_abort;
 Error *error_fatal;
 
+static ErrorFatalHandler fatal_error_handler;
+
+void error_set_fatal_handler(ErrorFatalHandler handler)
+{
+    fatal_error_handler = handler;
+}
+
 static void error_handle(Error **errp, Error *err)
 {
     if (errp == &error_abort) {
@@ -37,6 +44,9 @@ static void error_handle(Error **errp, Error *err)
         abort();
     }
     if (errp == &error_fatal) {
+        if (fatal_error_handler) {
+            fatal_error_handler(err->msg);
+        }
         error_report_err(err);
         exit(1);
     }
