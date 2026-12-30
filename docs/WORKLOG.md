@@ -3933,3 +3933,15 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `9`: `TRY_FSTL` helper `hx87_fstl_store` (`access_prepare` + `access_stq`) + inline `gen_fpop` + inline `fpus` C1.
   - `10`: `TRY_FSTL` helper `hx87_fstl_commit` (`access_prepare` + `access_stq` + `fpop` + `fpus` C1 using `try_fstl`'s `res`/`status`, no `hx87_prepare` / no `fldt`+`fstpl` recomputation).
   - `DIAG=0..5` remain unchanged; default `0` keeps codegen identical; `tcg/optimize.c` untouched.
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=6..10` results on PR #71 (`5f621377`, `MASK=0x200`):**
+  - `DIAG=6` (`FST m64` `!do_pop` only): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=7` (`FSTP m64` `do_pop` only): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=8` (`FSTP m64` inline `tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ)` + helper `hx87_fstl_finish` for `fpop`+C1): *AC:DN* editor **works**; *BF2* 1st run quit crashed at `0x7c918bed` reading `0xc08f4004` (heap corruption), instant crash on relaunch; after restarting Y2KBox, 2nd run quit froze the Windows desktop during video mode transition.
+  - `DIAG=9` (`FSTP m64` helper `hx87_fstl_store` = `access_prepare` + `access_stq` + inline `gen_fpop`+C1): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=10` (`FSTP m64` helper `hx87_fstl_commit` = `access_prepare` + `access_stq` + `fpop`+C1): *AC:DN* editor **hangs** (BF2 skipped).
+  - **Major breakthrough:** Both *AC:DN* editor working and *BF2* heap corruption isolate specifically to **`FSTP m64` (`do_pop`) using inline `tcg_gen_qemu_st_i64(..., MO_LEUQ)` (`DIAG=8`) versus `access_prepare` + `access_stq` (`DIAG=9`)**. `try_fstl`, `gen_fpop`, `fpus` C1, `sync_globals()`, and generic helper-call overhead (ruled out by `DIAG=5`) are all eliminated.
+- **Follow-up probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=11..14`, `FSTP m64` only):**
+  - `11`: inline `qemu_st_i64` + non-faulting readback/MMU/MMIO/xpage verifier (`hx87_fstl_verify_store`, logs mismatches/special flags to `stderr`) + `hx87_fstl_finish`.
+  - `12`: two inline 32-bit `MO_LEUL` stores (`lo`, `hi`) instead of one 64-bit `MO_LEUQ` store + `hx87_fstl_finish`.
+  - `13`: helper `hx87_fstl_store_raw` (`cpu_stq_le_mmuidx_ra` with `s->mem_index`, bypassing `access_prepare`/`probe_access`/`access_stq`) + inline `gen_fpop`+C1.
+  - `14`: `tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC)` before inline `qemu_st_i64` + `hx87_fstl_finish`.
