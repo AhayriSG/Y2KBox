@@ -3960,3 +3960,15 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `16`: `FSTP m64` `access_prepare_mmu(s->mem_index)` + `access_stq` (logs `cur_mmu != mem_index` up to 32x to `stderr`).
   - `17`: `FSTP m64` `cpu_stq_le_mmuidx_ra` on cross-page (`rem < 8`, logs first 8) and `access_prepare_mmu` + `access_stq` on same-page (`rem >= 8`).
   - `18`: `FSTP m64` `tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC)` before and after inline `qemu_st_i64` + `hx87_fstl_finish` (emits actual x86 `lock orl $0, 0(%esp)` store-load fences).
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=15..18` results on PR #71 (`fce0641a`, `MASK=0x200`):**
+  - `DIAG=15` (`DIAG=9` restricted to `FSTP m64` only): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=16` (`FSTP m64` `access_prepare_mmu(s->mem_index)` + `access_stq`): *AC:DN* editor **hangs**; **0** `FSTL_MMU_DIAG` mismatches (BF2 skipped).
+  - `DIAG=17` (`FSTP m64` `cpu_stq_le_mmuidx_ra` on `rem < 8`, `access_prepare_mmu` + `access_stq` on `rem >= 8`): *AC:DN* editor **works**; *BF2* 1st run OK & quit OK, 2nd run crashed. `stderr` logged 8 cross-page (`rem=4`) stack stores (`0x0012bffc`, `0x0012dffc`, `0x0012effc`).
+  - `DIAG=18` (`FSTP m64` `TCG_MO_ALL | TCG_BAR_SC` before & after inline `qemu_st_i64` + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* 1st run OK & quit OK, 2nd run OK, quit BSOD `0x0000001A` (`MEMORY_MANAGEMENT`, `p1=0x41284`, `p2=0xC0035001`, `p3=0x20659`, `p4=0xC0503000`, `CPUs=1`, active process `BF2.exe`, `Mini123026-01.dmp` in `Y2KBox-logs`).
+- **ROOT CAUSE FOUND — upstream integer-underflow bug in `target/i386/tcg/access.c:access_ptr()`:**
+  - `X86Access.size1` is `uint16_t` and `len` is `unsigned`. In `access_ptr()` line 71 (`if (likely(offset <= ac->size1 - len))`), whenever a non-contiguous cross-page access has `ac->size1 < len` (e.g., `4 < 8` at `0x...ffc`), `ac->size1 - len` wraps to `0xfffffffcU` (`4,294,967,292`), making the condition **always true**.
+  - `access_ptr()` returns `ac->haddr1` instead of `NULL`, causing `access_ld*/st*` to read/write past the end of host page 1 (corrupting the physically adjacent host frame) and completely skipping guest page 2. Also guarded `haddr1` in `access_prepare_mmu()` and `haddr2` in `access_ptr()` when page 2 is MMIO (`NULL`).
+  - Callers affected across `target/i386/tcg/`: `fpu_helper.c` (`do_fldt`, `do_fstt`, `fsts_mem`, `fstl_mem`, `fx_store32_slow`, `fx_store64_slow`, `do_fstenv`, `do_fldenv`, `do_xsave_*`, `do_xrstor_*`) and `seg_helper.c` (`switch_tss_ra`).
+- **Fix & verification probe pushed on PR #71:**
+  - Fixed `access.c` (`len <= ac->size1 && offset <= ac->size1 - len`, `assert(len <= ac->size && ...)`, `haddr1`/`haddr2` NULL guards); standalone `gcc` unit test `test_access_ptr: OK`.
+  - Added `Y2KBOX_TRY_FST_DIAG=19` (`FSTP m64` `access_prepare_mmu` + `access_stq` with `FSTL_XPAGE_NONCONTIG` logger when `rem < 8 && ac.size1 != 8`) to verify both *AC:DN* and *BF2* (also re-test `Y2KBOX_NO_HX87_JIT=1` and `DIAG=0` with `access.c` fixed).
