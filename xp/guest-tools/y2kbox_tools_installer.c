@@ -287,8 +287,9 @@ static int do_install(char *msg, size_t msg_cap)
                  "Y2KBox Guest Tools installed!\r\n\r\n"
                  "Eligible games can now use the GPU identity selected in "
                  "Y2KBox (Settings > Display) without per-game file edits. "
-                 "The package also includes targeted Direct3D 9 and Direct3D 8 "
-                 "compatibility fixes, plus an 8-bpp DirectDraw fix for "
+                 "The package also includes targeted Direct3D 6 color-keyed "
+                 "texture, Direct3D 9, and Direct3D 8 compatibility fixes, "
+                 "plus an 8-bpp DirectDraw fix for "
                  "supported VMware SVGA hardware.\r\n\r\n"
                  "The Direct3D 8 fix has helped resolve graphical issues "
                  "in Pro Evolution Soccer 3. Army Men: Toys in Space now works "
@@ -448,7 +449,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_help_edit = CreateWindowExA(
             WS_EX_CLIENTEDGE, "EDIT",
             "Y2KBOX GUEST TOOLS\r\n"
-            "Install once to enable GPU identity support and targeted Direct3D 8/9 and 8-bpp DirectDraw compatibility fixes. Guest Tools keep the VMware SVGA II display driver in place and also provide optional graphics diagnostics.\r\n\r\n"
+            "Install once to enable GPU identity support and targeted Direct3D 6 color-keyed texture, Direct3D 8/9, and 8-bpp DirectDraw compatibility fixes. Guest Tools keep the VMware SVGA II display driver in place and also provide optional graphics diagnostics.\r\n\r\n"
             "TESTER QUICK START\r\n"
             "Copy the entire Y2KBox Guest Tools folder to your XP Desktop (keep Y2KBoxTools.exe and y2kbox_gpu.dll together). You will not need to mount the Guest Tools disc each time.\r\n\r\n"
             "Enable D3D telemetry above, launch the affected game, and get to the scene where the problem occurs. While in that scene, start a host Detailed capture with Ctrl+Alt+L, then reproduce the issue. The host automatically adds that game's buffered D3D device-init record to the capture.\r\n\r\n"
