@@ -3869,3 +3869,111 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - CI runs `52426620219` and `52426612200` on `588bc05` both succeeded.
   - **Confirmed fixed on Windows XP (`d64cfdf`):** owner confirmed *Battlefield 2* max-settings black terrain, missing models, and missing soldiers (`Y2KBox-Compatibility#1`) are resolved (PR #68 merged).
   - Separate remaining issue: the *Battlefield 2* reload-vs-fire animation mismatch remains tied to single-digit FPS CPU/TCG pacing and is out of scope for PR #68.
+
+## Session 227 — Battlefield 2 host-x87 JIT crash isolation: restore `Y2KBOX_HX87_JIT_MASK`
+
+- **Baseline review (`main` = `a57008b9`):**
+  - Confirmed all latest hosted CI runs on `main` passed: `build` (`52433195156`, 7/7 jobs), `x87-fpu-verification` (`52503434009`, self-hosted P4 Northwood skipped), `sse-sse2-verification` (`52528107501`, self-hosted P4 Northwood skipped), and `fpu-interaction-nightly` (`52534442385`, 2/2 jobs).
+  - PR #69 was **closed without merging** (`head=815c8182`). Therefore, on current `main`:
+    - All 58 host-x87 JIT trampolines are intact.
+    - `Y2KBOX_HX87_JIT_MASK` is **absent**.
+    - The separate `tcg/optimize.c` `TCG_OPF_SIDE_EFFECTS` / `mem_copy` invalidation fix from closed PR #69 (`80cf981a`/`ee344ff7`) is also **absent** (line 3415 `default:` still calls `finish_folding(&ctx, op)` directly).
+- **Historical evidence carried forward from closed PR #69 (starting point only, not proof on current `main`):**
+  - Windows XP *Battlefield 2* (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, 4 attempts each: 2 runs, restart, 2 runs; tested on `76454beb` which included the `tcg/optimize.c` fix):
+    - `0x000` (init/prologue only): no crashes
+    - `0x00f` (`M32|M64|FI32|REG`, 36 arithmetic ops): no crashes
+    - `0x010` (`FCOM_M`), `0x020` (`FCOM_REG`), `0x040` (`OP0`): no crashes individually
+    - `0x070` (`FCOM_M|FCOM_REG|OP0`): **crashes**
+    - `0x080` (`FCOMI`): intermittent crash
+    - `0x100` (`FIST`): **crashes**
+    - `0x200` (`TRY_FST`): **crashes**
+    - `0x380` (`FCOMI|FIST|TRY_FST`): **crashes**
+    - `0x3f0` (all non-`0x00f` groups): **crashes**
+  - Regression constraints from PR #69 experiment: full removal of `hx87` JIT (`2e0591d`) regressed *FIFA 2003* launch time (~6–7s vs ~2s on `8d41396` + `Y2KBOX_NO_HX87_JIT=1`) and *American Conquest: Divided Nation*'s in-game editor hung at 97–100% guest CPU with `Y2KBOX_NO_HX87_JIT=1` / `2e0591d` (while `8d41396` default env entered cleanly). Disabling or deleting JIT groups is not an acceptable final fix.
+- **Change (new diagnostic PR from `main`):**
+  - Reintroduced the exact opt-in `Y2KBOX_HX87_JIT_MASK` knob (default `0x3ff`, all 10 groups enabled) in `target/i386/tcg/helper-tcg.h`, `target/i386/tcg/fpu_helper.c`, and `target/i386/tcg/translate.c`.
+  - All 58 trampolines remain intact; `Y2KBOX_NO_HX87`, `Y2KBOX_NO_HX87_JIT`, `Y2KBOX_NO_SSE_FAST`, and `Y2KBOX_HX87_JIT_MASK` remain independent; `0x000` still runs `tcg_x86_hx87_init()` and `x86_hx87_jit_set_active()`.
+  - `tcg/optimize.c` is intentionally left untouched in this PR so the diagnostic knob stays narrowly scoped and the `mem_copy` fix remains a separate decision.
+  - Checked `xp/x87verify/README.md`, `docs/HANDOFF.md`, and `docs/TASKS_INDEX.md`: no durable status or CI workflow change yet; no edits needed.
+- **Verification & next isolation phase:**
+  - Standalone host unit test for `hx87_jit_mask` parsing and bit gating passed (`gcc -Wall -Wextra -Werror -Wmissing-prototypes -Wshadow=local -std=gnu11`).
+  - No local QEMU build run (per `AGENTS.md`). Pending hosted CI and owner Windows XP re-test matrix on *Battlefield 2* (same Geometries load + Esc-to-menu scenarios, ≥4 attempts per config, logging attempts/crashes):
+    1. Reproduce controls on current `main`: `0x000`, `0x00f`, `0x3ff`.
+    2. Isolate `0x070` pairwise interactions: `0x030` (`FCOM_M|FCOM_REG`), `0x050` (`FCOM_M|OP0`), `0x060` (`FCOM_REG|OP0`), and `0x070` (all three), plus paired with `0x00f` if needed.
+    3. Re-test `0x080` (`FCOMI`), `0x100` (`FIST`), `0x200` (`TRY_FST`) individually and note crash count/attempts.
+- **Windows XP isolation update on PR #71 (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`):**
+  - `0x200` (`TRY_FST` only): *American Conquest: Divided Nation* editor **works**; *Battlefield 2* **crashes on 1st try**.
+  - `0x080` (`FCOMI` only): *AC:DN* editor **hangs** (BF2 skipped — no regression to *AC:DN* allowed).
+  - `0x100` (`FIST` only): *AC:DN* editor **hangs** (BF2 skipped).
+  - Note: this establishes `TRY_FST` (`0x200`) as the sole group that simultaneously makes *AC:DN*'s editor work and triggers the *BF2* crash.
+- **GART & `TRY_FST` static audit:**
+  - `WORKLOG.md` Session 220's GART fix (`vmsvga3d_screen_target_sync_direct_mob_live()`) addressed *AC:DN*'s original black screen (`DMCR.EXE` lock-once BAR1 GART surface at `0x10220000`).
+  - `TRY_FST` (`gen_fsts_mem`/`gen_fstl_mem` + `hx87_emit_try_fst`) has **no direct code link** to GART or VMVGA.
+  - Standalone disassembly (`objdump -D -b binary -m i386:x86-64 -M intel`) of `hx87_emit_try_fst` (`is_f64=false`: 178 bytes, `is_f64=true`: 180 bytes) confirmed every emitted encoding, exponent bound (`0x3f81`/`0xfc`, `0x3c01`/`0x7fc`), `PE` check, `fnstsw`, stack alignment, `C1` mask (`0x200`), `0x10000` status bit, and signed-zero path.
+  - The only indirect link between `TRY_FST` and guest memory (including BAR1 GART) is inline `tcg_gen_qemu_st_i32`/`i64` instead of `HELPER(fsts_mem)`/`HELPER(fstl_mem)` (`access_prepare` + `hx87_prepare` + `access_stl`/`stq`) plus reduced helper-call frequency / changed timing.
+- **Follow-up diagnostic probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=0..5`, default `0`):**
+  - `0` (default): normal `TRY_FSTS` + `TRY_FSTL` (byte-for-byte identical codegen; `Y2KBOX_HX87_JIT_MASK` `0x001`–`0x200` and all 58 trampolines preserved; `tcg/optimize.c` untouched).
+  - `1`: `TRY_FSTS` (`m32`) only (`gen_fstl_mem` takes Path B).
+  - `2`: `TRY_FSTL` (`m64`) only (`gen_fsts_mem` takes Path B).
+  - `3`: Both trampolines run, then hit path calls `HELPER(fsts_mem)`/`HELPER(fstl_mem)` instead of inline `qemu_st` + `gen_fpop` + `fpus` C1 update.
+  - `4`: Both trampolines emit immediate miss (`xor edx, edx; ret`), isolating TCG call site / `C_O2_I0(a, d)` / `brcondi` from x87 trampoline execution.
+  - `5`: Full `TRY_FST` plus read-only SoftFloat & host-x87 state checker (`HELPER(hx87_check_fsts)` / `HELPER(hx87_check_fstl)`) checking `hx87_sw_dirty`, `owner`, `epoch`, `cw_valid`, `hx87.cw`, live `fnstcw`, `fpuc`, `fptags`, `status`, and IEEE result bits (logs first 32 mismatches to `stderr`; dirty/FCW checks skipped on signed zero to avoid false positives).
+  - Local checks passed: `gcc -Wall -Wextra -Werror -Wunused-function -Wmissing-prototypes -Wshadow=local -std=gnu11` test on `tcg-target-hx87.c.inc` (`hx87_emit_all_trampolines OK`) and `test_diag_parse: OK`. No local QEMU build run (per `AGENTS.md`). Pending hosted CI and Windows XP tests (`MASK=0x200`, `Y2KBOX_TRY_FST_DIAG=1..5`) on both *BF2* and *AC:DN* editor.
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=1..5` results on PR #71 (`8f71b68f`, `MASK=0x200`):**
+  - `DIAG=1` (`TRY_FSTS` `m32` only; `gen_fstl_mem` Path B): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=2` (`TRY_FSTL` `m64` only; `gen_fsts_mem` Path B): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=3` (both trampolines run, hit calls `HELPER(fsts_mem)`/`HELPER(fstl_mem)`): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=4` (both trampolines force miss `xor edx, edx; ret`): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=5` (full `TRY_FST` + `hx87_check_fsts`/`fstl` helper): *AC:DN* editor **works**; *BF2* **crashes on 2nd try**.
+  - Key finding: `TRY_FSTS` (`m32`) is eliminated; BOTH the *AC:DN* editor working and the *BF2* crash track `gen_fstl_mem`'s **inline `l_fast` path** vs `HELPER(fstl_mem)`. Because `DIAG=5` still pays a full C helper call on every hit (including SoftFloat + `fnstcw`) and still matches `DIAG=2`, generic helper-call overhead/timing is ruled out.
+- **Follow-up probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=6..10`, `TRY_FSTL`-only):**
+  - `6`: `TRY_FSTL` on `FST m64` (`!do_pop`) only (`FSTP m64` takes Path B).
+  - `7`: `TRY_FSTL` on `FSTP m64` (`do_pop`) only (`FST m64` takes Path B).
+  - `8`: `TRY_FSTL` inline `tcg_gen_qemu_st_i64` + helper `hx87_fstl_finish` (`fpop` + `fpus` C1).
+  - `9`: `TRY_FSTL` helper `hx87_fstl_store` (`access_prepare` + `access_stq`) + inline `gen_fpop` + inline `fpus` C1.
+  - `10`: `TRY_FSTL` helper `hx87_fstl_commit` (`access_prepare` + `access_stq` + `fpop` + `fpus` C1 using `try_fstl`'s `res`/`status`, no `hx87_prepare` / no `fldt`+`fstpl` recomputation).
+  - `DIAG=0..5` remain unchanged; default `0` keeps codegen identical; `tcg/optimize.c` untouched.
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=6..10` results on PR #71 (`5f621377`, `MASK=0x200`):**
+  - `DIAG=6` (`FST m64` `!do_pop` only): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=7` (`FSTP m64` `do_pop` only): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=8` (`FSTP m64` inline `tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ)` + helper `hx87_fstl_finish` for `fpop`+C1): *AC:DN* editor **works**; *BF2* 1st run quit crashed at `0x7c918bed` reading `0xc08f4004` (heap corruption), instant crash on relaunch; after restarting Y2KBox, 2nd run quit froze the Windows desktop during video mode transition.
+  - `DIAG=9` (`FSTP m64` helper `hx87_fstl_store` = `access_prepare` + `access_stq` + inline `gen_fpop`+C1): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=10` (`FSTP m64` helper `hx87_fstl_commit` = `access_prepare` + `access_stq` + `fpop`+C1): *AC:DN* editor **hangs** (BF2 skipped).
+  - **Major breakthrough:** Both *AC:DN* editor working and *BF2* heap corruption isolate specifically to **`FSTP m64` (`do_pop`) using inline `tcg_gen_qemu_st_i64(..., MO_LEUQ)` (`DIAG=8`) versus `access_prepare` + `access_stq` (`DIAG=9`)**. `try_fstl`, `gen_fpop`, `fpus` C1, `sync_globals()`, and generic helper-call overhead (ruled out by `DIAG=5`) are all eliminated.
+- **Follow-up probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=11..14`, `FSTP m64` only):**
+  - `11`: inline `qemu_st_i64` + non-faulting readback/MMU/MMIO/xpage verifier (`hx87_fstl_verify_store`, logs mismatches/special flags to `stderr`) + `hx87_fstl_finish`.
+  - `12`: two inline 32-bit `MO_LEUL` stores (`lo`, `hi`) instead of one 64-bit `MO_LEUQ` store + `hx87_fstl_finish`.
+  - `13`: helper `hx87_fstl_store_raw` (`cpu_stq_le_mmuidx_ra` with `s->mem_index`, bypassing `access_prepare`/`probe_access`/`access_stq`) + inline `gen_fpop`+C1.
+  - `14`: `tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC)` before inline `qemu_st_i64` + `hx87_fstl_finish`.
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=11..14` results on PR #71 (`1ac1b1da`, `MASK=0x200`):**
+  - `DIAG=11` (`FSTP m64` inline `qemu_st_i64` + `hx87_fstl_verify_store` + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* 1st run OK & quit OK, 2nd run stuck at 15% Objects -> `memory.dll: sanity check` (`28346448`, `42519672`, `21259836`, `63779508`, `31889752` — common factor ~`1,771,653`). `stderr` showed **0 `VALUE mismatch`**, **0 `MMU mismatch`**, **0 `TLB_MMIO`/`TLB_DISCARD_WRITE`**, and **8+ cross-page (`rem=4`) stack stores** (`0x0012bffc`, `0x0012dffc`, `0x0012effc`).
+  - `DIAG=12` (`FSTP m64` two inline 32-bit `MO_LEUL` stores + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=13` (`FSTP m64` helper `hx87_fstl_store_raw` = `cpu_stq_le_mmuidx_ra` + inline `gen_fpop`+C1): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=14` (`FSTP m64` `tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC)` before inline `qemu_st_i64` + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* survived 2 full runs + quits OK, then after restarting Y2KBox loaded 100% on run 3 and crashed on Join Game.
+- **Static audit of `DIAG=13` vs `DIAG=9` and `DIAG=14`:**
+  - `tcg/x86_64/tcg-target.c.inc` `tcg_out_mb()` emits `lock orl $0, 0(%esp)` **only** when `a0 & TCG_MO_ST_LD` is set; `DIAG=14`'s `TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC` emits **zero** host fence instructions on x86_64.
+  - `TCG_TARGET_DEFAULT_MO` and `target/i386`'s `guest_default_memory_order` are both `TCG_MO_ALL & ~TCG_MO_ST_LD`, so `do_st8_mmu()`'s `cpu_req_mo(cpu, TCG_MO_LD_ST | TCG_MO_ST_ST)` is a compile-time no-op on x86_64, and `MO_UNALN == 0`.
+  - Therefore `DIAG=9` (`access_prepare` + `access_stq`) vs `DIAG=13` (`cpu_stq_le_mmuidx_ra`) only differs in: (1) `DIAG=9` also covered `FST m64` whereas `DIAG=13` was `FSTP m64`-only, (2) `cpu_mmu_index()` vs `s->mem_index`, (3) cross-page `stq_le_p` (contiguous RAM) vs `do_st_leN` (byte-by-byte), and (4) same-page `stq_le_p` vs `store_atom_8` (`qatomic_set` when 8B-aligned) / `tlb_fill_align` `memop`/`size`.
+  - Note: PR #69's `tcg/optimize.c` `remove_mem_copy_all` change remains absent on PR #71 (`tcg/optimize.c` intentionally untouched).
+- **Follow-up probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=15..18`, `FSTP m64` only):**
+  - `15`: `DIAG=9` (`access_prepare` + `access_stq` + inline `gen_fpop`+C1) restricted to `FSTP m64` only (excludes `FST m64`).
+  - `16`: `FSTP m64` `access_prepare_mmu(s->mem_index)` + `access_stq` (logs `cur_mmu != mem_index` up to 32x to `stderr`).
+  - `17`: `FSTP m64` `cpu_stq_le_mmuidx_ra` on cross-page (`rem < 8`, logs first 8) and `access_prepare_mmu` + `access_stq` on same-page (`rem >= 8`).
+  - `18`: `FSTP m64` `tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC)` before and after inline `qemu_st_i64` + `hx87_fstl_finish` (emits actual x86 `lock orl $0, 0(%esp)` store-load fences).
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=15..18` results on PR #71 (`fce0641a`, `MASK=0x200`):**
+  - `DIAG=15` (`DIAG=9` restricted to `FSTP m64` only): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=16` (`FSTP m64` `access_prepare_mmu(s->mem_index)` + `access_stq`): *AC:DN* editor **hangs**; **0** `FSTL_MMU_DIAG` mismatches (BF2 skipped).
+  - `DIAG=17` (`FSTP m64` `cpu_stq_le_mmuidx_ra` on `rem < 8`, `access_prepare_mmu` + `access_stq` on `rem >= 8`): *AC:DN* editor **works**; *BF2* 1st run OK & quit OK, 2nd run crashed. `stderr` logged 8 cross-page (`rem=4`) stack stores (`0x0012bffc`, `0x0012dffc`, `0x0012effc`).
+  - `DIAG=18` (`FSTP m64` `TCG_MO_ALL | TCG_BAR_SC` before & after inline `qemu_st_i64` + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* 1st run OK & quit OK, 2nd run OK, quit BSOD `0x0000001A` (`MEMORY_MANAGEMENT`, `p1=0x41284`, `p2=0xC0035001`, `p3=0x20659`, `p4=0xC0503000`, `CPUs=1`, active process `BF2.exe`, `Mini123026-01.dmp` in `Y2KBox-logs`).
+- **ROOT CAUSE FOUND — upstream integer-underflow bug in `target/i386/tcg/access.c:access_ptr()`:**
+  - `X86Access.size1` is `uint16_t` and `len` is `unsigned`. In `access_ptr()` line 71 (`if (likely(offset <= ac->size1 - len))`), whenever a non-contiguous cross-page access has `ac->size1 < len` (e.g., `4 < 8` at `0x...ffc`), `ac->size1 - len` wraps to `0xfffffffcU` (`4,294,967,292`), making the condition **always true**.
+  - `access_ptr()` returns `ac->haddr1` instead of `NULL`, causing `access_ld*/st*` to read/write past the end of host page 1 (corrupting the physically adjacent host frame) and completely skipping guest page 2. Also guarded `haddr1` in `access_prepare_mmu()` and `haddr2` in `access_ptr()` when page 2 is MMIO (`NULL`).
+  - Callers affected across `target/i386/tcg/`: `fpu_helper.c` (`do_fldt`, `do_fstt`, `fsts_mem`, `fstl_mem`, `fx_store32_slow`, `fx_store64_slow`, `do_fstenv`, `do_fldenv`, `do_xsave_*`, `do_xrstor_*`) and `seg_helper.c` (`switch_tss_ra`).
+- **Fix & verification probe pushed on PR #71:**
+  - Fixed `access.c` (`len <= ac->size1 && offset <= ac->size1 - len`, `assert(len <= ac->size && ...)`, `haddr1`/`haddr2` NULL guards); standalone `gcc` unit test `test_access_ptr: OK`.
+  - Added `Y2KBOX_TRY_FST_DIAG=19` (`FSTP m64` `access_prepare_mmu` + `access_stq` with `FSTL_XPAGE_NONCONTIG` logger when `rem < 8 && ac.size1 != 8`) to verify both *AC:DN* and *BF2* (also re-test `Y2KBOX_NO_HX87_JIT=1` and `DIAG=0` with `access.c` fixed).
+- **Windows XP verification AFTER `target/i386/tcg/access.c` fix (`2f96dd07`):**
+  - `Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=1`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_TRY_FST_DIAG=0`: *AC:DN* initial launch **works**, *AC:DN* editor **works** (first time working with `HX87_JIT` disabled); *BF2* **4/4 runs OK & quits OK** (across Y2KBox restart).
+  - `Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_HX87_JIT_MASK=0x200`, `Y2KBOX_TRY_FST_DIAG=19`: *AC:DN* editor **works**; *BF2* **5/5 runs OK & quits OK** (across Y2KBox restart). `stderr` confirmed real non-contiguous cross-page `FSTP m64` hits (`size1=4`) where `h1` and `h2` were separated by hundreds of KiB to >100 MiB in host RAM (`0x0012bffc`: `h1=0xa6fd2ffc`, `h2=0xa0370000`; `0x0012dffc`: `h1=0x9d23affc`, `h2=0x9d320000`; `0x0012effc`: `h1=0xb4309ffc`, `h2=0xb3efc000` and `h1=0x9d4a4ffc`, `h2=0x9d357000`).
+  - Default (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_HX87_JIT_MASK=0x3ff`, `Y2KBOX_TRY_FST_DIAG=0`): *AC:DN* editor **works**; *BF2* **5/5 runs OK & quits OK** (across Y2KBox restart). All 58 host-x87 JIT trampolines preserved and active.
+- **PR #71 cleanup for merge:** Removed all temporary `Y2KBOX_TRY_FST_DIAG=0..19` and `Y2KBOX_HX87_JIT_MASK` diagnostic scaffolding (restored those 6 files verbatim from `main` `a57008b9`). Final PR #71 code diff is strictly the 5-line `target/i386/tcg/access.c` fix; all 58 host-x87 JIT trampolines remain intact and enabled.
