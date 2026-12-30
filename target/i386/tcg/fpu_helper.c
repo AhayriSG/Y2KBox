@@ -614,7 +614,7 @@ static void __attribute__((constructor)) hx87_init(void)
     if (try_fst_diag_env != NULL && try_fst_diag_env[0] != '\0') {
         char *end = NULL;
         unsigned long val = strtoul(try_fst_diag_env, &end, 0);
-        if (end != try_fst_diag_env && *end == '\0' && val <= 14) {
+        if (end != try_fst_diag_env && *end == '\0' && val <= 18) {
             try_fst_diag_mode = (int)val;
             fprintf(stderr, "y2kbox: Y2KBOX_TRY_FST_DIAG=%d\n",
                     try_fst_diag_mode);
@@ -1670,6 +1670,59 @@ void HELPER(hx87_fstl_store_raw)(CPUX86State *env, target_ulong ptr,
                                  uint64_t res, int mem_index)
 {
     cpu_stq_le_mmuidx_ra(env, ptr, res, mem_index, GETPC());
+}
+
+void HELPER(hx87_fstl_store_mmuidx)(CPUX86State *env, target_ulong ptr,
+                                    uint64_t res, int mem_index)
+{
+    X86Access ac;
+#if !defined(CONFIG_USER_ONLY)
+    int cur_mmu = cpu_mmu_index(env_cpu(env), false);
+
+    if (unlikely(cur_mmu != mem_index)) {
+        int n = qatomic_fetch_inc(&fstl_store_diag_logs);
+        if (n < 32) {
+            fprintf(stderr,
+                    "y2kbox: FSTL_MMU_DIAG #%d ptr=0x%08" PRIx64
+                    " tb_mmu=%d cur_mmu=%d eip=0x%08" PRIx64 "\n",
+                    n + 1, (uint64_t)ptr, mem_index, cur_mmu,
+                    (uint64_t)env->eip);
+            fflush(stderr);
+        }
+    }
+#endif
+    access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, GETPC());
+    access_stq(&ac, ptr, res);
+}
+
+void HELPER(hx87_fstl_store_split)(CPUX86State *env, target_ulong ptr,
+                                   uint64_t res, int mem_index)
+{
+    uintptr_t ra = GETPC();
+#if !defined(CONFIG_USER_ONLY)
+    vaddr rem = -(ptr | TARGET_PAGE_MASK);
+
+    if (unlikely(rem < 8)) {
+        int n = qatomic_fetch_inc(&fstl_xpage_diag_logs);
+        if (n < 8) {
+            fprintf(stderr,
+                    "y2kbox: FSTL_SPLIT_DIAG xpage #%d ptr=0x%08" PRIx64
+                    " rem=%" PRIu64 " exp=0x%016" PRIx64
+                    " eip=0x%08" PRIx64 "\n",
+                    n + 1, (uint64_t)ptr, (uint64_t)rem, res,
+                    (uint64_t)env->eip);
+            fflush(stderr);
+        }
+        cpu_stq_le_mmuidx_ra(env, ptr, res, mem_index, ra);
+        return;
+    }
+#endif
+    {
+        X86Access ac;
+
+        access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, ra);
+        access_stq(&ac, ptr, res);
+    }
 }
 
 void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
