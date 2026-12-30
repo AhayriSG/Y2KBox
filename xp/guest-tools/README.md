@@ -107,15 +107,20 @@ API/startup tracing.
   `C:\\y2kbox_d3d9_trace.txt`.
 - Sparse D3D8 failed/slow-call records:
   `C:\\y2kbox_d3d8_trace.txt`, when calls meet retention thresholds.
-- DirectDraw texture diagnostics use a separate bounded record budget for
+- DirectDraw texture diagnostics use a separate 512-record budget for
   `DDSCAPS_TEXTURE` `CreateSurface` calls. Texture and failed-surface records
   include available mipmap, pixel-format channel-mask, and source color-key
-  metadata.
+  metadata. If that budget is exhausted, larger textures (at least 256 pixels
+  in either dimension) can still be retained in a separate 64-record
+  overflow sample.
 - DirectDraw surface `SetColorKey` calls are traced, including failures.
 - Opt-in Direct3D 6 tracing records `IDirect3D3::CreateDevice` and
   `IDirect3DDevice3` `SetTexture`, `SetTextureStageState`, and
-  `ValidateDevice` calls. Texture records are bounded and focus on unique
-  non-NULL texture pointers, texture unbind transitions, and failures.
+  `ValidateDevice` calls. The D3D6 trace has a 1,024-record budget and
+  captures unique non-NULL texture pointers, per-device texture unbind
+  transitions (up to 64), and failures. For stage 0, it also records
+  `D3DTADDRESS_CLAMP` address-state updates and texture changes while U or V
+  addressing is clamped, with separate bounded 64-record samples.
 - Host-side Detailed capture starts with **Ctrl+Alt+L** and contains matching
   frame telemetry and related VMVGA diagnostics.
 - Telemetry is optional and off by default; it is not required for the
