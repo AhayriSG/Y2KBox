@@ -564,4 +564,9 @@ extern Error *error_abort;
  */
 extern Error *error_fatal;
 
+/* Optional frontend callback invoked immediately before a fatal error is
+ * reported and the process exits. The callback must not consume the error. */
+typedef void (*ErrorFatalHandler)(const char *message);
+void error_set_fatal_handler(ErrorFatalHandler handler);
+
 #endif
