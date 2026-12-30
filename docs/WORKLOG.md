@@ -3869,3 +3869,35 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - CI runs `52426620219` and `52426612200` on `588bc05` both succeeded.
   - **Confirmed fixed on Windows XP (`d64cfdf`):** owner confirmed *Battlefield 2* max-settings black terrain, missing models, and missing soldiers (`Y2KBox-Compatibility#1`) are resolved (PR #68 merged).
   - Separate remaining issue: the *Battlefield 2* reload-vs-fire animation mismatch remains tied to single-digit FPS CPU/TCG pacing and is out of scope for PR #68.
+
+## Session 227 — Battlefield 2 host-x87 JIT crash isolation: restore `Y2KBOX_HX87_JIT_MASK`
+
+- **Baseline review (`main` = `a57008b9`):**
+  - Confirmed all latest hosted CI runs on `main` passed: `build` (`52433195156`, 7/7 jobs), `x87-fpu-verification` (`52503434009`, self-hosted P4 Northwood skipped), `sse-sse2-verification` (`52528107501`, self-hosted P4 Northwood skipped), and `fpu-interaction-nightly` (`52534442385`, 2/2 jobs).
+  - PR #69 was **closed without merging** (`head=815c8182`). Therefore, on current `main`:
+    - All 58 host-x87 JIT trampolines are intact.
+    - `Y2KBOX_HX87_JIT_MASK` is **absent**.
+    - The separate `tcg/optimize.c` `TCG_OPF_SIDE_EFFECTS` / `mem_copy` invalidation fix from closed PR #69 (`80cf981a`/`ee344ff7`) is also **absent** (line 3415 `default:` still calls `finish_folding(&ctx, op)` directly).
+- **Historical evidence carried forward from closed PR #69 (starting point only, not proof on current `main`):**
+  - Windows XP *Battlefield 2* (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, 4 attempts each: 2 runs, restart, 2 runs; tested on `76454beb` which included the `tcg/optimize.c` fix):
+    - `0x000` (init/prologue only): no crashes
+    - `0x00f` (`M32|M64|FI32|REG`, 36 arithmetic ops): no crashes
+    - `0x010` (`FCOM_M`), `0x020` (`FCOM_REG`), `0x040` (`OP0`): no crashes individually
+    - `0x070` (`FCOM_M|FCOM_REG|OP0`): **crashes**
+    - `0x080` (`FCOMI`): intermittent crash
+    - `0x100` (`FIST`): **crashes**
+    - `0x200` (`TRY_FST`): **crashes**
+    - `0x380` (`FCOMI|FIST|TRY_FST`): **crashes**
+    - `0x3f0` (all non-`0x00f` groups): **crashes**
+  - Regression constraints from PR #69 experiment: full removal of `hx87` JIT (`2e0591d`) regressed *FIFA 2003* launch time (~6–7s vs ~2s on `8d41396` + `Y2KBOX_NO_HX87_JIT=1`) and *American Conquest: Divided Nation*'s in-game editor hung at 97–100% guest CPU with `Y2KBOX_NO_HX87_JIT=1` / `2e0591d` (while `8d41396` default env entered cleanly). Disabling or deleting JIT groups is not an acceptable final fix.
+- **Change (new diagnostic PR from `main`):**
+  - Reintroduced the exact opt-in `Y2KBOX_HX87_JIT_MASK` knob (default `0x3ff`, all 10 groups enabled) in `target/i386/tcg/helper-tcg.h`, `target/i386/tcg/fpu_helper.c`, and `target/i386/tcg/translate.c`.
+  - All 58 trampolines remain intact; `Y2KBOX_NO_HX87`, `Y2KBOX_NO_HX87_JIT`, `Y2KBOX_NO_SSE_FAST`, and `Y2KBOX_HX87_JIT_MASK` remain independent; `0x000` still runs `tcg_x86_hx87_init()` and `x86_hx87_jit_set_active()`.
+  - `tcg/optimize.c` is intentionally left untouched in this PR so the diagnostic knob stays narrowly scoped and the `mem_copy` fix remains a separate decision.
+  - Checked `xp/x87verify/README.md`, `docs/HANDOFF.md`, and `docs/TASKS_INDEX.md`: no durable status or CI workflow change yet; no edits needed.
+- **Verification & next isolation phase:**
+  - Standalone host unit test for `hx87_jit_mask` parsing and bit gating passed (`gcc -Wall -Wextra -Werror -Wmissing-prototypes -Wshadow=local -std=gnu11`).
+  - No local QEMU build run (per `AGENTS.md`). Pending hosted CI and owner Windows XP re-test matrix on *Battlefield 2* (same Geometries load + Esc-to-menu scenarios, ≥4 attempts per config, logging attempts/crashes):
+    1. Reproduce controls on current `main`: `0x000`, `0x00f`, `0x3ff`.
+    2. Isolate `0x070` pairwise interactions: `0x030` (`FCOM_M|FCOM_REG`), `0x050` (`FCOM_M|OP0`), `0x060` (`FCOM_REG|OP0`), and `0x070` (all three), plus paired with `0x00f` if needed.
+    3. Re-test `0x080` (`FCOMI`), `0x100` (`FIST`), `0x200` (`TRY_FST`) individually and note crash count/attempts.
