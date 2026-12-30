@@ -606,7 +606,7 @@ static void __attribute__((constructor)) hx87_init(void)
     if (try_fst_diag_env != NULL && try_fst_diag_env[0] != '\0') {
         char *end = NULL;
         unsigned long val = strtoul(try_fst_diag_env, &end, 0);
-        if (end != try_fst_diag_env && *end == '\0' && val <= 5) {
+        if (end != try_fst_diag_env && *end == '\0' && val <= 10) {
             try_fst_diag_mode = (int)val;
             fprintf(stderr, "y2kbox: Y2KBOX_TRY_FST_DIAG=%d\n",
                     try_fst_diag_mode);
@@ -1562,6 +1562,35 @@ void HELPER(hx87_check_fstl)(CPUX86State *env, uint64_t got, uint32_t status)
     u.f = floatx80_to_float64(env->fpregs[stt].d, &env->fp_status);
     set_float_exception_flags(old_flags, &env->fp_status);
     hx87_diag_check_state(env, "fstl", status, got, u.i, got != u.i);
+}
+
+void HELPER(hx87_fstl_finish)(CPUX86State *env, uint32_t status, int do_pop)
+{
+    if (do_pop) {
+        fpop(env);
+    }
+    env->fpus = (env->fpus & ~0x0200) | (status & 0x0200);
+}
+
+void HELPER(hx87_fstl_store)(CPUX86State *env, target_ulong ptr, uint64_t res)
+{
+    X86Access ac;
+
+    access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, GETPC());
+    access_stq(&ac, ptr, res);
+}
+
+void HELPER(hx87_fstl_commit)(CPUX86State *env, target_ulong ptr, uint64_t res,
+                              uint32_t status, int do_pop)
+{
+    X86Access ac;
+
+    access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, GETPC());
+    access_stq(&ac, ptr, res);
+    if (do_pop) {
+        fpop(env);
+    }
+    env->fpus = (env->fpus & ~0x0200) | (status & 0x0200);
 }
 
 void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
