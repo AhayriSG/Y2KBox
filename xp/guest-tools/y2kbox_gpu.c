@@ -14,6 +14,7 @@
 #include "y2kbox_d3d8_vsconst.h"
 #include "y2kbox_ddraw_trace.h"
 #include "y2kbox_ddraw_p8_compat.h"
+#include "y2kbox_ddraw_ck_compat.h"
 #include <stdio.h>
 
 /* IID_IDirectDraw7 = {15e65ec0-3b9c-11d2-b92f-00609797ea5b} */
@@ -553,6 +554,8 @@ static HRESULT WINAPI hook_DirectDrawCreate(
         if ((uintptr_t)lpGuid != 1u) {
             y2kbox_ddraw_p8_compat_attach(*lplpDD, 1u,
                                           is_vmware_ddraw_hal_adapter);
+            y2kbox_ddraw_ck_compat_attach(*lplpDD, 1u,
+                                          is_vmware_ddraw_hal_adapter);
         }
         y2kbox_ddraw_trace_attach(*lplpDD, 1);
     }
@@ -587,6 +590,8 @@ static HRESULT WINAPI hook_DirectDrawCreateEx(
         }
         if ((uintptr_t)lpGuid != 1u) {
             y2kbox_ddraw_p8_compat_attach(*lplpDD, eff_ver,
+                                          is_vmware_ddraw_hal_adapter);
+            y2kbox_ddraw_ck_compat_attach(*lplpDD, eff_ver,
                                           is_vmware_ddraw_hal_adapter);
         }
         y2kbox_ddraw_trace_attach(*lplpDD, eff_ver);
