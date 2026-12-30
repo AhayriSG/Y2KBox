@@ -1081,6 +1081,9 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
                 "synchronization. This has helped resolve graphical issues "
                 "in Pro Evolution Soccer 3.");
             ImGui::BulletText(
+                "Direct3D 6: adds compatibility for color-keyed managed "
+                "textures used by eligible VMware SVGA DirectDraw HAL devices.");
+            ImGui::BulletText(
                 "DirectDraw: fixes specific 8-bpp rendering problems. "
                 "Army Men: Toys in Space now works with full hardware "
                 "acceleration.");
