@@ -3919,3 +3919,17 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `4`: Both trampolines emit immediate miss (`xor edx, edx; ret`), isolating TCG call site / `C_O2_I0(a, d)` / `brcondi` from x87 trampoline execution.
   - `5`: Full `TRY_FST` plus read-only SoftFloat & host-x87 state checker (`HELPER(hx87_check_fsts)` / `HELPER(hx87_check_fstl)`) checking `hx87_sw_dirty`, `owner`, `epoch`, `cw_valid`, `hx87.cw`, live `fnstcw`, `fpuc`, `fptags`, `status`, and IEEE result bits (logs first 32 mismatches to `stderr`; dirty/FCW checks skipped on signed zero to avoid false positives).
   - Local checks passed: `gcc -Wall -Wextra -Werror -Wunused-function -Wmissing-prototypes -Wshadow=local -std=gnu11` test on `tcg-target-hx87.c.inc` (`hx87_emit_all_trampolines OK`) and `test_diag_parse: OK`. No local QEMU build run (per `AGENTS.md`). Pending hosted CI and Windows XP tests (`MASK=0x200`, `Y2KBOX_TRY_FST_DIAG=1..5`) on both *BF2* and *AC:DN* editor.
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=1..5` results on PR #71 (`8f71b68f`, `MASK=0x200`):**
+  - `DIAG=1` (`TRY_FSTS` `m32` only; `gen_fstl_mem` Path B): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=2` (`TRY_FSTL` `m64` only; `gen_fsts_mem` Path B): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=3` (both trampolines run, hit calls `HELPER(fsts_mem)`/`HELPER(fstl_mem)`): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=4` (both trampolines force miss `xor edx, edx; ret`): *AC:DN* editor **hangs** (BF2 skipped).
+  - `DIAG=5` (full `TRY_FST` + `hx87_check_fsts`/`fstl` helper): *AC:DN* editor **works**; *BF2* **crashes on 2nd try**.
+  - Key finding: `TRY_FSTS` (`m32`) is eliminated; BOTH the *AC:DN* editor working and the *BF2* crash track `gen_fstl_mem`'s **inline `l_fast` path** vs `HELPER(fstl_mem)`. Because `DIAG=5` still pays a full C helper call on every hit (including SoftFloat + `fnstcw`) and still matches `DIAG=2`, generic helper-call overhead/timing is ruled out.
+- **Follow-up probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=6..10`, `TRY_FSTL`-only):**
+  - `6`: `TRY_FSTL` on `FST m64` (`!do_pop`) only (`FSTP m64` takes Path B).
+  - `7`: `TRY_FSTL` on `FSTP m64` (`do_pop`) only (`FST m64` takes Path B).
+  - `8`: `TRY_FSTL` inline `tcg_gen_qemu_st_i64` + helper `hx87_fstl_finish` (`fpop` + `fpus` C1).
+  - `9`: `TRY_FSTL` helper `hx87_fstl_store` (`access_prepare` + `access_stq`) + inline `gen_fpop` + inline `fpus` C1.
+  - `10`: `TRY_FSTL` helper `hx87_fstl_commit` (`access_prepare` + `access_stq` + `fpop` + `fpus` C1 using `try_fstl`'s `res`/`status`, no `hx87_prepare` / no `fldt`+`fstpl` recomputation).
+  - `DIAG=0..5` remain unchanged; default `0` keeps codegen identical; `tcg/optimize.c` untouched.
