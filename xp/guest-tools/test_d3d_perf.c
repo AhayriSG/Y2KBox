@@ -2004,7 +2004,7 @@ int main(void)
             void *surf = NULL;
             if (hook_DD1_CreateSurface(dd1_obj, &ddsd, &surf, NULL) != S_OK ||
                 surf != pri_surf || !dd_is_primary_surface(pri_surf) ||
-                patch_calls != before_patches + 8) {
+                patch_calls != before_patches + 9) {
                 return 43;
             }
         }
@@ -2061,7 +2061,7 @@ int main(void)
             return 49;
         }
 
-        /* GetAttachedSurface registers backbuffer, patches 8 DDS1 slots, and BltFast logs bb=1. */
+        /* GetAttachedSurface registers backbuffer, patches 9 DDS1 slots, and BltFast logs bb=1. */
         fake_dd_hr = S_OK;
         g_orig_DDS1_GetAttachedSurface = (void *)fake_dds_get_attached;
         g_orig_DDS1_BltFast = (void *)fake_dds_bltfast;
@@ -2073,7 +2073,7 @@ int main(void)
             void *attached = NULL;
             if (hook_DDS1_GetAttachedSurface(pri_surf, &bb_caps, &attached) != S_OK ||
                 attached != bb_surf || !dd_is_backbuffer_surface(bb_surf) ||
-                patch_calls != before_patches + 8 ||
+                patch_calls != before_patches + 9 ||
                 !strstr(last_trace_line, "DDS1::GetAttachedSurface")) {
                 return 50;
             }

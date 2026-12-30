@@ -107,10 +107,25 @@ API/startup tracing.
   `C:\\y2kbox_d3d9_trace.txt`.
 - Sparse D3D8 failed/slow-call records:
   `C:\\y2kbox_d3d8_trace.txt`, when calls meet retention thresholds.
+- DirectDraw texture diagnostics use a separate 512-record budget for
+  `DDSCAPS_TEXTURE` `CreateSurface` calls. Texture and failed-surface records
+  include available mipmap, pixel-format channel-mask, and source color-key
+  metadata. If that budget is exhausted, larger textures (at least 256 pixels
+  in either dimension) can still be retained in a separate 64-record
+  overflow sample.
+- DirectDraw surface `SetColorKey` calls are traced, including failures.
+- Opt-in Direct3D 6 tracing records `IDirect3D3::CreateDevice` and
+  `IDirect3DDevice3` `SetTexture`, `SetTextureStageState`, and
+  `ValidateDevice` calls. The D3D6 trace has a 1,024-record budget and
+  captures unique non-NULL texture pointers, per-device texture unbind
+  transitions (up to 64), and failures. For stage 0, it also records
+  `D3DTADDRESS_CLAMP` address-state updates and texture changes while U or V
+  addressing is clamped, with separate bounded 64-record samples.
 - Host-side Detailed capture starts with **Ctrl+Alt+L** and contains matching
   frame telemetry and related VMVGA diagnostics.
 - Telemetry is optional and off by default; it is not required for the
-  compatibility fixes.
+  compatibility fixes. The additional API hooks are active only while tracing
+  is enabled.
 
 See [docs/DIAGNOSTICS.md](../../docs/DIAGNOSTICS.md) for capture procedures,
 file collection, field meanings, and limitations.
@@ -149,7 +164,7 @@ old DLL, replacement may be scheduled for the next reboot.
 | `y2kbox_ddraw_p8_compat.c/.h` | DirectDraw HAL eligibility, flip-chain and primary-surface behavior. |
 | `y2kbox_ddraw_p8_surface.c` | Surface allocation, offscreen pitch handling, and surface hooks. |
 | `y2kbox_d3d9_trace.c`, `y2kbox_d3d9_dev_trace.c` | Guest-side D3D9 tracing and device telemetry. |
-| `y2kbox_ddraw_trace.c/.h` | DirectDraw 1–7 API tracing. |
+| `y2kbox_ddraw_trace.c/.h` | DirectDraw 1–7 API tracing, including opt-in D3D6 device and texture diagnostics. |
 | `y2kbox_d3d_perf.c/.h` | Optional telemetry collection and D3D performance records. |
 | `y2kbox_d3d9_probe.c/.h` | Standalone D3D9 identity probe. |
 | `y2kbox_vmport_client.c` | Guest-to-host VMPort communication. |
