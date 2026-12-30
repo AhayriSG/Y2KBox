@@ -3901,3 +3901,21 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
     1. Reproduce controls on current `main`: `0x000`, `0x00f`, `0x3ff`.
     2. Isolate `0x070` pairwise interactions: `0x030` (`FCOM_M|FCOM_REG`), `0x050` (`FCOM_M|OP0`), `0x060` (`FCOM_REG|OP0`), and `0x070` (all three), plus paired with `0x00f` if needed.
     3. Re-test `0x080` (`FCOMI`), `0x100` (`FIST`), `0x200` (`TRY_FST`) individually and note crash count/attempts.
+- **Windows XP isolation update on PR #71 (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`):**
+  - `0x200` (`TRY_FST` only): *American Conquest: Divided Nation* editor **works**; *Battlefield 2* **crashes on 1st try**.
+  - `0x080` (`FCOMI` only): *AC:DN* editor **hangs** (BF2 skipped — no regression to *AC:DN* allowed).
+  - `0x100` (`FIST` only): *AC:DN* editor **hangs** (BF2 skipped).
+  - Note: this establishes `TRY_FST` (`0x200`) as the sole group that simultaneously makes *AC:DN*'s editor work and triggers the *BF2* crash.
+- **GART & `TRY_FST` static audit:**
+  - `WORKLOG.md` Session 220's GART fix (`vmsvga3d_screen_target_sync_direct_mob_live()`) addressed *AC:DN*'s original black screen (`DMCR.EXE` lock-once BAR1 GART surface at `0x10220000`).
+  - `TRY_FST` (`gen_fsts_mem`/`gen_fstl_mem` + `hx87_emit_try_fst`) has **no direct code link** to GART or VMVGA.
+  - Standalone disassembly (`objdump -D -b binary -m i386:x86-64 -M intel`) of `hx87_emit_try_fst` (`is_f64=false`: 178 bytes, `is_f64=true`: 180 bytes) confirmed every emitted encoding, exponent bound (`0x3f81`/`0xfc`, `0x3c01`/`0x7fc`), `PE` check, `fnstsw`, stack alignment, `C1` mask (`0x200`), `0x10000` status bit, and signed-zero path.
+  - The only indirect link between `TRY_FST` and guest memory (including BAR1 GART) is inline `tcg_gen_qemu_st_i32`/`i64` instead of `HELPER(fsts_mem)`/`HELPER(fstl_mem)` (`access_prepare` + `hx87_prepare` + `access_stl`/`stq`) plus reduced helper-call frequency / changed timing.
+- **Follow-up diagnostic probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=0..5`, default `0`):**
+  - `0` (default): normal `TRY_FSTS` + `TRY_FSTL` (byte-for-byte identical codegen; `Y2KBOX_HX87_JIT_MASK` `0x001`–`0x200` and all 58 trampolines preserved; `tcg/optimize.c` untouched).
+  - `1`: `TRY_FSTS` (`m32`) only (`gen_fstl_mem` takes Path B).
+  - `2`: `TRY_FSTL` (`m64`) only (`gen_fsts_mem` takes Path B).
+  - `3`: Both trampolines run, then hit path calls `HELPER(fsts_mem)`/`HELPER(fstl_mem)` instead of inline `qemu_st` + `gen_fpop` + `fpus` C1 update.
+  - `4`: Both trampolines emit immediate miss (`xor edx, edx; ret`), isolating TCG call site / `C_O2_I0(a, d)` / `brcondi` from x87 trampoline execution.
+  - `5`: Full `TRY_FST` plus read-only SoftFloat & host-x87 state checker (`HELPER(hx87_check_fsts)` / `HELPER(hx87_check_fstl)`) checking `hx87_sw_dirty`, `owner`, `epoch`, `cw_valid`, `hx87.cw`, live `fnstcw`, `fpuc`, `fptags`, `status`, and IEEE result bits (logs first 32 mismatches to `stderr`; dirty/FCW checks skipped on signed zero to avoid false positives).
+  - Local checks passed: `gcc -Wall -Wextra -Werror -Wunused-function -Wmissing-prototypes -Wshadow=local -std=gnu11` test on `tcg-target-hx87.c.inc` (`hx87_emit_all_trampolines OK`) and `test_diag_parse: OK`. No local QEMU build run (per `AGENTS.md`). Pending hosted CI and Windows XP tests (`MASK=0x200`, `Y2KBOX_TRY_FST_DIAG=1..5`) on both *BF2* and *AC:DN* editor.
