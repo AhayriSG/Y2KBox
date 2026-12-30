@@ -2001,7 +2001,9 @@ static void gen_fsts_mem(DisasContext *s, bool do_pop)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
     if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST)) {
+        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST) &&
+        x86_try_fst_diag() != 2) {
+        int diag = x86_try_fst_diag();
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
         TCGv_i32 res = tcg_temp_new_i32();
@@ -2011,17 +2013,25 @@ static void gen_fsts_mem(DisasContext *s, bool do_pop)
         tcg_gen_x86_hx87_try_fsts(res, status);
         tcg_gen_brcondi_i32(TCG_COND_EQ, status, 0, l_slow);
 
-        /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
-        tcg_gen_qemu_st_i32(res, s->A0, s->mem_index, MO_LEUL);
-        if (do_pop) {
-            gen_fpop();
+        if (diag == 3) {
+            gen_helper_fsts_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
+            tcg_gen_br(l_done);
+        } else {
+            if (diag == 5) {
+                gen_helper_hx87_check_fsts(tcg_env, res, status);
+            }
+            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
+            tcg_gen_qemu_st_i32(res, s->A0, s->mem_index, MO_LEUL);
+            if (do_pop) {
+                gen_fpop();
+            }
+            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
+            tcg_gen_andi_i32(status, status, 0x0200);
+            tcg_gen_or_i32(fpus, fpus, status);
+            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_br(l_done);
         }
-        tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-        tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-        tcg_gen_andi_i32(status, status, 0x0200);
-        tcg_gen_or_i32(fpus, fpus, status);
-        tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-        tcg_gen_br(l_done);
 
         gen_set_label(l_slow);
         gen_helper_fsts_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
@@ -2096,7 +2106,9 @@ static void gen_fstl_mem(DisasContext *s, bool do_pop)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
     if (tcg_x86_hx87_enabled() &&
-        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST)) {
+        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST) &&
+        x86_try_fst_diag() != 1) {
+        int diag = x86_try_fst_diag();
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
         TCGv_i64 res = tcg_temp_new_i64();
@@ -2107,18 +2119,26 @@ static void gen_fstl_mem(DisasContext *s, bool do_pop)
         tcg_gen_x86_hx87_try_fstl(res, status);
         tcg_gen_brcondi_i64(TCG_COND_EQ, status, 0, l_slow);
 
-        /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
-        tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
-        if (do_pop) {
-            gen_fpop();
+        if (diag == 3) {
+            gen_helper_fstl_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
+            tcg_gen_br(l_done);
+        } else {
+            tcg_gen_extrl_i64_i32(status32, status);
+            if (diag == 5) {
+                gen_helper_hx87_check_fstl(tcg_env, res, status32);
+            }
+            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
+            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
+            if (do_pop) {
+                gen_fpop();
+            }
+            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
+            tcg_gen_andi_i32(status32, status32, 0x0200);
+            tcg_gen_or_i32(fpus, fpus, status32);
+            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_br(l_done);
         }
-        tcg_gen_extrl_i64_i32(status32, status);
-        tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-        tcg_gen_andi_i32(fpus, fpus, ~0x0200);
-        tcg_gen_andi_i32(status32, status32, 0x0200);
-        tcg_gen_or_i32(fpus, fpus, status32);
-        tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
-        tcg_gen_br(l_done);
 
         gen_set_label(l_slow);
         gen_helper_fstl_mem(tcg_env, s->A0, tcg_constant_i32(do_pop));
@@ -5164,6 +5184,7 @@ void tcg_x86_init(void)
             .ofs_fpregs = offsetof(CPUX86State, fpregs),
             .ofs_fptags = offsetof(CPUX86State, fptags),
             .ofs_cc_src = offsetof(CPUX86State, cc_src),
+            .try_fst_force_miss = (x86_try_fst_diag() == 4),
             .helpers = {
                 [TCG_X86_HX87_FADDS] = (void *)HELPER(fadds_ST0),
                 [TCG_X86_HX87_FMULS] = (void *)HELPER(fmuls_ST0),
