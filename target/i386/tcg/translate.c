@@ -2000,7 +2000,8 @@ static void gen_fldl_ST0(TCGv_i64 val)
 static void gen_fsts_mem(DisasContext *s, bool do_pop)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST)) {
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
         TCGv_i32 res = tcg_temp_new_i32();
@@ -2094,7 +2095,8 @@ static void gen_fsts_mem(DisasContext *s, bool do_pop)
 static void gen_fstl_mem(DisasContext *s, bool do_pop)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST)) {
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
         TCGv_i64 res = tcg_temp_new_i64();
@@ -2590,7 +2592,10 @@ static void gen_fwait(void)
 static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled((op == 2 || op == 3)
+                                   ? HX87_JIT_GRP_FCOM_M
+                                   : HX87_JIT_GRP_M32)) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_m32(TCG_X86_HX87_FADDS, val);
@@ -2650,7 +2655,10 @@ static void gen_helper_fp_arith_ST0_m32(int op, TCGv_i32 val)
 static void gen_helper_fp_arith_ST0_i32(int op, TCGv_i32 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled((op == 2 || op == 3)
+                                   ? HX87_JIT_GRP_FCOM_M
+                                   : HX87_JIT_GRP_FI32)) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_m32(TCG_X86_HX87_FIADDL, val);
@@ -2686,7 +2694,10 @@ static void gen_helper_fp_arith_ST0_i32(int op, TCGv_i32 val)
 static void gen_helper_fp_arith_ST0_m64(int op, TCGv_i64 val)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled((op == 2 || op == 3)
+                                   ? HX87_JIT_GRP_FCOM_M
+                                   : HX87_JIT_GRP_M64)) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_m64(TCG_X86_HX87_FADDL, val);
@@ -2747,7 +2758,10 @@ static void gen_helper_fp_arith_ST0_STN(int op, int opreg)
 {
     TCGv_i32 tmp;
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled((op == 2 || op == 3)
+                                   ? HX87_JIT_GRP_FCOM_REG
+                                   : HX87_JIT_GRP_REG)) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADD_ST0_STN, opreg);
@@ -2811,7 +2825,8 @@ static void gen_helper_fp_arith_STN_ST0(int op, int opreg)
 {
     TCGv_i32 tmp;
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled(HX87_JIT_GRP_REG)) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADD_STN_ST0, opreg);
@@ -2863,7 +2878,8 @@ static void gen_helper_fp_arith_STN_ST0_pop(int op, int opreg)
 {
     TCGv_i32 tmp;
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-    if (tcg_x86_hx87_enabled()) {
+    if (tcg_x86_hx87_enabled() &&
+        x86_hx87_jit_group_enabled(HX87_JIT_GRP_REG)) {
         switch (op) {
         case 0:
             tcg_gen_x86_hx87_reg(TCG_X86_HX87_FADDP_STN_ST0, opreg);
@@ -3840,7 +3856,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 gen_brcond_st0_empty(l_empty);
                 t32 = tcg_temp_new_i32();
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled()) {
+                if (tcg_x86_hx87_enabled() &&
+                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_FIST)) {
                     tcg_gen_x86_hx87_to_i32(t32, TCG_X86_HX87_FISTL);
                 } else
 #endif
@@ -3884,7 +3901,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 gen_brcond_st0_empty(l_empty);
                 t32 = tcg_temp_new_i32();
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled()) {
+                if (tcg_x86_hx87_enabled() &&
+                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_FIST)) {
                     tcg_gen_x86_hx87_to_i32(t32, TCG_X86_HX87_FIST);
                 } else
 #endif
@@ -3994,7 +4012,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 gen_brcond_st0_empty(l_empty);
                 t64 = tcg_temp_new_i64();
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled()) {
+                if (tcg_x86_hx87_enabled() &&
+                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_FIST)) {
                     tcg_gen_x86_hx87_to_i64(t64, TCG_X86_HX87_FISTLL);
                 } else
 #endif
@@ -4067,7 +4086,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 break;
             case 4: /* ftst */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled()) {
+                if (tcg_x86_hx87_enabled() &&
+                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_OP0)) {
                     tcg_gen_x86_hx87_op0(TCG_X86_HX87_FTST);
                 } else
 #endif
@@ -4185,7 +4205,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             switch (rm) {
             case 1: /* fucompp */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled()) {
+                if (tcg_x86_hx87_enabled() &&
+                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_OP0)) {
                     tcg_gen_x86_hx87_op0(TCG_X86_HX87_FUCOMPP);
                 } else
 #endif
@@ -4223,7 +4244,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 goto illegal_op;
             }
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled()) {
+            if (tcg_x86_hx87_enabled() &&
+                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOMI)) {
                 TCGv_i32 cc = tcg_temp_new_i32();
                 tcg_gen_x86_hx87_fcomi(cc,
                     op >= 0x30 ? TCG_X86_HX87_FUCOMIP_ST0_STN
@@ -4248,7 +4270,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
                 goto illegal_op;
             }
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled()) {
+            if (tcg_x86_hx87_enabled() &&
+                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOMI)) {
                 TCGv_i32 cc = tcg_temp_new_i32();
                 tcg_gen_x86_hx87_fcomi(cc,
                     op >= 0x30 ? TCG_X86_HX87_FCOMIP_ST0_STN
@@ -4283,7 +4306,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x2c: /* fucom st(i) */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled()) {
+            if (tcg_x86_hx87_enabled() &&
+                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOM_REG)) {
                 tcg_gen_x86_hx87_reg(TCG_X86_HX87_FUCOM_ST0_STN, opreg);
             } else
 #endif
@@ -4293,7 +4317,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             break;
         case 0x2d: /* fucomp st(i) */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-            if (tcg_x86_hx87_enabled()) {
+            if (tcg_x86_hx87_enabled() &&
+                x86_hx87_jit_group_enabled(HX87_JIT_GRP_FCOM_REG)) {
                 tcg_gen_x86_hx87_reg(TCG_X86_HX87_FUCOMP_ST0_STN, opreg);
             } else
 #endif
@@ -4310,7 +4335,8 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
             switch (rm) {
             case 1: /* fcompp */
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
-                if (tcg_x86_hx87_enabled()) {
+                if (tcg_x86_hx87_enabled() &&
+                    x86_hx87_jit_group_enabled(HX87_JIT_GRP_OP0)) {
                     tcg_gen_x86_hx87_op0(TCG_X86_HX87_FCOMPP);
                 } else
 #endif
