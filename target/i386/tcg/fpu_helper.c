@@ -614,7 +614,7 @@ static void __attribute__((constructor)) hx87_init(void)
     if (try_fst_diag_env != NULL && try_fst_diag_env[0] != '\0') {
         char *end = NULL;
         unsigned long val = strtoul(try_fst_diag_env, &end, 0);
-        if (end != try_fst_diag_env && *end == '\0' && val <= 18) {
+        if (end != try_fst_diag_env && *end == '\0' && val <= 19) {
             try_fst_diag_mode = (int)val;
             fprintf(stderr, "y2kbox: Y2KBOX_TRY_FST_DIAG=%d\n",
                     try_fst_diag_mode);
@@ -1723,6 +1723,30 @@ void HELPER(hx87_fstl_store_split)(CPUX86State *env, target_ulong ptr,
         access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, ra);
         access_stq(&ac, ptr, res);
     }
+}
+
+void HELPER(hx87_fstl_store_xlog)(CPUX86State *env, target_ulong ptr,
+                                  uint64_t res, int mem_index)
+{
+    X86Access ac;
+    uintptr_t ra = GETPC();
+
+    access_prepare_mmu(&ac, env, ptr, 8, MMU_DATA_STORE, mem_index, ra);
+#if !defined(CONFIG_USER_ONLY)
+    if (unlikely(-(ptr | TARGET_PAGE_MASK) < 8 && ac.size1 != 8)) {
+        int n = qatomic_fetch_inc(&fstl_xpage_diag_logs);
+        if (n < 16) {
+            fprintf(stderr,
+                    "y2kbox: FSTL_XPAGE_NONCONTIG #%d ptr=0x%08" PRIx64
+                    " size1=%u h1=%p h2=%p exp=0x%016" PRIx64
+                    " eip=0x%08" PRIx64 "\n",
+                    n + 1, (uint64_t)ptr, (unsigned)ac.size1,
+                    ac.haddr1, ac.haddr2, res, (uint64_t)env->eip);
+            fflush(stderr);
+        }
+    }
+#endif
+    access_stq(&ac, ptr, res);
 }
 
 void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)

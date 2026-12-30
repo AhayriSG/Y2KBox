@@ -2240,6 +2240,19 @@ static void gen_fstl_mem(DisasContext *s, bool do_pop)
             gen_helper_hx87_fstl_finish(tcg_env, status32,
                                         tcg_constant_i32(do_pop));
             tcg_gen_br(l_done);
+        } else if (diag == 19) {
+            tcg_gen_extrl_i64_i32(status32, status);
+            gen_helper_hx87_fstl_store_xlog(tcg_env, s->A0, res,
+                                            tcg_constant_i32(s->mem_index));
+            if (do_pop) {
+                gen_fpop();
+            }
+            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
+            tcg_gen_andi_i32(status32, status32, 0x0200);
+            tcg_gen_or_i32(fpus, fpus, status32);
+            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_br(l_done);
         } else {
             tcg_gen_extrl_i64_i32(status32, status);
             if (diag == 5) {
