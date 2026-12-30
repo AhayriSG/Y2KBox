@@ -29,6 +29,8 @@
 #include "tcg-cpu.h"
 #include "exec/cputlb.h"
 #include "accel/tcg/cpu-ldst.h"
+#include "accel/tcg/probe.h"
+#include "exec/target_page.h"
 #include "exec/helper-proto.h"
 #include "fpu/softfloat.h"
 #include "fpu/softfloat-macros.h"
@@ -517,6 +519,11 @@ static inline void fp_note_sse_soft(void)
 static uint32_t hx87_jit_mask = HX87_JIT_GRP_ALL;
 static int try_fst_diag_mode;
 static int try_fst_diag_logs;
+#if !defined(CONFIG_USER_ONLY)
+static int fstl_store_diag_logs;
+static int fstl_mmio_diag_logs;
+static int fstl_xpage_diag_logs;
+#endif
 
 bool x86_hx87_jit_enabled(void)
 {
@@ -606,7 +613,7 @@ static void __attribute__((constructor)) hx87_init(void)
     if (try_fst_diag_env != NULL && try_fst_diag_env[0] != '\0') {
         char *end = NULL;
         unsigned long val = strtoul(try_fst_diag_env, &end, 0);
-        if (end != try_fst_diag_env && *end == '\0' && val <= 10) {
+        if (end != try_fst_diag_env && *end == '\0' && val <= 14) {
             try_fst_diag_mode = (int)val;
             fprintf(stderr, "y2kbox: Y2KBOX_TRY_FST_DIAG=%d\n",
                     try_fst_diag_mode);
@@ -1591,6 +1598,77 @@ void HELPER(hx87_fstl_commit)(CPUX86State *env, target_ulong ptr, uint64_t res,
         fpop(env);
     }
     env->fpus = (env->fpus & ~0x0200) | (status & 0x0200);
+}
+
+void HELPER(hx87_fstl_verify_store)(CPUX86State *env, target_ulong ptr,
+                                    uint64_t exp, int mem_index)
+{
+#if !defined(CONFIG_USER_ONLY)
+    int cur_mmu = cpu_mmu_index(env_cpu(env), false);
+    vaddr rem = -(ptr | TARGET_PAGE_MASK);
+
+    if (unlikely(cur_mmu != mem_index)) {
+        int n = qatomic_fetch_inc(&fstl_store_diag_logs);
+        if (n < 32) {
+            fprintf(stderr,
+                    "y2kbox: FSTL_STORE_DIAG #%d MMU mismatch ptr=0x%08" PRIx64
+                    " exp=0x%016" PRIx64 " tb_mmu=%d cur_mmu=%d eip=0x%08" PRIx64 "\n",
+                    n + 1, (uint64_t)ptr, exp, mem_index, cur_mmu,
+                    (uint64_t)env->eip);
+            fflush(stderr);
+        }
+        return;
+    }
+
+    if (unlikely(rem < 8)) {
+        int n = qatomic_fetch_inc(&fstl_xpage_diag_logs);
+        if (n < 8) {
+            fprintf(stderr,
+                    "y2kbox: FSTL_STORE_DIAG xpage #%d ptr=0x%08" PRIx64
+                    " rem=%" PRIu64 " exp=0x%016" PRIx64 " eip=0x%08" PRIx64 "\n",
+                    n + 1, (uint64_t)ptr, (uint64_t)rem, exp,
+                    (uint64_t)env->eip);
+            fflush(stderr);
+        }
+        return;
+    }
+
+    {
+        void *host = NULL;
+        int flags = probe_access_flags(env, ptr, 8, MMU_DATA_LOAD, mem_index,
+                                       true, &host, 0);
+        if (unlikely(flags & (TLB_MMIO | TLB_DISCARD_WRITE))) {
+            int n = qatomic_fetch_inc(&fstl_mmio_diag_logs);
+            if (n < 16) {
+                fprintf(stderr,
+                        "y2kbox: FSTL_STORE_DIAG special #%d ptr=0x%08" PRIx64
+                        " flags=0x%x exp=0x%016" PRIx64 " eip=0x%08" PRIx64 "\n",
+                        n + 1, (uint64_t)ptr, flags, exp, (uint64_t)env->eip);
+                fflush(stderr);
+            }
+        } else if (likely(host != NULL && !(flags & TLB_INVALID_MASK))) {
+            uint64_t got = ldq_le_p(host);
+            if (unlikely(got != exp)) {
+                int n = qatomic_fetch_inc(&fstl_store_diag_logs);
+                if (n < 32) {
+                    fprintf(stderr,
+                            "y2kbox: FSTL_STORE_DIAG #%d VALUE mismatch ptr=0x%08" PRIx64
+                            " exp=0x%016" PRIx64 " got=0x%016" PRIx64
+                            " flags=0x%x mmu=%d eip=0x%08" PRIx64 "\n",
+                            n + 1, (uint64_t)ptr, exp, got, flags, mem_index,
+                            (uint64_t)env->eip);
+                    fflush(stderr);
+                }
+            }
+        }
+    }
+#endif
+}
+
+void HELPER(hx87_fstl_store_raw)(CPUX86State *env, target_ulong ptr,
+                                 uint64_t res, int mem_index)
+{
+    cpu_stq_le_mmuidx_ra(env, ptr, res, mem_index, GETPC());
 }
 
 void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)

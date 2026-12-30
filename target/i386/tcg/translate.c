@@ -2109,7 +2109,8 @@ static void gen_fstl_mem(DisasContext *s, bool do_pop)
         x86_hx87_jit_group_enabled(HX87_JIT_GRP_TRY_FST) &&
         x86_try_fst_diag() != 1 &&
         !(x86_try_fst_diag() == 6 && do_pop) &&
-        !(x86_try_fst_diag() == 7 && !do_pop)) {
+        !(x86_try_fst_diag() == 7 && !do_pop) &&
+        !(x86_try_fst_diag() >= 11 && !do_pop)) {
         int diag = x86_try_fst_diag();
         TCGLabel *l_slow = gen_new_label();
         TCGLabel *l_done = gen_new_label();
@@ -2146,6 +2147,51 @@ static void gen_fstl_mem(DisasContext *s, bool do_pop)
         } else if (diag == 10) {
             tcg_gen_extrl_i64_i32(status32, status);
             gen_helper_hx87_fstl_commit(tcg_env, s->A0, res, status32,
+                                        tcg_constant_i32(do_pop));
+            tcg_gen_br(l_done);
+        } else if (diag == 11) {
+            tcg_gen_extrl_i64_i32(status32, status);
+            /* Store BEFORE popping or updating C1 so #PF is 100% atomic. */
+            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
+            gen_helper_hx87_fstl_verify_store(tcg_env, s->A0, res,
+                                              tcg_constant_i32(s->mem_index));
+            gen_helper_hx87_fstl_finish(tcg_env, status32,
+                                        tcg_constant_i32(do_pop));
+            tcg_gen_br(l_done);
+        } else if (diag == 12) {
+            TCGv_i32 lo = tcg_temp_new_i32();
+            TCGv_i32 hi = tcg_temp_new_i32();
+            TCGv_i64 hi64 = tcg_temp_new_i64();
+            TCGv addr4 = tcg_temp_new();
+
+            tcg_gen_extrl_i64_i32(status32, status);
+            tcg_gen_extrl_i64_i32(lo, res);
+            tcg_gen_shri_i64(hi64, res, 32);
+            tcg_gen_extrl_i64_i32(hi, hi64);
+            tcg_gen_addi_tl(addr4, s->A0, 4);
+            tcg_gen_qemu_st_i32(lo, s->A0, s->mem_index, MO_LEUL);
+            tcg_gen_qemu_st_i32(hi, addr4, s->mem_index, MO_LEUL);
+            gen_helper_hx87_fstl_finish(tcg_env, status32,
+                                        tcg_constant_i32(do_pop));
+            tcg_gen_br(l_done);
+        } else if (diag == 13) {
+            tcg_gen_extrl_i64_i32(status32, status);
+            gen_helper_hx87_fstl_store_raw(tcg_env, s->A0, res,
+                                           tcg_constant_i32(s->mem_index));
+            if (do_pop) {
+                gen_fpop();
+            }
+            tcg_gen_ld16u_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_andi_i32(fpus, fpus, ~0x0200);
+            tcg_gen_andi_i32(status32, status32, 0x0200);
+            tcg_gen_or_i32(fpus, fpus, status32);
+            tcg_gen_st16_i32(fpus, tcg_env, offsetof(CPUX86State, fpus));
+            tcg_gen_br(l_done);
+        } else if (diag == 14) {
+            tcg_gen_extrl_i64_i32(status32, status);
+            tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC);
+            tcg_gen_qemu_st_i64(res, s->A0, s->mem_index, MO_LEUQ);
+            gen_helper_hx87_fstl_finish(tcg_env, status32,
                                         tcg_constant_i32(do_pop));
             tcg_gen_br(l_done);
         } else {
