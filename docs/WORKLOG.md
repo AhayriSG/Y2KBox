@@ -3977,3 +3977,15 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_HX87_JIT_MASK=0x200`, `Y2KBOX_TRY_FST_DIAG=19`: *AC:DN* editor **works**; *BF2* **5/5 runs OK & quits OK** (across Y2KBox restart). `stderr` confirmed real non-contiguous cross-page `FSTP m64` hits (`size1=4`) where `h1` and `h2` were separated by hundreds of KiB to >100 MiB in host RAM (`0x0012bffc`: `h1=0xa6fd2ffc`, `h2=0xa0370000`; `0x0012dffc`: `h1=0x9d23affc`, `h2=0x9d320000`; `0x0012effc`: `h1=0xb4309ffc`, `h2=0xb3efc000` and `h1=0x9d4a4ffc`, `h2=0x9d357000`).
   - Default (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_HX87_JIT_MASK=0x3ff`, `Y2KBOX_TRY_FST_DIAG=0`): *AC:DN* editor **works**; *BF2* **5/5 runs OK & quits OK** (across Y2KBox restart). All 58 host-x87 JIT trampolines preserved and active.
 - **PR #71 cleanup for merge:** Removed all temporary `Y2KBOX_TRY_FST_DIAG=0..19` and `Y2KBOX_HX87_JIT_MASK` diagnostic scaffolding (restored those 6 files verbatim from `main` `a57008b9`). Final PR #71 code diff is strictly the 5-line `target/i386/tcg/access.c` fix; all 58 host-x87 JIT trampolines remain intact and enabled.
+
+## Session 228 — Add CI regression gate for non-contiguous cross-page `access_ptr()` bounds
+
+- Added `xp/bench/test_access_ptr.c` and `xp/bench/run_access_verify.sh` to compile and execute the real `target/i386/tcg/access.c` against minimal stub headers under both `-O2 -Wall -Wextra -Werror` and `-O1 -g -fsanitize=address,undefined`.
+- Why existing CI missed PR #71's bug: flat guest RAM keeps adjacent pages contiguous in host memory (`haddr2 == haddr1 + size1`), so `access_prepare_mmu()` merged `size1 = size` and never exercised the non-contiguous branch in `access_ptr()`.
+- The test allocates two guest pages separately with `mmap()` + `PROT_NONE` guard pages on both sides, covering:
+  - Non-contiguous cross-page `ldw`/`ldl`/`ldq` and `stw`/`stl`/`stq` at all `rem = 1..width-1` offsets (`size1 < len`), verifying slow-path fallback and exact split bytes without touching neighbor bytes or guard pages.
+  - Mid-buffer straddling and page-2-only accesses (`offset >= size1`) with both RAM and MMIO (`haddr2 == NULL`).
+  - Page-1 MMIO (`haddr1 == NULL`) including the `haddr2 == NULL + size1` anti-merge case.
+  - Contiguous RAM fast-path merge and full `TARGET_PAGE_SIZE` cross-page accesses.
+- Negative-tested locally against all three reverted PR #71 guards (`len <= ac->size1 &&` -> SIGSEGV exit 139, `haddr1 &&` -> abort exit 134, `&& ac->haddr2` -> SIGSEGV exit 139); fixed `main` passes both `-O2` and ASan+UBSan.
+- Wired `bash xp/bench/run_access_verify.sh` into `.github/workflows/build.yml` (`linux` job, before `Configure`) so regressions fail PR checks immediately.
