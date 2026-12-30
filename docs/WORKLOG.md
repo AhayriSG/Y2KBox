@@ -3945,3 +3945,18 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `12`: two inline 32-bit `MO_LEUL` stores (`lo`, `hi`) instead of one 64-bit `MO_LEUQ` store + `hx87_fstl_finish`.
   - `13`: helper `hx87_fstl_store_raw` (`cpu_stq_le_mmuidx_ra` with `s->mem_index`, bypassing `access_prepare`/`probe_access`/`access_stq`) + inline `gen_fpop`+C1.
   - `14`: `tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC)` before inline `qemu_st_i64` + `hx87_fstl_finish`.
+- **Windows XP `Y2KBOX_TRY_FST_DIAG=11..14` results on PR #71 (`1ac1b1da`, `MASK=0x200`):**
+  - `DIAG=11` (`FSTP m64` inline `qemu_st_i64` + `hx87_fstl_verify_store` + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* 1st run OK & quit OK, 2nd run stuck at 15% Objects -> `memory.dll: sanity check` (`28346448`, `42519672`, `21259836`, `63779508`, `31889752` — common factor ~`1,771,653`). `stderr` showed **0 `VALUE mismatch`**, **0 `MMU mismatch`**, **0 `TLB_MMIO`/`TLB_DISCARD_WRITE`**, and **8+ cross-page (`rem=4`) stack stores** (`0x0012bffc`, `0x0012dffc`, `0x0012effc`).
+  - `DIAG=12` (`FSTP m64` two inline 32-bit `MO_LEUL` stores + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=13` (`FSTP m64` helper `hx87_fstl_store_raw` = `cpu_stq_le_mmuidx_ra` + inline `gen_fpop`+C1): *AC:DN* editor **works**; *BF2* **crashes on 1st try**.
+  - `DIAG=14` (`FSTP m64` `tcg_gen_mb(TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC)` before inline `qemu_st_i64` + `hx87_fstl_finish`): *AC:DN* editor **works**; *BF2* survived 2 full runs + quits OK, then after restarting Y2KBox loaded 100% on run 3 and crashed on Join Game.
+- **Static audit of `DIAG=13` vs `DIAG=9` and `DIAG=14`:**
+  - `tcg/x86_64/tcg-target.c.inc` `tcg_out_mb()` emits `lock orl $0, 0(%esp)` **only** when `a0 & TCG_MO_ST_LD` is set; `DIAG=14`'s `TCG_MO_LD_ST | TCG_MO_ST_ST | TCG_BAR_SC` emits **zero** host fence instructions on x86_64.
+  - `TCG_TARGET_DEFAULT_MO` and `target/i386`'s `guest_default_memory_order` are both `TCG_MO_ALL & ~TCG_MO_ST_LD`, so `do_st8_mmu()`'s `cpu_req_mo(cpu, TCG_MO_LD_ST | TCG_MO_ST_ST)` is a compile-time no-op on x86_64, and `MO_UNALN == 0`.
+  - Therefore `DIAG=9` (`access_prepare` + `access_stq`) vs `DIAG=13` (`cpu_stq_le_mmuidx_ra`) only differs in: (1) `DIAG=9` also covered `FST m64` whereas `DIAG=13` was `FSTP m64`-only, (2) `cpu_mmu_index()` vs `s->mem_index`, (3) cross-page `stq_le_p` (contiguous RAM) vs `do_st_leN` (byte-by-byte), and (4) same-page `stq_le_p` vs `store_atom_8` (`qatomic_set` when 8B-aligned) / `tlb_fill_align` `memop`/`size`.
+  - Note: PR #69's `tcg/optimize.c` `remove_mem_copy_all` change remains absent on PR #71 (`tcg/optimize.c` intentionally untouched).
+- **Follow-up probe added to PR #71 (`Y2KBOX_TRY_FST_DIAG=15..18`, `FSTP m64` only):**
+  - `15`: `DIAG=9` (`access_prepare` + `access_stq` + inline `gen_fpop`+C1) restricted to `FSTP m64` only (excludes `FST m64`).
+  - `16`: `FSTP m64` `access_prepare_mmu(s->mem_index)` + `access_stq` (logs `cur_mmu != mem_index` up to 32x to `stderr`).
+  - `17`: `FSTP m64` `cpu_stq_le_mmuidx_ra` on cross-page (`rem < 8`, logs first 8) and `access_prepare_mmu` + `access_stq` on same-page (`rem >= 8`).
+  - `18`: `FSTP m64` `tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC)` before and after inline `qemu_st_i64` + `hx87_fstl_finish` (emits actual x86 `lock orl $0, 0(%esp)` store-load fences).
