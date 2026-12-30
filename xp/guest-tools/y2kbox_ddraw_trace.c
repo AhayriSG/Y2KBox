@@ -182,11 +182,17 @@ typedef struct {
 
 #define Y2K_DDRAW_TRACE_MAX_RECORDS   384
 #define Y2K_DDRAW_TRACE_TEX_LIMIT     512
+#define Y2K_DDRAW_TRACE_TEX_LARGE_CAP 64
 #define Y2K_DDRAW_TRACE_FAIL_LIMIT    64
-#define Y2K_D3D6_TRACE_MAX_RECORDS    512
-#define Y2K_D3D6_SET_TEX_NULL_LIMIT   32
+#define Y2K_D3D6_TRACE_MAX_RECORDS    1024
+#define Y2K_D3D6_SET_TEX_NULL_LIMIT   64
+#define Y2K_D3D6_CLAMP_TRACE_LIMIT    64
 #define Y2K_D3D6_SET_TEX_SEEN_CAP     256
 #define Y2K_D3D6_MAX_STAGES           8
+#define Y2K_D3DTSS_ADDRESS            12u
+#define Y2K_D3DTSS_ADDRESSU           13u
+#define Y2K_D3DTSS_ADDRESSV           14u
+#define Y2K_D3DTADDRESS_CLAMP         3u
 #define Y2K_DDRAW_TRACE_HOT_SAMPLE    8
 #define Y2K_DDRAW_TRACE_OVL_SAMPLE    16
 #define Y2K_DDRAW_MCI_TRACE_LIMIT     64
@@ -198,9 +204,12 @@ typedef struct {
 static volatile LONG g_dd_attached = 0;
 static volatile LONG g_dd_trace_records = 0;
 static volatile LONG g_dd_tex_records = 0;
+static volatile LONG g_dd_tex_large_records = 0;
 static volatile LONG g_dd_fail_records = 0;
 static volatile LONG g_d3d6_trace_records = 0;
 static volatile LONG g_d3d6_set_tex_nulls = 0;
+static volatile LONG g_d3d6_clamp_tss_events = 0;
+static volatile LONG g_d3d6_clamp_tex_events = 0;
 static volatile LONG g_d3d6_set_tex_fails = 0;
 static volatile LONG g_d3d6_tss_fails = 0;
 static volatile LONG g_d3d6_validate_calls = 0;
@@ -209,6 +218,8 @@ static volatile LONG g_d3d6_state_lock = 0;
 static void *g_d3d6_seen_tex[Y2K_D3D6_SET_TEX_SEEN_CAP];
 static unsigned g_d3d6_seen_tex_count = 0;
 static void *g_d3d6_last_tex[Y2K_D3D6_MAX_STAGES];
+static DWORD g_d3d6_addr_u[Y2K_D3D6_MAX_STAGES];
+static DWORD g_d3d6_addr_v[Y2K_D3D6_MAX_STAGES];
 static volatile LONG g_dd_flip_samples = 0;
 static volatile LONG g_dd_blt_samples = 0;
 static volatile LONG g_dd_bltfast_samples = 0;
@@ -271,17 +282,18 @@ static void dd_trace_line(const char *msg)
     y2kbox_d3d9_trace_write(msg);
 }
 
-static void dd_trace_tex_line(const char *msg)
+static int dd_trace_tex_line(const char *msg)
 {
     LONG rec;
     if (!msg || !y2kbox_d3d9_trace_enabled()) {
-        return;
+        return 0;
     }
     rec = InterlockedIncrement(&g_dd_tex_records);
     if (rec > Y2K_DDRAW_TRACE_TEX_LIMIT) {
-        return;
+        return 0;
     }
     y2kbox_d3d9_trace_write(msg);
+    return 1;
 }
 
 static void d3d6_trace_line(const char *msg)
@@ -1381,37 +1393,55 @@ static HRESULT WINAPI hook_D3D3Dev_SetTexture(void *self, DWORD stage, void *tex
 {
     PFN_D3D3Dev_SetTexture orig = (PFN_D3D3Dev_SetTexture)g_orig_D3D3Dev_SetTexture;
     void *prev = NULL;
+    DWORD addr_u = 0, addr_v = 0;
     HRESULT hr = orig ? orig(self, stage, tex) : E_FAIL;
     if (!y2kbox_d3d9_trace_enabled()) {
         return hr;
     }
     if (stage < Y2K_D3D6_MAX_STAGES) {
+        dd_lock_acquire(&g_d3d6_state_lock);
         prev = g_d3d6_last_tex[stage];
+        addr_u = g_d3d6_addr_u[stage];
+        addr_v = g_d3d6_addr_v[stage];
         if (SUCCEEDED(hr)) {
             g_d3d6_last_tex[stage] = tex;
         }
+        dd_lock_release(&g_d3d6_state_lock);
     }
     if (FAILED(hr)) {
         if (InterlockedIncrement(&g_d3d6_set_tex_fails) <= Y2K_DDRAW_TRACE_FAIL_LIMIT) {
-            char buf[192];
+            char buf[224];
             snprintf(buf, sizeof(buf),
-                     "D3D6::SetTexture FAIL(st=%lu tex=%p prev=%p) -> 0x%08lX",
-                     (unsigned long)stage, tex, prev, (unsigned long)hr);
+                     "D3D6::SetTexture FAIL(dev=%p st=%lu tex=%p prev=%p) -> 0x%08lX",
+                     self, (unsigned long)stage, tex, prev, (unsigned long)hr);
             y2kbox_d3d9_trace_write(buf);
         }
-    } else if (!tex) {
+        return hr;
+    }
+    if (stage == 0 && tex != prev &&
+        (addr_u == Y2K_D3DTADDRESS_CLAMP || addr_v == Y2K_D3DTADDRESS_CLAMP) &&
+        InterlockedIncrement(&g_d3d6_clamp_tex_events) <= Y2K_D3D6_CLAMP_TRACE_LIMIT) {
+        char buf[224];
+        snprintf(buf, sizeof(buf),
+                 "D3D6::SetTexture CLAMP(dev=%p st=%lu tex=%p prev=%p u=%lu v=%lu) -> 0x%08lX",
+                 self, (unsigned long)stage, tex, prev,
+                 (unsigned long)addr_u, (unsigned long)addr_v, (unsigned long)hr);
+        d3d6_trace_line(buf);
+    }
+    if (!tex) {
         if (prev && InterlockedIncrement(&g_d3d6_set_tex_nulls) <= Y2K_D3D6_SET_TEX_NULL_LIMIT) {
-            char buf[160];
+            char buf[224];
             snprintf(buf, sizeof(buf),
-                     "D3D6::SetTexture(st=%lu tex=NULL prev=%p) -> 0x%08lX",
-                     (unsigned long)stage, prev, (unsigned long)hr);
+                     "D3D6::SetTexture(dev=%p st=%lu tex=NULL prev=%p u=%lu v=%lu) -> 0x%08lX",
+                     self, (unsigned long)stage, prev,
+                     (unsigned long)addr_u, (unsigned long)addr_v, (unsigned long)hr);
             d3d6_trace_line(buf);
         }
     } else if (d3d6_record_tex_if_new(tex)) {
-        char buf[160];
+        char buf[192];
         snprintf(buf, sizeof(buf),
-                 "D3D6::SetTexture(st=%lu tex=%p) -> 0x%08lX",
-                 (unsigned long)stage, tex, (unsigned long)hr);
+                 "D3D6::SetTexture(dev=%p st=%lu tex=%p) -> 0x%08lX",
+                 self, (unsigned long)stage, tex, (unsigned long)hr);
         d3d6_trace_line(buf);
     }
     return hr;
@@ -1423,14 +1453,42 @@ static HRESULT WINAPI hook_D3D3Dev_SetTextureStageState(
     PFN_D3D3Dev_SetTextureStageState orig =
         (PFN_D3D3Dev_SetTextureStageState)g_orig_D3D3Dev_SetTextureStageState;
     HRESULT hr = orig ? orig(self, stage, state, value) : E_FAIL;
-    if (FAILED(hr) && y2kbox_d3d9_trace_enabled() &&
-        InterlockedIncrement(&g_d3d6_tss_fails) <= 32) {
-        char buf[192];
-        snprintf(buf, sizeof(buf),
-                 "D3D6::SetTSS FAIL(st=%lu name=%lu val=0x%lX) -> 0x%08lX",
-                 (unsigned long)stage, (unsigned long)state,
-                 (unsigned long)value, (unsigned long)hr);
-        y2kbox_d3d9_trace_write(buf);
+    if (!y2kbox_d3d9_trace_enabled()) {
+        return hr;
+    }
+    if (FAILED(hr)) {
+        if (InterlockedIncrement(&g_d3d6_tss_fails) <= 32) {
+            char buf[224];
+            snprintf(buf, sizeof(buf),
+                     "D3D6::SetTSS FAIL(dev=%p st=%lu name=%lu val=0x%lX) -> 0x%08lX",
+                     self, (unsigned long)stage, (unsigned long)state,
+                     (unsigned long)value, (unsigned long)hr);
+            y2kbox_d3d9_trace_write(buf);
+        }
+        return hr;
+    }
+    if (stage < Y2K_D3D6_MAX_STAGES &&
+        (state == Y2K_D3DTSS_ADDRESS || state == Y2K_D3DTSS_ADDRESSU ||
+         state == Y2K_D3DTSS_ADDRESSV)) {
+        void *cur_tex = NULL;
+        dd_lock_acquire(&g_d3d6_state_lock);
+        if (state == Y2K_D3DTSS_ADDRESS || state == Y2K_D3DTSS_ADDRESSU) {
+            g_d3d6_addr_u[stage] = value;
+        }
+        if (state == Y2K_D3DTSS_ADDRESS || state == Y2K_D3DTSS_ADDRESSV) {
+            g_d3d6_addr_v[stage] = value;
+        }
+        cur_tex = g_d3d6_last_tex[stage];
+        dd_lock_release(&g_d3d6_state_lock);
+        if (stage == 0 && value == Y2K_D3DTADDRESS_CLAMP &&
+            InterlockedIncrement(&g_d3d6_clamp_tss_events) <= Y2K_D3D6_CLAMP_TRACE_LIMIT) {
+            char buf[224];
+            snprintf(buf, sizeof(buf),
+                     "D3D6::SetTSS CLAMP(dev=%p st=%lu name=%lu val=%lu cur_tex=%p) -> 0x%08lX",
+                     self, (unsigned long)stage, (unsigned long)state,
+                     (unsigned long)value, cur_tex, (unsigned long)hr);
+            d3d6_trace_line(buf);
+        }
     }
     return hr;
 }
@@ -1490,6 +1548,17 @@ static HRESULT WINAPI hook_D3D3_CreateDevice(
                  gbuf, dds, (unsigned long)hr, dev);
         d3d6_trace_line(buf);
         if (dev) {
+            unsigned i;
+            dd_lock_acquire(&g_d3d6_state_lock);
+            for (i = 0; i < Y2K_D3D6_MAX_STAGES; i++) {
+                g_d3d6_last_tex[i] = NULL;
+                g_d3d6_addr_u[i] = 0;
+                g_d3d6_addr_v[i] = 0;
+            }
+            dd_lock_release(&g_d3d6_state_lock);
+            InterlockedExchange(&g_d3d6_set_tex_nulls, 0);
+            InterlockedExchange(&g_d3d6_clamp_tss_events, 0);
+            InterlockedExchange(&g_d3d6_clamp_tex_events, 0);
             attach_d3d3_device_trace(dev);
         }
     }
@@ -1590,7 +1659,22 @@ static void handle_dd_create_surface_after(
                      (unsigned long)pd.r_mask, (unsigned long)pd.g_mask,
                      (unsigned long)pd.b_mask, (unsigned long)pd.a_mask,
                      ckbuf, (unsigned long)hr, surf);
-            dd_trace_tex_line(buf);
+            if (!dd_trace_tex_line(buf) &&
+                (pd.width >= 256 || pd.height >= 256) &&
+                InterlockedIncrement(&g_dd_tex_large_records) <= Y2K_DDRAW_TRACE_TEX_LARGE_CAP) {
+                snprintf(buf, sizeof(buf),
+                         "DD%u::CreateSurface TEX-LARGE(flg=0x%lX caps=0x%lX caps2=0x%lX "
+                         "%lux%lu mips=%lu pf=0x%lX fcc=%s bpp=%lu "
+                         "rgba=0x%lX/0x%lX/0x%lX/0x%lX%s) -> hr=0x%08lX surf=%p",
+                         dd_ver, (unsigned long)pd.flags, (unsigned long)pd.caps,
+                         (unsigned long)pd.caps2, (unsigned long)pd.width,
+                         (unsigned long)pd.height, (unsigned long)pd.mip_count,
+                         (unsigned long)pd.pf_flags, fcc, (unsigned long)pd.bpp,
+                         (unsigned long)pd.r_mask, (unsigned long)pd.g_mask,
+                         (unsigned long)pd.b_mask, (unsigned long)pd.a_mask,
+                         ckbuf, (unsigned long)hr, surf);
+                y2kbox_d3d9_trace_write(buf);
+            }
         } else {
             snprintf(buf, sizeof(buf),
                      "DD%u::CreateSurface(flg=0x%lX caps=0x%lX %lux%lu bb=%lu "
