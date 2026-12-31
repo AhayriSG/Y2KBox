@@ -141,6 +141,22 @@ testing against unpatched copies). The `linux` job in `.github/workflows/build.y
 runs this check right before `Configure` so regressions fail quickly before the
 full QEMU build.
 
+### Cross-page access-path counters
+
+`run_access_verify.sh` also executes the guarded-page test with
+`Y2KBOX_X86_ACCESS_STATS=1` and a temporary stats file. It verifies that the
+instrumentation distinguishes direct page-1/page-2 accesses, non-contiguous
+cross-page RAM fallbacks, and missing first/second host-page pointers. The
+runtime counters are grouped by load/store and width (1/2/4/8 bytes), and are
+printed on process exit.
+
+The counters are diagnostic only. Enabling them adds atomic increments, so
+collect them in a separate attribution run; do not use an instrumented run for
+performance timing. For Windows XP workload attribution, set
+`Y2KBOX_X86_ACCESS_STATS=1` and optionally
+`Y2KBOX_X86_ACCESS_STATS_FILE=C:\\y2kbox-x86-access-stats.txt`, then exit
+Y2KBox to flush the counters.
+
 ## SSE2 TCG microbenchmark
 
 `sse2.asm` is a 512-byte real-mode boot sector. It enables SSE, runs LOOPS
