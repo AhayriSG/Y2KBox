@@ -4001,3 +4001,49 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
 - **Change:** Added an optional fatal-error callback to QEMU's error API. The Y2KBox product registers a callback before `qemu_init()`; it matches only the exact VVFAT FAT16 capacity error and opens an SDL native error dialog with the QEMU-reported capacity and recovery steps for `[System] HostTransferDirectory`. All other fatal errors retain their existing reporting and exit behavior. The original QEMU error is still written to stderr.
 - **User guidance:** Updated the Usage Guide and T20b documentation to explain the approximate 504 MiB image capacity and how to recover by selecting a smaller directory or removing files.
 - **Verification:** No local QEMU build or runtime test was run. Hosted CI and owner Windows XP/Windows host startup validation remain pending; do not treat them as passed.
+
+
+## Session 230 — PR #79: Direct3D 6 color-keyed managed texture compatibility
+
+PR [#79](https://github.com/AhayriSG/Y2KBox/pull/79) adds a VMware SVGA HAL
+compatibility path for the *Midtown Madness* in-cockpit dashboard rendering
+failure reported in
+[Y2KBox-Compatibility#49](https://github.com/AhayriSG/Y2KBox-Compatibility/issues/49).
+
+The failure was traced to DirectDraw 4/7 `R5G6B5`
+`DDSCAPS2_TEXTUREMANAGE` textures created with `DDSD_CKSRCBLT`. The legacy
+Direct3D 6 color-keyed managed textures were not promoted/uploaded by the
+VMware Tools 10.0.12 XP driver path, leaving the corresponding SVGA3D texture
+binding invalid and the dashboard white under hardware rendering.
+
+The Guest Tools shim now handles eligible surfaces and mip chains by creating
+native `A1R5G5B5` backing textures while preserving the original
+`R5G6B5`/color-key metadata exposed to the application. It maintains a
+shadow `R5G6B5` buffer and converts updates from `Lock`/`Unlock`,
+`Blt`/`BltFast`, and `IDirect3DTexture2::Load`. Color-keyed pixels become
+transparent alpha; opaque pixels remain visible. Alpha testing is enabled
+while a converted texture is bound on stage 0 and color-keying remains enabled,
+with the application's tracked render/stage state restored when the texture is
+unbound or color-keying is disabled.
+
+### Verification
+
+- **Windows XP runtime — owner-confirmed:** In *Midtown Madness*, the
+  in-cockpit dashboard renders correctly with hardware rendering enabled. The
+  previously reported solid-white dashboard no longer occurs. The fix works
+  without switching to software rendering.
+- **Automated regression coverage added:** `run_ddraw_ck_compat_tests()` in
+  `xp/guest-tools/test_d3d_perf.c` exercises eligible-surface detection and
+  descriptor rewriting, preservation of caller-facing pixel-format and
+  color-key metadata, `R5G6B5 -> A1R5G5B5` pixel conversion, mip-surface
+  tracking, alpha-test activation and application-state restoration,
+  `COLORKEYENABLE` toggling, color-key changes and shadow re-upload, and
+  surface/alias cleanup.
+- The runtime result above is the direct game-level confirmation. The
+  simulated-device tests cover the shim's conversion and state-management
+  behavior; they do not replace the Windows XP game test.
+
+The owner-requested game verification is recorded here rather than duplicated
+in the Guest Tools technical README. The README retains the implementation
+description and source map; this worklog is the canonical record of the
+specific PR result.
