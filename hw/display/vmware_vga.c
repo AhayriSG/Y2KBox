@@ -6731,8 +6731,14 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
 
         next_cmd = le32_to_cpu(
             qatomic_read(&s->fifo[s->fifo_stop / sizeof(uint32_t)]));
-        cmd_bql_free = can_release_bql &&
-                       vmsvga3d_fifo_cmd_allows_bql_release(s, next_cmd);
+        cmd_bql_free =
+            can_release_bql &&
+            (vmsvga3d_fifo_cmd_allows_bql_release(s, next_cmd) ||
+             (bql_released && next_cmd == SVGA_CMD_FENCE &&
+              !s->gart_txn_active && !s->gart_iommu_dirty &&
+              (s->irq_mask & (SVGA_IRQFLAG_ANY_FENCE |
+                              SVGA_IRQFLAG_FENCE_GOAL |
+                              SVGA_IRQFLAG_FIFO_PROGRESS)) == 0));
         if (cmd_bql_free && !bql_released) {
             /*
              * Flush any batched MAP_MOB_INTO_GART / UNMAP_GART_RANGE updates
@@ -7783,7 +7789,9 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               uint32_t fifo_goal = 0;
               if (len < (int32_t)command_words + 1) {
                   s->fifo_stop = fifo_start;
-                  s->fifo[SVGA_FIFO_STOP] = cpu_to_le32(s->fifo_stop);
+                  if (!s->fifo_stop_deferred) {
+                      s->fifo[SVGA_FIFO_STOP] = cpu_to_le32(s->fifo_stop);
+                  }
                   len = 0;
                   VPRINT("rewind command %u in SVGA command FIFO\n", cmd);
                   break;
@@ -7793,12 +7801,13 @@ static void vmsvga_fifo_run_impl(struct vmsvga_state_s *s, bool flush_damage,
               vmsvga3d_gart_txn_flush(s);
               s->fence = fence_arg;
               if (vmsvga_fifo_has_reg(s, SVGA_FIFO_FENCE)) {
-                  s->fifo[SVGA_FIFO_FENCE] = cpu_to_le32(fence_arg);
+                  qatomic_store_release(&s->fifo[SVGA_FIFO_FENCE], cpu_to_le32(fence_arg));
               }
               fifo_goal_present =
                   vmsvga_fifo_has_reg(s, SVGA_FIFO_FENCE_GOAL);
               if (fifo_goal_present) {
-                  fifo_goal = le32_to_cpu(s->fifo[SVGA_FIFO_FENCE_GOAL]);
+                  fifo_goal = le32_to_cpu(
+                      qatomic_read(&s->fifo[SVGA_FIFO_FENCE_GOAL]));
                   if (fifo_goal == fence_arg) {
                       irq_status |= SVGA_IRQFLAG_FENCE_GOAL;
                   }
@@ -12655,6 +12664,19 @@ static uint64_t vmsvga_io_read(void *opaque, hwaddr addr, unsigned size)
         return vmsvga_index_read(s, addr);
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_read SVGA_VALUE_PORT\n");
+        if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_BUSY &&
+            vmsvga_bql_lockless_sync_try_enter_with_ops(&vmsvga_bql_sync_ops,
+                                                        s)) {
+            /*
+             * While the main thread holds s->device_lock without BQL, it is
+             * actively executing a FIFO command inside vmsvga_fifo_run_impl().
+             * Return busy (1) directly instead of acquiring BQL, bumping
+             * io_waiters, aborting the in-flight pass, and blocking on
+             * s->device_lock just to run FIFO work synchronously on the vCPU.
+             */
+            vmsvga_bql_lockless_sync_leave_with_ops(&vmsvga_bql_sync_ops, s);
+            return 1;
+        }
         if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
             return UINT32_MAX;
         }
