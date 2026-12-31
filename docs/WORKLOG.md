@@ -4101,3 +4101,14 @@ The owner retested Counter-Strike after page-1 access-counter instrumentation wa
 - **Instrumentation:** Page-1 hits remain uncounted. Page-2 and fallback counters remain opt-in and are not enabled for timing runs.
 - **Validation:** No local build or test was run. No CI result, Windows XP runtime result, performance improvement, or root-cause conclusion is claimed.
 - **Next:** Review PR #81 Linux/Windows CI and guarded-page verification, then run repeated uninstrumented Counter-Strike loading A/B between this candidate, the preceding PR #81 build, and PR #71 where available. Keep host, guest state, one-vCPU `xp-p4` configuration, and loading endpoint identical. Preserve PR #71's correctness fix regardless of timing outcome.
+
+
+## Session 236 — PR #81: precomputed first-page access limits
+
+The owner retested the offset-first predicate candidate and reported that Counter-Strike still loads slowly, consistent with PR #71. Its cumulative FP counters again show extremely high x87 JIT activity, but do not establish that JIT as the cause. The comparison-order experiment and removal of page-1 diagnostic counting have not recovered performance.
+
+- **Change:** Precompute exclusive first-page offset limits for 1-, 2-, 4-, and 8-byte accesses in `access_prepare_mmu()`, after the final contiguous/non-contiguous mapping has been determined. For each width, the limit is `size1 - width + 1` when the width fits, or zero when it cannot fit.
+- **Hot path:** The system-mode `access_ptr()` selects the precomputed limit for the fixed access width and tests `offset < limit`. This replaces the per-access subtraction and two-part first-page bounds predicate with one unsigned comparison. A zero limit rejects even offset zero, so widths that cannot fit never enter the direct path. No signed cast or wrapped subtraction is used.
+- **Correctness preservation:** The existing access-range assertion remains after the first-page fast-path check. Page-2 direct access, non-contiguous cross-page fallback, MMU helpers, and fault/restart behavior are unchanged. `X86Access` grows by eight bytes for four 16-bit limits.
+- **Scope:** This is a bounded hot-path/code-generation experiment; no performance improvement is claimed. The x87 JIT counters remain workload attribution only and do not prove causation.
+- **Validation:** Code and documentation were pushed to draft PR #81. No local build, benchmark, CI result, Windows XP runtime test, or T37 completion is claimed. Review Linux/Windows CI, guarded-page tests, and mandatory T37 gates, then perform repeated uninstrumented Counter-Strike A/B runs against the preceding PR #81 build and PR #71 using identical host/guest conditions. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing.
