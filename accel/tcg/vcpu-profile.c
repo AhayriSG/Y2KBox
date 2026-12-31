@@ -301,8 +301,9 @@ static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
         return;
     }
 
-    interval_us = elapsed_us -
-                  (uint64_t)st->fp_last_interval * VCPU_PROF_FP_INTERVAL_US;
+    interval_us = (uint64_t)elapsed_us -
+                  (uint64_t)st->fp_last_interval *
+                  (uint64_t)VCPU_PROF_FP_INTERVAL_US;
     if (interval_us == 0 || !x86_fp_path_stats_get(&stats)) {
         return;
     }
@@ -321,7 +322,9 @@ static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
         for (n = 0; n < VCPU_PROF_FP_STAT_COUNT; n++) {
             st->fp_interval_delta[i][n] = current[n] - st->fp_last_count[n];
         }
-        st->fp_interval_ms[i] = (uint32_t)MIN(interval_us / 1000, UINT32_MAX);
+        st->fp_interval_ms[i] = interval_us / 1000 > UINT32_MAX
+                                    ? UINT32_MAX
+                                    : (uint32_t)(interval_us / 1000);
     }
 
     memcpy(st->fp_last_count, current, sizeof(current));
@@ -1739,7 +1742,9 @@ static void vcpu_profile_stop(void)
         vcpu_prof.timeline_cap_hit = true;
     }
     {
-        int64_t elapsed_us = MAX(vcpu_prof.stop_us - vcpu_prof.start_us, 0);
+        int64_t elapsed_us = (vcpu_prof.stop_us > vcpu_prof.start_us)
+                                 ? vcpu_prof.stop_us - vcpu_prof.start_us
+                                 : 0;
         uint32_t sec = (uint32_t)(elapsed_us / 1000000LL);
         vcpu_profile_tcg_snapshot(&vcpu_prof, sec, true);
         vcpu_profile_fp_snapshot(&vcpu_prof, elapsed_us, true);
