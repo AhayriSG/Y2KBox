@@ -15,6 +15,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/perf-stats.h"
+#include "qemu/x86-fp-path-stats.h"
 #include "qemu/y2kbox-diag-log.h"
 #include "vcpu-profile.h"
 
@@ -30,7 +31,6 @@ void vcpu_profile_symbol_anchor(void)
 #include "hw/core/cpu.h"
 #include "system/tcg.h"
 #include "tcg/tcg.h"
-#include "target/i386/tcg/helper-tcg.h"
 #include "exec/translation-block.h"
 #include "qemu/atomic.h"
 #include "qemu/rcu.h"
