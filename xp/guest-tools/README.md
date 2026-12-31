@@ -85,8 +85,12 @@ surfaces (and their mip chains), `y2kbox_gpu.dll`:
   and `D3DRENDERSTATE_COLORKEYENABLE` is not explicitly set to `0`, restoring
   the caller's tracked render/stage state on unbind.
 
-Pending Windows XP verification against *Midtown Madness*
-([Y2KBox-Compatibility#49](https://github.com/AhayriSG/Y2KBox-Compatibility/issues/49)).
+Owner Windows XP testing in *Midtown Madness* confirmed that the in-cockpit
+car dashboard now renders correctly with hardware rendering enabled. The
+previous solid-white dashboard issue reported in
+[Y2KBox-Compatibility#49](https://github.com/AhayriSG/Y2KBox-Compatibility/issues/49)
+is fixed by this compatibility path; the shim successfully restores the
+color-keyed managed textures without requiring software rendering.
 
 ### DirectDraw 1–7 8-bpp VMware HAL compatibility
 
