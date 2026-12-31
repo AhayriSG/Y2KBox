@@ -194,6 +194,7 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
     if (likely(offset < first_page_limit)) {
         return ac->haddr1 + offset;
     }
+    assert(len <= ac->size && offset <= ac->size - len);
     /*
      * If the address is not naturally aligned, it might span both pages.
      * Only return ac->haddr2 if the area is entirely within the second page,
