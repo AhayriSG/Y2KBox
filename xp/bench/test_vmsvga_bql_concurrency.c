@@ -99,8 +99,6 @@ typedef struct MockBh {
 typedef struct BqlTestDevice {
     pthread_mutex_t bql;
     pthread_mutex_t device_lock;
-    pthread_mutex_t busy_wait_lock;
-    pthread_cond_t busy_wait_cond;
     atomic_bool bql_released;
     atomic_bool device_lock_owned;
     atomic_uint_fast32_t io_waiters;
@@ -121,8 +119,6 @@ typedef struct BqlTestDevice {
     atomic_uint_fast64_t bql_releases;
     atomic_uint_fast64_t lockless_syncs;
     atomic_uint_fast64_t fallback_syncs;
-    atomic_uint_fast64_t busy_waits;
-    atomic_uint_fast64_t busy_wait_notifications;
     atomic_uint_fast64_t mode_changes;
     atomic_uint_fast64_t resets;
     atomic_uint_fast64_t stale_aborts;
@@ -265,31 +261,6 @@ static void ops_cpu_relax(void *opaque)
     sched_yield();
 }
 
-static void ops_notify_bql_released(void *opaque)
-{
-    BqlTestDevice *d = opaque;
-    CHECK("notify_no_bql_dev_lock", !tls_holds_device_lock,
-          "notify_bql_released must not run while holding device_lock");
-    pthread_mutex_lock(&d->busy_wait_lock);
-    pthread_cond_broadcast(&d->busy_wait_cond);
-    pthread_mutex_unlock(&d->busy_wait_lock);
-    atomic_fetch_add_explicit(&d->busy_wait_notifications, 1u,
-                              memory_order_relaxed);
-}
-
-static void ops_wait_bql_released(void *opaque)
-{
-    BqlTestDevice *d = opaque;
-    CHECK("wait_no_bql", !tls_holds_bql && !tls_holds_device_lock,
-          "wait_bql_released must not run while holding BQL or device_lock");
-    pthread_mutex_lock(&d->busy_wait_lock);
-    while (!atomic_load_explicit(&d->sync_fast_closed, memory_order_acquire) &&
-           atomic_load_explicit(&d->bql_released, memory_order_acquire)) {
-        pthread_cond_wait(&d->busy_wait_cond, &d->busy_wait_lock);
-    }
-    pthread_mutex_unlock(&d->busy_wait_lock);
-}
-
 static bool ops_save_clear_engaged(void *opaque)
 {
     BqlTestDevice *d = opaque;
@@ -328,8 +299,6 @@ static const VmsvgaBqlSyncOps test_bql_ops = {
     .load_acq_lockless_sync_inflight = ops_load_acq_inflight,
     .memory_barrier = ops_mb,
     .cpu_relax_fn = ops_cpu_relax,
-    .notify_bql_released = ops_notify_bql_released,
-    .wait_bql_released = ops_wait_bql_released,
     .save_and_clear_engaged_in_io = ops_save_clear_engaged,
     .restore_engaged_in_io = ops_restore_engaged,
 };
@@ -339,8 +308,6 @@ static void device_init(BqlTestDevice *d)
     memset(d, 0, sizeof(*d));
     pthread_mutex_init(&d->bql, NULL);
     pthread_mutex_init(&d->device_lock, NULL);
-    pthread_mutex_init(&d->busy_wait_lock, NULL);
-    pthread_cond_init(&d->busy_wait_cond, NULL);
     atomic_init(&d->bql_released, false);
     atomic_init(&d->device_lock_owned, false);
     atomic_init(&d->io_waiters, 0u);
@@ -349,8 +316,6 @@ static void device_init(BqlTestDevice *d)
     atomic_init(&d->bql_releases, 0u);
     atomic_init(&d->lockless_syncs, 0u);
     atomic_init(&d->fallback_syncs, 0u);
-    atomic_init(&d->busy_waits, 0u);
-    atomic_init(&d->busy_wait_notifications, 0u);
     atomic_init(&d->mode_changes, 0u);
     atomic_init(&d->resets, 0u);
     atomic_init(&d->stale_aborts, 0u);
@@ -374,8 +339,6 @@ static void device_destroy(BqlTestDevice *d)
     d->screen_base = NULL;
     free(d->fifo_bh);
     d->fifo_bh = NULL;
-    pthread_cond_destroy(&d->busy_wait_cond);
-    pthread_mutex_destroy(&d->busy_wait_lock);
     pthread_mutex_destroy(&d->device_lock);
     pthread_mutex_destroy(&d->bql);
 }
@@ -433,24 +396,12 @@ static void test_bql_sync_unit(void)
           "must reject BQL release when io_waiters != 0");
     atomic_store(&d.io_waiters, 0u);
 
-    /* 3b. wait_released returns false immediately when BQL is not released */
-    CHECK(T, !vmsvga_bql_wait_released_with_ops(&test_bql_ops, &d),
-          "wait_released must skip when bql_released is false");
-    CHECK(T, atomic_load(&d.lockless_sync_inflight) == 0u,
-          "inflight must remain 0 after skipped wait_released");
-    CHECK(T, atomic_load(&d.busy_wait_notifications) == 1u,
-          "release_finish must notify busy waiters once");
-
-    /* 4. Teardown permanently closes BQL release, lockless SYNC, and busy-wait */
+    /* 4. Teardown permanently closes BQL release and lockless SYNC */
     vmsvga_bql_teardown_close_with_ops(&test_bql_ops, &d, true);
     CHECK(T, !vmsvga_bql_release_try_begin_with_ops(&test_bql_ops, &d, true, &saved),
           "must reject BQL release after teardown_close");
     CHECK(T, !vmsvga_bql_lockless_sync_try_enter_with_ops(&test_bql_ops, &d),
           "must reject lockless SYNC after teardown_close");
-    CHECK(T, !vmsvga_bql_wait_released_with_ops(&test_bql_ops, &d),
-          "must reject wait_released after teardown_close");
-    CHECK(T, atomic_load(&d.busy_wait_notifications) == 2u,
-          "teardown_close must notify busy waiters once");
     ops_bql_unlock(&d);
 
     device_destroy(&d);
@@ -472,23 +423,7 @@ static void *bql_stress_vcpu_thread(void *arg)
 
         uint32_t op = (uint32_t)(xorshift64(&rng) % 100u);
 
-        if (op < 30u) {
-            /* SVGA_REG_BUSY wait-until-released path (no io_waiters bump) */
-            if (vmsvga_bql_wait_released_with_ops(&test_bql_ops, d)) {
-                atomic_fetch_add(&d->busy_waits, 1u);
-            }
-            /* Fall through to acquire BQL & read authoritative state */
-            ops_bql_lock(d);
-            if (d->engaged_in_io) {
-                atomic_fetch_add(&d->reentrancy_errors, 1u);
-            } else {
-                d->engaged_in_io = true;
-                vmsvga_bql_io_lock_with_ops(&test_bql_ops, d);
-                vmsvga_bql_io_unlock_with_ops(&test_bql_ops, d);
-                d->engaged_in_io = false;
-            }
-            ops_bql_unlock(d);
-        } else if (op < 60u) {
+        if (op < 45u) {
             /* Lockless SVGA_REG_SYNC attempt */
             if (vmsvga_bql_lockless_sync_try_enter_with_ops(&test_bql_ops, d)) {
                 CHECK("lockless_bh_alive",
@@ -623,12 +558,9 @@ static void test_bql_main_vcpu_stress(void)
           "BQL release path was never exercised");
 
     printf("  [PASS] bql_main_vcpu_stress (releases=%" PRIu64
-           " busy_waits=%" PRIu64 " notifies=%" PRIu64
            " lockless_sync=%" PRIu64 " fallback_sync=%" PRIu64
            " modes=%" PRIu64 " resets=%" PRIu64 " stale_aborts=%" PRIu64 ")\n",
            (uint64_t)atomic_load(&d.bql_releases),
-           (uint64_t)atomic_load(&d.busy_waits),
-           (uint64_t)atomic_load(&d.busy_wait_notifications),
            (uint64_t)atomic_load(&d.lockless_syncs),
            (uint64_t)atomic_load(&d.fallback_syncs),
            (uint64_t)atomic_load(&d.mode_changes),
@@ -654,17 +586,7 @@ static void *teardown_sync_spammer(void *arg)
     while (!atomic_load_explicit(&ctx->go, memory_order_acquire)) {
         sched_yield();
     }
-    uint32_t iter = 0;
     while (!atomic_load_explicit(&ctx->stop, memory_order_acquire)) {
-        if ((iter++ & 3u) == 0u) {
-            if (vmsvga_bql_wait_released_with_ops(&test_bql_ops, ctx->d)) {
-                atomic_fetch_add(&ctx->entered, 1u);
-            } else {
-                atomic_fetch_add(&ctx->rejected, 1u);
-                sched_yield();
-            }
-            continue;
-        }
         if (vmsvga_bql_lockless_sync_try_enter_with_ops(&test_bql_ops, ctx->d)) {
             /* Dereference heap-allocated fifo_bh; ASan catches any UAF immediately */
             CHECK("teardown_bh_alive",
@@ -747,149 +669,6 @@ static void test_teardown_lockless_sync_race(void)
            g_teardown_cycles, total_entered, total_rejected);
 }
 
-
-/* ---------- Layer B3: SVGA_REG_BUSY Condvar Waiter Wakeup Test ---------- */
-
-typedef struct BusyWaitCtx {
-    BqlTestDevice *d;
-    atomic_bool started;
-    atomic_bool done;
-    atomic_bool waited;
-} BusyWaitCtx;
-
-static void *busy_wait_worker(void *arg)
-{
-    BusyWaitCtx *ctx = arg;
-    atomic_store_explicit(&ctx->started, true, memory_order_release);
-    bool w = vmsvga_bql_wait_released_with_ops(&test_bql_ops, ctx->d);
-    atomic_store_explicit(&ctx->waited, w, memory_order_release);
-    atomic_store_explicit(&ctx->done, true, memory_order_release);
-    return NULL;
-}
-
-static void test_busy_wait_wakeup(void)
-{
-    const char *T = "busy_wait_wakeup";
-    uint64_t waited_count = 0;
-
-    /* Case 1: release_finish wakes waiter without bumping io_waiters */
-    for (uint32_t i = 0; i < 64u; i++) {
-        BqlTestDevice d;
-        device_init(&d);
-        ops_bql_lock(&d);
-        bool saved = false;
-        CHECK(T, vmsvga_bql_release_try_begin_with_ops(&test_bql_ops, &d, true, &saved),
-              "bql drop failed");
-
-        BusyWaitCtx ctx = { .d = &d, .started = false, .done = false, .waited = false };
-        pthread_t th;
-        CHECK(T, pthread_create(&th, NULL, busy_wait_worker, &ctx) == 0,
-              "pthread_create failed");
-        while (!atomic_load_explicit(&ctx.started, memory_order_acquire)) {
-            sched_yield();
-        }
-        /* Give worker a chance to enter cond_wait while bql_released is true */
-        for (int s = 0; s < 16; s++) {
-            sched_yield();
-        }
-        CHECK(T, atomic_load_explicit(&d.io_waiters, memory_order_acquire) == 0u,
-              "busy waiter must not bump io_waiters");
-
-        vmsvga_bql_release_finish_with_ops(&test_bql_ops, &d, saved);
-        ops_bql_unlock(&d);
-
-        uint64_t deadline = monotonic_ms() + 5000ULL;
-        while (!atomic_load_explicit(&ctx.done, memory_order_acquire)) {
-            CHECK(T, monotonic_ms() < deadline, "busy waiter hung on release_finish");
-            sched_yield();
-        }
-        pthread_join(th, NULL);
-        if (atomic_load(&ctx.waited)) {
-            waited_count++;
-        }
-        CHECK(T, atomic_load(&d.lockless_sync_inflight) == 0u,
-              "inflight leak after release_finish wakeup");
-        device_destroy(&d);
-    }
-
-    /* Case 2: teardown_close wakes waiter even if bql_released stays true until io_lock */
-    for (uint32_t i = 0; i < 32u; i++) {
-        BqlTestDevice d;
-        device_init(&d);
-        ops_bql_lock(&d);
-        bool saved = false;
-        CHECK(T, vmsvga_bql_release_try_begin_with_ops(&test_bql_ops, &d, true, &saved),
-              "bql drop failed (teardown case)");
-
-        BusyWaitCtx ctx = { .d = &d, .started = false, .done = false, .waited = false };
-        pthread_t th;
-        CHECK(T, pthread_create(&th, NULL, busy_wait_worker, &ctx) == 0,
-              "pthread_create failed (teardown case)");
-        while (!atomic_load_explicit(&ctx.started, memory_order_acquire)) {
-            sched_yield();
-        }
-        for (int s = 0; s < 16; s++) {
-            sched_yield();
-        }
-
-        /* Finish BQL-released pass and immediately close teardown gate */
-        vmsvga_bql_release_finish_with_ops(&test_bql_ops, &d, saved);
-        vmsvga_bql_teardown_close_with_ops(&test_bql_ops, &d, true);
-        ops_bql_unlock(&d);
-
-        uint64_t deadline = monotonic_ms() + 5000ULL;
-        while (!atomic_load_explicit(&ctx.done, memory_order_acquire)) {
-            CHECK(T, monotonic_ms() < deadline, "busy waiter hung on teardown_close");
-            sched_yield();
-        }
-        pthread_join(th, NULL);
-        if (atomic_load(&ctx.waited)) {
-            waited_count++;
-        }
-        CHECK(T, atomic_load(&d.lockless_sync_inflight) == 0u,
-              "inflight leak after teardown_close wakeup");
-        device_destroy(&d);
-    }
-
-    /* Case 3: sync_fast_closed + notify wakes waiter even while bql_released stays true */
-    {
-        BqlTestDevice d;
-        device_init(&d);
-        atomic_store_explicit(&d.bql_released, true, memory_order_release);
-
-        BusyWaitCtx ctx = { .d = &d, .started = false, .done = false, .waited = false };
-        pthread_t th;
-        CHECK(T, pthread_create(&th, NULL, busy_wait_worker, &ctx) == 0,
-              "pthread_create failed (closed-while-released case)");
-        while (!atomic_load_explicit(&ctx.started, memory_order_acquire)) {
-            sched_yield();
-        }
-        for (int s = 0; s < 16; s++) {
-            sched_yield();
-        }
-        atomic_store_explicit(&d.sync_fast_closed, true, memory_order_release);
-        full_mb();
-        ops_notify_bql_released(&d);
-
-        uint64_t deadline = monotonic_ms() + 5000ULL;
-        while (!atomic_load_explicit(&ctx.done, memory_order_acquire)) {
-            CHECK(T, monotonic_ms() < deadline,
-                  "busy waiter hung when sync_fast_closed set while bql_released=true");
-            sched_yield();
-        }
-        pthread_join(th, NULL);
-        if (atomic_load(&ctx.waited)) {
-            waited_count++;
-        }
-        CHECK(T, atomic_load(&d.lockless_sync_inflight) == 0u,
-              "inflight leak after closed-while-released wakeup");
-        device_destroy(&d);
-    }
-
-    CHECK(T, waited_count > 0u, "busy_wait_wakeup never entered wait path");
-    printf("  [PASS] busy_wait_wakeup (waited=%" PRIu64 "/97)\n", waited_count);
-}
-
 static void parse_args(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++) {
@@ -913,7 +692,6 @@ int main(int argc, char **argv)
     test_bql_sync_unit();
     test_bql_main_vcpu_stress();
     test_teardown_lockless_sync_race();
-    test_busy_wait_wakeup();
 
     printf("test_vmsvga_bql_concurrency: ALL PASSED (seed=0x%" PRIx64 ")\n", g_seed);
     return 0;

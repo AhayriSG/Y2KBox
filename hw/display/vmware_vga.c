@@ -725,8 +725,6 @@ struct vmsvga_state_s {
     uint32_t legacy_handoff_hold_frames;
     /* Host-only TCG BQL-release coordination (unused under KVM; excluded from VMState). */
     QemuMutex device_lock;
-    QemuMutex busy_wait_lock; /* leaf lock: never acquire BQL or device_lock under it */
-    QemuCond busy_wait_cond;
     bool device_lock_initialized;
     bool device_lock_owned;
     bool bql_released;
@@ -871,33 +869,6 @@ static void vmsvga_bql_ops_cpu_relax(void *opaque)
     cpu_relax();
 }
 
-static void vmsvga_bql_ops_notify_bql_released(void *opaque)
-{
-    struct vmsvga_state_s *s = opaque;
-
-    if (!s->device_lock_initialized) {
-        return;
-    }
-    qemu_mutex_lock(&s->busy_wait_lock);
-    qemu_cond_broadcast(&s->busy_wait_cond);
-    qemu_mutex_unlock(&s->busy_wait_lock);
-}
-
-static void vmsvga_bql_ops_wait_bql_released(void *opaque)
-{
-    struct vmsvga_state_s *s = opaque;
-
-    if (!s->device_lock_initialized) {
-        return;
-    }
-    qemu_mutex_lock(&s->busy_wait_lock);
-    while (!qatomic_load_acquire(&s->sync_fast_closed) &&
-           qatomic_load_acquire(&s->bql_released)) {
-        qemu_cond_wait(&s->busy_wait_cond, &s->busy_wait_lock);
-    }
-    qemu_mutex_unlock(&s->busy_wait_lock);
-}
-
 static bool vmsvga_bql_ops_save_and_clear_engaged_in_io(void *opaque)
 {
     struct vmsvga_state_s *s = opaque;
@@ -952,8 +923,6 @@ static const VmsvgaBqlSyncOps vmsvga_bql_sync_ops = {
         vmsvga_bql_ops_load_acq_lockless_sync_inflight,
     .memory_barrier = vmsvga_bql_ops_memory_barrier,
     .cpu_relax_fn = vmsvga_bql_ops_cpu_relax,
-    .notify_bql_released = vmsvga_bql_ops_notify_bql_released,
-    .wait_bql_released = vmsvga_bql_ops_wait_bql_released,
     .save_and_clear_engaged_in_io =
         vmsvga_bql_ops_save_and_clear_engaged_in_io,
     .restore_engaged_in_io = vmsvga_bql_ops_restore_engaged_in_io,
@@ -12500,8 +12469,6 @@ static void vmsvga_init(DeviceState *dev, struct vmsvga_state_s *s,
     s->fifo_size = VMSVGA_FIFO_SIZE;
     s->hidden = false;
     qemu_mutex_init(&s->device_lock);
-    qemu_mutex_init(&s->busy_wait_lock);
-    qemu_cond_init(&s->busy_wait_cond);
     s->device_lock_initialized = true;
     s->device_lock_owned = false;
     s->bql_released = false;
@@ -12697,16 +12664,18 @@ static uint64_t vmsvga_io_read(void *opaque, hwaddr addr, unsigned size)
         return vmsvga_index_read(s, addr);
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_read SVGA_VALUE_PORT\n");
-        if (tcg_enabled() && !bql_locked() &&
-            qatomic_read(&s->index) == SVGA_REG_BUSY) {
+        if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_BUSY &&
+            vmsvga_bql_lockless_sync_try_enter_with_ops(&vmsvga_bql_sync_ops,
+                                                        s)) {
             /*
-             * While the main thread holds s->device_lock without BQL, sleep on
-             * busy_wait_cond until the active FIFO pass finishes instead of
-             * returning a busy (1) hint (which drives guest poll/VAPIC/IRQ
-             * storms) or bumping io_waiters and aborting the in-flight batch.
-             * Fall through to read the authoritative SVGA_REG_BUSY state.
+             * While the main thread holds s->device_lock without BQL, it is
+             * actively executing a FIFO command inside vmsvga_fifo_run_impl().
+             * Return busy (1) directly instead of acquiring BQL, bumping
+             * io_waiters, aborting the in-flight pass, and blocking on
+             * s->device_lock just to run FIFO work synchronously on the vCPU.
              */
-            (void)vmsvga_bql_wait_released_with_ops(&vmsvga_bql_sync_ops, s);
+            vmsvga_bql_lockless_sync_leave_with_ops(&vmsvga_bql_sync_ops, s);
+            return 1;
         }
         if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
             return UINT32_MAX;
@@ -13009,8 +12978,6 @@ static void pci_vmsvga_uninit(PCIDevice *dev)
         qatomic_set(&s->chip.debug_log, false);
     }
     if (s->chip.device_lock_initialized) {
-        qemu_cond_destroy(&s->chip.busy_wait_cond);
-        qemu_mutex_destroy(&s->chip.busy_wait_lock);
         qemu_mutex_destroy(&s->chip.device_lock);
         s->chip.device_lock_initialized = false;
     }
