@@ -339,7 +339,7 @@ static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
     y2kbox_diag_log_printf_guaranteed(
             "Y2KBOX-PROF-FP-STATUS enabled=1 interval_ms=500"
             " hx87_enabled=%u hx87_jit_enabled=%u"
-            " sse_fast_enabled=%u hsse_jit_enabled=%u\\n",
+            " sse_fast_enabled=%u hsse_jit_enabled=%u\n",
             st->fp_hx87_enabled ? 1 : 0,
             st->fp_hx87_jit_enabled ? 1 : 0,
             st->fp_sse_fast_enabled ? 1 : 0,
@@ -356,7 +356,7 @@ static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
                 " hx87_fast=%" PRIu64 " hx87_soft=%" PRIu64
                 " hx87_jit_fast=%" PRIu64
                 " sse_fast=%" PRIu64 " sse_soft=%" PRIu64
-                " hsse_jit_fast=%" PRIu64 "\\n",
+                " hsse_jit_fast=%" PRIu64 "\n",
                 i, st->fp_interval_ms[i], d[0], d[1], d[2],
                 d[3], d[4], d[5]);
     }
