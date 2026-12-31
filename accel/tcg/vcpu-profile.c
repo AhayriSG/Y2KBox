@@ -348,8 +348,7 @@ static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
     for (i = 0; i < VCPU_PROF_MAX_FP_INTERVALS; i++) {
         const uint64_t *d = st->fp_interval_delta[i];
 
-        if (st->fp_interval_ms[i] == 0 ||
-            !(d[0] | d[1] | d[2] | d[3] | d[4] | d[5])) {
+        if (st->fp_interval_ms[i] == 0) {
             continue;
         }
         y2kbox_diag_log_printf_guaranteed(
