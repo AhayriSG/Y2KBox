@@ -209,6 +209,14 @@ static const char *const perf_stat_names[QEMU_PERF_STAT__MAX] = {
     [QEMU_PERF_TCG_MMIO_BQL_WAIT] = "tcg.mmio_bql_wait",
     [QEMU_PERF_TCG_PIO_IN] = "tcg.pio_in",
     [QEMU_PERF_TCG_PIO_OUT] = "tcg.pio_out",
+    [QEMU_PERF_TCG_TB_EXIT_CROSS_PAGE] = "tcg.tb_exit_cross_page",
+    [QEMU_PERF_TCG_TB_EXIT_REQUESTED] = "tcg.tb_exit_requested",
+    [QEMU_PERF_TCG_TB_EXIT_UNLINKED] = "tcg.tb_exit_unlinked",
+    [QEMU_PERF_TCG_LONGJMP] = "tcg.longjmp",
+    [QEMU_PERF_TCG_TB_INV_FAST_REJECT] = "tcg.tb_inv_fast_reject",
+    [QEMU_PERF_TCG_TB_INV_FAST_LOCK] = "tcg.tb_inv_fast_lock",
+    [QEMU_PERF_TCG_TB_INV_FAST_HIT] = "tcg.tb_inv_fast_hit",
+    [QEMU_PERF_TCG_SMC_SELF_MOD] = "tcg.smc_self_mod",
 };
 
 static void (*perf_vcpu_profile_start_hook)(void);

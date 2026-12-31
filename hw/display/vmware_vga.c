@@ -12664,19 +12664,6 @@ static uint64_t vmsvga_io_read(void *opaque, hwaddr addr, unsigned size)
         return vmsvga_index_read(s, addr);
     case SVGA_VALUE_PORT:
         VPRINT("vmsvga_io_read SVGA_VALUE_PORT\n");
-        if (tcg_enabled() && qatomic_read(&s->index) == SVGA_REG_BUSY &&
-            vmsvga_bql_lockless_sync_try_enter_with_ops(&vmsvga_bql_sync_ops,
-                                                        s)) {
-            /*
-             * While the main thread holds s->device_lock without BQL, it is
-             * actively executing a FIFO command inside vmsvga_fifo_run_impl().
-             * Return busy (1) directly instead of acquiring BQL, bumping
-             * io_waiters, aborting the in-flight pass, and blocking on
-             * s->device_lock just to run FIFO work synchronously on the vCPU.
-             */
-            vmsvga_bql_lockless_sync_leave_with_ops(&vmsvga_bql_sync_ops, s);
-            return 1;
-        }
         if (!vmsvga_io_enter_bql(s, addr, &take_bql, &rg_applied)) {
             return UINT32_MAX;
         }

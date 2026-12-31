@@ -1264,6 +1264,7 @@ tb_invalidate_phys_page_range__locked(CPUState *cpu,
     }
 
     if (unlikely(current_tb_modified)) {
+        qemu_perf_stats_add_work(QEMU_PERF_TCG_SMC_SELF_MOD, 1);
         if (pages) {
             page_collection_unlock(pages);
         } else {
@@ -1355,6 +1356,7 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
         if (likely(!qemu_tcg_mttcg_enabled())) {
             uint64_t bitmap = qatomic_load_acquire(&p->code_bitmap);
             if ((bitmap & mask) == 0 && qatomic_read(&p->first_tb) != 0) {
+                qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_INV_FAST_REJECT, 1);
                 return;
             }
         }
@@ -1366,6 +1368,7 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
          * this page, invalidate directly under page_lock(p) with zero heap
          * allocations.
          */
+        qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_INV_FAST_LOCK, 1);
         page_lock(p);
         if (!p->first_tb) {
             page_code_bitmap_store(p, 0);
@@ -1407,6 +1410,9 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
             }
         }
 
+        if (unlikely(need_invalidate)) {
+            qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_INV_FAST_HIT, 1);
+        }
         if (unlikely(need_invalidate) && likely(!need_collection)) {
             tb_invalidate_phys_page_range__locked(cpu, NULL, p,
                                                   start, last, ra);
