@@ -188,6 +188,9 @@ static volatile LONG g_ddck_log_upload = 0;
 static volatile LONG g_ddck_log_bind = 0;
 static volatile LONG g_ddck_log_blt = 0;
 static volatile LONG g_ddck_log_load = 0;
+static volatile LONG g_ddck_log_step = 0;
+static volatile LONG g_ddck_nonck_seen = 0;
+#define DDCK_STEP_TRACE_LIMIT 64u
 
 static DDCKSurface g_ddck_surfaces[DDCK_MAX_SURFACES];
 static DDCKTexAlias g_ddck_aliases[DDCK_MAX_TEX_ALIASES];
@@ -221,6 +224,35 @@ static void ddck_unlock(void)
     InterlockedExchange(&g_ddck_lock, 0);
 }
 
+static void ddck_trace_step(const char *msg)
+{
+    if (msg && y2kbox_d3d9_trace_enabled() &&
+        (unsigned long)InterlockedIncrement(&g_ddck_log_step) <= DDCK_STEP_TRACE_LIMIT) {
+        y2kbox_d3d9_trace_write(msg);
+    }
+}
+
+static void ddck_trace_nonck_once(unsigned bit, const char *name, void *self)
+{
+    LONG mask = (LONG)(1ul << bit);
+    LONG old_val, next_val;
+    if (!y2kbox_d3d9_trace_enabled()) {
+        return;
+    }
+    do {
+        old_val = InterlockedCompareExchange(&g_ddck_nonck_seen, 0, 0);
+        if (old_val & mask) {
+            return;
+        }
+        next_val = old_val | mask;
+    } while (InterlockedCompareExchange(&g_ddck_nonck_seen, next_val, old_val) != old_val);
+    {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "CK-COMPAT non-ck %s self=%p", name, self);
+        y2kbox_d3d9_trace_write(buf);
+    }
+}
+
 static int ddck_guid_eq(const GUID *a, const GUID *b)
 {
     return a && b && memcmp(a, b, sizeof(GUID)) == 0;
@@ -238,6 +270,7 @@ static void *ddck_vtable_slot(void *com_obj, size_t slot)
 
 static void ddck_write_r5g6b5_pf(DDCK_DDPIXELFORMAT *pf)
 {
+    pf->dwSize = sizeof(DDCK_DDPIXELFORMAT);
     pf->dwFlags = DDCK_DDPF_RGB;
     pf->dwFourCC = 0u;
     pf->dwBitCount = 16u;
@@ -574,12 +607,40 @@ static HRESULT ddck_upload_shadow(void *surf,
         return S_OK;
     }
 
+    if (y2kbox_d3d9_trace_enabled() &&
+        (unsigned long)InterlockedCompareExchange(&g_ddck_log_step, 0, 0) < DDCK_STEP_TRACE_LIMIT) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "CK-COMPAT upload(%s) orig_lock enter surf=%p orig=%p %lux%lu",
+                 reason ? reason : "?", surf, (void *)orig_lock, (unsigned long)w, (unsigned long)h);
+        ddck_trace_step(buf);
+    }
     memset(&dst_desc, 0, sizeof(dst_desc));
     dst_desc.base.dwSize = sizeof(dst_desc);
     hr = orig_lock(surf, NULL, &dst_desc,
                    DDCK_DDLOCK_WAIT | DDCK_DDLOCK_WRITEONLY, NULL);
-    if (FAILED(hr) || dst_desc.base.lpSurface == 0u || dst_desc.base.lPitch < w * 2u) {
-        return FAILED(hr) ? hr : E_FAIL;
+    if (FAILED(hr)) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "CK-COMPAT upload(%s) orig_lock FAIL surf=%p hr=0x%08lX",
+                 reason ? reason : "?", surf, (unsigned long)hr);
+        ddck_trace_step(buf);
+        return hr;
+    }
+    if (dst_desc.base.lpSurface == 0u || dst_desc.base.lPitch < w * 2u) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "CK-COMPAT upload(%s) orig_lock BAD surf=%p ptr=0x%lX pitch=%lu",
+                 reason ? reason : "?", surf, (unsigned long)dst_desc.base.lpSurface,
+                 (unsigned long)dst_desc.base.lPitch);
+        ddck_trace_step(buf);
+        if (y2kbox_d3d9_trace_enabled() &&
+        (unsigned long)InterlockedCompareExchange(&g_ddck_log_step, 0, 0) < DDCK_STEP_TRACE_LIMIT) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "CK-COMPAT upload(%s) orig_unlock enter surf=%p ptr=0x%lX pitch=%lu",
+                 reason ? reason : "?", surf, (unsigned long)dst_desc.base.lpSurface,
+                 (unsigned long)dst_desc.base.lPitch);
+        ddck_trace_step(buf);
+    }
+    orig_unlock(surf, NULL);
+        return E_FAIL;
     }
     for (y = 0; y < h; y++) {
         const uint16_t *src_row =
@@ -748,8 +809,11 @@ static int ddck_copy_src_to_dst(void *dst, const RECT *dst_rect_in,
         }
         memset(&sdesc, 0, sizeof(sdesc));
         sdesc.base.dwSize = sizeof(sdesc);
-        if (FAILED(slock(src, NULL, &sdesc, DDCK_DDLOCK_WAIT | DDCK_DDLOCK_READONLY, NULL)) ||
-            sdesc.base.lpSurface == 0u || sdesc.base.lPitch == 0u) {
+        if (FAILED(slock(src, NULL, &sdesc, DDCK_DDLOCK_WAIT | DDCK_DDLOCK_READONLY, NULL))) {
+            return 0;
+        }
+        if (sdesc.base.lpSurface == 0u || sdesc.base.lPitch < src_w * 2u) {
+            sunlock(src, NULL);
             return 0;
         }
         for (y = 0; y < dr_h; y++) {
@@ -1004,6 +1068,14 @@ static void ddck_patch_tex2_vtable(void *tex)
     static HRESULT WINAPI hook_ddck_DDS##VER##_QI(void *self, const GUID *riid, void **ppv) { \
         PFN_DDCK_QI orig = (PFN_DDCK_QI)g_ddck_orig_DDS##VER##_QI; \
         HRESULT hr = orig ? orig(self, riid, ppv) : E_FAIL; \
+        if (InterlockedCompareExchange(&g_ddck_active_count, 0, 0) != 0) { \
+            int t_idx; \
+            ddck_lock(); \
+            t_idx = ddck_find_surface_idx_locked(self); \
+            ddck_unlock(); \
+            if (t_idx < 0) { ddck_trace_nonck_once(0u, "QI", self); } \
+            else { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::QI surf=%p hr=0x%08lX", (unsigned)(VER), self, (unsigned long)hr); ddck_trace_step(b); } \
+        } \
         if (SUCCEEDED(hr) && ppv && *ppv && \
             InterlockedCompareExchange(&g_ddck_active_count, 0, 0) != 0) { \
             if (ddck_guid_eq(riid, &DDCK_IID_IDirect3DTexture2) || \
@@ -1033,7 +1105,16 @@ static void ddck_patch_tex2_vtable(void *tex)
     } \
     static ULONG WINAPI hook_ddck_DDS##VER##_Release(void *self) { \
         PFN_DDCK_Release orig = (PFN_DDCK_Release)g_ddck_orig_DDS##VER##_Release; \
-        ULONG ref = orig ? orig(self) : 0u; \
+        ULONG ref; \
+        if (InterlockedCompareExchange(&g_ddck_active_count, 0, 0) != 0) { \
+            int t_idx; \
+            ddck_lock(); \
+            t_idx = ddck_find_surface_idx_locked(self); \
+            ddck_unlock(); \
+            if (t_idx < 0) { ddck_trace_nonck_once(1u, "Release", self); } \
+            else { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::Release enter surf=%p", (unsigned)(VER), self); ddck_trace_step(b); } \
+        } \
+        ref = orig ? orig(self) : 0u; \
         if (ref == 0u && InterlockedCompareExchange(&g_ddck_active_count, 0, 0) != 0) { \
             uint16_t *old_shadow = NULL; \
             int idx; \
@@ -1060,8 +1141,10 @@ static void ddck_patch_tex2_vtable(void *tex)
             ddck_lock(); \
             idx = ddck_find_surface_idx_locked(self); \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(2u, "Blt", self); } \
             if (idx >= 0) { \
                 int same_cls = (src && (*(void ***)src == *(void ***)self)); \
+                { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::Blt enter dst=%p src=%p flg=0x%lX", (unsigned)(VER), self, src, (unsigned long)flags); ddck_trace_step(b); } \
                 if (ddck_copy_src_to_dst( \
                     self, dst_rect, src, src_rect, flags, bltfx, \
                     (PFN_DDCK_Surf_Lock)g_ddck_orig_DDS##VER##_Lock, \
@@ -1136,7 +1219,9 @@ static void ddck_patch_tex2_vtable(void *tex)
                 ectx.ck_high = g_ddck_surfaces[idx].ck_high; \
             } \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(3u, "EnumAttached", self); } \
             if (idx >= 0) { \
+                { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::EnumAttached enter surf=%p", (unsigned)(VER), self); ddck_trace_step(b); } \
                 return orig ? orig(self, &ectx, ddck_enum_attached_cb) : E_FAIL; \
             } \
         } \
@@ -1145,7 +1230,16 @@ static void ddck_patch_tex2_vtable(void *tex)
     static HRESULT WINAPI hook_ddck_DDS##VER##_GetAttached( \
         void *self, void *caps, void **out_att) { \
         PFN_DDCK_Surf_GetAttached orig = (PFN_DDCK_Surf_GetAttached)g_ddck_orig_DDS##VER##_GetAttached; \
-        HRESULT hr = orig ? orig(self, caps, out_att) : E_FAIL; \
+        HRESULT hr; \
+        if (InterlockedCompareExchange(&g_ddck_active_count, 0, 0) != 0) { \
+            int t_idx; \
+            ddck_lock(); \
+            t_idx = ddck_find_surface_idx_locked(self); \
+            ddck_unlock(); \
+            if (t_idx < 0) { ddck_trace_nonck_once(4u, "GetAttached", self); } \
+            else { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::GetAttached enter surf=%p", (unsigned)(VER), self); ddck_trace_step(b); } \
+        } \
+        hr = orig ? orig(self, caps, out_att) : E_FAIL; \
         if (SUCCEEDED(hr) && out_att && *out_att && \
             InterlockedCompareExchange(&g_ddck_active_count, 0, 0) != 0) { \
             int idx; \
@@ -1175,6 +1269,7 @@ static void ddck_patch_tex2_vtable(void *tex)
                     cw = cd.base.dwWidth; \
                     ch = cd.base.dwHeight; \
                 } \
+                { char b[160]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::GetAttached mip surf=%p %lux%lu", (unsigned)(VER), *out_att, (unsigned long)cw, (unsigned long)ch); ddck_trace_step(b); } \
                 ddck_register_surface(*out_att, root, (VER), cw, ch, has_ck, ck_low, ck_high, 1); \
                 ddck_patch_surface_vtable(*out_att, (VER)); \
             } \
@@ -1195,7 +1290,9 @@ static void ddck_patch_tex2_vtable(void *tex)
                 high = g_ddck_surfaces[idx].ck_high; \
             } \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(5u, "GetColorKey", self); } \
             if (idx >= 0 && has_ck) { \
+                { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::GetCK surf=%p", (unsigned)(VER), self); ddck_trace_step(b); } \
                 ck[0] = (DWORD)low; \
                 ck[1] = (DWORD)high; \
                 return S_OK; \
@@ -1212,7 +1309,9 @@ static void ddck_patch_tex2_vtable(void *tex)
             ddck_lock(); \
             idx = ddck_find_surface_idx_locked(self); \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(6u, "GetPF", self); } \
             if (idx >= 0) { \
+                { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::GetPF surf=%p", (unsigned)(VER), self); ddck_trace_step(b); } \
                 ddck_write_r5g6b5_pf(pf); \
             } \
         } \
@@ -1235,7 +1334,9 @@ static void ddck_patch_tex2_vtable(void *tex)
                     high = g_ddck_surfaces[idx].ck_high; \
                 } \
                 ddck_unlock(); \
+                if (idx < 0) { ddck_trace_nonck_once(7u, "GetDesc", self); } \
                 if (idx >= 0) { \
+                    { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::GetDesc surf=%p sz=%lu", (unsigned)(VER), self, (unsigned long)d->dwSize); ddck_trace_step(b); } \
                     ddck_write_r5g6b5_pf(&d->ddpfPixelFormat); \
                     if (has_ck) { \
                         d->dwFlags |= DDCK_DDSD_CKSRCBLT; \
@@ -1255,8 +1356,10 @@ static void ddck_patch_tex2_vtable(void *tex)
             ddck_lock(); \
             idx = ddck_find_surface_idx_locked(self); \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(8u, "Lock", self); } \
             if (idx >= 0) { \
                 DDCK_DDSURFACEDESC *d = (DDCK_DDSURFACEDESC *)desc_raw; \
+                { char b[160]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::Lock enter surf=%p sz=%lu flg=0x%lX rect=%p", (unsigned)(VER), self, (unsigned long)d->dwSize, (unsigned long)flags, (void *)rect); ddck_trace_step(b); } \
                 DWORD w = 0, h = 0, pitch = 0; \
                 uint16_t *shadow = ddck_ensure_shadow(self, &w, &h, &pitch); \
                 if (shadow && d->dwSize >= sizeof(DDCK_DDSURFACEDESC)) { \
@@ -1278,6 +1381,7 @@ static void ddck_patch_tex2_vtable(void *tex)
                         g_ddck_surfaces[idx].lock_readonly = ((flags & DDCK_DDLOCK_READONLY) != 0u); \
                     } \
                     ddck_unlock(); \
+                    { char b[160]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::Lock ok surf=%p %lux%lu pitch=%lu shadow=%p", (unsigned)(VER), self, (unsigned long)w, (unsigned long)h, (unsigned long)pitch, (void *)shadow); ddck_trace_step(b); } \
                     return S_OK; \
                 } \
             } \
@@ -1311,7 +1415,9 @@ static void ddck_patch_tex2_vtable(void *tex)
                 } \
             } \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(9u, "SetColorKey", self); } \
             if (idx >= 0) { \
+                { char b[144]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::SetCK surf=%p has=%d(0x%X..0x%X) n=%lu", (unsigned)(VER), self, has_ck, (unsigned)low, (unsigned)high, (unsigned long)n_upload); ddck_trace_step(b); } \
                 for (i = 0; i < n_upload; i++) { \
                     ddck_upload_shadow(to_upload[i], \
                                        (PFN_DDCK_Surf_Lock)g_ddck_orig_DDS##VER##_Lock, \
@@ -1336,6 +1442,8 @@ static void ddck_patch_tex2_vtable(void *tex)
                 g_ddck_surfaces[idx].lock_readonly = 0; \
             } \
             ddck_unlock(); \
+            if (idx < 0) { ddck_trace_nonck_once(10u, "Unlock", self); } \
+            else { char b[128]; snprintf(b, sizeof(b), "CK-COMPAT DDS%u::Unlock surf=%p pending=%d ro=%d", (unsigned)(VER), self, pending, ro); ddck_trace_step(b); } \
             if (pending) { \
                 if (!ro) { \
                     return ddck_upload_shadow(self, \
