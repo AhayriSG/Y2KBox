@@ -154,7 +154,7 @@ The counters are diagnostic only. Enabling them adds atomic increments, so
 collect them in a separate attribution run; do not use an instrumented run for
 performance timing. For Windows XP workload attribution, set
 `Y2KBOX_X86_ACCESS_STATS=1` and optionally
-`Y2KBOX_X86_ACCESS_STATS_FILE=C:\\y2kbox-x86-access-stats.txt`, then exit
+`Y2KBOX_X86_ACCESS_STATS_FILE=C:\y2kbox-x86-access-stats.txt`, then exit
 Y2KBox to flush the counters.
 
 ## SSE2 TCG microbenchmark

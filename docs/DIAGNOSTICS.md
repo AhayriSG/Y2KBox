@@ -136,7 +136,7 @@ For investigating Windows TCG startup regressions around the x86 guest-memory ac
 
 ```bat
 set Y2KBOX_X86_ACCESS_STATS=1
-set Y2KBOX_X86_ACCESS_STATS_FILE=C:\\y2kbox-x86-access-stats.txt
+set Y2KBOX_X86_ACCESS_STATS_FILE=C:\y2kbox-x86-access-stats.txt
 y2kbox.exe
 ```
 
