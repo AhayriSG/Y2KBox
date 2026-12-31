@@ -47,7 +47,6 @@ void vcpu_profile_symbol_anchor(void)
 #define VCPU_PROF_TCG_STAT_COUNT 8U
 #define VCPU_PROF_FP_STAT_COUNT 7U
 #define VCPU_PROF_FP_INTERVAL_US 500000LL
-#define VCPU_PROF_MAX_FP_INTERVALS (VCPU_PROF_MAX_SECS * 2U)
 #define VCPU_PROF_STACK_SCAN_WORDS 64U
 #define VCPU_PROF_OS_CALLER_KEY_LEN 256U
 
@@ -100,9 +99,6 @@ typedef struct VcpuProfState {
     uint64_t tcg_last_exec_work;
     uint32_t tcg_last_sec;
     bool tcg_snapshot_started;
-    uint64_t fp_interval_delta[VCPU_PROF_MAX_FP_INTERVALS]
-                              [VCPU_PROF_FP_STAT_COUNT];
-    uint32_t fp_interval_ms[VCPU_PROF_MAX_FP_INTERVALS];
     uint64_t fp_last_count[VCPU_PROF_FP_STAT_COUNT];
     uint32_t fp_last_interval;
     bool fp_stats_enabled;
@@ -282,6 +278,14 @@ static void vcpu_profile_fp_stats_begin(VcpuProfState *st)
     st->fp_last_count[5] = stats.hsse_jit_fast;
     st->fp_last_count[6] = stats.mmx_instructions;
     st->fp_snapshot_started = true;
+    y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-PROF-FP-STATUS enabled=1 interval_ms=500 mmx=1"
+            " hx87_enabled=%u hx87_jit_enabled=%u"
+            " sse_fast_enabled=%u hsse_jit_enabled=%u\\n",
+            st->fp_hx87_enabled ? 1 : 0,
+            st->fp_hx87_jit_enabled ? 1 : 0,
+            st->fp_sse_fast_enabled ? 1 : 0,
+            st->fp_hsse_jit_enabled ? 1 : 0);
 }
 
 static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
@@ -317,44 +321,15 @@ static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
     current[5] = stats.hsse_jit_fast;
     current[6] = stats.mmx_instructions;
 
-    if (st->fp_last_interval < VCPU_PROF_MAX_FP_INTERVALS) {
-        uint32_t i = st->fp_last_interval;
+    {
+        uint64_t delta[VCPU_PROF_FP_STAT_COUNT];
         size_t n;
+        uint32_t elapsed_ms = interval_us / 1000 > UINT32_MAX
+                                  ? UINT32_MAX
+                                  : (uint32_t)(interval_us / 1000);
 
         for (n = 0; n < VCPU_PROF_FP_STAT_COUNT; n++) {
-            st->fp_interval_delta[i][n] = current[n] - st->fp_last_count[n];
-        }
-        st->fp_interval_ms[i] = interval_us / 1000 > UINT32_MAX
-                                    ? UINT32_MAX
-                                    : (uint32_t)(interval_us / 1000);
-    }
-
-    memcpy(st->fp_last_count, current, sizeof(current));
-    st->fp_last_interval = interval;
-}
-
-static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
-{
-    uint32_t i;
-
-    if (!st->fp_stats_enabled) {
-        return;
-    }
-
-    y2kbox_diag_log_printf_guaranteed(
-            "Y2KBOX-PROF-FP-STATUS enabled=1 interval_ms=500 mmx=1"
-            " hx87_enabled=%u hx87_jit_enabled=%u"
-            " sse_fast_enabled=%u hsse_jit_enabled=%u\n",
-            st->fp_hx87_enabled ? 1 : 0,
-            st->fp_hx87_jit_enabled ? 1 : 0,
-            st->fp_sse_fast_enabled ? 1 : 0,
-            st->fp_hsse_jit_enabled ? 1 : 0);
-
-    for (i = 0; i < VCPU_PROF_MAX_FP_INTERVALS; i++) {
-        const uint64_t *d = st->fp_interval_delta[i];
-
-        if (st->fp_interval_ms[i] == 0) {
-            continue;
+            delta[n] = current[n] - st->fp_last_count[n];
         }
         y2kbox_diag_log_printf_guaranteed(
                 "Y2KBOX-PROF-FP-INTERVAL interval=%u elapsed_ms=%u"
@@ -362,12 +337,15 @@ static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
                 " hx87_jit_fast=%" PRIu64
                 " sse_fast=%" PRIu64 " sse_soft=%" PRIu64
                 " hsse_jit_fast=%" PRIu64
-                " mmx_instructions=%" PRIu64 "\n",
-                i, st->fp_interval_ms[i], d[0], d[1], d[2],
-                d[3], d[4], d[5], d[6]);
+                " mmx_instructions=%" PRIu64 "\\n",
+                st->fp_last_interval, elapsed_ms,
+                delta[0], delta[1], delta[2], delta[3],
+                delta[4], delta[5], delta[6]);
     }
-}
 
+    memcpy(st->fp_last_count, current, sizeof(current));
+    st->fp_last_interval = interval;
+}
 static void vcpu_profile_print_tcg_sec(const VcpuProfState *st)
 {
     uint32_t sec, last = MIN(st->tcg_last_sec, VCPU_PROF_MAX_SECS - 1);
@@ -1341,7 +1319,6 @@ static void vcpu_profile_report(VcpuProfState *st)
     vcpu_dbghelp_init(&dh);
 
     vcpu_profile_print_tcg_sec(st);
-    vcpu_profile_print_fp_intervals(st);
 
     if (n == 0) {
         y2kbox_diag_log_printf_guaranteed(
