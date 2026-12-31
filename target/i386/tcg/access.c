@@ -8,6 +8,96 @@
 #include "exec/target_page.h"
 #include "access.h"
 
+/*
+ * Opt-in counters for attributing access_ptr() fallback traffic. These are
+ * deliberately disabled unless Y2KBOX_X86_ACCESS_STATS is set.
+ */
+enum {
+    ACCESS_STATS_FAST_P1,
+    ACCESS_STATS_FAST_P2,
+    ACCESS_STATS_CROSS_RAM,
+    ACCESS_STATS_NO_HADDR1,
+    ACCESS_STATS_NO_HADDR2,
+    ACCESS_STATS_PATH_COUNT,
+};
+
+static const unsigned access_stats_widths[] = { 1, 2, 4, 8 };
+static const char * const access_stats_path_names[] = {
+    "fast_p1", "fast_p2", "cross_ram", "no_haddr1", "no_haddr2",
+};
+static bool access_stats_enabled;
+static uint64_t access_stats[2][ARRAY_SIZE(access_stats_widths)]
+                            [ACCESS_STATS_PATH_COUNT];
+
+static bool access_stats_flag_enabled(const char *value)
+{
+    return value && value[0] != '\0' &&
+           strcmp(value, "0") != 0 &&
+           strcmp(value, "false") != 0 &&
+           strcmp(value, "no") != 0 &&
+           strcmp(value, "off") != 0;
+}
+
+static void access_stats_note(unsigned len, bool store, unsigned path)
+{
+    unsigned i;
+
+    if (unlikely(!access_stats_enabled)) {
+        return;
+    }
+    for (i = 0; i < ARRAY_SIZE(access_stats_widths); i++) {
+        if (access_stats_widths[i] == len) {
+            qatomic_inc(&access_stats[store][i][path]);
+            return;
+        }
+    }
+}
+
+static void access_stats_report(void)
+{
+    const char *path = getenv("Y2KBOX_X86_ACCESS_STATS_FILE");
+    FILE *fp = stderr;
+    bool close_fp = false;
+    unsigned op, width, p;
+
+    if (!access_stats_enabled) {
+        return;
+    }
+    if (path && path[0] != '\0') {
+        FILE *f = fopen(path, "w");
+        if (f) {
+            fp = f;
+            close_fp = true;
+        }
+    }
+
+    for (op = 0; op < 2; op++) {
+        for (width = 0; width < ARRAY_SIZE(access_stats_widths); width++) {
+            fprintf(fp, "Y2KBOX_X86_ACCESS_STATS op=%s width=%u",
+                    op ? "store" : "load", access_stats_widths[width]);
+            for (p = 0; p < ACCESS_STATS_PATH_COUNT; p++) {
+                fprintf(fp, " %s=%llu", access_stats_path_names[p],
+                        (unsigned long long)qatomic_read(
+                            &access_stats[op][width][p]));
+            }
+            fputc('\n', fp);
+        }
+    }
+    fflush(fp);
+    if (close_fp) {
+        fclose(fp);
+    }
+}
+
+static void __attribute__((constructor)) access_stats_init(void)
+{
+    access_stats_enabled =
+        access_stats_flag_enabled(getenv("Y2KBOX_X86_ACCESS_STATS"));
+    if (access_stats_enabled) {
+        atexit(access_stats_report);
+    }
+}
+
 
 void access_prepare_mmu(X86Access *ret, CPUX86State *env,
                         vaddr vaddr, unsigned size,
@@ -53,7 +143,7 @@ void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
     access_prepare_mmu(ret, env, vaddr, size, type, mmu_idx, ra);
 }
 
-static void *access_ptr(X86Access *ac, vaddr addr, unsigned len)
+static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
 {
     vaddr offset = addr - ac->vaddr;
 
@@ -61,6 +151,7 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len)
 
     /* No haddr means probe_access wants to force slow path */
     if (!ac->haddr1) {
+        access_stats_note(len, store, ACCESS_STATS_NO_HADDR1);
         return NULL;
     }
 
@@ -69,6 +160,7 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len)
     return ac->haddr1 + offset;
 #else
     if (likely(len <= ac->size1 && offset <= ac->size1 - len)) {
+        access_stats_note(len, store, ACCESS_STATS_FAST_P1);
         return ac->haddr1 + offset;
     }
     assert(len <= ac->size && offset <= ac->size - len);
@@ -78,15 +170,18 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len)
      * otherwise fall back to slow accesses.
      */
     if (likely(offset >= ac->size1 && ac->haddr2)) {
+        access_stats_note(len, store, ACCESS_STATS_FAST_P2);
         return ac->haddr2 + (offset - ac->size1);
     }
+    access_stats_note(len, store, ac->haddr2 ? ACCESS_STATS_CROSS_RAM :
+                      ACCESS_STATS_NO_HADDR2);
     return NULL;
 #endif
 }
 
 uint8_t access_ldb(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint8_t));
+    void *p = access_ptr(ac, addr, sizeof(uint8_t), false);
 
     if (likely(p)) {
         return ldub_p(p);
@@ -96,7 +191,7 @@ uint8_t access_ldb(X86Access *ac, vaddr addr)
 
 uint16_t access_ldw(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint16_t));
+    void *p = access_ptr(ac, addr, sizeof(uint16_t), false);
 
     if (likely(p)) {
         return lduw_le_p(p);
@@ -106,7 +201,7 @@ uint16_t access_ldw(X86Access *ac, vaddr addr)
 
 uint32_t access_ldl(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint32_t));
+    void *p = access_ptr(ac, addr, sizeof(uint32_t), false);
 
     if (likely(p)) {
         return ldl_le_p(p);
@@ -116,7 +211,7 @@ uint32_t access_ldl(X86Access *ac, vaddr addr)
 
 uint64_t access_ldq(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint64_t));
+    void *p = access_ptr(ac, addr, sizeof(uint64_t), false);
 
     if (likely(p)) {
         return ldq_le_p(p);
@@ -126,7 +221,7 @@ uint64_t access_ldq(X86Access *ac, vaddr addr)
 
 void access_stb(X86Access *ac, vaddr addr, uint8_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint8_t));
+    void *p = access_ptr(ac, addr, sizeof(uint8_t), true);
 
     if (likely(p)) {
         stb_p(p, val);
@@ -137,7 +232,7 @@ void access_stb(X86Access *ac, vaddr addr, uint8_t val)
 
 void access_stw(X86Access *ac, vaddr addr, uint16_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint16_t));
+    void *p = access_ptr(ac, addr, sizeof(uint16_t), true);
 
     if (likely(p)) {
         stw_le_p(p, val);
@@ -148,7 +243,7 @@ void access_stw(X86Access *ac, vaddr addr, uint16_t val)
 
 void access_stl(X86Access *ac, vaddr addr, uint32_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint32_t));
+    void *p = access_ptr(ac, addr, sizeof(uint32_t), true);
 
     if (likely(p)) {
         stl_le_p(p, val);
@@ -159,7 +254,7 @@ void access_stl(X86Access *ac, vaddr addr, uint32_t val)
 
 void access_stq(X86Access *ac, vaddr addr, uint64_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint64_t));
+    void *p = access_ptr(ac, addr, sizeof(uint64_t), true);
 
     if (likely(p)) {
         stq_le_p(p, val);
