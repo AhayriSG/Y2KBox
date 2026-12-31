@@ -134,6 +134,15 @@ void access_prepare_mmu(X86Access *ret, CPUX86State *env,
 #endif
         }
     }
+
+    /*
+     * Precompute the last valid offset for each access width once per
+     * prepared block, keeping subtraction out of the access_ptr() hot path.
+     */
+    ret->size1_limit[0] = ret->size1 >= 1 ? ret->size1 - 1 : -1;
+    ret->size1_limit[1] = ret->size1 >= 2 ? ret->size1 - 2 : -1;
+    ret->size1_limit[2] = ret->size1 >= 4 ? ret->size1 - 4 : -1;
+    ret->size1_limit[3] = ret->size1 >= 8 ? ret->size1 - 8 : -1;
 }
 
 void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
@@ -146,8 +155,10 @@ void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
 static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
 {
     vaddr offset = addr - ac->vaddr;
+    int32_t first_page_limit;
 
     assert(addr >= ac->vaddr);
+    assert(len <= ac->size && offset <= ac->size - len);
 
     /* No haddr means probe_access wants to force slow path */
     if (!ac->haddr1) {
@@ -159,10 +170,31 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
     assert(len <= ac->size1 && offset <= ac->size1 - len);
     return ac->haddr1 + offset;
 #else
-    if (likely(offset <= ac->size1 && len <= ac->size1 - offset)) {
+    /*
+     * The access helpers use fixed 1/2/4/8-byte widths. Their safe
+     * first-page limits were prepared once in access_prepare_mmu().
+     */
+    switch (len) {
+    case 1:
+        first_page_limit = ac->size1_limit[0];
+        break;
+    case 2:
+        first_page_limit = ac->size1_limit[1];
+        break;
+    case 4:
+        first_page_limit = ac->size1_limit[2];
+        break;
+    case 8:
+        first_page_limit = ac->size1_limit[3];
+        break;
+    default:
+        first_page_limit = len <= ac->size1
+                               ? ac->size1 - len : -1;
+        break;
+    }
+    if (likely((int32_t)offset <= first_page_limit)) {
         return ac->haddr1 + offset;
     }
-    assert(len <= ac->size && offset <= ac->size - len);
     /*
      * If the address is not naturally aligned, it might span both pages.
      * Only return ac->haddr2 if the area is entirely within the second page,
