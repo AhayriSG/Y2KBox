@@ -34,6 +34,8 @@ typedef struct VmsvgaBqlSyncOps {
     uint32_t (*load_acq_lockless_sync_inflight)(void *opaque);
     void (*memory_barrier)(void *opaque);
     void (*cpu_relax_fn)(void *opaque);
+    void (*notify_bql_released)(void *opaque);
+    void (*wait_bql_released)(void *opaque);
     bool (*save_and_clear_engaged_in_io)(void *opaque);
     void (*restore_engaged_in_io)(void *opaque, bool saved);
 } VmsvgaBqlSyncOps;
@@ -102,6 +104,9 @@ static inline void vmsvga_bql_release_finish_with_ops(
     ops->store_device_lock_owned(opaque, false);
     ops->store_rel_bql_released(opaque, false);
     ops->device_unlock(opaque);
+    if (ops->notify_bql_released != NULL) {
+        ops->notify_bql_released(opaque);
+    }
     ops->bql_lock_fn(opaque);
     ops->restore_engaged_in_io(opaque, saved_engaged);
 }
@@ -143,18 +148,45 @@ static inline void vmsvga_bql_lockless_sync_leave_with_ops(
 }
 
 /*
+ * Wait (without holding BQL or bumping io_waiters) until the active
+ * BQL-released FIFO pass finishes or teardown closes the fast-path.
+ *
+ * Reuses the lockless_sync_inflight Dekker gate so teardown cannot destroy
+ * the waiter's condition variable or mutex while a vCPU is waiting.
+ * Returns true if the caller entered the gate and waited.
+ */
+static inline bool vmsvga_bql_wait_released_with_ops(
+    const VmsvgaBqlSyncOps *ops, void *opaque)
+{
+    if (ops->wait_bql_released == NULL) {
+        return false;
+    }
+    if (!vmsvga_bql_lockless_sync_try_enter_with_ops(ops, opaque)) {
+        return false;
+    }
+    ops->wait_bql_released(opaque);
+    vmsvga_bql_lockless_sync_leave_with_ops(ops, opaque);
+    return true;
+}
+
+/*
  * Permanently close the lockless SVGA_REG_SYNC fast-path and BQL-release path
  * during device unrealize/teardown (called under BQL).
  *
- * Acquires and releases device_lock to ensure no BQL-released worker is active,
- * then waits for any in-flight lockless SVGA_REG_SYNC fast-path callers to
- * finish before fifo_bh and device_lock are destroyed.
+ * Wakes any SVGA_REG_BUSY waiters, acquires and releases device_lock to ensure
+ * no BQL-released worker is active, then waits for any in-flight lockless
+ * callers (SYNC or busy-wait) to finish before fifo_bh, busy_wait_cond,
+ * busy_wait_lock, and device_lock are destroyed.
  */
 static inline void vmsvga_bql_teardown_close_with_ops(
     const VmsvgaBqlSyncOps *ops, void *opaque, bool lock_initialized)
 {
     ops->store_rel_sync_fast_closed(opaque, true);
     ops->memory_barrier(opaque);
+
+    if (lock_initialized && ops->notify_bql_released != NULL) {
+        ops->notify_bql_released(opaque);
+    }
 
     if (lock_initialized) {
         vmsvga_bql_io_lock_with_ops(ops, opaque);
