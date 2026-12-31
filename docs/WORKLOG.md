@@ -4087,3 +4087,18 @@ specific PR result.
   - Ran `xp/bench/run_concurrency_verify.sh` locally: all T33b concurrency layers (std, ASan+UBSan, TSan) passed.
   - Verified all new `printf`/`snprintf` format strings with native `gcc -O2 -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wsign-compare`.
   - Windows QEMU and Guest Tools binaries are built and verified by GitHub Actions CI (MinGW cross-compilers are not installed in this sandbox).
+
+### Session 226: Pro Evolution Soccer 3 — eliminate cross-page `goto_tb` exit storm and enable serial `code_bitmap` fast-reject
+
+- **Owner verification & new diagnostic evidence (`Y2KBox-logs/Pro Evolution Soccer 3/1e785fd/`):**
+  - Owner confirmed `1e785fd` fixed the heavy-player slowdown (`161349-slowdownissuefixed.log.gz` and `161451-slowdownissuefixed.log.gz`: smooth 53–58 FPS with up to ~500 draws/frame), while the occasional single-frame stutter remained (`161337-majorstutterframe.log.gz`, `sec=4`, `max_kc=1,372,899`, ~345 ms).
+  - The new `1e785fd` TCG exit/invalidation counters immediately pinpointed two major TCG hot-path bottlenecks:
+    1. **Cross-page `goto_tb` chaining storm (`xpage`):** Even in steady gameplay (`161349` / `161451`), `xpage` fired `71,280..114,787/s` (`60–72%` of all `tb_exec_work`). During `161337 sec=4` (the 345 ms stutter), `xpage` spiked 6x to **`363,530/s`** (`+304k` above baseline, `90%` of all `tb_exec_work`) alongside `tb_gen=1,904` (`32.8 ms` total) and `0x12d9bb90` (x87 polyphase audio synthesis loop), pushing `qemu_c` up `+120 ms` in that single frame. Because `target/i386/tcg/translate.c:gen_jmp_rel()` emitted `goto_tb` + `exit_tb` for same-page targets even when `new_pc` was a page-crossing instruction near the end of the page, system-mode `cpu_exec_loop()` (`tb_page_addr1(tb) != -1`) refused to chain the jump, leaving the `goto_tb` slot permanently unpatched.
+    2. **Disabled lockless `code_bitmap` fast-reject (`inv_reject=0`):** Across all three 5 s captures, `inv_reject` was `0` while `inv_lock` ran `143,966..177,704` times with `inv_hit=0` (up to ~`5.3%` of vCPU samples in `161349`), because `tcg_init_machine()` sets `mttcg_enabled = ON_OFF_AUTO_ON` on x86-64 hosts even for `-smp 1`, making `!qemu_tcg_mttcg_enabled()` in `tb_invalidate_phys_range_fast()` always false.
+- **Changes implemented (`c692d305`):**
+  - `target/i386/tcg/translate.c`, `target/i386/tcg/decode-new.c.inc`: Shared `X86_MAX_INSN_LENGTH` (`15`) and routed system-mode `gen_jmp_rel()` targets in the final `X86_MAX_INSN_LENGTH` bytes of a page (`>= TARGET_PAGE_SIZE - X86_MAX_INSN_LENGTH`, when `CF_NO_GOTO_PTR` is clear) through `gen_eob(s, DISAS_JUMP)` (`tcg_gen_lookup_and_goto_ptr_state`), keeping page-crossing loops inside JIT via the inline 2-way `tb_jmp_cache` (already flushed on full, nonglobal/CR3, and single-page/range TLB invalidations).
+  - `accel/tcg/tb-maint.c`: Switched `tb_invalidate_phys_range_fast()`'s lockless fast-reject guard from `!qemu_tcg_mttcg_enabled()` to `cpu && cpu_in_serial_context(cpu)` (`!CF_PARALLEL` or exclusive context), matching `tb_flush__exclusive_or_serial()`.
+  - `xp/guest-tools/y2kbox_d3d_perf.c`: Added a separate one-shot `tag=hitch` user-module refresh on first `hitch3x > 0` and restored `g_d3d8_umod_seen_count` + retried on transient zero-wait trace mutex busy (`0xE0000001`).
+- **Verification:**
+  - Ran `git diff --check`, `python3 -m unittest xp/guest-tools/test_guest_tools.py`, and `xp/bench/run_concurrency_verify.sh` locally: all T33b concurrency layers (std, ASan+UBSan, TSan) and Guest Tools ISO tests passed.
+  - Windows QEMU and Guest Tools builds/tests run in GitHub Actions CI (MinGW cross-compilers are not installed in this sandbox).
