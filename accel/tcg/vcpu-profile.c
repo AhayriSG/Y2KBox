@@ -345,8 +345,7 @@ static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
             st->fp_sse_fast_enabled ? 1 : 0,
             st->fp_hsse_jit_enabled ? 1 : 0);
 
-    for (i = 0; i < MIN(st->fp_last_interval,
-                        VCPU_PROF_MAX_FP_INTERVALS); i++) {
+    for (i = 0; i < VCPU_PROF_MAX_FP_INTERVALS; i++) {
         const uint64_t *d = st->fp_interval_delta[i];
 
         if (st->fp_interval_ms[i] == 0 ||
