@@ -96,7 +96,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     }
                     ImGui::TextWrapped("Tip: choose Custom setup and deselect everything except the SVGA Driver to avoid installing unnecessary VMware background services.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("6. (Recommended) Install Y2KBox Guest Tools once: open Settings > Display, click Insert Y2KBox Guest Tools Disc, then run Y2KBoxTools.exe inside Windows XP. Guest Tools do more than select a GPU identity: they help eligible games recognize hardware acceleration and include targeted Direct3D 8/9 and 8-bpp DirectDraw compatibility fixes, plus optional graphics diagnostics. They work alongside the VMware SVGA II driver and do not replace it. Update Guest Tools whenever you update Y2KBox. You can change GPU identity profiles at any time under Settings > Display.");
+                    ImGui::TextWrapped("6. (Recommended) Install Y2KBox Guest Tools once: open Settings > Display, click Insert Y2KBox Guest Tools Disc, then run Y2KBoxTools.exe inside Windows XP. Guest Tools do more than select a GPU identity: they help eligible games recognize hardware acceleration and include targeted Direct3D 6 color-keyed texture, Direct3D 8/9, and 8-bpp DirectDraw compatibility fixes, plus optional graphics diagnostics. They work alongside the VMware SVGA II driver and do not replace it. Update Guest Tools whenever you update Y2KBox. You can change GPU identity profiles at any time under Settings > Display.");
                     ImGui::EndChild();
                     ImGui::EndTabItem();
                 }

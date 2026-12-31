@@ -38,6 +38,7 @@ echo "[guest-tools] Compiling y2kbox_gpu.dll with $CC..."
     "$SCRIPT_DIR/y2kbox_ddraw_trace.c" \
     "$SCRIPT_DIR/y2kbox_ddraw_p8_compat.c" \
     "$SCRIPT_DIR/y2kbox_ddraw_p8_surface.c" \
+    "$SCRIPT_DIR/y2kbox_ddraw_ck_compat.c" \
     "$SCRIPT_DIR/y2kbox_d3d8_vsconst.c" \
     "$OUT_DIR/y2kbox_d3d_perf.o" \
     "$SCRIPT_DIR/y2kbox_vmport_client.c" \
@@ -127,6 +128,13 @@ Additional Direct3D 8 compatibility:
 - This has helped resolve graphical issues in games such as Pro Evolution
   Soccer 3. The fix applies to eligible VMware SVGA HAL devices; it is not a
   game-specific patch or a replacement for the VMware display driver.
+
+Additional Direct3D 6 color-keyed texture compatibility:
+- On eligible VMware SVGA DirectDraw HAL adapters, the helper handles
+  color-keyed managed textures used by Direct3D 6 games. It preserves the
+  guest-facing R5G6B5 format and color-key metadata while using compatible
+  A1R5G5B5 backing and alpha testing so affected textures can be rendered
+  correctly by the VMware SVGA3D path.
 
 Additional DirectDraw 8-bpp compatibility:
 - On active VMware SVGA DirectDraw HAL adapters in 8-bpp palettized modes, the
