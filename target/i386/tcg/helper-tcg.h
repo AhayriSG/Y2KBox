@@ -139,6 +139,7 @@ typedef struct X86FPPathStats {
     uint64_t sse_fast;
     uint64_t sse_soft;
     uint64_t hsse_jit_fast;
+    uint64_t mmx_instructions;
 } X86FPPathStats;
 
 bool x86_fp_path_stats_get(X86FPPathStats *stats);
