@@ -415,9 +415,10 @@ static uint32_t hx87_epoch_gen;
  *   Y2KBOX_NO_HX87_JIT=1  disables only the 30-op host-x87 JIT trampolines
  *                         while leaving C-helper host-x87 and SSE2 active.
  *   Y2KBOX_NO_SSE_FAST=1  disables native host-SSE2 fast paths ONLY.
- *   Y2KBOX_FP_PATH_STATS=1 enables opt-in execution-path counters printed on
- *                         process exit (to Y2KBOX_FP_PATH_STATS_FILE or stderr)
- *                         so tests can verify which path actually executed.
+ *   Host x87/SSE/JIT/MMX path counters are always active for Windows TCG
+ *   Detailed-capture interval logging. Y2KBOX_FP_PATH_STATS=1 additionally
+ *   prints the cumulative process-exit summary (to Y2KBOX_FP_PATH_STATS_FILE
+ *   or stderr) for targeted tests.
  */
 static bool hx87_off;
 static bool hx87_jit_off;
@@ -425,7 +426,7 @@ static bool hx87_jit_active;
 static bool sse_fast_off;
 static bool hsse_jit_off;
 static bool hsse_jit_active;
-static bool fp_path_stats_on;
+static bool fp_path_stats_report_on;
 static uint64_t fp_hx87_fast_hits;
 static uint64_t fp_hx87_jit_fast_hits;
 static uint64_t fp_hx87_soft_hits;
@@ -472,7 +473,7 @@ static void fp_path_stats_report(void)
     FILE *fp = stderr;
     bool close_fp = false;
 
-    if (!fp_path_stats_on) {
+    if (!fp_path_stats_report_on) {
         return;
     }
     path = getenv("Y2KBOX_FP_PATH_STATS_FILE");
@@ -578,8 +579,8 @@ static void __attribute__((constructor)) hx87_init(void)
     hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
     sse_fast_off = fp_env_flag_enabled(no_sse);
     hsse_jit_off = fp_env_flag_enabled(no_hsse_jit);
-    fp_path_stats_on = fp_env_flag_enabled(getenv("Y2KBOX_FP_PATH_STATS"));
-    if (fp_path_stats_on) {
+    fp_path_stats_report_on = fp_env_flag_enabled(getenv("Y2KBOX_FP_PATH_STATS"));
+    if (fp_path_stats_report_on) {
         atexit(fp_path_stats_report);
     }
 }
