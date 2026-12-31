@@ -4047,3 +4047,23 @@ The owner-requested game verification is recorded here rather than duplicated
 in the Guest Tools technical README. The README retains the implementation
 description and source map; this worklog is the canonical record of the
 specific PR result.
+
+### Session 224: Pro Evolution Soccer 3 — VMVGA BQL bounce reduction and lockless `SVGA_REG_BUSY`
+
+- **Problem & evidence (`Y2KBox-logs/Pro Evolution Soccer 3/9cafe20/`):**
+  - **Low FPS with many players (`y2kbox-log-20261231-131402-slowdownlowfps.log.gz`, 2.40 s, 44–49 FPS, 100% guest CPU `pk=843 pu=156`):**
+    - `vmsvga_fifo_run_impl()` bounced BQL release/reacquire **2,481 times** (`1,034/s`): `1,542` (`62.2%`) caused by `SVGA_3D_CMD_SETLIGHTDATA` (`1053`), `828` (`33.4%`) by `SVGA_CMD_FENCE` (`30`, with `irq_mask=0x00000000`), and `111` (`4.5%`) by `SVGA_3D_CMD_INVALIDATE_GB_SURFACE` (`1106`).
+    - `SVGA_REG_BUSY` (`pio_port=0xc5b1 dir=in`) executed `862` times (`359/s`), taking `147.4 ms` (`171 us` avg, `6.1%` of wall time) while acquiring BQL, bumping `io_waiters`, aborting the in-flight FIFO pass, blocking on `s->device_lock` (`ntdll.dll!memset+0x3300<-qemu_mutex_lock_impl` jumped from `3.81%` to `7.10%`), and running FIFO work synchronously on the vCPU thread.
+    - `majorstutter.log` (5.11 s) showed the same BQL pattern: `3,310` bounces (`1,704` `SETLIGHTDATA`, `1,329` `SVGA_CMD_FENCE`, `277` `INVALIDATE_GB_SURFACE`) and `1,315` `SVGA_REG_BUSY` reads taking `218.5 ms` (`166 us` avg).
+  - **Single-frame major stutter (`y2kbox-log-20261231-131314-majorstutter.log.gz`, `t=5184437..5185437`):**
+    - One 364 ms frame hitch (`y2kbox-telem-frameq n=39 p50_kc=65008 max_kc=1420229 hitch2x=1 hitch3x=1`; `dxvk.upload_buffer_flush_draw max_us=361962`, which measures inter-call intervals via `qemu_perf_stats_mark_slow()` rather than upload duration).
+    - During that window the host remained responsive (`cpu.exec max_us=5.7 ms`, `vmvga.fifo_run max_us=1.8 ms`, `audio.sdl_callback_gap max_us=20.0 ms`, `0` FIFO stalls, `0` readback waits), while guest user-mode CPU jumped from `123..156 ms` to `437 ms` with CPL3 hot PCs at `0x12a0bb70..0x12a0bb90` (absent from `slowdownlowfps.log`). No speculative change was added for that guest user-mode pause.
+- **Root-cause fix (2 files):**
+  - `hw/display/vmware_vga_3d.c`: Allowed `SVGA_3D_CMD_SETMATERIAL`, `SVGA_3D_CMD_SETLIGHTDATA`, `SVGA_3D_CMD_SETLIGHTENABLED`, and `SVGA_3D_CMD_SETCLIPPLANE` in `vmsvga3d_fifo_cmd_allows_bql_release()` (all four are pure `VMSVGA3DContext` updates with no guest memory, GART, IRQ, or DXVK calls).
+  - `hw/display/vmware_vga.c`:
+    - Kept `bql_released` active across `SVGA_CMD_FENCE` when already BQL-released, `!s->gart_txn_active && !s->gart_iommu_dirty`, and none of `ANY_FENCE | FENCE_GOAL | FIFO_PROGRESS` are unmasked in `s->irq_mask`; guarded the truncated-fence `SVGA_FIFO_STOP` rewind write with `!s->fifo_stop_deferred`; used `qatomic_store_release` for `SVGA_FIFO_FENCE` and `qatomic_read` for `SVGA_FIFO_FENCE_GOAL`.
+    - Added a teardown-safe lockless `SVGA_REG_BUSY` fast-path in `vmsvga_io_read(SVGA_VALUE_PORT)` returning `1` when `bql_released` is active (reusing `vmsvga_bql_lockless_sync_try_enter_with_ops()` / `leave`).
+- **Expected impact from log traces:** Reduces FIFO BQL release/reacquire bounces by `95.5%` in `slowdownlowfps.log` (`2,481 -> 111`) and `91.6%` in `majorstutter.log` (`3,310 -> 277`), and eliminates `SVGA_REG_BUSY` aborts/BQL waits during active BQL-released FIFO execution.
+- **Verification:**
+  - Ran `xp/bench/run_concurrency_verify.sh`: all T33b concurrency verification layers passed (including `test_vmsvga_bql_concurrency`, `test_vmsvga_fifo_sync`, `test_sdl2_lifecycle_concurrency`, `test_vmsvga_buffer_ring`, `test_vmsvga_screen_present`, and `test_vmsvga_vgpu9_legacy`).
+  - No local QEMU build run (per `AGENTS.md`); Windows XP runtime re-test of both PES3 slowdown and single-frame stutter requested.
