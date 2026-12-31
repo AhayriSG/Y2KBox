@@ -281,7 +281,7 @@ static void vcpu_profile_fp_stats_begin(VcpuProfState *st)
     y2kbox_diag_log_printf_guaranteed(
             "Y2KBOX-PROF-FP-STATUS enabled=1 interval_ms=500 mmx=1"
             " hx87_enabled=%u hx87_jit_enabled=%u"
-            " sse_fast_enabled=%u hsse_jit_enabled=%u\\n",
+            " sse_fast_enabled=%u hsse_jit_enabled=%u\n",
             st->fp_hx87_enabled ? 1 : 0,
             st->fp_hx87_jit_enabled ? 1 : 0,
             st->fp_sse_fast_enabled ? 1 : 0,
@@ -337,7 +337,7 @@ static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
                 " hx87_jit_fast=%" PRIu64
                 " sse_fast=%" PRIu64 " sse_soft=%" PRIu64
                 " hsse_jit_fast=%" PRIu64
-                " mmx_instructions=%" PRIu64 "\\n",
+                " mmx_instructions=%" PRIu64 "\n",
                 st->fp_last_interval, elapsed_ms,
                 delta[0], delta[1], delta[2], delta[3],
                 delta[4], delta[5], delta[6]);
@@ -346,6 +346,7 @@ static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
     memcpy(st->fp_last_count, current, sizeof(current));
     st->fp_last_interval = interval;
 }
+
 static void vcpu_profile_print_tcg_sec(const VcpuProfState *st)
 {
     uint32_t sec, last = MIN(st->tcg_last_sec, VCPU_PROF_MAX_SECS - 1);
