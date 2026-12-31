@@ -4067,3 +4067,23 @@ specific PR result.
 - **Verification:**
   - Ran `xp/bench/run_concurrency_verify.sh`: all T33b concurrency verification layers passed (including `test_vmsvga_bql_concurrency`, `test_vmsvga_fifo_sync`, `test_sdl2_lifecycle_concurrency`, `test_vmsvga_buffer_ring`, `test_vmsvga_screen_present`, and `test_vmsvga_vgpu9_legacy`).
   - No local QEMU build run (per `AGENTS.md`); Windows XP runtime re-test of both PES3 slowdown and single-frame stutter requested.
+
+### Session 225: Pro Evolution Soccer 3 — remove `SVGA_REG_BUSY` spin storm and extend stutter diagnostics
+
+- **Follow-up evidence (`Y2KBox-logs/Pro Evolution Soccer 3/d4922e4/`):**
+  - Keeping `231461e`'s BQL-free FIFO whitelist (`SETMATERIAL`, `SETLIGHTDATA`, `SETLIGHTENABLED`, `SETCLIPPLANE`, and masked `SVGA_CMD_FENCE`) cut FIFO BQL bounces by ~95% and increased PES3 draw throughput by ~54% (`26.2k -> 38.7k..40.4k draws/s`), but `231461e`'s lockless `SVGA_REG_BUSY` return-1 shortcut caused a severe guest spin storm whenever the main thread held `s->device_lock` without BQL (including `vmsvga3d_screen_target_async_poll_present_impl()`, up to `3.05 ms`):
+    - `0xc5b1 in` (`SVGA_REG_BUSY`): `1,885 -> 115,737` per 5 s (`61.5x`, `80.4 ms`, `max_us=3,250`).
+    - `0xc5b0 out` (`SVGA_INDEX_PORT`): `5,742 -> 120,703` per 5 s (`21x`).
+    - `0x007e out` (`hal.dll` VAPIC IRQL raise/lower around each busy read) and `tcg.cpu_interrupt`: `+114k` each per 5 s (exact 1:1 with `SVGA_REG_BUSY`).
+    - `tcg.mmio_bql_wait`: `213k -> 785k` per 5 s (`3.7x`); `tcg.tb_exec_work`: `635k -> 1,440k` per 5 s (`+805k` extra TB exits).
+  - An earlier attempt (`5fc9b9d`) to block `SVGA_REG_BUSY` on a host condvar regressed frame pacing (unlimited game speed) and was reverted (`f6b098b` / `244d6cf`).
+  - Meanwhile, the recurring single-frame hitch (`y2kbox-log-20261231-135736-majorstutterframe.log.gz`, `sec=2`, `max_kc=1,348,467`, ~345 ms) still showed `cpl3` jumping `18.4% -> 30.5%` at dynamic 64 KiB-aligned `+0xbb90` (`0x12a0bb90` / `0x1373bb90`), `ucrtbase!_intrinsic_setjmpex` appearing, and `tb_exec_work` exploding `+316k..+355k` with only `tb_gen=78`, but existing host/guest diagnostics lacked user-mode module mapping, per-second hot PCs, TB/SMC exit counters, and guest instruction bytes.
+- **Changes implemented:**
+  - `hw/display/vmware_vga.c`: Removed the lockless `SVGA_REG_BUSY` return-1 fast-path in `vmsvga_io_read()` so `SVGA_REG_BUSY` uses the proven `9cafe20` path (preserving PES3's 60 FPS pacing and eliminating the +114k/5s spin/VAPIC/interrupt/BQL storm) while keeping 100% of `231461e`'s BQL-free FIFO whitelist and lockless `SVGA_REG_SYNC`.
+  - `include/qemu/perf-stats.h`, `util/perf-stats.c`, `accel/tcg/cpu-exec.c`, `accel/tcg/tb-maint.c`: Added 8 zero-overhead-when-inactive work counters (`tcg.tb_exit_cross_page`, `tcg.tb_exit_requested`, `tcg.tb_exit_unlinked`, `tcg.longjmp`, `tcg.tb_inv_fast_reject`, `tcg.tb_inv_fast_lock`, `tcg.tb_inv_fast_hit`, `tcg.smc_self_mod`).
+  - `accel/tcg/vcpu-profile.c`: Added `Y2KBOX-PROF-TCG-EXIT-SEC`, `top_nonjit` in `Y2KBOX-PROF-SEC`, TB metadata (`tb_pc`/`tb_size`/`icount`/`xpage`/`cflags`) in `Y2KBOX-PROF-JIT`, per-second top 3 guest PCs (`Y2KBOX-PROF-JIT-SEC`), and bounded 32-byte guest RAM instruction dumps (`Y2KBOX-PROF-JIT-BYTES`) via `RAMBLOCK_FOREACH` under RCU clipped to a 4 KiB page.
+  - `xp/guest-tools/y2kbox_d3d_perf.c`, `xp/guest-tools/build_guest_tools.sh`: Added bounded, deduplicated Toolhelp32 user-mode module inventory (`umod` / `umod-map`) emitted at initial D3D8 trace and refreshed once in-game (`seq >= 60` or first `hitch3x > 0`).
+- **Verification:**
+  - Ran `xp/bench/run_concurrency_verify.sh` locally: all T33b concurrency layers (std, ASan+UBSan, TSan) passed.
+  - Verified all new `printf`/`snprintf` format strings with native `gcc -O2 -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wsign-compare`.
+  - Windows QEMU and Guest Tools binaries are built and verified by GitHub Actions CI (MinGW cross-compilers are not installed in this sandbox).
