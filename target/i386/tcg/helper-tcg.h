@@ -126,6 +126,23 @@ static inline void do_end_instruction(CPUX86State *env)
     env->hflags &= ~HF_INHIBIT_IRQ_MASK;
     env->eflags &= ~HF_RF_MASK;
 }
+/* Opt-in host floating-point execution-path counters (fpu_helper.c). */
+typedef struct X86FPPathStats {
+    bool enabled;
+    bool hx87_enabled;
+    bool hx87_jit_enabled;
+    bool sse_fast_enabled;
+    bool hsse_jit_enabled;
+    uint64_t hx87_fast;
+    uint64_t hx87_soft;
+    uint64_t hx87_jit_fast;
+    uint64_t sse_fast;
+    uint64_t sse_soft;
+    uint64_t hsse_jit_fast;
+} X86FPPathStats;
+
+bool x86_fp_path_stats_get(X86FPPathStats *stats);
+
 /* fpu_helper.c (host-x87 & host-SSE2 JIT trampoline controls & stats) */
 bool x86_hx87_jit_enabled(void);
 void x86_hx87_jit_set_active(bool active);

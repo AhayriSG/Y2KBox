@@ -433,6 +433,27 @@ static uint64_t fp_sse_fast_hits;
 static uint64_t fp_hsse_jit_fast_hits;
 static uint64_t fp_sse_soft_hits;
 
+bool x86_fp_path_stats_get(X86FPPathStats *stats)
+{
+    memset(stats, 0, sizeof(*stats));
+    if (!fp_path_stats_on) {
+        return false;
+    }
+
+    stats->enabled = true;
+    stats->hx87_enabled = !hx87_off;
+    stats->hx87_jit_enabled = hx87_jit_active;
+    stats->sse_fast_enabled = !sse_fast_off;
+    stats->hsse_jit_enabled = hsse_jit_active;
+    stats->hx87_fast = qatomic_read(&fp_hx87_fast_hits);
+    stats->hx87_soft = qatomic_read(&fp_hx87_soft_hits);
+    stats->hx87_jit_fast = qatomic_read(&fp_hx87_jit_fast_hits);
+    stats->sse_fast = qatomic_read(&fp_sse_fast_hits);
+    stats->sse_soft = qatomic_read(&fp_sse_soft_hits);
+    stats->hsse_jit_fast = qatomic_read(&fp_hsse_jit_fast_hits);
+    return true;
+}
+
 static bool fp_env_flag_enabled(const char *val)
 {
     if (!val || val[0] == '\0') {

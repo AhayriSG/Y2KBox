@@ -30,6 +30,7 @@ void vcpu_profile_symbol_anchor(void)
 #include "hw/core/cpu.h"
 #include "system/tcg.h"
 #include "tcg/tcg.h"
+#include "target/i386/tcg/helper-tcg.h"
 #include "exec/translation-block.h"
 #include "qemu/atomic.h"
 #include "qemu/rcu.h"
@@ -44,6 +45,9 @@ void vcpu_profile_symbol_anchor(void)
 #define VCPU_PROF_DBGHELP_DISP_BUCKET UINT64_C(0x100)
 #define VCPU_PROF_MAX_EXEC_SECS 16U
 #define VCPU_PROF_TCG_STAT_COUNT 8U
+#define VCPU_PROF_FP_STAT_COUNT 6U
+#define VCPU_PROF_FP_INTERVAL_US 500000LL
+#define VCPU_PROF_MAX_FP_INTERVALS (VCPU_PROF_MAX_SECS * 2U)
 #define VCPU_PROF_STACK_SCAN_WORDS 64U
 #define VCPU_PROF_OS_CALLER_KEY_LEN 256U
 
@@ -96,6 +100,17 @@ typedef struct VcpuProfState {
     uint64_t tcg_last_exec_work;
     uint32_t tcg_last_sec;
     bool tcg_snapshot_started;
+    uint64_t fp_interval_delta[VCPU_PROF_MAX_FP_INTERVALS]
+                              [VCPU_PROF_FP_STAT_COUNT];
+    uint32_t fp_interval_ms[VCPU_PROF_MAX_FP_INTERVALS];
+    uint64_t fp_last_count[VCPU_PROF_FP_STAT_COUNT];
+    uint32_t fp_last_interval;
+    bool fp_stats_enabled;
+    bool fp_hx87_enabled;
+    bool fp_hx87_jit_enabled;
+    bool fp_sse_fast_enabled;
+    bool fp_hsse_jit_enabled;
+    bool fp_snapshot_started;
     uint64_t suspend_total_ticks;
     bool sample_cap_hit;
     bool timeline_cap_hit;
@@ -244,6 +259,109 @@ static void vcpu_profile_tcg_snapshot(VcpuProfState *st, uint32_t sec,
     memcpy(st->tcg_last_count, current, sizeof(current));
     st->tcg_last_exec_work = exec_work;
     st->tcg_last_sec = sec;
+}
+
+static void vcpu_profile_fp_stats_begin(VcpuProfState *st)
+{
+    X86FPPathStats stats;
+
+    if (!x86_fp_path_stats_get(&stats)) {
+        return;
+    }
+
+    st->fp_stats_enabled = true;
+    st->fp_hx87_enabled = stats.hx87_enabled;
+    st->fp_hx87_jit_enabled = stats.hx87_jit_enabled;
+    st->fp_sse_fast_enabled = stats.sse_fast_enabled;
+    st->fp_hsse_jit_enabled = stats.hsse_jit_enabled;
+    st->fp_last_count[0] = stats.hx87_fast;
+    st->fp_last_count[1] = stats.hx87_soft;
+    st->fp_last_count[2] = stats.hx87_jit_fast;
+    st->fp_last_count[3] = stats.sse_fast;
+    st->fp_last_count[4] = stats.sse_soft;
+    st->fp_last_count[5] = stats.hsse_jit_fast;
+    st->fp_snapshot_started = true;
+}
+
+static void vcpu_profile_fp_snapshot(VcpuProfState *st, int64_t elapsed_us,
+                                     bool force)
+{
+    X86FPPathStats stats;
+    uint64_t current[VCPU_PROF_FP_STAT_COUNT];
+    uint64_t interval_us;
+    uint32_t interval;
+
+    if (!st->fp_stats_enabled || !st->fp_snapshot_started ||
+        elapsed_us < 0) {
+        return;
+    }
+
+    interval = (uint32_t)(elapsed_us / VCPU_PROF_FP_INTERVAL_US);
+    if (!force && interval <= st->fp_last_interval) {
+        return;
+    }
+
+    interval_us = elapsed_us -
+                  (uint64_t)st->fp_last_interval * VCPU_PROF_FP_INTERVAL_US;
+    if (interval_us == 0 || !x86_fp_path_stats_get(&stats)) {
+        return;
+    }
+
+    current[0] = stats.hx87_fast;
+    current[1] = stats.hx87_soft;
+    current[2] = stats.hx87_jit_fast;
+    current[3] = stats.sse_fast;
+    current[4] = stats.sse_soft;
+    current[5] = stats.hsse_jit_fast;
+
+    if (st->fp_last_interval < VCPU_PROF_MAX_FP_INTERVALS) {
+        uint32_t i = st->fp_last_interval;
+        size_t n;
+
+        for (n = 0; n < VCPU_PROF_FP_STAT_COUNT; n++) {
+            st->fp_interval_delta[i][n] = current[n] - st->fp_last_count[n];
+        }
+        st->fp_interval_ms[i] = (uint32_t)MIN(interval_us / 1000, UINT32_MAX);
+    }
+
+    memcpy(st->fp_last_count, current, sizeof(current));
+    st->fp_last_interval = interval;
+}
+
+static void vcpu_profile_print_fp_intervals(const VcpuProfState *st)
+{
+    uint32_t i;
+
+    if (!st->fp_stats_enabled) {
+        return;
+    }
+
+    y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-PROF-FP-STATUS enabled=1 interval_ms=500"
+            " hx87_enabled=%u hx87_jit_enabled=%u"
+            " sse_fast_enabled=%u hsse_jit_enabled=%u\\n",
+            st->fp_hx87_enabled ? 1 : 0,
+            st->fp_hx87_jit_enabled ? 1 : 0,
+            st->fp_sse_fast_enabled ? 1 : 0,
+            st->fp_hsse_jit_enabled ? 1 : 0);
+
+    for (i = 0; i < MIN(st->fp_last_interval,
+                        VCPU_PROF_MAX_FP_INTERVALS); i++) {
+        const uint64_t *d = st->fp_interval_delta[i];
+
+        if (st->fp_interval_ms[i] == 0 ||
+            !(d[0] | d[1] | d[2] | d[3] | d[4] | d[5])) {
+            continue;
+        }
+        y2kbox_diag_log_printf_guaranteed(
+                "Y2KBOX-PROF-FP-INTERVAL interval=%u elapsed_ms=%u"
+                " hx87_fast=%" PRIu64 " hx87_soft=%" PRIu64
+                " hx87_jit_fast=%" PRIu64
+                " sse_fast=%" PRIu64 " sse_soft=%" PRIu64
+                " hsse_jit_fast=%" PRIu64 "\\n",
+                i, st->fp_interval_ms[i], d[0], d[1], d[2],
+                d[3], d[4], d[5]);
+    }
 }
 
 static void vcpu_profile_print_tcg_sec(const VcpuProfState *st)
@@ -1070,6 +1188,7 @@ static void *vcpu_profile_thread_fn(void *arg)
             sec = VCPU_PROF_MAX_SECS - 1;
         }
         vcpu_profile_tcg_snapshot(st, sec, false);
+        vcpu_profile_fp_snapshot(st, now_us - st->start_us, false);
         if (st->sample_count >= VCPU_PROF_MAX_SAMPLES) {
             st->sample_cap_hit = true;
             continue;
@@ -1218,6 +1337,7 @@ static void vcpu_profile_report(VcpuProfState *st)
     vcpu_dbghelp_init(&dh);
 
     vcpu_profile_print_tcg_sec(st);
+    vcpu_profile_print_fp_intervals(st);
 
     if (n == 0) {
         y2kbox_diag_log_printf_guaranteed(
@@ -1587,6 +1707,7 @@ static void vcpu_profile_start(void)
     vcpu_prof.samples = g_new(VcpuProfSample, VCPU_PROF_MAX_SAMPLES);
     vcpu_prof.sample_count = 0;
     vcpu_prof.start_us = g_get_monotonic_time();
+    vcpu_profile_fp_stats_begin(&vcpu_prof);
     qatomic_set(&vcpu_prof.running, 1);
     vcpu_prof.active = true;
 
@@ -1620,11 +1741,10 @@ static void vcpu_profile_stop(void)
         vcpu_prof.timeline_cap_hit = true;
     }
     {
-        uint32_t sec = (vcpu_prof.stop_us > vcpu_prof.start_us)
-                           ? (uint32_t)((vcpu_prof.stop_us -
-                                         vcpu_prof.start_us) / 1000000LL)
-                           : 0;
+        int64_t elapsed_us = MAX(vcpu_prof.stop_us - vcpu_prof.start_us, 0);
+        uint32_t sec = (uint32_t)(elapsed_us / 1000000LL);
         vcpu_profile_tcg_snapshot(&vcpu_prof, sec, true);
+        vcpu_profile_fp_snapshot(&vcpu_prof, elapsed_us, true);
     }
     if (vcpu_prof.vcpu_handle) {
         CloseHandle(vcpu_prof.vcpu_handle);
