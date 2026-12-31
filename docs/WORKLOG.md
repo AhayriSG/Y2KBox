@@ -4047,3 +4047,16 @@ The owner-requested game verification is recorded here rather than duplicated
 in the Guest Tools technical README. The README retains the implementation
 description and source map; this worklog is the canonical record of the
 specific PR result.
+
+
+## Session 231 — Draft PR #81: opt-in split path for non-contiguous cross-page RAM accesses
+
+Draft PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) investigates whether the MMU-helper fallback introduced for the corrected non-contiguous cross-page access case contributes to the Windows TCG game-startup slowdown tracked by [T42](tasks/T42.md).
+
+- **Experiment:** Add an opt-in split-RAM path in `target/i386/tcg/access.c` for 2-, 4-, and 8-byte loads/stores when both page fragments have already been successfully returned by `probe_access()`. The implementation uses the two prepared host pointers and retains the existing MMU-helper path for MMIO, inaccessible pages, and all ineligible cases.
+- **Correctness boundary:** PR #71's `len <= ac->size1` underflow guard remains intact. The experiment is disabled by default and is not a proposal to restore the previous invalid pointer behavior.
+- **Instrumentation:** `Y2KBOX_X86_ACCESS_STATS=1` reports eligible cross-page candidates and split-fast hits by direction and width. These counters cover shared x86 access helpers, not x87 callers exclusively. `Y2KBOX_FP_PATH_STATS=1` can be enabled separately to confirm host-x87 fast-path activity.
+- **A/B controls:** `Y2KBOX_X86_ACCESS_SPLIT_FAST=0` retains the current MMU fallback; `=1` enables the split-RAM experiment. Both modes use the same binary and can be compared on *American Conquest: Divided Nation*, *Midtown Madness*, and an unaffected control game under matching cold/warm launch conditions.
+- **Automated coverage:** `xp/bench/run_access_verify.sh` now executes the guarded-page access tests in both modes under strict `-O2` and ASan+UBSan. The x87 and unified FPU verification runners enable the experiment for their QEMU test executions, and the x87 workflow path filter includes the access implementation and regression test. `xp/bench/README.md` documents the test and A/B procedure.
+- **CI baseline reviewed:** Main full build run [52945744086](https://github.com/AhayriSG/Y2KBox/actions/runs/52945744086) passed Linux/Windows build and test jobs, Guest Tools, and strict CPUBurn jobs. x87 run [52948324571](https://github.com/AhayriSG/Y2KBox/actions/runs/52948324571) passed modern-x86 Stage 1 and 294,412 bit-identical Stage 2 cases; the physical Northwood job was skipped because no Northwood runner was available. Unified FPU run [52972246813](https://github.com/AhayriSG/Y2KBox/actions/runs/52972246813) passed 203,832 Stage 1 cases with zero known gaps/unexpected failures and 203,832 exact Stage 2 cases across configurations/replay on modern Intel Xeon hosts.
+- **Current status:** PR #81 is a draft. Its build and x87 PR workflows were still in progress when this entry was written. No branch CI pass, Windows XP game test, measured startup improvement, or root-cause conclusion is claimed. Do not merge or enable the experiment by default until CI and owner A/B results are reviewed.
