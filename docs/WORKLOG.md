@@ -4091,3 +4091,13 @@ The latest Counter-Strike capture still showed slow loading after restoring PR #
 - **Change:** Remove page-1 hit counting. Keep opt-in counters only for page-2 direct accesses and fallback cases. PR #71's bounds predicate and MMU/fault behavior are unchanged.
 - **Verification updates:** `run_access_verify.sh` no longer expects a page-1 counter; it continues to verify page-2, cross-RAM, and missing-host-address cases. `xp/bench/README.md` and `docs/DIAGNOSTICS.md` now state that the counters report fallback frequency rather than total direct-access volume.
 - **Next:** Run CI, then compare repeated uninstrumented Counter-Strike in-game loading against PR #71 with the same host, guest state, one-vCPU `xp-p4` configuration, and identical loading endpoint. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing. No local build, CI result, or performance improvement is claimed.
+
+## Session 235 — PR #81: offset-first bounds predicate retest
+
+The owner retested Counter-Strike after page-1 access-counter instrumentation was removed. Loading remained slow, consistent with the PR #71 behavior; removing the diagnostic counter call did not recover the observed performance.
+
+- **Latest FP summary:** `hx87_jit_fast=757,985,756`, `hx87_fast=761,698,159`, `hx87_soft=2,624`, with SSE fast/JIT counters at zero. The workload remains heavily x87-JIT-driven, but these aggregate totals do not establish x87 JIT as the cause of the slowdown.
+- **Change:** Commit [993e4d4](https://github.com/AhayriSG/Y2KBox/commit/993e4d48bf06f8d1c95a00cda464338f0059be5e) changes only the system-mode first-page predicate in `target/i386/tcg/access.c` from `len <= ac->size1 && offset <= ac->size1 - len` to `offset <= ac->size1 && len <= ac->size1 - offset`. The offset bound is evaluated before subtraction, preventing underflow; the equality case remains safe because a positive access length cannot fit in a zero-byte remainder. This preserves the same valid-access boundary while changing comparison order/code generation. Page-2 handling, slow MMU fallback, and fault/restart semantics are untouched.
+- **Instrumentation:** Page-1 hits remain uncounted. Page-2 and fallback counters remain opt-in and are not enabled for timing runs.
+- **Validation:** No local build or test was run. No CI result, Windows XP runtime result, performance improvement, or root-cause conclusion is claimed.
+- **Next:** Review PR #81 Linux/Windows CI and guarded-page verification, then run repeated uninstrumented Counter-Strike loading A/B between this candidate, the preceding PR #81 build, and PR #71 where available. Keep host, guest state, one-vCPU `xp-p4` configuration, and loading endpoint identical. Preserve PR #71's correctness fix regardless of timing outcome.
