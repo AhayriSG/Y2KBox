@@ -1024,7 +1024,7 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
-            ImGui::TextUnformatted("GPU Compatibility Identity");
+            ImGui::TextUnformatted("GPU Compatibility");
             static const char *const gpu_identity_labels[] = {
                 "NVIDIA GeForce 6800 GT (10DE:0045) - Recommended",
                 "Native VMware SVGA II (15AD:0405)"
@@ -1049,49 +1049,16 @@ extern "C" void y2kbox_ui_render(SDL_Renderer *renderer, int window_width,
                 }
             }
             ImGui::TextWrapped(
-                "Reports a period-accurate D3D8/D3D9 GPU identity to Windows XP "
-                "games that reject VMware SVGA II (15AD:0405) in their "
-                "video-card databases.");
+                "Selects the GPU identity reported to Windows XP games. "
+                "This is a compatibility identity, not an emulated physical "
+                "NVIDIA GPU. The actual virtual GPU and display driver remain "
+                "VMware SVGA II; do not install NVIDIA drivers.");
 
             ImGui::Spacing();
             ImGui::TextWrapped(
-                "This changes only the guest-visible compatibility identity. "
-                "It does not emulate a physical NVIDIA GeForce card. This "
-                "identity may improve compatibility with games such as "
-                "The Sims 2. Do not install NVIDIA GPU drivers for this option.");
-
-            ImGui::Spacing();
-            ImGui::TextWrapped(
-                "The actual virtual GPU and driver stack remain VMware SVGA II. "
-                "Install and configure its guest driver by following the "
-                "Usage Guide in Y2KBox > Help. The selected compatibility "
-                "identity requires a one-time install of Y2KBox Guest Tools "
-                "inside Windows XP and applies to games launched afterward.");
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::TextUnformatted("Guest Tools Compatibility");
-            ImGui::TextWrapped(
-                "Guest Tools add targeted compatibility improvements to the "
-                "VMware SVGA II driver:");
-            ImGui::BulletText(
-                "Direct3D 9: fixes a texture-stage validation problem.");
-            ImGui::BulletText(
-                "Direct3D 8: improves hardware vertex-shader constant "
-                "synchronization. This has helped resolve graphical issues "
-                "in Pro Evolution Soccer 3.");
-            ImGui::BulletText(
-                "Direct3D 6: adds compatibility for color-keyed managed "
-                "textures used by eligible VMware SVGA DirectDraw HAL devices.");
-            ImGui::BulletText(
-                "DirectDraw: fixes specific 8-bpp rendering problems. "
-                "Army Men: Toys in Space now works with full hardware "
-                "acceleration.");
-            ImGui::TextWrapped(
-                "Optional graphics diagnostics are also included. Install "
-                "Guest Tools once inside Windows XP and update them whenever "
-                "Y2KBox is updated. They work alongside the VMware SVGA II "
-                "driver and do not replace it.");
+                "Install Y2KBox Guest Tools inside Windows XP to enable this "
+                "identity and provide additional graphics compatibility fixes "
+                "and optional diagnostics.");
 
             ImGui::Spacing();
             if (ImGui::Button("Insert Y2KBox Guest Tools Disc")) {
