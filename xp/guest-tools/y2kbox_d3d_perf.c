@@ -113,6 +113,7 @@ static volatile LONG g_d3d8_module_map_state;
 static volatile LONG g_d3d8_umod_lock;
 static volatile LONG g_d3d8_umod_init_done;
 static volatile LONG g_d3d8_umod_runtime_done;
+static volatile LONG g_d3d8_umod_hitch_done;
 static uintptr_t g_d3d8_umod_seen_bases[Y2K_D3D8_MODULE_MAP_MAX_COUNT];
 static ULONG g_d3d8_umod_seen_count;
 static volatile LONG g_d3d8_trace_only;
@@ -742,14 +743,15 @@ unavailable:
  * Y2KBOX-PROF-JIT CPL3 guest PCs map directly to user DLLs (or prove they
  * execute from non-module allocations).
  */
-static void trace_d3d8_user_module_map(const char *tag)
+static int trace_d3d8_user_module_map(const char *tag)
 {
     HANDLE snap;
     MODULEENTRY32 me;
     char *block = NULL;
     size_t used = 0;
-    ULONG total = 0, emitted = 0;
+    ULONG total = 0, emitted = 0, saved_seen;
     unsigned truncated = 0;
+    DWORD status = 0;
     int n;
 
     while (InterlockedExchange(&g_d3d8_umod_lock, 1) != 0) {
@@ -765,19 +767,20 @@ static void trace_d3d8_user_module_map(const char *tag)
             (unsigned long)GetCurrentProcessId(), g_process_start_time,
             g_exe_name, tag ? tag : "init", (unsigned long)err);
         if (n > 0 && (size_t)n < sizeof(line)) {
-            append_d3d8_trace_data(line, (DWORD)n);
+            status = append_d3d8_trace_data_status(line, (DWORD)n);
         }
         InterlockedExchange(&g_d3d8_umod_lock, 0);
-        return;
+        return status != 0xE0000001u;
     }
 
     block = (char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 16384u);
     if (!block) {
         CloseHandle(snap);
         InterlockedExchange(&g_d3d8_umod_lock, 0);
-        return;
+        return 1;
     }
 
+    saved_seen = g_d3d8_umod_seen_count;
     memset(&me, 0, sizeof(me));
     me.dwSize = sizeof(me);
     if (Module32First(snap, &me)) {
@@ -843,16 +846,22 @@ static void trace_d3d8_user_module_map(const char *tag)
         }
     }
     if (used > 0) {
-        append_d3d8_trace_data(block, (DWORD)used);
+        status = append_d3d8_trace_data_status(block, (DWORD)used);
+        if (status == 0xE0000001u) {
+            /* Trace mutex was transiently busy; restore seen-set so caller may retry. */
+            g_d3d8_umod_seen_count = saved_seen;
+        }
     }
     HeapFree(GetProcessHeap(), 0, block);
     InterlockedExchange(&g_d3d8_umod_lock, 0);
+    return status != 0xE0000001u;
 }
 
 static void trace_d3d8_user_module_map_once(void)
 {
-    if (InterlockedCompareExchange(&g_d3d8_umod_init_done, 1, 0) == 0) {
-        trace_d3d8_user_module_map("init");
+    if (InterlockedCompareExchange(&g_d3d8_umod_init_done, 1, 0) == 0 &&
+        !trace_d3d8_user_module_map("init")) {
+        InterlockedExchange(&g_d3d8_umod_init_done, 0);
     }
 }
 
@@ -1553,9 +1562,17 @@ static void report_frame_percentiles(unsigned api,
         api + 8, (unsigned long)sequence, count, (unsigned long)p50, (unsigned long)p90,
         (unsigned long)p95, (unsigned long)p99, (unsigned long)max_frame, hitch2x, hitch3x);
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
-    if (api == 0 && (sequence >= 60 || hitch3x > 0) && d3d8_trace_enabled() &&
-        InterlockedCompareExchange(&g_d3d8_umod_runtime_done, 1, 0) == 0) {
-        trace_d3d8_user_module_map("runtime");
+    if (api == 0 && d3d8_trace_enabled()) {
+        if (sequence >= 60 &&
+            InterlockedCompareExchange(&g_d3d8_umod_runtime_done, 1, 0) == 0 &&
+            !trace_d3d8_user_module_map("runtime")) {
+            InterlockedExchange(&g_d3d8_umod_runtime_done, 0);
+        }
+        if (hitch3x > 0 &&
+            InterlockedCompareExchange(&g_d3d8_umod_hitch_done, 1, 0) == 0 &&
+            !trace_d3d8_user_module_map("hitch")) {
+            InterlockedExchange(&g_d3d8_umod_hitch_done, 0);
+        }
     }
 }
 

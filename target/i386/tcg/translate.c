@@ -54,6 +54,8 @@
 #define PREFIX_REX2   0x80
 #define PREFIX_EVEX   0x100
 
+#define X86_MAX_INSN_LENGTH 15
+
 #ifdef TARGET_X86_64
 # define ctztl  ctz64
 # define clztl  clz64
@@ -3482,6 +3484,26 @@ static void gen_jmp_rel(DisasContext *s, MemOp ot, int diff, int tb_num)
     } else if (!CODE64(s)) {
         new_pc = (uint32_t)(new_eip + s->cs_base);
     }
+
+#ifndef CONFIG_USER_ONLY
+    /*
+     * System-mode cpu_exec_loop() refuses to chain goto_tb into any TB that
+     * spans two guest pages (tb_page_addr1(tb) != -1), leaving the goto_tb
+     * slot permanently unpatched and bouncing out of JIT on every execution.
+     * Because advance_pc() stops multi-instruction TBs before a page-crossing
+     * instruction, any valid cross-page target starts within the final
+     * X86_MAX_INSN_LENGTH bytes of a page. Route those targets through
+     * lookup_and_goto_ptr instead: its inline 2-way tb_jmp_cache is flushed
+     * across TLB/page invalidations (including INVLPG of page+1) and keeps
+     * page-crossing loops inside JIT.
+     */
+    if (use_goto_tb &&
+        !(tb_cflags(s->base.tb) & CF_NO_GOTO_PTR) &&
+        (new_pc & ~TARGET_PAGE_MASK) >=
+        (target_ulong)(TARGET_PAGE_SIZE - X86_MAX_INSN_LENGTH)) {
+        use_goto_tb = false;
+    }
+#endif
 
     if (use_goto_tb && translator_use_goto_tb(&s->base, new_pc)) {
         /* jump to same page: we can use a direct jump */

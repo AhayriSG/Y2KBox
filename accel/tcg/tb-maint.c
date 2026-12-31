@@ -1343,7 +1343,9 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
          * Mixed code/data guest pages hit this path on every data store while
          * any TB remains on the page.
          *
-         * In single-vCPU TCG (!qemu_tcg_mttcg_enabled()), only this vCPU
+         * In serial TCG (cpu_in_serial_context(cpu), i.e. single-vCPU
+         * !CF_PARALLEL or exclusive context; note tcg_init_machine() leaves
+         * qemu_tcg_mttcg_enabled() true even for -smp 1), only this vCPU
          * thread ever adds TBs or sets bits in p->code_bitmap; concurrent DMA
          * invalidators only remove TBs and clear bits. Reading code_bitmap
          * with acquire semantics before first_tb ensures that if a concurrent
@@ -1353,7 +1355,7 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
          * overlaps [start, last] without acquiring page_lock(p).
          */
 #if HOST_LONG_BITS >= 64
-        if (likely(!qemu_tcg_mttcg_enabled())) {
+        if (likely(cpu && cpu_in_serial_context(cpu))) {
             uint64_t bitmap = qatomic_load_acquire(&p->code_bitmap);
             if ((bitmap & mask) == 0 && qatomic_read(&p->first_tb) != 0) {
                 qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_INV_FAST_REJECT, 1);

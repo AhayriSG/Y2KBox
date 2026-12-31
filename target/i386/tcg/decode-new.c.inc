@@ -294,7 +294,9 @@
 
 #define UNKNOWN_OPCODE ((X86OpEntry) {})
 
+#ifndef X86_MAX_INSN_LENGTH
 #define X86_MAX_INSN_LENGTH 15
+#endif
 
 static uint64_t advance_pc(CPUX86State *env, DisasContext *s, int num_bytes)
 {
