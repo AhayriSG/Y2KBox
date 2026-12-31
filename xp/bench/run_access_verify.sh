@@ -52,7 +52,6 @@ cat <<'STUB_EOF' > "${STUB_DIR}/qemu/osdep.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define likely(x)   __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
 #define g_assert_not_reached() abort()
