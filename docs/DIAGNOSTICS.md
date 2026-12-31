@@ -125,6 +125,6 @@ When a game crashes, hangs, or produces wrong math/rendering on Windows/TCG and 
 - `Y2KBOX_NO_HX87_JIT=1` — disables only the host-x87 JIT trampolines while leaving C-helper host-x87 and SSE2 fast paths active.
 - `Y2KBOX_NO_SSE_FAST=1` — disables native host-SSE2 fast paths only.
 - `Y2KBOX_NO_HSSE_JIT=1` — disables only the host-SSE JIT trampolines.
-- `Y2KBOX_FP_PATH_STATS=1` — prints execution-path counters to `stderr` on exit.
+- `Y2KBOX_FP_PATH_STATS=1` — enables host x87/SSE execution-path counters and prints cumulative totals to `stderr` on exit. During a Windows x64 TCG Detailed capture, the active vCPU profiler also records approximately 500 ms interval deltas in the capture log as `Y2KBOX-PROF-FP-INTERVAL` lines. The interval records are emitted when the profiler stops; they do not change guest execution or reset the cumulative counters.
 
 For deeper, per-group isolation when a single coarse switch changes behavior (for example, to avoid disabling the entire host-x87 JIT), developers can temporarily reintroduce a bitmask/probe pattern like the removed `Y2KBOX_HX87_JIT_MASK` and `Y2KBOX_TRY_FST_DIAG` probes documented in PR #71 and `docs/WORKLOG.md` (which isolated the *Battlefield 2* and *American Conquest: Divided Nation* regressions down to the `target/i386/tcg/access.c:access_ptr()` unsigned-underflow bug). Those temporary probes are not present in normal builds and should be removed again once the root cause is fixed.
