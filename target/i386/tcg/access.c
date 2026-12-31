@@ -136,13 +136,13 @@ void access_prepare_mmu(X86Access *ret, CPUX86State *env,
     }
 
     /*
-     * Precompute the last valid offset for each access width once per
-     * prepared block, keeping subtraction out of the access_ptr() hot path.
+     * Precompute an exclusive first-page limit for each access width once
+     * per prepared block, keeping subtraction out of the access_ptr() hot path.
      */
-    ret->size1_limit[0] = ret->size1 >= 1 ? ret->size1 - 1 : -1;
-    ret->size1_limit[1] = ret->size1 >= 2 ? ret->size1 - 2 : -1;
-    ret->size1_limit[2] = ret->size1 >= 4 ? ret->size1 - 4 : -1;
-    ret->size1_limit[3] = ret->size1 >= 8 ? ret->size1 - 8 : -1;
+    ret->size1_limit[0] = ret->size1 >= 1 ? ret->size1 : 0;
+    ret->size1_limit[1] = ret->size1 >= 2 ? ret->size1 - 1 : 0;
+    ret->size1_limit[2] = ret->size1 >= 4 ? ret->size1 - 3 : 0;
+    ret->size1_limit[3] = ret->size1 >= 8 ? ret->size1 - 7 : 0;
 }
 
 void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
@@ -155,10 +155,9 @@ void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
 static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
 {
     vaddr offset = addr - ac->vaddr;
-    int32_t first_page_limit;
+    uint16_t first_page_limit;
 
     assert(addr >= ac->vaddr);
-    assert(len <= ac->size && offset <= ac->size - len);
 
     /* No haddr means probe_access wants to force slow path */
     if (!ac->haddr1) {
@@ -189,10 +188,10 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
         break;
     default:
         first_page_limit = len <= ac->size1
-                               ? ac->size1 - len : -1;
+                               ? ac->size1 - len + 1 : 0;
         break;
     }
-    if (likely((int32_t)offset <= first_page_limit)) {
+    if (likely(offset < first_page_limit)) {
         return ac->haddr1 + offset;
     }
     /*

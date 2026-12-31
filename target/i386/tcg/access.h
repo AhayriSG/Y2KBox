@@ -12,10 +12,10 @@ typedef struct X86Access {
     uint16_t size;
     uint16_t size1;
     /*
-     * Last valid first-page offset for 1/2/4/8-byte accesses. -1 means
-     * that the access width cannot fit in the first-page span.
+     * Exclusive first-page offset limit for 1/2/4/8-byte accesses. Zero
+     * means that the access width cannot fit in the first-page span.
      */
-    int16_t size1_limit[4];
+    uint16_t size1_limit[4];
     /*
      * If we can't access the host page directly, we'll have to do I/O access
      * via ld/st helpers. These are internal details, so we store the rest
