@@ -160,7 +160,6 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
     return ac->haddr1 + offset;
 #else
     if (likely(len <= ac->size1 && offset <= ac->size1 - len)) {
-        access_stats_note(len, store, ACCESS_STATS_FAST_P1);
         return ac->haddr1 + offset;
     }
     assert(len <= ac->size && offset <= ac->size - len);

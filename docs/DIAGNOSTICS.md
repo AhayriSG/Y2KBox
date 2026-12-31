@@ -140,6 +140,6 @@ set Y2KBOX_X86_ACCESS_STATS_FILE=C:\y2kbox-x86-access-stats.txt
 y2kbox.exe
 ```
 
-The counters are written when Y2KBox exits. They are grouped by load/store operation and access width (1, 2, 4, or 8 bytes), and distinguish direct page-1/page-2 accesses, non-contiguous cross-page RAM fallbacks, and fallbacks where the first or second host-page pointer is unavailable (including MMIO/forced-slow cases).
+The counters are written when Y2KBox exits. They are grouped by load/store operation and access width (1, 2, 4, or 8 bytes), and distinguish page-2 direct accesses, non-contiguous cross-page RAM fallbacks, and fallbacks where the first or second host-page pointer is unavailable (including MMIO/forced-slow cases). The common page-1 direct path is deliberately not counted, avoiding diagnostic work on the hottest access path.
 
-These counters cover the shared x86 access layer; they do not identify the original instruction family or prove that x87 caused a slowdown. Use them to establish whether fallback traffic is frequent during the affected workload. **Do not use an instrumented run for clean performance timing:** enabling the counters adds atomic increments. Run timing comparisons separately with `Y2KBOX_X86_ACCESS_STATS` unset.
+These counters cover the shared x86 access layer; they do not identify the original instruction family or prove that x87 caused a slowdown. They report fallback frequency, not total direct-access volume. **Do not use an instrumented run for clean performance timing:** enabling the counters adds atomic increments. Run timing comparisons separately with `Y2KBOX_X86_ACCESS_STATS` unset.

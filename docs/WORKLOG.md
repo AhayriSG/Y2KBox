@@ -4081,3 +4081,13 @@ PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows T
 - **FPU-path context:** The run reported `hx87_jit_fast=452,243,018`, `hx87_fast=454,899,646`, `hx87_soft=2,533`, and zero SSE fast/soft activity. This shows substantial x87 JIT activity but does not establish x87 as the cause of the access-path slowdown.
 - **Change:** Commit [e48a2e4](https://github.com/AhayriSG/Y2KBox/commit/e48a2e4d46866bab50843ffa5cfb64a542964b80) restores PR #71's original first-page bounds predicate, `len <= ac->size1 && offset <= ac->size1 - len`, and keeps the opt-in access-path counters. The offset-first predicate experiment is removed; PR #71's correctness bounds and page-2/MMU fallback remain intact.
 - **Validation plan:** Compare repeated uninstrumented Counter-Strike in-game loading runs against the immediately preceding offset-first candidate and PR #71 where available. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing. No local build, candidate CI result, Windows XP test, or performance result is claimed.
+
+
+## Session 234 — PR #81: remove diagnostics from the page-1 hot path
+
+The latest Counter-Strike capture still showed slow loading after restoring PR #71's original bounds predicate. Page-1 direct accesses overwhelmingly dominated; cross-page fallback was nearly absent.
+
+- **Finding:** PR #81 called `access_stats_note()` on every page-1 hit. When counters were enabled, this added an atomic increment for every such access. The capture is useful for attribution, not performance timing.
+- **Change:** Remove page-1 hit counting. Keep opt-in counters only for page-2 direct accesses and fallback cases. PR #71's bounds predicate and MMU/fault behavior are unchanged.
+- **Verification updates:** `run_access_verify.sh` no longer expects a page-1 counter; it continues to verify page-2, cross-RAM, and missing-host-address cases. `xp/bench/README.md` and `docs/DIAGNOSTICS.md` now state that the counters report fallback frequency rather than total direct-access volume.
+- **Next:** Run CI, then compare repeated uninstrumented Counter-Strike in-game loading against PR #71 with the same host, guest state, one-vCPU `xp-p4` configuration, and identical loading endpoint. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing. No local build, CI result, or performance improvement is claimed.
