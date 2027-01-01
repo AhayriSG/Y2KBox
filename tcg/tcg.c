@@ -1128,14 +1128,12 @@ void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg)
         return;
     }
     if (cfg->ofs_hx87_sw_dirty == cfg->ofs_fpstt ||
+        cfg->ofs_hx87_live_depth == cfg->ofs_hx87_c1_in_host ||
         cfg->ofs_fpus == cfg->ofs_fpregs ||
         cfg->ofs_fpregs == cfg->ofs_fptags) {
         return;
     }
-    if ((cfg->fast_hits_ptr == NULL) != (cfg->jit_fast_hits_ptr == NULL)) {
-        return;
-    }
-    for (i = 0; i < TCG_X86_HX87_OP_COUNT; i++) {
+    for (i = 0; i < TCG_X86_HX87_LIVE_ENTER; i++) {
         if (!cfg->helpers[i]) {
             return;
         }
@@ -1149,9 +1147,6 @@ void tcg_x86_hsse_init(const TCGX86HsseConfig *cfg)
 {
     if (!cfg || cfg->inexact_mask == 0 ||
         cfg->ofs_mxcsr == cfg->ofs_sse_status) {
-        return;
-    }
-    if ((cfg->fast_hits_ptr == NULL) != (cfg->jit_fast_hits_ptr == NULL)) {
         return;
     }
 #ifdef TCG_TARGET_HAS_x86_hsse
