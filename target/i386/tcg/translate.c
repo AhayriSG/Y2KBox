@@ -4100,7 +4100,7 @@ static void hx87_live_try_enter(DisasContext *s)
         (s->flags & (HF_EM_MASK | HF_TS_MASK | HF_TF_MASK | HF_INHIBIT_IRQ_MASK)) ||
         (tb_cflags(s->base.tb) & (CF_USE_ICOUNT | CF_SINGLE_STEP |
                                   CF_BP_PAGE | CF_STEP_ATOMIC | CF_MEMI_ONLY)) ||
-        s->base.plugin_enabled || s->base.singlestep_enabled ||
+        s->base.plugin_enabled ||
         s->base.is_jmp != DISAS_NEXT) {
         return;
     }
