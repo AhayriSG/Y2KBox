@@ -46,17 +46,13 @@ cat <<'STUB_EOF' > "${STUB_DIR}/qemu/osdep.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define likely(x)   __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
 #define g_assert_not_reached() abort()
-#define qatomic_inc(ptr) __atomic_add_fetch((ptr), 1, __ATOMIC_SEQ_CST)
-#define qatomic_read(ptr) __atomic_load_n((ptr), __ATOMIC_SEQ_CST)
 
 typedef uint32_t target_ulong;
 typedef uint64_t vaddr;
@@ -164,16 +160,6 @@ echo "=== Building access_ptr verification [std -O2] ==="
     "${ACCESS_C}" "${ROOT_DIR}/xp/bench/test_access_ptr.c" \
     -o "${WORK_DIR}/test_access_ptr_std"
 "${WORK_DIR}/test_access_ptr_std"
-
-echo "=== Verifying opt-in fallback-path counters ==="
-STATS_FILE="${WORK_DIR}/access-stats.txt"
-Y2KBOX_X86_ACCESS_STATS=1 Y2KBOX_X86_ACCESS_STATS_FILE="${STATS_FILE}" \
-    "${WORK_DIR}/test_access_ptr_std"
-grep -Eq 'op=load width=8 .*cross_ram=[1-9][0-9]*' "${STATS_FILE}"
-grep -Eq 'op=store width=8 .*fast_p2=[1-9][0-9]*' "${STATS_FILE}"
-grep -Eq 'no_haddr1=[1-9][0-9]*' "${STATS_FILE}"
-grep -Eq 'no_haddr2=[1-9][0-9]*' "${STATS_FILE}"
-echo "fallback-path counters: OK"
 
 echo "=== Building access_ptr verification [ASan+UBSan] ==="
 "${CC_BIN}" "${COMMON_CFLAGS[@]}" -O1 -g -fno-omit-frame-pointer \
