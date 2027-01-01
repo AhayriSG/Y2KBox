@@ -406,6 +406,77 @@ jobs:
           name: windows-x64-access-c-disassembly
           path: build/access-disassembly/access-c-object.txt
           retention-days: 30
+
+      - name: Capture matching PR #68 and PR #71 Windows x64 access.c objects
+        run: |
+          set -euo pipefail
+          PR68_SHA=4fbda9984c3c0f63ba55cbbc52ced3fed5206eba
+          PR71_SHA=1ee58867eae56dac44a5dd6707263f279bc4a584
+          OUT=build/access-disassembly-comparison
+          mkdir -p "$OUT"
+          cp build/access-disassembly/access-c-object.txt "$OUT/pr81-current.txt"
+          git fetch --no-tags origin "$PR68_SHA" "$PR71_SHA"
+
+          capture_revision() {
+            local label="$1"
+            local revision="$2"
+            local worktree="../access-disassembly-$label"
+            local -a targets objects
+
+            git worktree add --detach "$worktree" "$revision"
+            mkdir -p "$worktree/build"
+            (
+              cd "$worktree/build"
+              ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc
+            )
+
+            mapfile -t targets < <(
+              ninja -C "$worktree/build" -t targets all |
+                awk -F: '$1 ~ /target_i386_tcg_access.c.obj$/ { print $1 }'
+            )
+            if [ "${#targets[@]}" -ne 1 ]; then
+              echo "::error::Expected exactly one Ninja target for target_i386_tcg_access.c.obj in $label; found ${#targets[@]}"
+              printf '%s\\n' "${targets[@]}"
+              return 1
+            fi
+
+            ninja -C "$worktree/build" "${targets[0]}"
+            mapfile -t objects < <(find "$worktree/build" -type f -name 'target_i386_tcg_access.c.obj' -print | sort)
+            if [ "${#objects[@]}" -ne 1 ]; then
+              echo "::error::Expected exactly one compiled access.c object for $label; found ${#objects[@]}"
+              printf '%s\\n' "${objects[@]}"
+              return 1
+            fi
+
+            {
+              echo "Revision label: $label"
+              echo "Requested revision: $revision"
+              git -C "$worktree" rev-parse HEAD
+              echo "Configure: --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc"
+              echo "Compiler: ${CC:-gcc}"
+              "${CC:-gcc}" --version | head -n 1
+              echo "Object: ${objects[0]}"
+              sha256sum "${objects[0]}"
+              echo
+              echo "===== Symbols ====="
+              nm -C "${objects[0]}"
+              echo
+              echo "===== Full Intel-syntax disassembly with relocations ====="
+              objdump -drwC -Mintel "${objects[0]}"
+            } > "$OUT/$label.txt"
+            test -s "$OUT/$label.txt"
+            git worktree remove --force "$worktree"
+          }
+
+          capture_revision pr68 "$PR68_SHA"
+          capture_revision pr71 "$PR71_SHA"
+      - name: Upload comparable Windows x64 access.c disassembly
+        if: always() && hashFiles('build/access-disassembly-comparison/*.txt') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-access-c-disassembly-comparison
+          path: build/access-disassembly-comparison/*.txt
+          retention-days: 30
       - name: Checks
         run: |
           cd build
