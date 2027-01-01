@@ -4083,3 +4083,13 @@ Owner testing of PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) showed tha
 - **Capture stop:** The existing forced final snapshot emits the final partial interval when one remains. Exact interval boundaries do not generate an extra zero-length record.
 - **Scope:** No additional timer thread was introduced. Counter collection cadence and the counter set are unchanged; the optional `Y2KBOX_FP_PATH_STATS=1` process-exit cumulative summary remains unchanged. No guest CPU or MMU behavior is changed.
 - **Validation:** Source and documentation changes were pushed to PR #82. No local QEMU build or Windows XP runtime test was run. Hosted CI and owner confirmation that records arrive during an active capture remain pending.
+
+
+## Session 234 — T43 accepted after owner Windows XP validation
+
+Owner tested PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) and confirmed that the live FP/MMX profiler interval logging works as intended. T43 is now complete.
+
+- **Runtime acceptance:** Owner-confirmed Windows XP testing of the live interval logging. This closes the remaining owner-validation item from Session 233.
+- **Hosted verification:** On PR head [2497e22](https://github.com/AhayriSG/Y2KBox/commit/2497e22b524933cbb544c1a12b2a95416c1a3d18), Linux and Windows build/test, Guest Tools, strict CPUBurn verification, and x87/SSE verification checks completed successfully. Physical Northwood reference jobs were skipped because no self-hosted hardware runner was available.
+- **Static analysis note:** Codacy reported 14 new minor-severity findings and returned `action_required`; this is recorded transparently and is not confused with the successful build/runtime acceptance gates.
+- **Documentation:** T43 status and verification were updated, the task index was synchronized, and this worklog entry records the owner result. No source or benchmark files changed in this completion update.

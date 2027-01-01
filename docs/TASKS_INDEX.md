@@ -41,7 +41,7 @@ This is the task overview and coordination guide. **Each task's individual file 
 | [T40](tasks/T40.md) | P1 | I.G.I.-2: Covert Strike FPS optimization | PR #53 was merged to `main` on 2026-12-22 as `20ddae454c47bdf7c4c2bb33aaab3289eae9636e`. The owner had already tested core-code commit [`25e77fc`](https://github.com/AhayriSG/Y2KBox/commit/25e77fc4cbbcd708d374a87ffdf752934f1dd8dc) in Windows XP and reported no regressions in other games. Keep T40 open until the I.G.I.-2 performance outcome is assessed; no new FPS result or completed performance target is claimed. |
 | [T41](tasks/T41.md) | P2 | Investigate intermittent FIFA 2000.ICD Windows error | TODO |
 | [T42](tasks/T42.md) | P1 | Investigate and recover Windows TCG game startup performance after PR #71 | TODO |
-| [T43](tasks/T43.md) | P2 | Report host floating-point execution-path activity by profiler interval | IMPLEMENTED — PR verification pending |
+| [T43](tasks/T43.md) | P2 | Report host floating-point execution-path activity by profiler interval | DONE 2027-01-01 (PR #82; owner-tested; hosted build/test and CPU-verification gates passed) |
 | [T39](tasks/T39.md) | P1 | Integrate SingleStepTests/80386 as a separate CPU architectural CI stage | TODO (deferred until upstream publishes its protected-mode test suite) |
 
 ## Queue ownership and workflow
