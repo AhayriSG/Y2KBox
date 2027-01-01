@@ -420,18 +420,23 @@ jobs:
           capture_revision() {
             local label="$1"
             local revision="$2"
-            local worktree="../access-disassembly-$label"
+            local source="../access-disassembly-$label"
             local -a targets objects
 
-            git worktree add --detach "$worktree" "$revision"
-            mkdir -p "$worktree/build"
+            # Export the exact commit instead of checking it out as a worktree.
+            # Historical commits contain dangling .claude/.gemini skill symlinks;
+            # Git for Windows fails while resetting the worktree index for them.
+            mkdir -p "$source"
+            git archive "$revision" |
+              tar -x -C "$source" --exclude='.claude' --exclude='.gemini'
+            mkdir -p "$source/build"
             (
-              cd "$worktree/build"
+              cd "$source/build"
               ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc
             )
 
             mapfile -t targets < <(
-              ninja -C "$worktree/build" -t targets all |
+              ninja -C "$source/build" -t targets all |
                 awk -F: '$1 ~ /target_i386_tcg_access.c.obj$/ { print $1 }'
             )
             if [ "${#targets[@]}" -ne 1 ]; then
@@ -440,8 +445,8 @@ jobs:
               return 1
             fi
 
-            ninja -C "$worktree/build" "${targets[0]}"
-            mapfile -t objects < <(find "$worktree/build" -type f -name 'target_i386_tcg_access.c.obj' -print | sort)
+            ninja -C "$source/build" "${targets[0]}"
+            mapfile -t objects < <(find "$source/build" -type f -name 'target_i386_tcg_access.c.obj' -print | sort)
             if [ "${#objects[@]}" -ne 1 ]; then
               echo "::error::Expected exactly one compiled access.c object for $label; found ${#objects[@]}"
               printf '%s\\n' "${objects[@]}"
@@ -451,7 +456,7 @@ jobs:
             {
               echo "Revision label: $label"
               echo "Requested revision: $revision"
-              git -C "$worktree" rev-parse HEAD
+              git rev-parse "$revision"
               echo "Configure: --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc"
               echo "Compiler: ${CC:-gcc}"
               "${CC:-gcc}" --version | head -n 1
@@ -465,7 +470,7 @@ jobs:
               objdump -drwC -Mintel "${objects[0]}"
             } > "$OUT/$label.txt"
             test -s "$OUT/$label.txt"
-            git worktree remove --force "$worktree"
+            rm -rf "$source"
           }
 
           capture_revision pr68 "$PR68_SHA"
