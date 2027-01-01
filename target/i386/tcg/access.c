@@ -111,13 +111,13 @@ static void __attribute__((constructor)) access_stats_init(void)
     const char *mode = getenv("Y2KBOX_X86_ACCESS_MODE");
 
     access_mode_legacy_safe = mode && strcmp(mode, "legacy-safe") == 0;
-    if (mode && mode[0] != '\\0' &&
+    if (mode && mode[0] != '\0' &&
         strcmp(mode, "corrected") != 0 && !access_mode_legacy_safe) {
         fprintf(stderr,
-                "Y2KBOX_X86_ACCESS_MODE: unknown value '%s'; using corrected\\n",
+                "Y2KBOX_X86_ACCESS_MODE: unknown value '%s'; using corrected\n",
                 mode);
     }
-    fprintf(stderr, "Y2KBOX_X86_ACCESS_MODE mode=%s\\n",
+    fprintf(stderr, "Y2KBOX_X86_ACCESS_MODE mode=%s\n",
             access_mode_legacy_safe ? "legacy-safe" : "corrected");
 
     access_stats_enabled =
