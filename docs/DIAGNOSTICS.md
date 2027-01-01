@@ -128,17 +128,3 @@ When a game crashes, hangs, or produces wrong math/rendering on Windows/TCG and 
 - Host x87/SSE/JIT and MMX execution-path counters are included automatically in Windows x64 TCG Detailed captures. Approximately every 500 ms, the capture log records interval deltas as `Y2KBOX-PROF-FP-INTERVAL` lines; MMX counts are completed MMX instructions. No environment variable is required. `Y2KBOX_FP_PATH_STATS=1` remains an optional process-exit cumulative summary (to `stderr` or `Y2KBOX_FP_PATH_STATS_FILE`) for targeted tests.
 
 For deeper, per-group isolation when a single coarse switch changes behavior (for example, to avoid disabling the entire host-x87 JIT), developers can temporarily reintroduce a bitmask/probe pattern like the removed `Y2KBOX_HX87_JIT_MASK` and `Y2KBOX_TRY_FST_DIAG` probes documented in PR #71 and `docs/WORKLOG.md` (which isolated the *Battlefield 2* and *American Conquest: Divided Nation* regressions down to the `target/i386/tcg/access.c:access_ptr()` unsigned-underflow bug). Those temporary probes are not present in normal builds and should be removed again once the root cause is fixed.
-
-## x86 guest memory-access path counters
-
-For investigating Windows TCG startup regressions around the x86 guest-memory access helpers, enable the opt-in counters with:
-
-```bat
-set Y2KBOX_X86_ACCESS_STATS=1
-set Y2KBOX_X86_ACCESS_STATS_FILE=C:\y2kbox-x86-access-stats.txt
-y2kbox.exe
-```
-
-The counters are written when Y2KBox exits. They are grouped by load/store operation and access width (1, 2, 4, or 8 bytes), and distinguish page-2 direct accesses, non-contiguous cross-page RAM fallbacks, and fallbacks where the first or second host-page pointer is unavailable (including MMIO/forced-slow cases). The common page-1 direct path is deliberately not counted, avoiding diagnostic work on the hottest access path.
-
-These counters cover the shared x86 access layer; they do not identify the original instruction family or prove that x87 caused a slowdown. They report fallback frequency, not total direct-access volume. **Do not use an instrumented run for clean performance timing:** enabling the counters adds atomic increments. Run timing comparisons separately with `Y2KBOX_X86_ACCESS_STATS` unset.
