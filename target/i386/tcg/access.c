@@ -135,14 +135,6 @@ void access_prepare_mmu(X86Access *ret, CPUX86State *env,
         }
     }
 
-    /*
-     * Precompute an exclusive first-page limit for each access width once
-     * per prepared block, keeping subtraction out of the access_ptr() hot path.
-     */
-    ret->size1_limit[0] = ret->size1 >= 1 ? ret->size1 : 0;
-    ret->size1_limit[1] = ret->size1 >= 2 ? ret->size1 - 1 : 0;
-    ret->size1_limit[2] = ret->size1 >= 4 ? ret->size1 - 3 : 0;
-    ret->size1_limit[3] = ret->size1 >= 8 ? ret->size1 - 7 : 0;
 }
 
 void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
@@ -152,10 +144,15 @@ void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
     access_prepare_mmu(ret, env, vaddr, size, type, mmu_idx, ra);
 }
 
-static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
+/*
+ * Keep this helper inline at each fixed-width load/store call site. This
+ * lets the compiler fold len and store, preserving the PR #71 bounds check
+ * without a call or runtime width dispatch on the common page-1 path.
+ */
+static inline __attribute__((always_inline))
+void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
 {
     vaddr offset = addr - ac->vaddr;
-    uint16_t first_page_limit;
 
     assert(addr >= ac->vaddr);
 
@@ -170,28 +167,11 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
     return ac->haddr1 + offset;
 #else
     /*
-     * The access helpers use fixed 1/2/4/8-byte widths. Their safe
-     * first-page limits were prepared once in access_prepare_mmu().
+     * Keep both terms of the PR #71 check: the length guard prevents
+     * unsigned underflow before the subtraction. With fixed-width callers,
+     * the compiler can specialize this check at each access helper.
      */
-    switch (len) {
-    case 1:
-        first_page_limit = ac->size1_limit[0];
-        break;
-    case 2:
-        first_page_limit = ac->size1_limit[1];
-        break;
-    case 4:
-        first_page_limit = ac->size1_limit[2];
-        break;
-    case 8:
-        first_page_limit = ac->size1_limit[3];
-        break;
-    default:
-        first_page_limit = len <= ac->size1
-                               ? ac->size1 - len + 1 : 0;
-        break;
-    }
-    if (likely(offset < first_page_limit)) {
+    if (likely(len <= ac->size1 && offset <= ac->size1 - len)) {
         return ac->haddr1 + offset;
     }
     assert(len <= ac->size && offset <= ac->size - len);
