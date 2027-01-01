@@ -375,6 +375,37 @@ jobs:
             echo "::error title=build-failed::$msg"
             exit $rc
           fi
+      - name: Capture Windows x64 access.c object disassembly
+        run: |
+          set -euo pipefail
+          mapfile -t objects < <(find build -type f -name '*access.c.o' -print | sort)
+          if [ "${#objects[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one compiled access.c object; found ${#objects[@]}"
+            printf '%s\\n' "${objects[@]}"
+            exit 1
+          fi
+          obj="${objects[0]}"
+          mkdir -p build/access-disassembly
+          {
+            echo "Compiler: ${CC:-gcc}"
+            "${CC:-gcc}" --version | head -n 1
+            echo "Object: $obj"
+            sha256sum "$obj"
+            echo
+            echo "===== Symbols ====="
+            nm -C "$obj"
+            echo
+            echo "===== Full Intel-syntax disassembly with relocations ====="
+            objdump -drwC -Mintel "$obj"
+          } > build/access-disassembly/access-c-object.txt
+          test -s build/access-disassembly/access-c-object.txt
+      - name: Upload Windows x64 access.c disassembly
+        if: always() && hashFiles('build/access-disassembly/access-c-object.txt') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-access-c-disassembly
+          path: build/access-disassembly/access-c-object.txt
+          retention-days: 30
       - name: Checks
         run: |
           cd build
