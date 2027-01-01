@@ -375,6 +375,43 @@ jobs:
             echo "::error title=build-failed::$msg"
             exit $rc
           fi
+      - name: Build PR #68 access-path diagnostic executable (test-only)
+        run: |
+          set -euo pipefail
+          mkdir build-pr68
+          cd build-pr68
+          ../configure --target-list=i386-softmmu --disable-guest-agent --disable-werror --enable-sdl --disable-vnc \
+            --extra-cflags=-DY2KBOX_X86_ACCESS_PR68_TEST
+          ninja -C . y2kbox.exe
+          cd ..
+          mkdir -p pr68-access-test
+          cp build-pr68/y2kbox.exe pr68-access-test/y2kbox-pr68-test.exe
+          cat > pr68-access-test/README.txt <<'EOF'
+          PR #68 access-path diagnostic build (test-only)
+
+          Rename y2kbox-pr68-test.exe to y2kbox.exe and use it with the matching
+          Windows package's DLLs, pc-bios directory, and Guest Tools ISO.
+
+          This executable restores the exact PR #68 target/i386/tcg/access.c
+          access implementation for a controlled diagnostic comparison. Its
+          original bounds expression can underflow and produce an invalid host
+          pointer for certain cross-page accesses. It is intentionally unsafe:
+          use only a disposable VM and trusted test disk, never a normal or
+          important guest. Do not use it for ordinary gameplay or merge it.
+
+          For path counts, set Y2KBOX_X86_ACCESS_STATS=1. Optionally set
+          Y2KBOX_X86_ACCESS_STATS_FILE to an output filename. The counters add
+          per-access overhead; use these runs for path distribution only, not
+          performance timing. Use the normal PR #81 build with counters disabled
+          for any separate timing comparison.
+          EOF
+      - name: Upload PR #68 access-path diagnostic executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: y2kbox-windows-pr68-access-diagnostic
+          path: pr68-access-test/
+          retention-days: 14
+
       - name: Capture Windows x64 access.c object disassembly
         run: |
           set -euo pipefail

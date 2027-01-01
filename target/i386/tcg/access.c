@@ -1,3 +1,6 @@
+#ifdef Y2KBOX_X86_ACCESS_PR68_TEST
+#include "access-pr68-test.inc"
+#else
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Access guest memory in blocks. */
 
@@ -332,3 +335,5 @@ void access_stq(X86Access *ac, vaddr addr, uint64_t val)
         cpu_stq_le_mmuidx_ra(ac->env, addr, val, ac->mmu_idx, ac->ra);
     }
 }
+
+#endif
