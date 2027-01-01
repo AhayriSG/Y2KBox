@@ -4095,7 +4095,7 @@ Owner tested PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) and confirmed 
 - **Documentation:** T43 status and verification were updated, the task index was synchronized, and this worklog entry records the owner result. No source or benchmark files changed in this completion update.
 
 
-## Session 238 — PR #81: offset-first access bounds experiment
+## Session 235 — PR #81: offset-first access bounds experiment
 
 PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows TCG startup-performance investigation.
 
@@ -4106,7 +4106,7 @@ PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows T
 - **Next:** Review the candidate's Windows/Linux CI and relevant CPU/FPU verification, then compare repeated uninstrumented Windows TCG launches against the immediately preceding diagnostic-only PR #81 build and PR #71 baseline where available. Do not use the counter-enabled binary for timings. Retain the optimization only if the game A/B shows a repeatable improvement and guarded-page/fault semantics remain correct.
 
 
-## Session 239 — PR #81: restore the original access bounds predicate
+## Session 236 — PR #81: restore the original access bounds predicate
 
 PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows TCG startup investigation, focused on the owner's Counter-Strike result.
 
