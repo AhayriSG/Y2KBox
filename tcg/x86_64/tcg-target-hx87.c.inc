@@ -1978,11 +1978,13 @@ static uint8_t *hx87_emit_try_fst(HX87EmitBuf *b, const TCGX86Hx87Config *cfg,
  *   Preserves all GPRs except rax and all XMM/YMM registers. Returns via ret 8.
  */
 static uint8_t *hx87_emit_live_enter(HX87EmitBuf *b,
-                                     const TCGX86Hx87Config *cfg)
+                                     const TCGX86Hx87Config *cfg,
+                                     bool win64_abi, bool use_avx)
 {
     uint8_t *fail_patches[12];
     int nfail = 0;
-    uint8_t *j_skip_push, *j_skip_in, *j_check_zero, *j_slot_ok;
+    uint8_t *j_cold_prep, *j_skip_push, *j_skip_in, *j_check_zero, *j_slot_ok;
+    const uint8_t *sw_dirty_ok, *fail_target;
     const uint8_t *loop_push, *loop_check, *loop_load;
     uint8_t *entry;
     int i;
@@ -1994,14 +1996,19 @@ static uint8_t *hx87_emit_live_enter(HX87EmitBuf *b,
     hx87_push(b, HX87_RDX);
     hx87_push(b, HX87_R8);
     hx87_push(b, HX87_R9);
-    /* [rsp + 40] = pushed packed arg */
+    /* [rsp + 40] = pushed packed arg; rsp % 16 == 0 */
 
-    /* Require env->hx87_sw_dirty != 0 */
+    /*
+     * Fast check: env->hx87_sw_dirty != 0. When 0 (e.g. right after an IRQ or
+     * exception synced host SW), branch out-of-line to call live_prepare_helper
+     * so we arm host FPUCW without deopting or creating 1-insn TBs.
+     */
     hx87_e8(b, 0x80);
     hx87_e8(b, 0xbd);
     hx87_e32(b, (uint32_t)cfg->ofs_hx87_sw_dirty);
     hx87_e8(b, 0x00);
-    fail_patches[nfail++] = hx87_jcc32_fwd(b, HX87_CC_E);
+    j_cold_prep = hx87_jcc32_fwd(b, HX87_CC_E);
+    sw_dirty_ok = b->ptr;
 
     /* Require FPUS_SE (bit 7 = 0x80) == 0 so fwait is a no-op for the run */
     hx87_e8(b, 0xf6);
@@ -2116,6 +2123,7 @@ static uint8_t *hx87_emit_live_enter(HX87EmitBuf *b,
     hx87_pop(b, HX87_RCX);
     hx87_e8(b, 0xc2); hx87_e8(b, 0x08); hx87_e8(b, 0x00); /* ret 8 */
 
+    fail_target = b->ptr;
     for (i = 0; i < nfail; i++) {
         hx87_patch32(b, fail_patches[i]);
     }
@@ -2125,6 +2133,61 @@ static uint8_t *hx87_emit_live_enter(HX87EmitBuf *b,
     hx87_pop(b, HX87_RDX);
     hx87_pop(b, HX87_RCX);
     hx87_e8(b, 0xc2); hx87_e8(b, 0x08); hx87_e8(b, 0x00); /* ret 8 */
+
+    /* Cold path: env->hx87_sw_dirty == 0; call cfg->live_prepare_helper(env) */
+    hx87_patch32(b, j_cold_prep);
+    {
+        uint32_t vec_stride = use_avx ? 32 : 16;
+        uint32_t vec_count = (win64_abi && !use_avx) ? 6 : 16;
+        uint32_t shadow = win64_abi ? 32 : 0;
+        uint32_t frame = shadow + vec_count * vec_stride;
+        uint32_t v;
+
+        /* rsp % 16 == 0 here; push even number of remaining volatile GPRs */
+        if (win64_abi) {
+            hx87_push(b, HX87_R10);
+            hx87_push(b, HX87_R11);
+        } else {
+            hx87_push(b, HX87_RSI);
+            hx87_push(b, HX87_RDI);
+            hx87_push(b, HX87_R10);
+            hx87_push(b, HX87_R11);
+        }
+        hx87_sub_rsp(b, frame);
+        for (v = 0; v < vec_count; v++) {
+            hx87_vec_rsp(b, (int)v, shadow + v * vec_stride, true, use_avx);
+        }
+        if (use_avx) {
+            hx87_vzeroupper(b);
+        }
+        if (win64_abi) {
+            /* mov rcx, rbp */
+            hx87_e8(b, 0x48); hx87_e8(b, 0x89); hx87_e8(b, 0xe9);
+        } else {
+            /* mov rdi, rbp */
+            hx87_e8(b, 0x48); hx87_e8(b, 0x89); hx87_e8(b, 0xef);
+        }
+        /* mov rax, imm64(live_prepare_helper); call rax */
+        hx87_e8(b, 0x48); hx87_e8(b, 0xb8);
+        hx87_e64(b, (uint64_t)(uintptr_t)cfg->live_prepare_helper);
+        hx87_e8(b, 0xff); hx87_e8(b, 0xd0);
+        for (v = 0; v < vec_count; v++) {
+            hx87_vec_rsp(b, (int)v, shadow + v * vec_stride, false, use_avx);
+        }
+        hx87_add_rsp(b, frame);
+        if (win64_abi) {
+            hx87_pop(b, HX87_R11);
+            hx87_pop(b, HX87_R10);
+        } else {
+            hx87_pop(b, HX87_R11);
+            hx87_pop(b, HX87_R10);
+            hx87_pop(b, HX87_RDI);
+            hx87_pop(b, HX87_RSI);
+        }
+        hx87_e8(b, 0x85); hx87_e8(b, 0xc0); /* test eax, eax */
+        hx87_jcc32_back(b, HX87_CC_E, fail_target);
+        hx87_jmp_target(b, sw_dirty_ok);
+    }
     return entry;
 }
 
@@ -2201,6 +2264,166 @@ static uint8_t *hx87_emit_live_flush(HX87EmitBuf *b,
     hx87_pop(b, HX87_RCX);
     hx87_pop(b, HX87_RAX);
     hx87_e8(b, 0xc2); hx87_e8(b, 0x08); hx87_e8(b, 0x00); /* ret 8 */
+    return entry;
+}
+
+/*
+ * Emit trampoline for resident live-stack fst/fstp m32/m64 conversion.
+ * Precondition: ST(0) is resident on top of the host x87 stack with at least
+ * 1 free host x87 slot (depth <= 7) and env->hx87_sw_dirty != 0.
+ *
+ * #PF atomicity:
+ *   1. Flushes any pending hx87_c1_in_host (and opportunistically mirrors SW.PE
+ *      into env->fpus) BEFORE executing fld/fstps so a later #PF in qemu_st
+ *      leaves env->fpus.C1 at its exact pre-instruction value.
+ *   2. Never pops the guest's ST(0) (duplicates via fld st(0)), so ST(0) stays
+ *      intact on the host stack until AFTER qemu_st succeeds.
+ *   3. Rejects values outside strict f32/f64 normal range [min_exp..max_exp]
+ *      unless exact +/-0.0, and requires PE already sticky for non-zero normals.
+ *
+ * Output: eax/rax = IEEE-754 float32/float64 bits (valid iff edx != 0)
+ *         edx = 0 on miss;
+ *               1 on hit when !do_pop (host SW.C1 already holds exact new C1);
+ *               0x10000 | (new_c1 & 0x0200) on hit when do_pop.
+ */
+static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
+                                       const TCGX86Hx87Config *cfg,
+                                       bool is_f64, bool do_pop)
+{
+    uint8_t *miss_patches[6];
+    int nmiss = 0;
+    uint8_t *j_c1_synced, *j_check_zero, *j_pe_ok;
+    const uint8_t *do_convert;
+    uint8_t *entry;
+    uint32_t min_exp = is_f64 ? 15361U : 16257U;
+    uint32_t span = is_f64 ? (17405U - 15361U) : (16509U - 16257U);
+    int i;
+
+    hx87_align16(b);
+    entry = b->ptr;
+
+    hx87_push(b, HX87_RCX);
+
+    /* Flush pending host SW.C1 (and mirror PE) before touching host x87/SW */
+    hx87_e8(b, 0x80); hx87_e8(b, 0xbd);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_c1_in_host);
+    hx87_e8(b, 0x00);
+    j_c1_synced = hx87_jcc32_fwd(b, HX87_CC_E);
+    hx87_e8(b, 0xc6); hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_hx87_c1_in_host);
+    hx87_e8(b, 0x00);
+    hx87_e8(b, 0xdf); hx87_e8(b, 0xe0); /* fnstsw ax */
+    hx87_e8(b, 0x89); hx87_e8(b, 0xc1); /* mov ecx, eax */
+    /* and byte ptr [rbp + ofs_fpus + 1], 0xfd */
+    hx87_e8(b, 0x80); hx87_e8(b, 0xa5);
+    hx87_e32(b, (uint32_t)(cfg->ofs_fpus + 1));
+    hx87_e8(b, 0xfd);
+    /* and ah, 0x02; or byte ptr [rbp + ofs_fpus + 1], ah */
+    hx87_e8(b, 0x80); hx87_e8(b, 0xe4); hx87_e8(b, 0x02);
+    hx87_e8(b, 0x08); hx87_e8(b, 0xa5);
+    hx87_e32(b, (uint32_t)(cfg->ofs_fpus + 1));
+    /* and cl, 0x20; or byte ptr [rbp + ofs_fpus], cl */
+    hx87_e8(b, 0x80); hx87_e8(b, 0xe1); hx87_e8(b, 0x20);
+    hx87_e8(b, 0x08); hx87_e8(b, 0x8d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpus);
+    hx87_patch32(b, j_c1_synced);
+
+    /* Inspect ST(0) via 10-byte copy on stack (0 exceptions, preserves ST(0)) */
+    hx87_sub_rsp(b, 16);
+    hx87_e8(b, 0xd9); hx87_e8(b, 0xc0);                   /* fld st(0) */
+    hx87_e8(b, 0xdb); hx87_e8(b, 0x3c); hx87_e8(b, 0x24); /* fstpt [rsp] */
+
+    /* movzx edx, word ptr [rsp + 8]; eax = (edx & 0x7fff) - min_exp */
+    hx87_e8(b, 0x0f); hx87_e8(b, 0xb7);
+    hx87_e8(b, 0x54); hx87_e8(b, 0x24); hx87_e8(b, 0x08);
+    hx87_e8(b, 0x89); hx87_e8(b, 0xd0);
+    hx87_e8(b, 0x25); hx87_e32(b, 0x7fffU);
+    hx87_e8(b, 0x2d); hx87_e32(b, min_exp);
+    hx87_e8(b, 0x3d); hx87_e32(b, span);
+    j_check_zero = hx87_jcc32_fwd(b, HX87_CC_A);
+
+    /* Explicit integer bit 63 must be set: test byte ptr [rsp + 7], 0x80 */
+    hx87_e8(b, 0xf6); hx87_e8(b, 0x44);
+    hx87_e8(b, 0x24); hx87_e8(b, 0x07); hx87_e8(b, 0x80);
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_E);
+
+    /* Require PE (0x20) already sticky in env->fpus or host SW */
+    hx87_e8(b, 0xf6); hx87_e8(b, 0x85);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpus);
+    hx87_e8(b, 0x20);
+    j_pe_ok = hx87_jcc32_fwd(b, HX87_CC_NE);
+    hx87_e8(b, 0xdf); hx87_e8(b, 0xe0); /* fnstsw ax */
+    hx87_e8(b, 0xa8); hx87_e8(b, 0x20); /* test al, 0x20 */
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_E);
+    hx87_e8(b, 0x80); hx87_e8(b, 0x8d);
+    hx87_e32(b, (uint32_t)cfg->ofs_fpus);
+    hx87_e8(b, 0x20);
+    hx87_patch32(b, j_pe_ok);
+
+    /* Convert duplicate of ST(0) to f32/f64 at [rsp] */
+    do_convert = b->ptr;
+    hx87_e8(b, 0xd9); hx87_e8(b, 0xc0); /* fld st(0) */
+    if (!is_f64) {
+        hx87_e8(b, 0xd9); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstps [rsp] */
+    } else {
+        hx87_e8(b, 0xdd); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstpl [rsp] */
+    }
+    if (!do_pop) {
+        if (!is_f64) {
+            hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+        } else {
+            hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+        }
+        hx87_add_rsp(b, 16);
+        hx87_e8(b, 0xba); hx87_e32(b, 1U); /* mov edx, 1 */
+        hx87_pop(b, HX87_RCX);
+        hx87_e8(b, 0xc3);
+    } else {
+        hx87_e8(b, 0xdf); hx87_e8(b, 0xe0); /* fnstsw ax */
+        hx87_e8(b, 0x89); hx87_e8(b, 0xc2); /* mov edx, eax */
+        hx87_e8(b, 0x81); hx87_e8(b, 0xe2); hx87_e32(b, 0x0200U);
+        hx87_e8(b, 0x81); hx87_e8(b, 0xca); hx87_e32(b, 0x10000U);
+        if (!is_f64) {
+            hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+        } else {
+            hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+        }
+        hx87_add_rsp(b, 16);
+        hx87_pop(b, HX87_RCX);
+        hx87_e8(b, 0xc3);
+    }
+
+    /* check_zero: edx still holds word ptr [rsp + 8] */
+    hx87_patch32(b, j_check_zero);
+    hx87_e8(b, 0xf7); hx87_e8(b, 0xc2); hx87_e32(b, 0x7fffU);
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+    /* cmp qword ptr [rsp], 0 */
+    hx87_e8(b, 0x48); hx87_e8(b, 0x83); hx87_e8(b, 0x3c);
+    hx87_e8(b, 0x24); hx87_e8(b, 0x00);
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
+    if (!do_pop) {
+        /* Exact +/-0.0: fld st(0) + fstps/l sets host SW.C1=0, 0 exceptions */
+        hx87_jmp_target(b, do_convert);
+    } else {
+        hx87_e8(b, 0x89); hx87_e8(b, 0xd0); /* mov eax, edx */
+        if (!is_f64) {
+            hx87_e8(b, 0xc1); hx87_e8(b, 0xe0); hx87_e8(b, 16);
+        } else {
+            hx87_e8(b, 0x48); hx87_e8(b, 0xc1); hx87_e8(b, 0xe0); hx87_e8(b, 48);
+        }
+        hx87_e8(b, 0xba); hx87_e32(b, 0x10000U); /* mov edx, 0x10000 (C1=0) */
+        hx87_add_rsp(b, 16);
+        hx87_pop(b, HX87_RCX);
+        hx87_e8(b, 0xc3);
+    }
+
+    for (i = 0; i < nmiss; i++) {
+        hx87_patch32(b, miss_patches[i]);
+    }
+    hx87_add_rsp(b, 16);
+    hx87_e8(b, 0x31); hx87_e8(b, 0xd2); /* xor edx, edx */
+    hx87_pop(b, HX87_RCX);
+    hx87_e8(b, 0xc3);
     return entry;
 }
 
@@ -2284,8 +2507,17 @@ static bool hx87_emit_all_trampolines(HX87EmitBuf *b,
         b, cfg, slow_ret, 8, cfg->helpers[TCG_X86_HX87_FISTLL]);
     entries[TCG_X86_HX87_TRY_FSTS] = hx87_emit_try_fst(b, cfg, false);
     entries[TCG_X86_HX87_TRY_FSTL] = hx87_emit_try_fst(b, cfg, true);
-    entries[TCG_X86_HX87_LIVE_ENTER] = hx87_emit_live_enter(b, cfg);
+    entries[TCG_X86_HX87_LIVE_ENTER] = hx87_emit_live_enter(
+        b, cfg, win64_abi, use_avx);
     entries[TCG_X86_HX87_LIVE_FLUSH] = hx87_emit_live_flush(b, cfg);
+    entries[TCG_X86_HX87_LIVE_TRY_FSTS] = hx87_emit_live_try_fst(
+        b, cfg, false, false);
+    entries[TCG_X86_HX87_LIVE_TRY_FSTPS] = hx87_emit_live_try_fst(
+        b, cfg, false, true);
+    entries[TCG_X86_HX87_LIVE_TRY_FSTL] = hx87_emit_live_try_fst(
+        b, cfg, true, false);
+    entries[TCG_X86_HX87_LIVE_TRY_FSTPL] = hx87_emit_live_try_fst(
+        b, cfg, true, true);
 
     hx87_align16(b);
     return !b->overflow;

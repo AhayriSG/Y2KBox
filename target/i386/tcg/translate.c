@@ -148,9 +148,16 @@ typedef struct DisasContext {
     CPUX86State *env;
     bool hx87_live_active;
     bool hx87_live_c1_in_host;
+    bool hx87_live_fpcs_written;
+    bool hx87_live_fpip_dirty;
+    int8_t hx87_live_last_fpds_seg;
+    int8_t hx87_live_rel_top;
+    int8_t hx87_live_synced_rel_top;
     uint8_t hx87_live_depth;
     uint8_t hx87_live_arith_count;
     uint8_t hx87_live_insns_left;
+    target_ulong hx87_live_pending_pc_next;
+    TCGLabel *hx87_live_deopt_label;
 
     TCGv cc_srcT;
     TCGv A0;
@@ -3683,16 +3690,88 @@ static bool x87_is_waiting_op(DisasContext *s, int mod, int op, int rm)
     }
 }
 
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+static void hx87_live_sync_meta(DisasContext *s)
+{
+    int delta = (int)s->hx87_live_rel_top - (int)s->hx87_live_synced_rel_top;
+    if (delta != 0) {
+        TCGv_i32 tmp = tcg_temp_new_i32();
+        tcg_gen_x86_hx87_live_sync_meta(tmp, delta, s->hx87_live_depth);
+        s->hx87_live_synced_rel_top = s->hx87_live_rel_top;
+    }
+}
+
+static void hx87_live_sync_fpip(DisasContext *s)
+{
+    if (s->hx87_live_fpip_dirty) {
+        if (tb_cflags(s->base.tb) & CF_PCREL) {
+            TCGv ret = tcg_temp_new();
+            tcg_gen_addi_tl(ret, cpu_eip,
+                            s->hx87_live_pending_pc_next - s->pc_save);
+            tcg_gen_st_tl(ret, tcg_env, offsetof(CPUX86State, fpip));
+        } else {
+            tcg_gen_st_tl(
+                tcg_constant_tl((uint32_t)(s->hx87_live_pending_pc_next -
+                                           s->cs_base)),
+                tcg_env, offsetof(CPUX86State, fpip));
+        }
+        s->hx87_live_fpip_dirty = false;
+    }
+}
+
+static void hx87_live_mark_fpcs_fpip(DisasContext *s)
+{
+    if (!s->hx87_live_fpcs_written) {
+        TCGv_i32 t32 = tcg_temp_new_i32();
+        tcg_gen_ld_i32(t32, tcg_env,
+                       offsetof(CPUX86State, segs[R_CS].selector));
+        tcg_gen_st16_i32(t32, tcg_env, offsetof(CPUX86State, fpcs));
+        s->hx87_live_fpcs_written = true;
+    }
+    s->hx87_live_pending_pc_next = s->base.pc_next;
+    s->hx87_live_fpip_dirty = true;
+}
+
+static void hx87_live_deopt_args(DisasContext *s,
+                                 uint32_t *eip_out, uint32_t *hi_out)
+{
+    if (tb_cflags(s->base.tb) & CF_PCREL) {
+        *eip_out = (uint32_t)(s->base.pc_next - s->pc_save);
+        *hi_out = (uint32_t)s->hx87_live_arith_count | 0x80000000U;
+    } else {
+        *eip_out = (uint32_t)(s->base.pc_next - s->cs_base);
+        *hi_out = (uint32_t)s->hx87_live_arith_count;
+    }
+}
+#endif
+
 static void hx87_live_flush(DisasContext *s)
 {
 #if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
     if (s->hx87_live_active) {
+        hx87_live_sync_meta(s);
+        hx87_live_sync_fpip(s);
         tcg_gen_x86_hx87_live_flush(s->hx87_live_arith_count);
+        if (s->hx87_live_deopt_label) {
+            TCGLabel *l_done = gen_new_label();
+            tcg_gen_br(l_done);
+            gen_set_label(s->hx87_live_deopt_label);
+            gen_helper_hx87_live_deopt_scratch(tcg_env);
+            tcg_gen_exit_tb(NULL, 0);
+            gen_set_label(l_done);
+        }
         s->hx87_live_active = false;
         s->hx87_live_c1_in_host = false;
+        s->hx87_live_fpcs_written = false;
+        s->hx87_live_fpip_dirty = false;
+        s->hx87_live_last_fpds_seg = -1;
+        s->hx87_live_rel_top = 0;
+        s->hx87_live_synced_rel_top = 0;
         s->hx87_live_depth = 0;
         s->hx87_live_arith_count = 0;
         s->hx87_live_insns_left = 0;
+        s->hx87_live_pending_pc_next = 0;
+        s->hx87_live_deopt_label = NULL;
     }
 #endif
 }
@@ -3850,12 +3929,14 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
 {
     target_ulong page_base = s->base.pc_first & TARGET_PAGE_MASK;
     size_t off = (size_t)(start_pc - page_base);
-    int max_scan = MIN(32, s->base.max_insns - s->base.num_insns + 1);
+    int max_scan = MIN(64, s->base.max_insns - s->base.num_insns + 1);
     int need_in = 0;
     int max_push = 0;
     int rel_top = 0;
     int max_abs_exp = 1023;
+    bool has_fst_mem = false;
     int x87_count = 0;
+    int real_arith_count = 0;
     int arith_count = 0;
     int insns = 0;
     int last_x87_insns = 0;
@@ -3884,16 +3965,20 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
             break;
         }
         b = translator_ldub(env, &s->base, page_base + cur);
+
         if (b >= 0xd8 && b <= 0xdf) {
             uint8_t modrm, mod, reg, rm;
             int op, mlen, total_len;
             int delta = 0;
             int read_max = -1;
             int is_arith = 0;
+            int is_real_arith = 0;
+            bool new_has_fst_mem = has_fst_mem;
             int new_need_in = need_in;
             int new_rel_top = rel_top;
             int new_max_push = max_push;
             int new_exp = max_abs_exp;
+            int max_depth;
 
             mlen = hx87_scan_modrm32_len(env, &s->base, page_base, cur + 1,
                                          &modrm);
@@ -3913,15 +3998,28 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                 if (op == 0x08 || op == 0x28) {
                     /* fld m32 / fld m64 */
                     delta = 1;
+                } else if (op == 0x0a || op == 0x2a) {
+                    /* fst m32 / fst m64 */
+                    read_max = 0;
+                    is_arith = 1;
+                    new_has_fst_mem = true;
+                } else if (op == 0x0b || op == 0x2b) {
+                    /* fstp m32 / fstp m64 */
+                    read_max = 0;
+                    delta = -1;
+                    is_arith = 1;
+                    new_has_fst_mem = true;
                 } else if (op == 0x00 || op == 0x01 || op == 0x04 || op == 0x05) {
                     /* fadd/fmul/fsub/fsubr m32 */
                     read_max = 0;
                     is_arith = 1;
+                    is_real_arith = 1;
                     new_exp += (reg == 1) ? 128 : 64;
                 } else if (op == 0x20 || op == 0x21 || op == 0x24 || op == 0x25) {
                     /* fadd/fmul/fsub/fsubr m64 */
                     read_max = 0;
                     is_arith = 1;
+                    is_real_arith = 1;
                     new_exp += (reg == 1) ? 1024 : 64;
                 } else {
                     break;
@@ -3937,6 +4035,9 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                 } else if (op == 0x0c && (rm == 0 || rm == 1)) {
                     /* fchs / fabs */
                     read_max = 0;
+                } else if (op == 0x0d && (rm == 0 || rm == 6)) {
+                    /* fld1 / fldz */
+                    delta = 1;
                 } else if (op == 0x2a) {
                     /* fst st(i) */
                     read_max = rm;
@@ -3949,12 +4050,14 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                     /* fadd/fmul/fsub/fsubr reg-reg */
                     read_max = rm;
                     is_arith = 1;
+                    is_real_arith = 1;
                     new_exp = (reg == 1) ? (new_exp * 2 + 1) : (new_exp + 64);
                 } else if (op == 0x30 || op == 0x31 || op == 0x34 || op == 0x35) {
                     /* faddp/fmulp/fsubrp/fsubp */
                     delta = -1;
                     read_max = rm;
                     is_arith = 1;
+                    is_real_arith = 1;
                     new_exp = (reg == 1) ? (new_exp * 2 + 1) : (new_exp + 64);
                 } else {
                     break;
@@ -3978,16 +4081,18 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                 }
                 new_rel_top++;
             }
-
-            if (new_need_in + new_max_push > 8 || new_exp > 15000) {
+            max_depth = new_has_fst_mem ? 7 : 8;
+            if (new_need_in + new_max_push > max_depth || new_exp > 15000) {
                 break;
             }
             need_in = new_need_in;
             rel_top = new_rel_top;
             max_push = new_max_push;
             max_abs_exp = new_exp;
+            has_fst_mem = new_has_fst_mem;
             x87_count++;
             arith_count += is_arith;
+            real_arith_count += is_real_arith;
             off += (size_t)total_len;
             insns++;
             last_x87_insns = insns;
@@ -4003,7 +4108,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
         }
     }
 
-    if (x87_count < 2 || arith_count < 1) {
+    if (x87_count < 2 || real_arith_count < 1) {
         return false;
     }
     out->need_in = (uint8_t)need_in;
@@ -4014,86 +4119,11 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
     return true;
 }
 
-static void gen_hx87_live_deopt_cold(DisasContext *s)
-{
-    if (s->cc_op_dirty) {
-        tcg_gen_movi_i32(cpu_cc_op, s->cc_op);
-    }
-    tcg_gen_mov_tl(cpu_eip, eip_cur_tl(s));
-    gen_helper_hx87_live_deopt(tcg_env,
-                               tcg_constant_i32(s->hx87_live_arith_count));
-    tcg_gen_exit_tb(NULL, 0);
-}
-
-static void gen_hx87_live_check_f32_noz(DisasContext *s, TCGv_i32 val)
-{
-    TCGv_i32 a = tcg_temp_new_i32();
-    TCGv_i32 tmp = tcg_temp_new_i32();
-    TCGLabel *l_ok = gen_new_label();
-
-    tcg_gen_shli_i32(a, val, 1);
-    tcg_gen_subi_i32(tmp, a, 1U << 24);
-    tcg_gen_brcondi_i32(TCG_COND_LTU, tmp, 0xfeU << 24, l_ok);
-    tcg_gen_brcondi_i32(TCG_COND_EQ, a, 0, l_ok);
-    gen_hx87_live_deopt_cold(s);
-    gen_set_label(l_ok);
-}
-
-static void gen_hx87_live_check_f64_noz(DisasContext *s, TCGv_i64 val)
-{
-    TCGv_i64 a = tcg_temp_new_i64();
-    TCGv_i64 tmp = tcg_temp_new_i64();
-    TCGLabel *l_ok = gen_new_label();
-
-    tcg_gen_shli_i64(a, val, 1);
-    tcg_gen_subi_i64(tmp, a, 1ULL << 53);
-    tcg_gen_brcondi_i64(TCG_COND_LTU, tmp, 0x7feULL << 53, l_ok);
-    tcg_gen_brcondi_i64(TCG_COND_EQ, a, 0, l_ok);
-    gen_hx87_live_deopt_cold(s);
-    gen_set_label(l_ok);
-}
-
-static void gen_hx87_live_push_meta(DisasContext *s)
-{
-    TCGv_i32 stt = tcg_temp_new_i32();
-    TCGv_ptr tag_ptr = tcg_temp_new_ptr();
-
-    s->hx87_live_depth++;
-    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
-    tcg_gen_subi_i32(stt, stt, 1);
-    tcg_gen_andi_i32(stt, stt, 7);
-    tcg_gen_st_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
-    tcg_gen_ext_i32_ptr(tag_ptr, stt);
-    tcg_gen_add_ptr(tag_ptr, tcg_env, tag_ptr);
-    tcg_gen_st8_i32(tcg_constant_i32(0), tag_ptr,
-                    offsetof(CPUX86State, fptags));
-    tcg_gen_st8_i32(tcg_constant_i32(s->hx87_live_depth), tcg_env,
-                    offsetof(CPUX86State, hx87_live_depth));
-}
-
-static void gen_hx87_live_pop_meta(DisasContext *s)
-{
-    TCGv_i32 stt = tcg_temp_new_i32();
-    TCGv_ptr tag_ptr = tcg_temp_new_ptr();
-
-    s->hx87_live_depth--;
-    tcg_gen_ld_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
-    tcg_gen_ext_i32_ptr(tag_ptr, stt);
-    tcg_gen_add_ptr(tag_ptr, tcg_env, tag_ptr);
-    tcg_gen_st8_i32(tcg_constant_i32(1), tag_ptr,
-                    offsetof(CPUX86State, fptags));
-    tcg_gen_addi_i32(stt, stt, 1);
-    tcg_gen_andi_i32(stt, stt, 7);
-    tcg_gen_st_i32(stt, tcg_env, offsetof(CPUX86State, fpstt));
-    tcg_gen_st8_i32(tcg_constant_i32(s->hx87_live_depth), tcg_env,
-                    offsetof(CPUX86State, hx87_live_depth));
-}
-
 static void hx87_live_try_enter(DisasContext *s)
 {
     HX87LiveRun run;
     TCGv_i32 ok;
-    TCGLabel *l_ok;
+    uint32_t deopt_eip, deopt_hi;
 
     if (s->hx87_live_active || !tcg_x86_hx87_enabled() ||
         !x86_hx87_live_enabled() || !CODE32(s) || CODE64(s) ||
@@ -4107,19 +4137,28 @@ static void hx87_live_try_enter(DisasContext *s)
     if (!hx87_scan_run(s->env, s, s->base.pc_next, &run)) {
         return;
     }
+
     xmm_cache_flush(s);
+    gen_update_cc_op(s);
+    s->hx87_live_deopt_label = gen_new_label();
+    s->hx87_live_arith_count = 0;
+    hx87_live_deopt_args(s, &deopt_eip, &deopt_hi);
+
     ok = tcg_temp_new_i32();
-    l_ok = gen_new_label();
-    tcg_gen_x86_hx87_live_enter(ok, run.need_in, run.max_push);
-    tcg_gen_brcondi_i32(TCG_COND_NE, ok, 0, l_ok);
-    gen_hx87_live_deopt_cold(s);
-    gen_set_label(l_ok);
+    tcg_gen_x86_hx87_live_enter(ok, run.need_in, run.max_push,
+                                deopt_eip, deopt_hi);
+    tcg_gen_brcondi_i32(TCG_COND_EQ, ok, 0, s->hx87_live_deopt_label);
 
     s->hx87_live_active = true;
     s->hx87_live_c1_in_host = false;
+    s->hx87_live_fpcs_written = false;
+    s->hx87_live_fpip_dirty = false;
+    s->hx87_live_last_fpds_seg = -1;
+    s->hx87_live_rel_top = 0;
+    s->hx87_live_synced_rel_top = 0;
     s->hx87_live_depth = run.need_in;
-    s->hx87_live_arith_count = 0;
     s->hx87_live_insns_left = run.total_insns;
+    s->hx87_live_pending_pc_next = 0;
 }
 
 static bool gen_x87_live(DisasContext *s, X86DecodedInsn *decode,
@@ -4132,54 +4171,99 @@ static bool gen_x87_live(DisasContext *s, X86DecodedInsn *decode,
         TCGv last_addr = tcg_temp_new();
         int last_seg = s->override >= 0 ? s->override : decode->mem.def_seg;
         int x87_sz;
-        TCGv_i32 t32;
+        bool is_fst = (op == 0x0a || op == 0x0b || op == 0x2a || op == 0x2b);
+        bool do_pop = (op == 0x0b || op == 0x2b);
+        uint32_t deopt_eip, deopt_hi;
 
-        if (op == 0x08 || op == 0x00 || op == 0x01 || op == 0x04 || op == 0x05) {
+        if (op == 0x08 || op == 0x0a || op == 0x0b ||
+            op == 0x00 || op == 0x01 || op == 0x04 || op == 0x05) {
             x87_sz = 4;
-        } else if (op == 0x28 || op == 0x20 || op == 0x21 ||
-                   op == 0x24 || op == 0x25) {
+        } else if (op == 0x28 || op == 0x2a || op == 0x2b ||
+                   op == 0x20 || op == 0x21 || op == 0x24 || op == 0x25) {
             x87_sz = 8;
         } else {
             return false;
         }
 
+        /* Sync deferred stack metadata, fpip, and cc_op before any #PF/deopt */
+        hx87_live_sync_meta(s);
+        hx87_live_sync_fpip(s);
+        gen_update_cc_op(s);
+        hx87_live_deopt_args(s, &deopt_eip, &deopt_hi);
+
         tcg_gen_mov_tl(last_addr, ea);
         gen_lea_v_seg(s, ea, decode->mem.def_seg, s->override);
-        gen_check_seg_limit(s, s->a0_seg, s->A0, x87_sz, false);
+        gen_check_seg_limit(s, s->a0_seg, s->A0, x87_sz, is_fst);
         gen_check_ac(s, s->A0, x87_sz - 1);
 
-        if (x87_sz == 4) {
+        if (is_fst) {
+            if (x87_sz == 4) {
+                TCGv_i32 bits = tcg_temp_new_i32();
+                TCGv_i32 status = tcg_temp_new_i32();
+                tcg_gen_x86_hx87_live_try_fsts(bits, status, do_pop,
+                                               deopt_eip, deopt_hi);
+                tcg_gen_brcondi_i32(TCG_COND_EQ, status, 0,
+                                    s->hx87_live_deopt_label);
+                tcg_gen_qemu_st_i32(bits, s->A0, s->mem_index, MO_LEUL);
+                tcg_gen_x86_hx87_live_fst_commit(status, do_pop);
+            } else {
+                TCGv_i64 bits = tcg_temp_new_i64();
+                TCGv_i64 status = tcg_temp_new_i64();
+                TCGv_i32 status32 = tcg_temp_new_i32();
+                tcg_gen_x86_hx87_live_try_fstl(bits, status, do_pop,
+                                               deopt_eip, deopt_hi);
+                tcg_gen_brcondi_i64(TCG_COND_EQ, status, 0,
+                                    s->hx87_live_deopt_label);
+                tcg_gen_qemu_st_i64(bits, s->A0, s->mem_index, MO_LEUQ);
+                tcg_gen_extrl_i64_i32(status32, status);
+                tcg_gen_x86_hx87_live_fst_commit(status32, do_pop);
+            }
+            if (do_pop) {
+                s->hx87_live_c1_in_host = false;
+                s->hx87_live_rel_top++;
+                s->hx87_live_depth--;
+            } else {
+                s->hx87_live_c1_in_host = true;
+            }
+            s->hx87_live_arith_count++;
+        } else if (x87_sz == 4) {
             TCGv_i32 val = tcg_temp_new_i32();
+            TCGv_i32 ok = tcg_temp_new_i32();
             tcg_gen_qemu_ld_i32(val, s->A0, s->mem_index, MO_LEUL);
-            gen_hx87_live_check_f32_noz(s, val);
-            tcg_gen_x86_hx87_live_m32(val,
+            tcg_gen_x86_hx87_live_m32(ok, val,
                                       (uint16_t)(b | (((modrm >> 3) & 7) << 8)),
-                                      set_c1);
+                                      set_c1, deopt_eip, deopt_hi);
+            tcg_gen_brcondi_i32(TCG_COND_EQ, ok, 0, s->hx87_live_deopt_label);
             s->hx87_live_c1_in_host = true;
             if (op == 0x08) {
-                gen_hx87_live_push_meta(s);
+                s->hx87_live_rel_top--;
+                s->hx87_live_depth++;
             } else {
                 s->hx87_live_arith_count++;
             }
         } else {
             TCGv_i64 val = tcg_temp_new_i64();
+            TCGv_i64 ok = tcg_temp_new_i64();
             tcg_gen_qemu_ld_i64(val, s->A0, s->mem_index, MO_LEUQ);
-            gen_hx87_live_check_f64_noz(s, val);
-            tcg_gen_x86_hx87_live_m64(val,
+            tcg_gen_x86_hx87_live_m64(ok, val,
                                       (uint16_t)(b | (((modrm >> 3) & 7) << 8)),
-                                      set_c1);
+                                      set_c1, deopt_eip, deopt_hi);
+            tcg_gen_brcondi_i64(TCG_COND_EQ, ok, 0, s->hx87_live_deopt_label);
             s->hx87_live_c1_in_host = true;
             if (op == 0x28) {
-                gen_hx87_live_push_meta(s);
+                s->hx87_live_rel_top--;
+                s->hx87_live_depth++;
             } else {
                 s->hx87_live_arith_count++;
             }
         }
-
-        t32 = tcg_temp_new_i32();
-        tcg_gen_ld_i32(t32, tcg_env,
-                       offsetof(CPUX86State, segs[last_seg].selector));
-        tcg_gen_st16_i32(t32, tcg_env, offsetof(CPUX86State, fpds));
+        if (last_seg != s->hx87_live_last_fpds_seg) {
+            TCGv_i32 t32 = tcg_temp_new_i32();
+            tcg_gen_ld_i32(t32, tcg_env,
+                           offsetof(CPUX86State, segs[last_seg].selector));
+            tcg_gen_st16_i32(t32, tcg_env, offsetof(CPUX86State, fpds));
+            s->hx87_live_last_fpds_seg = (int8_t)last_seg;
+        }
         tcg_gen_st_tl(last_addr, tcg_env, offsetof(CPUX86State, fpdp));
     } else {
         uint16_t op16;
@@ -4193,6 +4277,9 @@ static bool gen_x87_live(DisasContext *s, X86DecodedInsn *decode,
             op16 = (uint16_t)(0xd9 | ((0xc8 + rm) << 8));
         } else if (op == 0x0c && (rm == 0 || rm == 1)) {
             op16 = (uint16_t)(0xd9 | ((0xe0 + rm) << 8));
+        } else if (op == 0x0d && (rm == 0 || rm == 6)) {
+            op16 = (uint16_t)(0xd9 | (modrm << 8));
+            delta = 1;
         } else if (op == 0x2a) {
             op16 = (uint16_t)(0xdd | ((0xd0 + rm) << 8));
         } else if (op == 0x2b || op == 0x0b || op == 0x3a || op == 0x3b) {
@@ -4209,26 +4296,21 @@ static bool gen_x87_live(DisasContext *s, X86DecodedInsn *decode,
         } else {
             return false;
         }
-
         tcg_gen_x86_hx87_live_reg(op16, set_c1);
         s->hx87_live_c1_in_host = true;
         if (is_arith) {
             s->hx87_live_arith_count++;
         }
         if (delta == 1) {
-            gen_hx87_live_push_meta(s);
+            s->hx87_live_rel_top--;
+            s->hx87_live_depth++;
         } else if (delta == -1) {
-            gen_hx87_live_pop_meta(s);
+            s->hx87_live_rel_top++;
+            s->hx87_live_depth--;
         }
     }
 
-    {
-        TCGv_i32 t32 = tcg_temp_new_i32();
-        tcg_gen_ld_i32(t32, tcg_env,
-                       offsetof(CPUX86State, segs[R_CS].selector));
-        tcg_gen_st16_i32(t32, tcg_env, offsetof(CPUX86State, fpcs));
-        tcg_gen_st_tl(eip_cur_tl(s), tcg_env, offsetof(CPUX86State, fpip));
-    }
+    hx87_live_mark_fpcs_fpip(s);
     return true;
 }
 #endif
@@ -5734,6 +5816,7 @@ void tcg_x86_init(void)
             .ofs_fptags = offsetof(CPUX86State, fptags),
             .ofs_cc_src = offsetof(CPUX86State, cc_src),
             .ofs_jit_fast_hits = offsetof(CPUX86State, fp_hx87_jit_fast_hits),
+            .live_prepare_helper = (void *)x86_hx87_live_prepare_cold,
             .helpers = {
                 [TCG_X86_HX87_FADDS] = (void *)HELPER(fadds_ST0),
                 [TCG_X86_HX87_FMULS] = (void *)HELPER(fmuls_ST0),
@@ -5883,9 +5966,16 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
     dc->env = env;
     dc->hx87_live_active = false;
     dc->hx87_live_c1_in_host = false;
+    dc->hx87_live_fpcs_written = false;
+    dc->hx87_live_fpip_dirty = false;
+    dc->hx87_live_last_fpds_seg = -1;
+    dc->hx87_live_rel_top = 0;
+    dc->hx87_live_synced_rel_top = 0;
     dc->hx87_live_depth = 0;
     dc->hx87_live_arith_count = 0;
     dc->hx87_live_insns_left = 0;
+    dc->hx87_live_pending_pc_next = 0;
+    dc->hx87_live_deopt_label = NULL;
     /* select memory access functions */
     dc->mem_index = cpu_mmu_index(cpu, false);
     dc->cpuid_features = env->features[FEAT_1_EDX];

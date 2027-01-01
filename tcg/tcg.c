@@ -1127,7 +1127,8 @@ void tcg_x86_hx87_init(const TCGX86Hx87Config *cfg)
     if (!cfg) {
         return;
     }
-    if (cfg->ofs_hx87_sw_dirty == cfg->ofs_fpstt ||
+    if (!cfg->live_prepare_helper ||
+        cfg->ofs_hx87_sw_dirty == cfg->ofs_fpstt ||
         cfg->ofs_hx87_live_depth == cfg->ofs_hx87_c1_in_host ||
         cfg->ofs_fpus == cfg->ofs_fpregs ||
         cfg->ofs_fpregs == cfg->ofs_fptags) {
@@ -5922,7 +5923,8 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
                                  TCG_X86_HX87_TRY_FSTL);
         break;
     case INDEX_op_x86_hx87_live_enter:
-        tcg_out_x86_hx87_live_enter(s, new_args[0], new_args[1]);
+        tcg_out_x86_hx87_live_enter(s, new_args[0], new_args[1],
+                                    new_args[2], new_args[3]);
         break;
     case INDEX_op_x86_hx87_live_flush:
         tcg_out_x86_hx87_live_flush(s, new_args[0]);
@@ -5931,10 +5933,24 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         tcg_out_x86_hx87_live_reg(s, new_args[0], new_args[1]);
         break;
     case INDEX_op_x86_hx87_live_m32:
-        tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2], false);
+        tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2],
+                                new_args[3], new_args[4], false);
         break;
     case INDEX_op_x86_hx87_live_m64:
-        tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2], true);
+        tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2],
+                                new_args[3], new_args[4], true);
+        break;
+    case INDEX_op_x86_hx87_live_sync_meta:
+        tcg_out_x86_hx87_live_sync_meta(s, new_args[0], new_args[1],
+                                        new_args[2]);
+        break;
+    case INDEX_op_x86_hx87_live_try_fsts:
+    case INDEX_op_x86_hx87_live_try_fstl:
+        tcg_out_x86_hx87_live_try_fst(s, new_args[0], new_args[1],
+                                      new_args[2], new_args[3], new_args[4]);
+        break;
+    case INDEX_op_x86_hx87_live_fst_commit:
+        tcg_out_x86_hx87_live_fst_commit(s, new_args[0], new_args[1]);
         break;
 #endif
 #ifdef TCG_TARGET_HAS_x86_hsse

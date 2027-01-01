@@ -130,6 +130,7 @@ static inline void do_end_instruction(CPUX86State *env)
 /* fpu_helper.c (host-x87 & host-SSE2 JIT trampoline controls & stats) */
 bool x86_hx87_jit_enabled(void);
 bool x86_hx87_live_enabled(void);
+uint32_t x86_hx87_live_prepare_cold(CPUX86State *env);
 void x86_hx87_jit_set_active(bool active);
 bool x86_hsse_jit_enabled(void);
 void x86_hsse_jit_set_active(bool active);

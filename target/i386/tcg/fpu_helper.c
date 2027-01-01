@@ -661,10 +661,19 @@ static void x86_hx87_flush_stack(CPUX86State *env)
     }
 }
 
-G_NORETURN void HELPER(hx87_live_deopt)(CPUX86State *env, uint32_t arith_count)
+G_NORETURN void HELPER(hx87_live_deopt_scratch)(CPUX86State *env)
 {
     CPUState *cs = env_cpu(env);
+    uint64_t info = env->hx87_scratch;
+    uint32_t eip_arg = (uint32_t)info;
+    uint32_t hi = (uint32_t)(info >> 32);
+    uint32_t arith_count = hi & 0x7fffffffU;
 
+    if (hi & 0x80000000U) {
+        env->eip = (uint32_t)(env->eip + eip_arg);
+    } else {
+        env->eip = eip_arg;
+    }
     x86_hx87_flush_stack(env);
     if (arith_count != 0) {
         qatomic_set(&env->fp_hx87_jit_fast_hits,
@@ -769,6 +778,11 @@ hx87_prepare_cold(CPUX86State *env)
     hx87.sw_dirty = true;
     env->hx87_sw_dirty = 1;
     return true;
+}
+
+uint32_t x86_hx87_live_prepare_cold(CPUX86State *env)
+{
+    return hx87_prepare_cold(env) ? 1U : 0U;
 }
 
 static inline bool hx87_prepare(CPUX86State *env)

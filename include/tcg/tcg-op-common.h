@@ -437,6 +437,10 @@ typedef enum TCGX86Hx87Op {
     TCG_X86_HX87_TRY_FSTL,
     TCG_X86_HX87_LIVE_ENTER,
     TCG_X86_HX87_LIVE_FLUSH,
+    TCG_X86_HX87_LIVE_TRY_FSTS,
+    TCG_X86_HX87_LIVE_TRY_FSTPS,
+    TCG_X86_HX87_LIVE_TRY_FSTL,
+    TCG_X86_HX87_LIVE_TRY_FSTPL,
     TCG_X86_HX87_OP_COUNT,
 } TCGX86Hx87Op;
 
@@ -451,6 +455,7 @@ typedef struct TCGX86Hx87Config {
     size_t ofs_fptags;
     size_t ofs_cc_src;
     size_t ofs_jit_fast_hits;
+    void *live_prepare_helper;
     void *helpers[TCG_X86_HX87_OP_COUNT];
 } TCGX86Hx87Config;
 
@@ -474,13 +479,31 @@ QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
-                                 uint8_t max_push);
+                                 uint8_t max_push, uint32_t deopt_eip,
+                                 uint32_t deopt_hi);
 void tcg_gen_x86_hx87_live_flush(uint8_t arith_count);
 void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1);
 QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_m32(TCGv_i32 val, uint16_t op16, bool set_c1);
+void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16,
+                               bool set_c1, uint32_t deopt_eip,
+                               uint32_t deopt_hi);
 QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_m64(TCGv_i64 val, uint16_t op16, bool set_c1);
+void tcg_gen_x86_hx87_live_m64(TCGv_i64 ok, TCGv_i64 val, uint16_t op16,
+                               bool set_c1, uint32_t deopt_eip,
+                               uint32_t deopt_hi);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_sync_meta(TCGv_i32 tmp, int net_delta,
+                                     uint8_t new_depth);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_try_fsts(TCGv_i32 bits, TCGv_i32 status,
+                                    bool do_pop, uint32_t deopt_eip,
+                                    uint32_t deopt_hi);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_try_fstl(TCGv_i64 bits, TCGv_i64 status,
+                                    bool do_pop, uint32_t deopt_eip,
+                                    uint32_t deopt_hi);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_fst_commit(TCGv_i32 status, bool do_pop);
 
 typedef enum TCGX86HsseOp {
     TCG_X86_HSSE_ADDPS = 0,
