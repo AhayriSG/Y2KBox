@@ -2060,8 +2060,11 @@ typedef struct CPUArchState {
 
     /* emulator internal variables */
     float_status fp_status;
-    uint8_t hx87_sw_dirty; /* 1 iff host x87 TLS is armed for env (masked, valid CW/epoch) */
-    uint32_t hx87_epoch;   /* per-vCPU generation bumped when guest clears/loads FPU flags */
+    uint8_t hx87_sw_dirty;   /* 1 iff host x87 TLS is armed for env (masked, valid CW/epoch) */
+    uint8_t hx87_live_depth; /* 0..8: live guest ST(0)..ST(depth-1) on host x87 stack */
+    uint8_t hx87_c1_in_host; /* 1 iff host x87 SW.C1 is newer than env->fpus.C1 */
+    uint32_t hx87_epoch;     /* per-vCPU generation bumped when guest clears/loads FPU flags */
+    uint64_t hx87_scratch;   /* 8-byte scratch slot for resident host x87 m32/m64 ops */
     floatx80 ft0;
 
     float_status mmx_status; /* for 3DNow! float ops */
@@ -2249,6 +2252,15 @@ typedef struct CPUArchState {
     struct {} end_reset_fields;
 
     /* Fields after this point are preserved across CPU reset. */
+
+    /* Per-vCPU FP/MMX fast-path counters (updated lock-free by owning vCPU). */
+    uint64_t fp_hx87_c_fast_hits;
+    uint64_t fp_hx87_jit_fast_hits;
+    uint64_t fp_hx87_soft_hits;
+    uint64_t fp_sse_c_fast_hits;
+    uint64_t fp_hsse_jit_fast_hits;
+    uint64_t fp_sse_soft_hits;
+    uint64_t fp_mmx_instructions;
 
     /* processor features (e.g. for CPUID insn) */
     /* Minimum cpuid leaf 7 value */
@@ -3005,6 +3017,11 @@ static inline void cpu_set_mxcsr(CPUX86State *env, uint32_t mxcsr)
 void x86_hx87_flags_changed(CPUX86State *env);
 void x86_hx87_sync_sw(CPUX86State *env);
 void x86_hx87_invalidate_cw(void);
+#ifdef CONFIG_TCG
+void x86_fp_path_stats_retire(CPUX86State *env);
+#else
+static inline void x86_fp_path_stats_retire(CPUX86State *env) {}
+#endif
 
 static inline void cpu_set_fpuc(CPUX86State *env, uint16_t fpuc)
 {

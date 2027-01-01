@@ -1700,6 +1700,9 @@ static void *vcpu_profile_thread_fn(void *arg)
                     (const void *)(uintptr_t)rip);
                 if (stack_words > 0) {
                     WITH_RCU_READ_LOCK_GUARD() {
+                        TranslationBlock *best_tb = NULL;
+                        TranslationBlock *mid_tb = NULL;
+                        TranslationBlock *entry_tb = NULL;
                         size_t wi;
                         for (wi = 0; wi < stack_words; wi++) {
                             uint64_t w = stack_snap[wi];
@@ -1710,22 +1713,54 @@ static void *vcpu_profile_thread_fn(void *arg)
                                 TranslationBlock *tb =
                                     tcg_tb_lookup((uintptr_t)w);
                                 if (tb) {
-                                    tb_page_addr_t p0 = tb_page_addr0(tb);
-                                    tb_page_addr_t p1 = tb_page_addr1(tb);
-                                    cpl = (uint8_t)(tb->flags & 3U);
-                                    tb_pc = (uint32_t)tb->pc;
-                                    tb_cflags_val = tb_cflags(tb);
-                                    tb_size = tb->size;
-                                    tb_icount = tb->icount;
-                                    tb_phys_pc = (p0 != (tb_page_addr_t)-1)
-                                                     ? (uint64_t)p0
-                                                     : UINT64_MAX;
-                                    tb_cross_page =
-                                        (p1 != (tb_page_addr_t)-1) ? 1 : 0;
-                                    tb_valid = 1;
-                                    break;
+                                    uintptr_t tb_rx = (uintptr_t)tb->tc.ptr;
+                                    uintptr_t w_u = (uintptr_t)w;
+                                    if (w_u >= tb_rx + 5 &&
+                                        w_u <= tb_rx + tb->tc.size) {
+                                        const uint8_t *call_rw =
+                                            (const uint8_t *)w_rw - 5;
+                                        if (call_rw[0] == 0xe8) {
+                                            int32_t rel;
+                                            uintptr_t tgt_rx;
+                                            const void *tgt_rw;
+                                            memcpy(&rel, call_rw + 1,
+                                                   sizeof(rel));
+                                            tgt_rx = w_u + (intptr_t)rel;
+                                            tgt_rw = (const void *)(
+                                                tgt_rx - tcg_splitwx_diff);
+                                            if (in_code_gen_prologue(tgt_rw)) {
+                                                best_tb = tb;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (w_u > tb_rx) {
+                                        if (!mid_tb) {
+                                            mid_tb = tb;
+                                        }
+                                    } else if (!entry_tb) {
+                                        entry_tb = tb;
+                                    }
                                 }
                             }
+                        }
+                        if (!best_tb) {
+                            best_tb = mid_tb ? mid_tb : entry_tb;
+                        }
+                        if (best_tb) {
+                            tb_page_addr_t p0 = tb_page_addr0(best_tb);
+                            tb_page_addr_t p1 = tb_page_addr1(best_tb);
+                            cpl = (uint8_t)(best_tb->flags & 3U);
+                            tb_pc = (uint32_t)best_tb->pc;
+                            tb_cflags_val = tb_cflags(best_tb);
+                            tb_size = best_tb->size;
+                            tb_icount = best_tb->icount;
+                            tb_phys_pc = (p0 != (tb_page_addr_t)-1)
+                                             ? (uint64_t)p0
+                                             : UINT64_MAX;
+                            tb_cross_page =
+                                (p1 != (tb_page_addr_t)-1) ? 1 : 0;
+                            tb_valid = 1;
                         }
                     }
                 }
@@ -2560,6 +2595,7 @@ static void vcpu_profile_start(void)
     const char *no_hx87;
     bool hx87_off;
     bool hx87_jit_off;
+    bool hx87_live_off;
     bool sse_fast_off;
 
     if (vcpu_prof.active) {
@@ -2619,12 +2655,14 @@ static void vcpu_profile_start(void)
                                           ? no_hx87
                                           : getenv("XPQEMU_NO_HX87"));
     hx87_jit_off = vcpu_prof_env_flag_enabled(getenv("Y2KBOX_NO_HX87_JIT"));
+    hx87_live_off = vcpu_prof_env_flag_enabled(getenv("Y2KBOX_NO_HX87_LIVE"));
     sse_fast_off = vcpu_prof_env_flag_enabled(getenv("Y2KBOX_NO_SSE_FAST"));
     y2kbox_diag_log_printf_guaranteed(
             "Y2KBOX-PROF-STATUS available=1 sampler=windows_x64_tcg"
-            " hx87_fast=%d hx87_jit=%d sse_fast=%d\n",
+            " hx87_fast=%d hx87_jit=%d hx87_live=%d sse_fast=%d\n",
             hx87_off ? 0 : 1,
             (hx87_off || hx87_jit_off) ? 0 : 1,
+            (hx87_off || hx87_jit_off || hx87_live_off) ? 0 : 1,
             sse_fast_off ? 0 : 1);
 }
 

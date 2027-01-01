@@ -27,8 +27,11 @@
 #endif
 #include "cpu.h"
 #include "tcg-cpu.h"
+#include "qemu/rcu.h"
 #include "exec/cputlb.h"
+#include "exec/translation-block.h"
 #include "accel/tcg/cpu-ldst.h"
+#include "accel/tcg/cpu-loop.h"
 #include "exec/helper-proto.h"
 #include "fpu/softfloat.h"
 #include "fpu/softfloat-macros.h"
@@ -422,34 +425,83 @@ static uint32_t hx87_epoch_gen;
  */
 static bool hx87_off;
 static bool hx87_jit_off;
+static bool hx87_live_off;
 static bool hx87_jit_active;
 static bool sse_fast_off;
 static bool hsse_jit_off;
 static bool hsse_jit_active;
 static bool fp_path_stats_report_on;
-static uint64_t fp_hx87_fast_hits;
-static uint64_t fp_hx87_jit_fast_hits;
-static uint64_t fp_hx87_soft_hits;
-static uint64_t fp_sse_fast_hits;
-static uint64_t fp_hsse_jit_fast_hits;
-static uint64_t fp_sse_soft_hits;
-static uint64_t fp_mmx_instructions;
+/* Retired sums from unrealized vCPUs; active vCPUs update env->fp_* lock-free. */
+static uint64_t fp_retired_hx87_c_fast_hits;
+static uint64_t fp_retired_hx87_jit_fast_hits;
+static uint64_t fp_retired_hx87_soft_hits;
+static uint64_t fp_retired_sse_c_fast_hits;
+static uint64_t fp_retired_hsse_jit_fast_hits;
+static uint64_t fp_retired_sse_soft_hits;
+static uint64_t fp_retired_mmx_instructions;
+
+void x86_fp_path_stats_retire(CPUX86State *env)
+{
+    qatomic_add(&fp_retired_hx87_c_fast_hits,
+                qatomic_read(&env->fp_hx87_c_fast_hits));
+    qatomic_add(&fp_retired_hx87_jit_fast_hits,
+                qatomic_read(&env->fp_hx87_jit_fast_hits));
+    qatomic_add(&fp_retired_hx87_soft_hits,
+                qatomic_read(&env->fp_hx87_soft_hits));
+    qatomic_add(&fp_retired_sse_c_fast_hits,
+                qatomic_read(&env->fp_sse_c_fast_hits));
+    qatomic_add(&fp_retired_hsse_jit_fast_hits,
+                qatomic_read(&env->fp_hsse_jit_fast_hits));
+    qatomic_add(&fp_retired_sse_soft_hits,
+                qatomic_read(&env->fp_sse_soft_hits));
+    qatomic_add(&fp_retired_mmx_instructions,
+                qatomic_read(&env->fp_mmx_instructions));
+    qatomic_set(&env->fp_hx87_c_fast_hits, 0);
+    qatomic_set(&env->fp_hx87_jit_fast_hits, 0);
+    qatomic_set(&env->fp_hx87_soft_hits, 0);
+    qatomic_set(&env->fp_sse_c_fast_hits, 0);
+    qatomic_set(&env->fp_hsse_jit_fast_hits, 0);
+    qatomic_set(&env->fp_sse_soft_hits, 0);
+    qatomic_set(&env->fp_mmx_instructions, 0);
+}
 
 bool x86_fp_path_stats_get(X86FPPathStats *stats)
 {
+    uint64_t hx87_c_fast = qatomic_read(&fp_retired_hx87_c_fast_hits);
+    uint64_t hx87_jit_fast = qatomic_read(&fp_retired_hx87_jit_fast_hits);
+    uint64_t hx87_soft = qatomic_read(&fp_retired_hx87_soft_hits);
+    uint64_t sse_c_fast = qatomic_read(&fp_retired_sse_c_fast_hits);
+    uint64_t hsse_jit_fast = qatomic_read(&fp_retired_hsse_jit_fast_hits);
+    uint64_t sse_soft = qatomic_read(&fp_retired_sse_soft_hits);
+    uint64_t mmx_insns = qatomic_read(&fp_retired_mmx_instructions);
+    CPUState *cs;
+
+    WITH_RCU_READ_LOCK_GUARD() {
+        CPU_FOREACH(cs) {
+            CPUX86State *env = cpu_env(cs);
+            hx87_c_fast += qatomic_read(&env->fp_hx87_c_fast_hits);
+            hx87_jit_fast += qatomic_read(&env->fp_hx87_jit_fast_hits);
+            hx87_soft += qatomic_read(&env->fp_hx87_soft_hits);
+            sse_c_fast += qatomic_read(&env->fp_sse_c_fast_hits);
+            hsse_jit_fast += qatomic_read(&env->fp_hsse_jit_fast_hits);
+            sse_soft += qatomic_read(&env->fp_sse_soft_hits);
+            mmx_insns += qatomic_read(&env->fp_mmx_instructions);
+        }
+    }
+
     memset(stats, 0, sizeof(*stats));
     stats->enabled = true;
     stats->hx87_enabled = !hx87_off;
     stats->hx87_jit_enabled = hx87_jit_active;
     stats->sse_fast_enabled = !sse_fast_off;
     stats->hsse_jit_enabled = hsse_jit_active;
-    stats->hx87_fast = qatomic_read(&fp_hx87_fast_hits);
-    stats->hx87_soft = qatomic_read(&fp_hx87_soft_hits);
-    stats->hx87_jit_fast = qatomic_read(&fp_hx87_jit_fast_hits);
-    stats->sse_fast = qatomic_read(&fp_sse_fast_hits);
-    stats->sse_soft = qatomic_read(&fp_sse_soft_hits);
-    stats->hsse_jit_fast = qatomic_read(&fp_hsse_jit_fast_hits);
-    stats->mmx_instructions = qatomic_read(&fp_mmx_instructions);
+    stats->hx87_jit_fast = hx87_jit_fast;
+    stats->hx87_fast = hx87_c_fast + hx87_jit_fast;
+    stats->hx87_soft = hx87_soft;
+    stats->hsse_jit_fast = hsse_jit_fast;
+    stats->sse_fast = sse_c_fast + hsse_jit_fast;
+    stats->sse_soft = sse_soft;
+    stats->mmx_instructions = mmx_insns;
     return true;
 }
 
@@ -469,6 +521,7 @@ static bool fp_env_flag_enabled(const char *val)
 
 static void fp_path_stats_report(void)
 {
+    X86FPPathStats stats;
     const char *path;
     FILE *fp = stderr;
     bool close_fp = false;
@@ -476,6 +529,7 @@ static void fp_path_stats_report(void)
     if (!fp_path_stats_report_on) {
         return;
     }
+    x86_fp_path_stats_get(&stats);
     path = getenv("Y2KBOX_FP_PATH_STATS_FILE");
     if (path && path[0] != '\0') {
         FILE *f = fopen(path, "w");
@@ -491,41 +545,41 @@ static void fp_path_stats_report(void)
             "hx87_jit_enabled=%d hx87_jit_fast=%" PRIu64 " "
             "hsse_jit_enabled=%d hsse_jit_fast=%" PRIu64 " "
             "mmx_instructions=%" PRIu64 "\n",
-            hx87_off ? 0 : 1,
-            sse_fast_off ? 0 : 1,
-            qatomic_read(&fp_hx87_fast_hits),
-            qatomic_read(&fp_hx87_soft_hits),
-            qatomic_read(&fp_sse_fast_hits),
-            qatomic_read(&fp_sse_soft_hits),
-            hx87_jit_active ? 1 : 0,
-            qatomic_read(&fp_hx87_jit_fast_hits),
-            hsse_jit_active ? 1 : 0,
-            qatomic_read(&fp_hsse_jit_fast_hits),
-            qatomic_read(&fp_mmx_instructions));
+            stats.hx87_enabled ? 1 : 0,
+            stats.sse_fast_enabled ? 1 : 0,
+            stats.hx87_fast,
+            stats.hx87_soft,
+            stats.sse_fast,
+            stats.sse_soft,
+            stats.hx87_jit_enabled ? 1 : 0,
+            stats.hx87_jit_fast,
+            stats.hsse_jit_enabled ? 1 : 0,
+            stats.hsse_jit_fast,
+            stats.mmx_instructions);
     fflush(fp);
     if (close_fp) {
         fclose(fp);
     }
 }
 
-static inline void fp_note_hx87_fast(void)
+static inline void fp_note_hx87_fast(CPUX86State *env)
 {
-    qatomic_inc(&fp_hx87_fast_hits);
+    qatomic_set(&env->fp_hx87_c_fast_hits, env->fp_hx87_c_fast_hits + 1);
 }
 
-static inline void fp_note_hx87_soft(void)
+static inline void fp_note_hx87_soft(CPUX86State *env)
 {
-    qatomic_inc(&fp_hx87_soft_hits);
+    qatomic_set(&env->fp_hx87_soft_hits, env->fp_hx87_soft_hits + 1);
 }
 
-static inline void fp_note_sse_fast(void)
+static inline void fp_note_sse_fast(CPUX86State *env)
 {
-    qatomic_inc(&fp_sse_fast_hits);
+    qatomic_set(&env->fp_sse_c_fast_hits, env->fp_sse_c_fast_hits + 1);
 }
 
-static inline void fp_note_sse_soft(void)
+static inline void fp_note_sse_soft(CPUX86State *env)
 {
-    qatomic_inc(&fp_sse_soft_hits);
+    qatomic_set(&env->fp_sse_soft_hits, env->fp_sse_soft_hits + 1);
 }
 
 bool x86_hx87_jit_enabled(void)
@@ -533,16 +587,14 @@ bool x86_hx87_jit_enabled(void)
     return !hx87_off && !hx87_jit_off;
 }
 
+bool x86_hx87_live_enabled(void)
+{
+    return !hx87_off && !hx87_jit_off && !hx87_live_off;
+}
+
 void x86_hx87_jit_set_active(bool active)
 {
     hx87_jit_active = active;
-}
-
-void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
-                                 uint64_t **jit_fast_hits_ptr)
-{
-    *fast_hits_ptr = &fp_hx87_fast_hits;
-    *jit_fast_hits_ptr = &fp_hx87_jit_fast_hits;
 }
 
 bool x86_hsse_jit_enabled(void)
@@ -555,17 +607,11 @@ void x86_hsse_jit_set_active(bool active)
     hsse_jit_active = active;
 }
 
-void x86_hsse_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
-                                 uint64_t **jit_fast_hits_ptr)
-{
-    *fast_hits_ptr = &fp_sse_fast_hits;
-    *jit_fast_hits_ptr = &fp_hsse_jit_fast_hits;
-}
-
 static void __attribute__((constructor)) hx87_init(void)
 {
     const char *no_hx87 = getenv("Y2KBOX_NO_HX87");
     const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
+    const char *no_hx87_live = getenv("Y2KBOX_NO_HX87_LIVE");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *no_hsse_jit = getenv("Y2KBOX_NO_HSSE_JIT");
 
@@ -577,6 +623,7 @@ static void __attribute__((constructor)) hx87_init(void)
         hx87_off = fp_env_flag_enabled(getenv("XPQEMU_NO_HX87"));
     }
     hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
+    hx87_live_off = fp_env_flag_enabled(no_hx87_live);
     sse_fast_off = fp_env_flag_enabled(no_sse);
     hsse_jit_off = fp_env_flag_enabled(no_hsse_jit);
     fp_path_stats_report_on = fp_env_flag_enabled(getenv("Y2KBOX_FP_PATH_STATS"));
@@ -585,8 +632,52 @@ static void __attribute__((constructor)) hx87_init(void)
     }
 }
 
+/*
+ * Flush any live resident host x87 stack entries (ST(0)..ST(depth-1)) and
+ * pending SW.C1 back into CPUX86State. Must run BEFORE fstpt pops (since fstpt
+ * clears host SW.C1) and BEFORE any sync/longjmp/slow-path/owner-switch.
+ */
+static void x86_hx87_flush_stack(CPUX86State *env)
+{
+    uint8_t depth = env->hx87_live_depth;
+    uint8_t c1_in_host = env->hx87_c1_in_host;
+
+    if (likely(depth == 0 && c1_in_host == 0)) {
+        return;
+    }
+    env->hx87_live_depth = 0;
+    env->hx87_c1_in_host = 0;
+    if (c1_in_host) {
+        uint16_t sw;
+        asm volatile("fnstsw %0" : "=a"(sw));
+        env->fpus = (env->fpus & ~0x0200U) | (sw & 0x0200U);
+    }
+    if (depth > 0) {
+        unsigned int idx = env->fpstt & 7U;
+        for (uint8_t i = 0; i < depth; i++) {
+            asm volatile("fstpt %0" : "=m"(env->fpregs[idx].d));
+            idx = (idx + 1U) & 7U;
+        }
+    }
+}
+
+G_NORETURN void HELPER(hx87_live_deopt)(CPUX86State *env, uint32_t arith_count)
+{
+    CPUState *cs = env_cpu(env);
+
+    x86_hx87_flush_stack(env);
+    if (arith_count != 0) {
+        qatomic_set(&env->fp_hx87_jit_fast_hits,
+                    env->fp_hx87_jit_fast_hits + arith_count);
+    }
+    cs->cflags_next_tb = (cs->neg.tcg_cflags & ~(CF_COUNT_MASK | CF_USE_ICOUNT))
+                         | CF_NOIRQ | 1;
+    cpu_loop_exit(cs);
+}
+
 void x86_hx87_flags_changed(CPUX86State *env)
 {
+    x86_hx87_flush_stack(env);
     env->hx87_sw_dirty = 0;
     env->hx87_epoch = qatomic_fetch_inc(&hx87_epoch_gen) + 1;
     if (hx87.owner == env) {
@@ -601,6 +692,7 @@ void x86_hx87_invalidate_cw(void)
 
 void x86_hx87_sync_sw(CPUX86State *env)
 {
+    x86_hx87_flush_stack(env);
     env->hx87_sw_dirty = 0;
     if (likely(!hx87.sw_dirty) || hx87.owner != env) {
         return;
@@ -615,6 +707,7 @@ void x86_hx87_sync_sw(CPUX86State *env)
 
 static inline void x86_hx87_peek_sw(CPUX86State *env)
 {
+    x86_hx87_flush_stack(env);
     env->hx87_sw_dirty = 0;
     if (hx87.sw_dirty && hx87.owner == env) {
         hx87.sw_dirty = false;
@@ -656,6 +749,7 @@ hx87_prepare_cold(CPUX86State *env)
     ep = env->hx87_epoch;
     if (hx87.owner != env || hx87.epoch != ep) {
         if (hx87.owner != NULL) {
+            x86_hx87_flush_stack(hx87.owner);
             hx87.owner->hx87_sw_dirty = 0;
             if (hx87.sw_dirty && hx87.epoch == hx87.owner->hx87_epoch) {
                 uint16_t sw;
@@ -850,7 +944,7 @@ static inline bool fx_arith_do(CPUX86State *env, int op, floatx80 *res,
 
     if (likely(ok && hx87_prepare(env))) {
         uint16_t sw;
-        fp_note_hx87_fast();
+        fp_note_hx87_fast(env);
         switch (op) {
         case HX_ADD:
             asm volatile("fldt %[b]\n\tfldt %[a]\n\tfaddp %%st, %%st(1)\n\tfnstsw %[sw]\n\tfstpt %[r]"
@@ -873,7 +967,7 @@ static inline bool fx_arith_do(CPUX86State *env, int op, floatx80 *res,
         return true;
     }
     env->fpus &= ~0x0200; /* C1 = 0 */
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
     return fx_arith_slow(env, op, res, a, b);
 }
 
@@ -991,7 +1085,7 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
 
     if (likely(ok && hx87_prepare(env))) {
         uint16_t sw;
-        fp_note_hx87_fast();
+        fp_note_hx87_fast(env);
         switch (op) {
         case HX_ADD:
             asm volatile("fldt %[a]\n\tfaddl %[b]\n\tfnstsw %[sw]\n\tfstpt %[a]"
@@ -1022,7 +1116,7 @@ static inline void fx_arith_m64(CPUX86State *env, int op, uint64_t val)
         return;
     }
     env->fpus &= ~0x0200; /* C1 = 0 */
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
     fx_arith_m64_slow(env, op, val);
 }
 
@@ -1102,7 +1196,7 @@ static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
 
     if (likely(ok && hx87_prepare(env))) {
         uint16_t sw;
-        fp_note_hx87_fast();
+        fp_note_hx87_fast(env);
         switch (op) {
         case HX_ADD:
             asm volatile("fldt %[a]\n\tfadds %[b]\n\tfnstsw %[sw]\n\tfstpt %[a]"
@@ -1133,7 +1227,7 @@ static inline void fx_arith_m32(CPUX86State *env, int op, uint32_t val)
         return;
     }
     env->fpus &= ~0x0200; /* C1 = 0 */
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
     fx_arith_m32_slow(env, op, val);
 }
 
@@ -1461,7 +1555,7 @@ void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
             uint32_t r;
             uint16_t sw;
             access_prepare(&ac, env, ptr, 4, MMU_DATA_STORE, ra);
-            fp_note_hx87_fast();
+            fp_note_hx87_fast(env);
             asm volatile("fldt %[a]\n\tfstps %[r]\n\tfnstsw %[sw]"
                          : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(*p) : "st");
             access_stl(&ac, ptr, r);
@@ -1482,7 +1576,7 @@ void HELPER(fsts_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
             return;
         }
     }
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
     fx_store32_slow(env, ptr, do_pop, ra);
 }
 
@@ -1547,7 +1641,7 @@ void HELPER(fstl_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
             uint64_t r;
             uint16_t sw;
             access_prepare(&ac, env, ptr, 8, MMU_DATA_STORE, ra);
-            fp_note_hx87_fast();
+            fp_note_hx87_fast(env);
             asm volatile("fldt %[a]\n\tfstpl %[r]\n\tfnstsw %[sw]"
                          : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(*p) : "st");
             access_stq(&ac, ptr, r);
@@ -1568,7 +1662,7 @@ void HELPER(fstl_mem)(CPUX86State *env, target_ulong ptr, int do_pop)
             return;
         }
     }
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
     fx_store64_slow(env, ptr, do_pop, ra);
 }
 
@@ -1578,13 +1672,13 @@ int32_t HELPER(fist_ST0)(CPUX86State *env)
     if (likely(!hx87_off && env->fptags[env->fpstt] == 0 && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
         int16_t r;
         uint16_t sw;
-        fp_note_hx87_fast();
+        fp_note_hx87_fast(env);
         asm volatile("fldt %[a]\n\tfistps %[r]\n\tfnstsw %[sw]"
                      : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(ST0) : "st");
         env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
         return (int32_t)r;
     }
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
 #endif
     int old_flags = save_exception_flags(env);
     int32_t val;
@@ -1605,13 +1699,13 @@ int32_t HELPER(fistl_ST0)(CPUX86State *env)
     if (likely(!hx87_off && env->fptags[env->fpstt] == 0 && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
         int32_t r;
         uint16_t sw;
-        fp_note_hx87_fast();
+        fp_note_hx87_fast(env);
         asm volatile("fldt %[a]\n\tfistpl %[r]\n\tfnstsw %[sw]"
                      : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(ST0) : "st");
         env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
         return r;
     }
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
 #endif
     int old_flags = save_exception_flags(env);
     int32_t val;
@@ -1631,13 +1725,13 @@ int64_t HELPER(fistll_ST0)(CPUX86State *env)
     if (likely(!hx87_off && env->fptags[env->fpstt] == 0 && fx_normal_or_zero(ST0) && hx87_prepare(env))) {
         int64_t r;
         uint16_t sw;
-        fp_note_hx87_fast();
+        fp_note_hx87_fast(env);
         asm volatile("fldt %[a]\n\tfistpq %[r]\n\tfnstsw %[sw]"
                      : [r] "=m"(r), [sw] "=a"(sw) : [a] "m"(ST0) : "st");
         env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
         return r;
     }
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
 #endif
     int old_flags = save_exception_flags(env);
     int64_t val;
@@ -5008,7 +5102,7 @@ void HELPER(fsqrt)(CPUX86State *env)
     if (likely(!hx87_off)) {
         if (likely(fx_normal(*p) && !(p->high & 0x8000) && hx87_prepare(env))) {
             uint16_t sw;
-            fp_note_hx87_fast();
+            fp_note_hx87_fast(env);
             asm volatile("fldt %[a]\n\tfsqrt\n\tfnstsw %[sw]\n\tfstpt %[a]"
                          : [a] "+m"(*p), [sw] "=a"(sw) : : "st");
             env->fpus = (env->fpus & ~0x0200) | (sw & 0x0200);
@@ -5020,7 +5114,7 @@ void HELPER(fsqrt)(CPUX86State *env)
         }
     }
     env->fpus &= ~0x0200; /* C1 = 0 */
-    fp_note_hx87_soft();
+    fp_note_hx87_soft(env);
     fx_sqrt_slow(env);
 }
 
@@ -6141,7 +6235,7 @@ void HELPER(ldmxcsr)(CPUX86State *env, uint32_t val)
 
 void HELPER(enter_mmx)(CPUX86State *env)
 {
-    qatomic_inc(&fp_mmx_instructions);
+    qatomic_set(&env->fp_mmx_instructions, env->fp_mmx_instructions + 1);
     env->fpstt = 0;
     *(uint32_t *)(env->fptags) = 0;
     *(uint32_t *)(env->fptags + 4) = 0;

@@ -435,18 +435,22 @@ typedef enum TCGX86Hx87Op {
     TCG_X86_HX87_FISTLL,
     TCG_X86_HX87_TRY_FSTS,
     TCG_X86_HX87_TRY_FSTL,
+    TCG_X86_HX87_LIVE_ENTER,
+    TCG_X86_HX87_LIVE_FLUSH,
     TCG_X86_HX87_OP_COUNT,
 } TCGX86Hx87Op;
 
 typedef struct TCGX86Hx87Config {
     size_t ofs_hx87_sw_dirty;
+    size_t ofs_hx87_live_depth;
+    size_t ofs_hx87_c1_in_host;
+    size_t ofs_hx87_scratch;
     size_t ofs_fpstt;
     size_t ofs_fpus;
     size_t ofs_fpregs;
     size_t ofs_fptags;
     size_t ofs_cc_src;
-    uint64_t *fast_hits_ptr;
-    uint64_t *jit_fast_hits_ptr;
+    size_t ofs_jit_fast_hits;
     void *helpers[TCG_X86_HX87_OP_COUNT];
 } TCGX86Hx87Config;
 
@@ -468,6 +472,15 @@ QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_try_fsts(TCGv_i32 bits, TCGv_i32 status);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
+                                 uint8_t max_push);
+void tcg_gen_x86_hx87_live_flush(uint8_t arith_count);
+void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_m32(TCGv_i32 val, uint16_t op16, bool set_c1);
+QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_m64(TCGv_i64 val, uint16_t op16, bool set_c1);
 
 typedef enum TCGX86HsseOp {
     TCG_X86_HSSE_ADDPS = 0,
@@ -493,8 +506,7 @@ typedef struct TCGX86HsseConfig {
     size_t ofs_mxcsr;
     size_t ofs_sse_status;
     uint16_t inexact_mask;
-    uint64_t *fast_hits_ptr;
-    uint64_t *jit_fast_hits_ptr;
+    size_t ofs_jit_fast_hits;
 } TCGX86HsseConfig;
 
 void tcg_x86_hsse_init(const TCGX86HsseConfig *cfg);

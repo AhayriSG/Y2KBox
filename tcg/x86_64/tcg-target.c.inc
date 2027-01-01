@@ -4101,6 +4101,8 @@ void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret)
 static const tcg_insn_unit *hx87_trampolines[TCG_X86_HX87_OP_COUNT];
 static const uint8_t *hx87_trampoline_rx_start;
 static const uint8_t *hx87_trampoline_rx_end;
+static size_t hx87_live_ofs_c1;
+static size_t hx87_live_ofs_scratch;
 static bool hx87_trampolines_ready;
 
 static const char *const hx87_trampoline_names[TCG_X86_HX87_OP_COUNT] = {
@@ -4162,6 +4164,8 @@ static const char *const hx87_trampoline_names[TCG_X86_HX87_OP_COUNT] = {
     [TCG_X86_HX87_FISTLL] = "[HX87:FISTLL]",
     [TCG_X86_HX87_TRY_FSTS] = "[HX87:TRY_FSTS]",
     [TCG_X86_HX87_TRY_FSTL] = "[HX87:TRY_FSTL]",
+    [TCG_X86_HX87_LIVE_ENTER] = "[HX87:LIVE_ENTER]",
+    [TCG_X86_HX87_LIVE_FLUSH] = "[HX87:LIVE_FLUSH]",
 };
 
 static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
@@ -4211,6 +4215,8 @@ static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
     tcg_region_prologue_extend(s);
     hx87_trampoline_rx_start = (const uint8_t *)tcg_splitwx_to_rx(buf_start);
     hx87_trampoline_rx_end = hx87_trampoline_rx_start + total;
+    hx87_live_ofs_c1 = cfg->ofs_hx87_c1_in_host;
+    hx87_live_ofs_scratch = cfg->ofs_hx87_scratch;
     hx87_trampolines_ready = true;
 }
 
@@ -4318,6 +4324,86 @@ void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status)
 {
     tcg_gen_op2(INDEX_op_x86_hx87_try_fstl, TCG_TYPE_I64,
                 tcgv_i64_arg(bits), tcgv_i64_arg(status));
+}
+
+static void tcg_out_x86_hx87_live_enter(TCGContext *s, TCGReg ret,
+                                        TCGArg packed)
+{
+    tcg_debug_assert(ret == TCG_REG_EAX);
+    tcg_debug_assert(hx87_trampolines[TCG_X86_HX87_LIVE_ENTER]);
+    tcg_out8(s, 0x6a);
+    tcg_out8(s, (uint8_t)packed);
+    tcg_out_branch(s, 1, hx87_trampolines[TCG_X86_HX87_LIVE_ENTER]);
+}
+
+static void tcg_out_x86_hx87_live_flush(TCGContext *s, TCGArg arith_count)
+{
+    tcg_debug_assert(hx87_trampolines[TCG_X86_HX87_LIVE_FLUSH]);
+    tcg_out8(s, 0x6a);
+    tcg_out8(s, (uint8_t)arith_count);
+    tcg_out_branch(s, 1, hx87_trampolines[TCG_X86_HX87_LIVE_FLUSH]);
+}
+
+static void tcg_out_x86_hx87_live_reg(TCGContext *s, TCGArg op16, TCGArg set_c1)
+{
+    tcg_out8(s, (uint8_t)(op16 & 0xff));
+    tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
+    if (set_c1) {
+        /* mov byte ptr [rbp + hx87_live_ofs_c1], 1 */
+        tcg_out8(s, 0xc6);
+        tcg_out8(s, 0x85);
+        tcg_out32(s, (uint32_t)hx87_live_ofs_c1);
+        tcg_out8(s, 0x01);
+    }
+}
+
+static void tcg_out_x86_hx87_live_m(TCGContext *s, TCGReg val_reg,
+                                    TCGArg op16, TCGArg set_c1, bool is_f64)
+{
+    tcg_out_modrm_offset(s, OPC_MOVL_EvGv | (is_f64 ? P_REXW : 0),
+                         val_reg, TCG_AREG0, hx87_live_ofs_scratch);
+    tcg_out8(s, (uint8_t)(op16 & 0xff));
+    tcg_out8(s, (uint8_t)(0x85 | (((op16 >> 8) & 7) << 3)));
+    tcg_out32(s, (uint32_t)hx87_live_ofs_scratch);
+    if (set_c1) {
+        /* mov byte ptr [rbp + hx87_live_ofs_c1], 1 */
+        tcg_out8(s, 0xc6);
+        tcg_out8(s, 0x85);
+        tcg_out32(s, (uint32_t)hx87_live_ofs_c1);
+        tcg_out8(s, 0x01);
+    }
+}
+
+void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
+                                 uint8_t max_push)
+{
+    uint8_t packed = (uint8_t)((need_in & 0x0f) | ((max_push & 0x0f) << 4));
+    tcg_gen_op2(INDEX_op_x86_hx87_live_enter, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), (TCGArg)packed);
+}
+
+void tcg_gen_x86_hx87_live_flush(uint8_t arith_count)
+{
+    tcg_gen_op1(INDEX_op_x86_hx87_live_flush, TCG_TYPE_I32,
+                (TCGArg)arith_count);
+}
+
+void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1)
+{
+    tcg_gen_op2(INDEX_op_x86_hx87_live_reg, TCG_TYPE_I32,
+                (TCGArg)op16, (TCGArg)(set_c1 ? 1 : 0));
+}
+
+void tcg_gen_x86_hx87_live_m32(TCGv_i32 val, uint16_t op16, bool set_c1)
+{
+    tcg_gen_op3(INDEX_op_x86_hx87_live_m32, TCG_TYPE_I32,
+                tcgv_i32_arg(val), (TCGArg)op16, (TCGArg)(set_c1 ? 1 : 0));
+}
+
+void tcg_gen_x86_hx87_live_m64(TCGv_i64 val, uint16_t op16, bool set_c1)
+{
+    tcg_gen_op3(INDEX_op_x86_hx87_live_m64, TCG_TYPE_I64,
+                tcgv_i64_arg(val), (TCGArg)op16, (TCGArg)(set_c1 ? 1 : 0));
 }
 
 #include "tcg-target-hsse.c.inc"
@@ -4548,6 +4634,14 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_hx87_try_fsts:
     case INDEX_op_x86_hx87_try_fstl:
         return C_O2_I0(a, d);
+    case INDEX_op_x86_hx87_live_enter:
+        return C_O1_I0(a);
+    case INDEX_op_x86_hx87_live_flush:
+    case INDEX_op_x86_hx87_live_reg:
+        return C_O0_I0;
+    case INDEX_op_x86_hx87_live_m32:
+    case INDEX_op_x86_hx87_live_m64:
+        return C_O0_I1(r);
 
     default:
         return C_NotImplemented;

@@ -1794,7 +1794,7 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
             }
             if (InterlockedExchange(&g_d3d8_umod_rpci_hitch_pending, 0) != 0) {
                 if (g_d3d8_umod_rpci_last_hitch_tick == 0 ||
-                    (now - g_d3d8_umod_rpci_last_hitch_tick) >= 15000u) {
+                    (now - g_d3d8_umod_rpci_last_hitch_tick) >= 3000u) {
                     g_d3d8_umod_rpci_last_hitch_tick = now;
                     report_d3d8_user_modules_rpci("hitch", seq0);
                 }

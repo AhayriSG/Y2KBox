@@ -355,8 +355,7 @@ static uint8_t *hsse_emit_scalar(HX87EmitBuf *b, const TCGX86HsseConfig *cfg,
     hx87_vec_rsp(b, 0, 0, false, use_avx);
     hx87_add_rsp(b, vec_stride);
 
-    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
-    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+    hx87_emit_inc_env_counter(b, cfg->ofs_jit_fast_hits);
 
     /* mov eax, 1; pop rdx; pop rcx; ret 8 */
     hx87_e8(b, 0xb8); hx87_e32(b, 1);
@@ -524,8 +523,7 @@ static uint8_t *hsse_emit_packed(HX87EmitBuf *b, const TCGX86HsseConfig *cfg,
     }
     hx87_add_rsp(b, frame);
 
-    hx87_emit_inc_counter(b, cfg->fast_hits_ptr);
-    hx87_emit_inc_counter(b, cfg->jit_fast_hits_ptr);
+    hx87_emit_inc_env_counter(b, cfg->ofs_jit_fast_hits);
 
     /* mov eax, 1; pop rdx; pop rcx; ret 8 */
     hx87_e8(b, 0xb8); hx87_e32(b, 1);

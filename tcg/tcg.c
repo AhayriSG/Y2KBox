@@ -5926,6 +5926,21 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         tcg_out_x86_hx87_try_fst(s, new_args[0], new_args[1],
                                  TCG_X86_HX87_TRY_FSTL);
         break;
+    case INDEX_op_x86_hx87_live_enter:
+        tcg_out_x86_hx87_live_enter(s, new_args[0], new_args[1]);
+        break;
+    case INDEX_op_x86_hx87_live_flush:
+        tcg_out_x86_hx87_live_flush(s, new_args[0]);
+        break;
+    case INDEX_op_x86_hx87_live_reg:
+        tcg_out_x86_hx87_live_reg(s, new_args[0], new_args[1]);
+        break;
+    case INDEX_op_x86_hx87_live_m32:
+        tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2], false);
+        break;
+    case INDEX_op_x86_hx87_live_m64:
+        tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2], true);
+        break;
 #endif
 #ifdef TCG_TARGET_HAS_x86_hsse
     case INDEX_op_x86_hsse_try:
