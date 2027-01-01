@@ -1,7 +1,7 @@
 # XP Verification and Benchmark Notes
 
 This directory contains focused performance workloads, guest-side architectural
-and graphics-compatibility probes, and host-side SVGA/SDL2 concurrency tests.
+and graphics-compatibility probes, host-side SVGA/SDL2 concurrency tests, and cross-page guest-access regression tests.
 The benchmark scripts and workloads here are intended for reproducible
 measurements and targeted regression investigation. They complement, but do
 not replace, the dedicated CPU/FPU verification suites.
@@ -63,6 +63,10 @@ The C test programs are built by `run_concurrency_verify.sh`. The
 production shader-normalization and vertex-layout code rather than a copied
 test-only implementation.
 
+Separately, `run_access_verify.sh` builds and runs `test_access_ptr.c`
+directly against `target/i386/tcg/access.c` to verify non-contiguous
+cross-page and MMIO bounds handling.
+
 ---
 
 ## SVGA FIFO, BQL, and SDL2 concurrency verification
@@ -105,6 +109,38 @@ For concurrency-related optimizations, establish that the optimized path is exer
 - **Linux CI (\`--mode all\`):** standard deterministic/adversarial tests (Layers A/B), ASan/LSan/UBSan (C1), TSan (C2), and five-seed stress (D).
 - **Windows MSYS2 UCRT64 CI (\`--mode windows\`):** standard tests and three-seed stress (Layers A/B/D); sanitizers are currently Linux-only.
 - **Quick local modes:** \`--mode fast\`, \`--mode sanitizers\`, \`--mode tsan\`, and \`--mode stress\`.
+## Cross-page `access_ptr()` bounds verification
+
+`xp/bench/run_access_verify.sh` compiles the real `target/i386/tcg/access.c`
+against minimal generated stub headers and runs `xp/bench/test_access_ptr.c`
+under both strict `-O2 -Wall -Wextra -Werror` and `-O1 -g -fsanitize=address,undefined`.
+Flat contiguous guest RAM merges adjacent pages inside `access_prepare_mmu()`
+and skips the non-contiguous branch in `access_ptr()` where PR #71's unsigned-
+underflow bug occurred. This test uses separately mapped `mmap()` pages flanked
+by `PROT_NONE` guard pages so out-of-bounds host accesses fault immediately.
+
+Coverage:
+
+- Non-contiguous cross-page `access_ldw`/`ldl`/`ldq` and `access_stw`/`stl`/`stq`
+  at every `rem = 1..width-1` offset (`size1 < len`), verifying slow-path fallback
+  to `cpu_*_mmuidx_ra()`, exact split little-endian bytes, untouched neighbor bytes,
+  and `PROT_NONE` guard integrity.
+- Mid-buffer straddling and page-2-only (`offset >= size1`) accesses.
+- MMIO guards: page-1 `haddr1 == NULL` (including `haddr2 == NULL + size1`
+  anti-merge checks) and page-2 `haddr2 == NULL`.
+- Contiguous RAM fast-path merge and full `TARGET_PAGE_SIZE` cross-page accesses.
+
+Run from the repository root:
+
+```sh
+bash xp/bench/run_access_verify.sh
+```
+
+Optional flags: `--cc <compiler>` and `--access-c <path>` (useful for negative
+testing against unpatched copies). The `linux` job in `.github/workflows/build.yml`
+runs this check right before `Configure` so regressions fail quickly before the
+full QEMU build.
+
 ## SSE2 TCG microbenchmark
 
 `sse2.asm` is a 512-byte real-mode boot sector. It enables SSE, runs LOOPS

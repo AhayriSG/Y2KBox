@@ -96,7 +96,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     }
                     ImGui::TextWrapped("Tip: choose Custom setup and deselect everything except the SVGA Driver to avoid installing unnecessary VMware background services.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("6. (Recommended) Install Y2KBox Guest Tools once: open Settings > Display, click Insert Y2KBox Guest Tools Disc, then run Y2KBoxTools.exe inside Windows XP. Guest Tools do more than select a GPU identity: they help eligible games recognize hardware acceleration and include targeted Direct3D 8/9 and 8-bpp DirectDraw compatibility fixes, plus optional graphics diagnostics. They work alongside the VMware SVGA II driver and do not replace it. Update Guest Tools whenever you update Y2KBox. You can change GPU identity profiles at any time under Settings > Display.");
+                    ImGui::TextWrapped("6. (Recommended) Install Y2KBox Guest Tools once: open Settings > Display, click Insert Y2KBox Guest Tools Disc, then run Y2KBoxTools.exe inside Windows XP. Guest Tools do more than select a GPU identity: they help eligible games recognize hardware acceleration and include targeted Direct3D 6 color-keyed texture, Direct3D 8/9, and 8-bpp DirectDraw compatibility fixes, plus optional graphics diagnostics. They work alongside the VMware SVGA II driver and do not replace it. Update Guest Tools whenever you update Y2KBox. You can change GPU identity profiles at any time under Settings > Display.");
                     ImGui::EndChild();
                     ImGui::EndTabItem();
                 }
@@ -129,7 +129,7 @@ void y2kbox_ui_render_help_dialogs(bool &show_restart_warning,
                     ImGui::Separator();
                     ImGui::TextWrapped("Host-Guest Transfer: Under Settings > System, choose Read-only or Read-write to enable the feature and unlock the host directory picker (choose OFF to disable it). Y2KBox attaches the selected host directory as a virtual FAT disk when the VM starts: Read-only exposes the folder for host-to-guest copying, while Read-write enables bidirectional file copying.");
                     ImGui::TextWrapped("This is startup-attached transfer, not live folder synchronization. Host-side changes made after Y2KBox starts become available to the guest on the next Y2KBox launch. While the VM is running, treat the selected host directory as guest-owned and do not modify its contents from the host. In Read-write mode, some guest-to-host changes may appear immediately; others may become visible after Y2KBox closes.");
-                    ImGui::TextWrapped("Virtual FAT limitations: use ASCII filenames; in Read-write mode, writable VVFAT is beta/testing functionality—do not run Y2KBox with -snapshot and do not rely on VM snapshots or loadvm with it enabled.");
+                    ImGui::TextWrapped("Virtual FAT limitations: the QEMU VVFAT FAT16 disk is about 504 MiB, so larger or entry-heavy folders may not fit. If startup reports that the directory does not fit, close Y2KBox and edit [System] HostTransferDirectory in preferences.ini to select a smaller folder, or remove files from the selected folder. Use ASCII filenames; in Read-write mode, writable VVFAT is beta/testing functionality—do not run Y2KBox with -snapshot and do not rely on VM snapshots or loadvm with it enabled.");
 
                     ImGui::Spacing();
                     ImGui::TextUnformatted("Offline QCOW2 Export");

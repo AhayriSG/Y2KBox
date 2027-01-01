@@ -105,6 +105,9 @@ jobs:
             libfdt-dev libslirp-dev libsdl2-dev libvulkan1 mesa-vulkan-drivers nasm pkg-config bc \
             gcc-multilib libc6-dev-i386
           pip install --break-system-packages meson tomli || pip install meson tomli
+      - name: Cross-page access_ptr() bounds verification (ASan/UBSan + PROT_NONE guard pages)
+        run: |
+          bash xp/bench/run_access_verify.sh
       - name: Configure
         run: |
           mkdir build && cd build

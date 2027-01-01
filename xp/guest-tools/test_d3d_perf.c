@@ -16,6 +16,7 @@ void y2kbox_d3d9_trace_write(const char *msg)
 #include "y2kbox_d3d8_vsconst.c"
 #include "y2kbox_ddraw_p8_compat.c"
 #include "y2kbox_ddraw_p8_surface.c"
+#include "y2kbox_ddraw_ck_compat.c"
 
 static unsigned rpc_calls, patch_calls, hotpatch_calls;
 static char last_rpc[384];
@@ -1516,6 +1517,459 @@ static int run_ddraw_p8_compat_tests(void)
     return 0;
 }
 
+
+/* ---- Simulated DirectDraw 4 / Direct3D 3 objects for y2kbox_ddraw_ck_compat tests ---- */
+typedef struct SimDDCKSurf SimDDCKSurf;
+struct SimDDCKSurf {
+    void **vtbl;
+    void *tex2_obj;
+    ULONG ref;
+    DDCK_DDSURFACEDESC2 desc;
+    uint16_t pixels[4 * 4];
+    SimDDCKSurf *mip;
+};
+
+typedef struct {
+    void **vtbl;
+    SimDDCKSurf *surf;
+} SimDDCKTex2;
+
+typedef struct {
+    void **vtbl;
+    DWORD rs[64];
+    DWORD tss[2][32];
+    void *bound_tex[2];
+} SimDDCKDev3;
+
+typedef struct {
+    void **vtbl;
+    SimDDCKDev3 *dev;
+} SimDDCKD3D3;
+
+typedef struct {
+    void **vtbl;
+    SimDDCKSurf *next_surf;
+    SimDDCKD3D3 *d3d3;
+    DDCK_DDSURFACEDESC2 last_create_desc;
+    int create_calls;
+} SimDDCKDev;
+
+static SimDDCKDev *g_sim_ck_dd4_ptr;
+static SimDDCKDev g_sim_ck_dd1;
+static SimDDCKDev g_sim_ck_dd4;
+static int sim_ck_is_vmware(void *dd, unsigned ver) { (void)ver; return dd == &g_sim_ck_dd1 || dd == &g_sim_ck_dd4; }
+
+static HRESULT WINAPI sim_ck_dd_qi(void *self, const GUID *riid, void **ppv)
+{
+    SimDDCKDev *d = (SimDDCKDev *)self;
+    if (ddck_guid_eq(riid, &DDCK_IID_IDirectDraw4)) {
+        *ppv = g_sim_ck_dd4_ptr;
+        return S_OK;
+    }
+    if (ddck_guid_eq(riid, &DDCK_IID_IDirect3D3) && d->d3d3) {
+        *ppv = d->d3d3;
+        return S_OK;
+    }
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ck_dd4_create_surface(void *self, void *desc_raw, void **out, void *outer)
+{
+    SimDDCKDev *d = (SimDDCKDev *)self;
+    (void)outer;
+    d->create_calls++;
+    if (desc_raw) {
+        d->last_create_desc = *(const DDCK_DDSURFACEDESC2 *)desc_raw;
+    }
+    if (!d->next_surf) {
+        return E_FAIL;
+    }
+    d->next_surf->desc = d->last_create_desc;
+    d->next_surf->ref = 1u;
+    *out = d->next_surf;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_d3d3_create_device(void *self, const GUID *clsid, void *surf, void **out, void *outer)
+{
+    SimDDCKD3D3 *d = (SimDDCKD3D3 *)self;
+    (void)clsid; (void)surf; (void)outer;
+    *out = d->dev;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_dev3_get_rs(void *self, DWORD st, DWORD *val)
+{
+    SimDDCKDev3 *d = (SimDDCKDev3 *)self;
+    *val = (st < 64u) ? d->rs[st] : 0u;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_dev3_set_rs(void *self, DWORD st, DWORD val)
+{
+    SimDDCKDev3 *d = (SimDDCKDev3 *)self;
+    if (st < 64u) { d->rs[st] = val; }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_dev3_set_tex(void *self, DWORD stage, void *tex)
+{
+    SimDDCKDev3 *d = (SimDDCKDev3 *)self;
+    if (stage < 2u) { d->bound_tex[stage] = tex; }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_dev3_get_tss(void *self, DWORD stage, DWORD t, DWORD *val)
+{
+    SimDDCKDev3 *d = (SimDDCKDev3 *)self;
+    *val = (stage < 2u && t < 32u) ? d->tss[stage][t] : 0u;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_dev3_set_tss(void *self, DWORD stage, DWORD t, DWORD val)
+{
+    SimDDCKDev3 *d = (SimDDCKDev3 *)self;
+    if (stage < 2u && t < 32u) { d->tss[stage][t] = val; }
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_tex2_load(void *self, void *src) { (void)self; (void)src; return S_OK; }
+static ULONG WINAPI sim_ck_tex2_release(void *self) { (void)self; return 0u; }
+
+static HRESULT WINAPI sim_ck_surf_qi(void *self, const GUID *riid, void **ppv)
+{
+    SimDDCKSurf *s = (SimDDCKSurf *)self;
+    if (ddck_guid_eq(riid, &DDCK_IID_IDirect3DTexture2) && s->tex2_obj) {
+        *ppv = s->tex2_obj;
+        return S_OK;
+    }
+    return E_FAIL;
+}
+
+static ULONG WINAPI sim_ck_surf_release(void *self)
+{
+    SimDDCKSurf *s = (SimDDCKSurf *)self;
+    if (s->ref > 0u) { s->ref--; }
+    return s->ref;
+}
+
+static HRESULT WINAPI sim_ck_surf_get_attached(void *self, void *caps, void **out)
+{
+    SimDDCKSurf *s = (SimDDCKSurf *)self;
+    (void)caps;
+    if (s->mip) {
+        s->mip->ref++;
+        *out = s->mip;
+        return S_OK;
+    }
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ck_surf_get_ck(void *self, DWORD flags, DWORD *ck)
+{
+    (void)self; (void)flags; (void)ck;
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ck_surf_get_pf(void *self, DDCK_DDPIXELFORMAT *pf)
+{
+    SimDDCKSurf *s = (SimDDCKSurf *)self;
+    *pf = s->desc.base.ddpfPixelFormat;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_surf_get_desc(void *self, void *desc_raw)
+{
+    SimDDCKSurf *s = (SimDDCKSurf *)self;
+    *(DDCK_DDSURFACEDESC2 *)desc_raw = s->desc;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_surf_lock(void *self, RECT *r, void *desc_raw, DWORD f, HANDLE ev)
+{
+    SimDDCKSurf *s = (SimDDCKSurf *)self;
+    DDCK_DDSURFACEDESC2 *d = (DDCK_DDSURFACEDESC2 *)desc_raw;
+    (void)r; (void)f; (void)ev;
+    *d = s->desc;
+    d->base.lPitch = s->desc.base.dwWidth * 2u;
+    d->base.lpSurface = (uint32_t)(uintptr_t)s->pixels;
+    return S_OK;
+}
+
+static HRESULT WINAPI sim_ck_surf_set_ck(void *self, DWORD flags, DWORD *ck)
+{
+    (void)self; (void)flags; (void)ck;
+    return E_FAIL;
+}
+
+static HRESULT WINAPI sim_ck_surf_unlock(void *self, RECT *r)
+{
+    (void)self; (void)r;
+    return S_OK;
+}
+
+static int run_ddraw_ck_compat_tests(void)
+{
+    static void *dd1_vtbl[32], *dd4_vtbl[32], *d3d3_vtbl[16], *dev3_vtbl[48], *dds4_vtbl[48], *tex2_vtbl[8];
+    static SimDDCKD3D3 d3d3;
+    static SimDDCKDev3 dev3;
+    static SimDDCKSurf surf, mip;
+    static SimDDCKTex2 tex2;
+    void *out_dd4 = NULL, *out_d3d3 = NULL, *out_dev3 = NULL, *out_surf = NULL, *out_tex = NULL, *out_mip = NULL;
+    DDCK_DDSURFACEDESC2 req, got_desc;
+    DDCK_DDPIXELFORMAT got_pf;
+    DWORD got_ck[2] = { 99u, 99u };
+    Y2KDDrawCkCompatStats stats;
+    uint16_t *p;
+    int saved_apply = g_test_apply_vtable_patch;
+    int saved_trace = fake_d3d9_trace_on;
+
+    g_test_apply_vtable_patch = 1;
+    fake_d3d9_trace_on = 0;
+
+    memset(g_ddck_surfaces, 0, sizeof(g_ddck_surfaces));
+    memset(g_ddck_aliases, 0, sizeof(g_ddck_aliases));
+    memset(g_ddck_devices, 0, sizeof(g_ddck_devices));
+    memset(&g_ddck_stats, 0, sizeof(g_ddck_stats));
+    g_ddck_active_count = 0;
+
+    g_ddck_orig_DD1_QI = NULL;
+    g_ddck_orig_DD4_QI = NULL;
+    g_ddck_orig_DD4_CreateSurface = NULL;
+    g_ddck_orig_D3D3_CreateDevice = NULL;
+    g_ddck_orig_Dev3_SetRS = NULL;
+    g_ddck_orig_Dev3_SetTexture = NULL;
+    g_ddck_orig_Dev3_SetTSS = NULL;
+    g_ddck_orig_Tex2_Release = NULL;
+    g_ddck_orig_Tex2_Load = NULL;
+    g_ddck_orig_DDS4_QI = NULL;
+    g_ddck_orig_DDS4_Release = NULL;
+    g_ddck_orig_DDS4_Blt = NULL;
+    g_ddck_orig_DDS4_BltFast = NULL;
+    g_ddck_orig_DDS4_EnumAttached = NULL;
+    g_ddck_orig_DDS4_GetAttached = NULL;
+    g_ddck_orig_DDS4_GetColorKey = NULL;
+    g_ddck_orig_DDS4_GetPF = NULL;
+    g_ddck_orig_DDS4_GetDesc = NULL;
+    g_ddck_orig_DDS4_Lock = NULL;
+    g_ddck_orig_DDS4_SetColorKey = NULL;
+    g_ddck_orig_DDS4_Unlock = NULL;
+
+    memset(dd1_vtbl, 0, sizeof(dd1_vtbl));
+    memset(dd4_vtbl, 0, sizeof(dd4_vtbl));
+    memset(d3d3_vtbl, 0, sizeof(d3d3_vtbl));
+    memset(dev3_vtbl, 0, sizeof(dev3_vtbl));
+    memset(dds4_vtbl, 0, sizeof(dds4_vtbl));
+    memset(tex2_vtbl, 0, sizeof(tex2_vtbl));
+
+    dd1_vtbl[0] = (void *)sim_ck_dd_qi;
+    dd4_vtbl[0] = (void *)sim_ck_dd_qi;
+    dd4_vtbl[6] = (void *)sim_ck_dd4_create_surface;
+    d3d3_vtbl[8] = (void *)sim_ck_d3d3_create_device;
+    dev3_vtbl[21] = (void *)sim_ck_dev3_get_rs;
+    dev3_vtbl[22] = (void *)sim_ck_dev3_set_rs;
+    dev3_vtbl[38] = (void *)sim_ck_dev3_set_tex;
+    dev3_vtbl[39] = (void *)sim_ck_dev3_get_tss;
+    dev3_vtbl[40] = (void *)sim_ck_dev3_set_tss;
+    dds4_vtbl[0] = (void *)sim_ck_surf_qi;
+    dds4_vtbl[2] = (void *)sim_ck_surf_release;
+    dds4_vtbl[12] = (void *)sim_ck_surf_get_attached;
+    dds4_vtbl[16] = (void *)sim_ck_surf_get_ck;
+    dds4_vtbl[21] = (void *)sim_ck_surf_get_pf;
+    dds4_vtbl[22] = (void *)sim_ck_surf_get_desc;
+    dds4_vtbl[25] = (void *)sim_ck_surf_lock;
+    dds4_vtbl[29] = (void *)sim_ck_surf_set_ck;
+    dds4_vtbl[32] = (void *)sim_ck_surf_unlock;
+    tex2_vtbl[2] = (void *)sim_ck_tex2_release;
+    tex2_vtbl[5] = (void *)sim_ck_tex2_load;
+
+    memset(&g_sim_ck_dd1, 0, sizeof(g_sim_ck_dd1));
+    memset(&g_sim_ck_dd4, 0, sizeof(g_sim_ck_dd4));
+    memset(&d3d3, 0, sizeof(d3d3));
+    memset(&dev3, 0, sizeof(dev3));
+    memset(&surf, 0, sizeof(surf));
+    memset(&mip, 0, sizeof(mip));
+    memset(&tex2, 0, sizeof(tex2));
+
+    g_sim_ck_dd1.vtbl = dd1_vtbl;
+    g_sim_ck_dd4.vtbl = dd4_vtbl;
+    g_sim_ck_dd4.d3d3 = &d3d3;
+    g_sim_ck_dd4.next_surf = &surf;
+    g_sim_ck_dd4_ptr = &g_sim_ck_dd4;
+    d3d3.vtbl = d3d3_vtbl;
+    d3d3.dev = &dev3;
+    dev3.vtbl = dev3_vtbl;
+    dev3.rs[DDCK_D3DRS_ALPHATESTENABLE] = 0u;
+    dev3.rs[DDCK_D3DRS_ALPHAREF] = 3u;
+    dev3.rs[DDCK_D3DRS_ALPHAFUNC] = 4u;
+    dev3.tss[0][DDCK_D3DTSS_ALPHAOP] = 4u;   /* D3DTOP_MODULATE */
+    dev3.tss[0][DDCK_D3DTSS_ALPHAARG1] = 1u; /* D3DTA_CURRENT */
+    tex2.vtbl = tex2_vtbl;
+    tex2.surf = &surf;
+    surf.vtbl = dds4_vtbl;
+    surf.tex2_obj = &tex2;
+    surf.mip = &mip;
+    mip.vtbl = dds4_vtbl;
+    mip.desc.base.dwSize = sizeof(mip.desc);
+    mip.desc.base.dwWidth = 2u;
+    mip.desc.base.dwHeight = 2u;
+
+    /* 1. Attach to DD1, traverse QI(DD4) -> QI(D3D3) -> CreateDevice. */
+    y2kbox_ddraw_ck_compat_attach(&g_sim_ck_dd1, 1u, sim_ck_is_vmware);
+    if (FAILED(((PFN_DDCK_QI)dd1_vtbl[0])(&g_sim_ck_dd1, &DDCK_IID_IDirectDraw4, &out_dd4)) ||
+        out_dd4 != &g_sim_ck_dd4) {
+        return 121;
+    }
+    if (FAILED(((PFN_DDCK_QI)dd4_vtbl[0])(out_dd4, &DDCK_IID_IDirect3D3, &out_d3d3)) ||
+        out_d3d3 != &d3d3) {
+        return 122;
+    }
+    if (FAILED(((PFN_DDCK_CreateDevice)d3d3_vtbl[8])(out_d3d3, &DDCK_IID_IDirect3D3, &surf, &out_dev3, NULL)) ||
+        out_dev3 != &dev3) {
+        return 123;
+    }
+
+    /* 2. Create eligible R5G6B5 + DDSD_CKSRCBLT + DDSCAPS2_TEXTUREMANAGE texture. */
+    memset(&req, 0, sizeof(req));
+    req.base.dwSize = sizeof(req);
+    req.base.dwFlags = 0x31007ul;
+    req.base.dwWidth = 4u;
+    req.base.dwHeight = 2u;
+    req.base.dwMipMapCount = 2u;
+    req.base.ddpfPixelFormat.dwSize = sizeof(DDCK_DDPIXELFORMAT);
+    req.base.ddpfPixelFormat.dwFlags = DDCK_DDPF_RGB;
+    req.base.ddpfPixelFormat.dwBitCount = 16u;
+    req.base.ddpfPixelFormat.dwRBitMask = 0xF800ul;
+    req.base.ddpfPixelFormat.dwGBitMask = 0x07E0ul;
+    req.base.ddpfPixelFormat.dwBBitMask = 0x001Ful;
+    req.base.ddckCKSrcBlt[0] = 0u;
+    req.base.ddckCKSrcBlt[1] = 0u;
+    req.base.dwCaps = 0x401008ul;
+    req.dwCaps2 = DDCK_DDSCAPS2_TEXTUREMANAGE;
+
+    if (FAILED(((PFN_DDCK_CreateSurface)dd4_vtbl[6])(out_dd4, &req, &out_surf, NULL)) ||
+        out_surf != &surf) {
+        return 124;
+    }
+    /* Real driver descriptor must be A1R5G5B5 without DDSD_CKSRCBLT. */
+    if ((g_sim_ck_dd4.last_create_desc.base.dwFlags & DDCK_DDSD_CKSRCBLT) != 0u ||
+        g_sim_ck_dd4.last_create_desc.base.ddpfPixelFormat.dwFlags != (DDCK_DDPF_RGB | DDCK_DDPF_ALPHAPIXELS) ||
+        g_sim_ck_dd4.last_create_desc.base.ddpfPixelFormat.dwABitMask != 0x8000ul ||
+        g_sim_ck_dd4.last_create_desc.base.ddpfPixelFormat.dwRBitMask != 0x7C00ul) {
+        return 125;
+    }
+
+    /* 3. Caller-facing GetPixelFormat/GetSurfaceDesc/GetColorKey still report R5G6B5 + CK. */
+    memset(&got_pf, 0, sizeof(got_pf));
+    got_pf.dwSize = sizeof(got_pf);
+    memset(&got_desc, 0, sizeof(got_desc));
+    got_desc.base.dwSize = sizeof(got_desc);
+    if (FAILED(((PFN_DDCK_Surf_GetPixelFormat)dds4_vtbl[21])(out_surf, &got_pf)) ||
+        !ddck_is_r5g6b5_pf(&got_pf) ||
+        FAILED(((PFN_DDCK_Surf_GetSurfaceDesc)dds4_vtbl[22])(out_surf, &got_desc)) ||
+        (got_desc.base.dwFlags & DDCK_DDSD_CKSRCBLT) == 0u ||
+        FAILED(((PFN_DDCK_Surf_GetColorKey)dds4_vtbl[16])(out_surf, DDCK_DDCKEY_SRCBLT, got_ck)) ||
+        got_ck[0] != 0u || got_ck[1] != 0u) {
+        return 126;
+    }
+
+    /* 4. Lock/Unlock converts R5G6B5 shadow -> A1R5G5B5 with ck=0 -> A=0. */
+    memset(&got_desc, 0, sizeof(got_desc));
+    got_desc.base.dwSize = sizeof(got_desc);
+    if (FAILED(((PFN_DDCK_Surf_Lock)dds4_vtbl[25])(out_surf, NULL, &got_desc, DDCK_DDLOCK_WAIT, NULL)) ||
+        got_desc.base.lpSurface == 0u) {
+        return 127;
+    }
+    p = (uint16_t *)(uintptr_t)got_desc.base.lpSurface;
+    p[0] = 0x0000u; /* color key -> 0x0000 */
+    p[1] = 0xFFFFu; /* white -> 0xFFFF */
+    p[2] = 0xF800u; /* red -> 0xFC00 */
+    p[3] = 0x07E0u; /* green -> 0x83E0 */
+    p[4] = 0x001Fu; /* blue -> 0x801F */
+    p[5] = 0x0020u; /* non-zero dark -> 0x8000 */
+    p[6] = 0x0000u;
+    p[7] = 0xFFFFu;
+    if (FAILED(((PFN_DDCK_Surf_Unlock)dds4_vtbl[32])(out_surf, NULL)) ||
+        surf.pixels[0] != 0x0000u || surf.pixels[1] != 0xFFFFu ||
+        surf.pixels[2] != 0xFC00u || surf.pixels[3] != 0x83E0u ||
+        surf.pixels[4] != 0x801Fu || surf.pixels[5] != 0x8000u) {
+        return 128;
+    }
+
+    /* 5. GetAttachedSurface tracks mip chain. */
+    if (FAILED(((PFN_DDCK_Surf_GetAttached)dds4_vtbl[12])(out_surf, NULL, &out_mip)) ||
+        out_mip != &mip) {
+        return 129;
+    }
+
+    /* 6. QI(IID_IDirect3DTexture2) + SetTexture enables alpha test, absorbs app RS/TSS, restores on unbind. */
+    if (FAILED(((PFN_DDCK_QI)dds4_vtbl[0])(out_surf, &DDCK_IID_IDirect3DTexture2, &out_tex)) ||
+        out_tex != &tex2) {
+        return 130;
+    }
+    ((PFN_DDCK_Dev3_SetTexture)dev3_vtbl[38])(&dev3, 0u, out_tex);
+    if (dev3.rs[DDCK_D3DRS_ALPHATESTENABLE] != 1u ||
+        dev3.rs[DDCK_D3DRS_ALPHAREF] != DDCK_ALPHAREF_CUTOUT ||
+        dev3.rs[DDCK_D3DRS_ALPHAFUNC] != DDCK_D3DCMP_GREATER ||
+        dev3.tss[0][DDCK_D3DTSS_ALPHAOP] != DDCK_D3DTOP_SELECTARG1 ||
+        dev3.tss[0][DDCK_D3DTSS_ALPHAARG1] != DDCK_D3DTA_TEXTURE) {
+        return 131;
+    }
+    /* App disables alpha test while CK texture is bound -> stays forced ON, saved for restore. */
+    ((PFN_DDCK_Dev3_SetRS)dev3_vtbl[22])(&dev3, DDCK_D3DRS_ALPHATESTENABLE, 0u);
+    if (dev3.rs[DDCK_D3DRS_ALPHATESTENABLE] != 1u) {
+        return 132;
+    }
+    /* App disables COLORKEYENABLE while CK texture is bound -> restores app state immediately. */
+    ((PFN_DDCK_Dev3_SetRS)dev3_vtbl[22])(&dev3, DDCK_D3DRS_COLORKEYENABLE, 0u);
+    if (dev3.rs[DDCK_D3DRS_ALPHATESTENABLE] != 0u ||
+        dev3.rs[DDCK_D3DRS_ALPHAREF] != 3u ||
+        dev3.rs[DDCK_D3DRS_ALPHAFUNC] != 4u ||
+        dev3.tss[0][DDCK_D3DTSS_ALPHAOP] != 4u ||
+        dev3.tss[0][DDCK_D3DTSS_ALPHAARG1] != 1u) {
+        return 135;
+    }
+    /* Re-enable COLORKEYENABLE while bound -> forces alpha test back ON. */
+    ((PFN_DDCK_Dev3_SetRS)dev3_vtbl[22])(&dev3, DDCK_D3DRS_COLORKEYENABLE, 1u);
+    if (dev3.rs[DDCK_D3DRS_ALPHATESTENABLE] != 1u ||
+        dev3.rs[DDCK_D3DRS_ALPHAREF] != DDCK_ALPHAREF_CUTOUT ||
+        dev3.rs[DDCK_D3DRS_ALPHAFUNC] != DDCK_D3DCMP_GREATER) {
+        return 136;
+    }
+    /* SetColorKey changes key and re-uploads shadow buffer (0xFFFF becomes transparent). */
+    {
+        DWORD new_ck[2] = { 0xFFFFu, 0xFFFFu };
+        if (FAILED(((PFN_DDCK_Surf_SetColorKey)dds4_vtbl[29])(out_surf, DDCK_DDCKEY_SRCBLT, new_ck)) ||
+            surf.pixels[0] != 0x8000u || surf.pixels[1] != 0x0000u) {
+            return 137;
+        }
+    }
+    /* Unbind restores saved RS and TSS. */
+    ((PFN_DDCK_Dev3_SetTexture)dev3_vtbl[38])(&dev3, 0u, NULL);
+    if (dev3.rs[DDCK_D3DRS_ALPHATESTENABLE] != 0u ||
+        dev3.rs[DDCK_D3DRS_ALPHAREF] != 3u ||
+        dev3.rs[DDCK_D3DRS_ALPHAFUNC] != 4u ||
+        dev3.tss[0][DDCK_D3DTSS_ALPHAOP] != 4u ||
+        dev3.tss[0][DDCK_D3DTSS_ALPHAARG1] != 1u) {
+        return 133;
+    }
+
+    /* 7. Release cleans up without leaks. */
+    ((PFN_DDCK_Release)dds4_vtbl[2])(out_mip);
+    ((PFN_DDCK_Release)dds4_vtbl[2])(out_surf);
+    ((PFN_DDCK_Release)tex2_vtbl[2])(out_tex);
+    y2kbox_ddraw_ck_compat_get_stats(&stats);
+    if (stats.surfaces_converted != 1u || stats.mip_surfaces_tracked != 1u ||
+        stats.tex_aliases_tracked != 1u || stats.shadow_uploads != 2u ||
+        stats.ck_binds != 1u || stats.ck_unbinds != 1u ||
+        stats.surfaces_released != 2u || g_ddck_active_count != 0) {
+        return 134;
+    }
+    g_test_apply_vtable_patch = saved_apply;
+    fake_d3d9_trace_on = saved_trace;
+    return 0;
+}
+
 int main(void)
 {
     char objects[8193];
@@ -2004,7 +2458,7 @@ int main(void)
             void *surf = NULL;
             if (hook_DD1_CreateSurface(dd1_obj, &ddsd, &surf, NULL) != S_OK ||
                 surf != pri_surf || !dd_is_primary_surface(pri_surf) ||
-                patch_calls != before_patches + 8) {
+                patch_calls != before_patches + 9) {
                 return 43;
             }
         }
@@ -2061,7 +2515,7 @@ int main(void)
             return 49;
         }
 
-        /* GetAttachedSurface registers backbuffer, patches 8 DDS1 slots, and BltFast logs bb=1. */
+        /* GetAttachedSurface registers backbuffer, patches 9 DDS1 slots, and BltFast logs bb=1. */
         fake_dd_hr = S_OK;
         g_orig_DDS1_GetAttachedSurface = (void *)fake_dds_get_attached;
         g_orig_DDS1_BltFast = (void *)fake_dds_bltfast;
@@ -2073,7 +2527,7 @@ int main(void)
             void *attached = NULL;
             if (hook_DDS1_GetAttachedSurface(pri_surf, &bb_caps, &attached) != S_OK ||
                 attached != bb_surf || !dd_is_backbuffer_surface(bb_surf) ||
-                patch_calls != before_patches + 8 ||
+                patch_calls != before_patches + 9 ||
                 !strstr(last_trace_line, "DDS1::GetAttachedSurface")) {
                 return 50;
             }
@@ -2370,8 +2824,12 @@ int main(void)
         if (rc != 0) {
             return rc;
         }
+        rc = run_ddraw_ck_compat_tests();
+        if (rc != 0) {
+            return rc;
+        }
     }
 
-    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing, D3D8 VS-const sync, DD P8 compat and bounded trace accounting OK");
+    puts("D3D lock/unlock, scene, device state, CPU, stage attribution, frame percentiles, DirectDraw tracing, D3D8 VS-const sync, DD P8 compat, DD6 CK compat and bounded trace accounting OK");
     return 0;
 }

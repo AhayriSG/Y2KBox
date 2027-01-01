@@ -3977,3 +3977,134 @@ This entry supersedes the overly specific / overly strong descriptions in the pr
   - `Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_HX87_JIT_MASK=0x200`, `Y2KBOX_TRY_FST_DIAG=19`: *AC:DN* editor **works**; *BF2* **5/5 runs OK & quits OK** (across Y2KBox restart). `stderr` confirmed real non-contiguous cross-page `FSTP m64` hits (`size1=4`) where `h1` and `h2` were separated by hundreds of KiB to >100 MiB in host RAM (`0x0012bffc`: `h1=0xa6fd2ffc`, `h2=0xa0370000`; `0x0012dffc`: `h1=0x9d23affc`, `h2=0x9d320000`; `0x0012effc`: `h1=0xb4309ffc`, `h2=0xb3efc000` and `h1=0x9d4a4ffc`, `h2=0x9d357000`).
   - Default (`Y2KBOX_NO_HX87=0`, `Y2KBOX_NO_HX87_JIT=0`, `Y2KBOX_NO_SSE_FAST=0`, `Y2KBOX_HX87_JIT_MASK=0x3ff`, `Y2KBOX_TRY_FST_DIAG=0`): *AC:DN* editor **works**; *BF2* **5/5 runs OK & quits OK** (across Y2KBox restart). All 58 host-x87 JIT trampolines preserved and active.
 - **PR #71 cleanup for merge:** Removed all temporary `Y2KBOX_TRY_FST_DIAG=0..19` and `Y2KBOX_HX87_JIT_MASK` diagnostic scaffolding (restored those 6 files verbatim from `main` `a57008b9`). Final PR #71 code diff is strictly the 5-line `target/i386/tcg/access.c` fix; all 58 host-x87 JIT trampolines remain intact and enabled.
+
+## Session 228 — Add CI regression gate for non-contiguous cross-page `access_ptr()` bounds
+
+- Added `xp/bench/test_access_ptr.c` and `xp/bench/run_access_verify.sh` to compile and execute the real `target/i386/tcg/access.c` against minimal stub headers under both `-O2 -Wall -Wextra -Werror` and `-O1 -g -fsanitize=address,undefined`.
+- Why existing CI missed PR #71's bug: flat guest RAM keeps adjacent pages contiguous in host memory (`haddr2 == haddr1 + size1`), so `access_prepare_mmu()` merged `size1 = size` and never exercised the non-contiguous branch in `access_ptr()`.
+- The test allocates two guest pages separately with `mmap()` + `PROT_NONE` guard pages on both sides, covering:
+  - Non-contiguous cross-page `ldw`/`ldl`/`ldq` and `stw`/`stl`/`stq` at all `rem = 1..width-1` offsets (`size1 < len`), verifying slow-path fallback and exact split bytes without touching neighbor bytes or guard pages.
+  - Mid-buffer straddling and page-2-only accesses (`offset >= size1`) with both RAM and MMIO (`haddr2 == NULL`).
+  - Page-1 MMIO (`haddr1 == NULL`) including the `haddr2 == NULL + size1` anti-merge case.
+  - Contiguous RAM fast-path merge and full `TARGET_PAGE_SIZE` cross-page accesses.
+- Negative-tested locally against all three reverted PR #71 guards (`len <= ac->size1 &&` -> SIGSEGV exit 139, `haddr1 &&` -> abort exit 134, `&& ac->haddr2` -> SIGSEGV exit 139); fixed `main` passes both `-O2` and ASan+UBSan.
+- Wired `bash xp/bench/run_access_verify.sh` into `.github/workflows/build.yml` (`linux` job, before `Configure`) so regressions fail PR checks immediately.
+
+
+## Session 229 — Explain QEMU VVFAT FAT16 capacity failures at startup
+
+- **Baseline review (`main` = `5e0e159d`):**
+  - The latest main-branch build run (`52816056239`) was still in progress during this review and is not counted as passing.
+  - The latest completed full build/verification run inspected for the baseline was PR #71 run `52797154334` (success). Linux and Windows build/package/smoke checks, concurrency verification, x87/FPU, SSE/SSE2, MMX, unified FPU, and strict CPUBurn verification jobs completed successfully. The uploaded platform and verification artifacts were present; no CPU/FPU code is changed by this work.
+  - PR #76 remains a separate open TCG optimizer change and is not part of this branch.
+- **Root cause:** QEMU's `vvfat_open()` fails while QEMU is creating the configured host-transfer drive, before `qemu_init_displays()` initializes SDL and the Dear ImGui frontend. Its `init_directories()` reports `Directory does not fit in FAT16 (capacity %.2f MB)` when the scanned directory needs more clusters than the fixed FAT16 image provides.
+- **Change:** Added an optional fatal-error callback to QEMU's error API. The Y2KBox product registers a callback before `qemu_init()`; it matches only the exact VVFAT FAT16 capacity error and opens an SDL native error dialog with the QEMU-reported capacity and recovery steps for `[System] HostTransferDirectory`. All other fatal errors retain their existing reporting and exit behavior. The original QEMU error is still written to stderr.
+- **User guidance:** Updated the Usage Guide and T20b documentation to explain the approximate 504 MiB image capacity and how to recover by selecting a smaller directory or removing files.
+- **Verification:** No local QEMU build or runtime test was run. Hosted CI and owner Windows XP/Windows host startup validation remain pending; do not treat them as passed.
+
+
+## Session 230 — PR #79: Direct3D 6 color-keyed managed texture compatibility
+
+PR [#79](https://github.com/AhayriSG/Y2KBox/pull/79) adds a VMware SVGA HAL
+compatibility path for the *Midtown Madness* in-cockpit dashboard rendering
+failure reported in
+[Y2KBox-Compatibility#49](https://github.com/AhayriSG/Y2KBox-Compatibility/issues/49).
+
+The failure was traced to DirectDraw 4/7 `R5G6B5`
+`DDSCAPS2_TEXTUREMANAGE` textures created with `DDSD_CKSRCBLT`. The legacy
+Direct3D 6 color-keyed managed textures were not promoted/uploaded by the
+VMware Tools 10.0.12 XP driver path, leaving the corresponding SVGA3D texture
+binding invalid and the dashboard white under hardware rendering.
+
+The Guest Tools shim now handles eligible surfaces and mip chains by creating
+native `A1R5G5B5` backing textures while preserving the original
+`R5G6B5`/color-key metadata exposed to the application. It maintains a
+shadow `R5G6B5` buffer and converts updates from `Lock`/`Unlock`,
+`Blt`/`BltFast`, and `IDirect3DTexture2::Load`. Color-keyed pixels become
+transparent alpha; opaque pixels remain visible. Alpha testing is enabled
+while a converted texture is bound on stage 0 and color-keying remains enabled,
+with the application's tracked render/stage state restored when the texture is
+unbound or color-keying is disabled.
+
+### Verification
+
+- **Windows XP runtime — owner-confirmed:** In *Midtown Madness*, the
+  in-cockpit dashboard renders correctly with hardware rendering enabled. The
+  previously reported solid-white dashboard no longer occurs. The fix works
+  without switching to software rendering.
+- **Automated regression coverage added:** `run_ddraw_ck_compat_tests()` in
+  `xp/guest-tools/test_d3d_perf.c` exercises eligible-surface detection and
+  descriptor rewriting, preservation of caller-facing pixel-format and
+  color-key metadata, `R5G6B5 -> A1R5G5B5` pixel conversion, mip-surface
+  tracking, alpha-test activation and application-state restoration,
+  `COLORKEYENABLE` toggling, color-key changes and shadow re-upload, and
+  surface/alias cleanup.
+- The runtime result above is the direct game-level confirmation. The
+  simulated-device tests cover the shim's conversion and state-management
+  behavior; they do not replace the Windows XP game test.
+
+The owner-requested game verification is recorded here rather than duplicated
+in the Guest Tools technical README. The README retains the implementation
+description and source map; this worklog is the canonical record of the
+specific PR result.
+
+
+## Session 231 — Draft PR #81: opt-in split path for non-contiguous cross-page RAM accesses
+
+Draft PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) investigates whether the MMU-helper fallback introduced for the corrected non-contiguous cross-page access case contributes to the Windows TCG game-startup slowdown tracked by [T42](tasks/T42.md).
+
+- **Experiment:** Add an opt-in split-RAM path in `target/i386/tcg/access.c` for 2-, 4-, and 8-byte loads/stores when both page fragments have already been successfully returned by `probe_access()`. The implementation uses the two prepared host pointers and retains the existing MMU-helper path for MMIO, inaccessible pages, and all ineligible cases.
+- **Correctness boundary:** PR #71's `len <= ac->size1` underflow guard remains intact. The experiment is disabled by default and is not a proposal to restore the previous invalid pointer behavior.
+- **Instrumentation:** `Y2KBOX_X86_ACCESS_STATS=1` reports eligible cross-page candidates and split-fast hits by direction and width. These counters cover shared x86 access helpers, not x87 callers exclusively. `Y2KBOX_FP_PATH_STATS=1` can be enabled separately to confirm host-x87 fast-path activity.
+- **A/B controls:** `Y2KBOX_X86_ACCESS_SPLIT_FAST=0` retains the current MMU fallback; `=1` enables the split-RAM experiment. Both modes use the same binary and can be compared on *American Conquest: Divided Nation*, *Midtown Madness*, and an unaffected control game under matching cold/warm launch conditions.
+- **Automated coverage:** `xp/bench/run_access_verify.sh` now executes the guarded-page access tests in both modes under strict `-O2` and ASan+UBSan. The x87 and unified FPU verification runners enable the experiment for their QEMU test executions, and the x87 workflow path filter includes the access implementation and regression test. `xp/bench/README.md` documents the test and A/B procedure.
+- **CI baseline reviewed:** Main full build run [52945744086](https://github.com/AhayriSG/Y2KBox/actions/runs/52945744086) passed Linux/Windows build and test jobs, Guest Tools, and strict CPUBurn jobs. x87 run [52948324571](https://github.com/AhayriSG/Y2KBox/actions/runs/52948324571) passed modern-x86 Stage 1 and 294,412 bit-identical Stage 2 cases; the physical Northwood job was skipped because no Northwood runner was available. Unified FPU run [52972246813](https://github.com/AhayriSG/Y2KBox/actions/runs/52972246813) passed 203,832 Stage 1 cases with zero known gaps/unexpected failures and 203,832 exact Stage 2 cases across configurations/replay on modern Intel Xeon hosts.
+- **Current status:** PR #81 is a draft. Its build and x87 PR workflows were still in progress when this entry was written. No branch CI pass, Windows XP game test, measured startup improvement, or root-cause conclusion is claimed. Do not merge or enable the experiment by default until CI and owner A/B results are reviewed.
+
+
+## Session 232 — Default interval logging for host x87/SSE/JIT and MMX activity
+
+Implemented the standalone diagnostics change on branch diag/fp-path-interval-logging, based directly on main at 01ec419e16a46263bdcb21504f74d1decc232b60. It is independent of draft PR #81.
+
+- **CI baseline review:** Latest main build run [53019393818](https://github.com/AhayriSG/Y2KBox/actions/runs/53019393818) passed its Markdown change-detection job; Linux/Windows build, Guest Tools, and strict CPUBurn jobs were skipped because that commit changed only Markdown. The latest full platform build reviewed was [52945744086](https://github.com/AhayriSG/Y2KBox/actions/runs/52945744086), with Linux and Windows build/test, Guest Tools, and strict CPUBurn jobs passing.
+- **CPU verification baseline:** x87 run [52948324571](https://github.com/AhayriSG/Y2KBox/actions/runs/52948324571) passed modern-x86 Stage 1 with zero unexpected discrepancies, 294,412 bit-exact Stage 2 fast-path cases, and the 36-operation host-x87 JIT gate (52,201 JIT executions); the physical Northwood job was skipped because no runner was available. SSE/SSE2 run [52967497873](https://github.com/AhayriSG/Y2KBox/actions/runs/52967497873) passed its stress and verification gate; the physical Northwood stage was skipped. Unified FPU run [52972246813](https://github.com/AhayriSG/Y2KBox/actions/runs/52972246813) passed both Linux and Windows stress jobs, with 203,832 Stage 1 and 203,832 exact Stage 2 cases recorded in the existing baseline summary.
+- **Design:** The Windows x64 TCG profiler already samples once per millisecond and aggregates TCG statistics by second. FP/MMX snapshots use that sampler at approximately 500 ms intervals, outside the vCPU-suspended section. No new timer thread or per-operation logging was added.
+- **Counters:** Interval deltas cover x87 C-helper fast/fallback, x87 JIT, SSE fast/fallback, SSE JIT, and completed MMX instructions. MMX is counted by the runtime enter_mmx helper, after the decoded instruction's operation and writeback have completed. PR #81 memory-access counters are excluded.
+- **Default behavior and overhead:** Interval counters are collected without Y2KBOX_FP_PATH_STATS=1 and emitted in every Windows x64 TCG Detailed capture. To make JIT counts available even when the capture starts after JIT code has been generated, the existing counter pointers are always supplied and the x87/SSE/MMX counters increment continuously. This adds atomic counter-update overhead outside captures too; quantify it with matched performance runs before treating the PR as performance-neutral. Y2KBOX_FP_PATH_STATS=1 remains optional for the separate process-exit cumulative summary.
+- **Capture semantics (initial implementation):** Each capture establishes its own baseline; interval records contain actual elapsed milliseconds, including a final partial interval and zero-activity intervals. The first implementation buffered these records until profiler stop; Session 233 corrects this so records are emitted live as each interval completes.
+- **Documentation:** Added T43, updated the task index and diagnostic instructions. xp/bench/README.md was reviewed; no benchmark or test runner changed, so no update was needed.
+- **Validation status:** No local build was run (the current agent is not authorized for local QEMU builds). PR CI and owner Windows XP capture validation remain pending. No CPU performance or guest-compatibility claim is made.
+
+## Session 233 — Emit FP/MMX profiler intervals live during capture
+
+Owner testing of PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) showed that the interval records appeared only among the final lines after capture stopped. The counters were sampled at approximately 500 ms, but the records were buffered and printed by the end-of-capture report. That did not satisfy the requested live diagnostic logging.
+
+- **Correction:** `vcpu_profile_fp_stats_begin()` now emits the path-status record when Detailed capture starts. `vcpu_profile_fp_snapshot()` writes each completed interval directly through the diagnostic logger from the existing profiler sampler, instead of storing deltas in a fixed buffer for later printing.
+- **Capture stop:** The existing forced final snapshot emits the final partial interval when one remains. Exact interval boundaries do not generate an extra zero-length record.
+- **Scope:** No additional timer thread was introduced. Counter collection cadence and the counter set are unchanged; the optional `Y2KBOX_FP_PATH_STATS=1` process-exit cumulative summary remains unchanged. No guest CPU or MMU behavior is changed.
+- **Validation:** Source and documentation changes were pushed to PR #82. No local QEMU build or Windows XP runtime test was run. Hosted CI and owner confirmation that records arrive during an active capture remain pending.
+
+
+## Session 234 — T43 accepted after owner Windows XP validation
+
+Owner tested PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) and confirmed that the live FP/MMX profiler interval logging works as intended. T43 is now complete.
+
+- **Runtime acceptance:** Owner-confirmed Windows XP testing of the live interval logging. This closes the remaining owner-validation item from Session 233.
+- **Hosted verification:** On PR head [2497e22](https://github.com/AhayriSG/Y2KBox/commit/2497e22b524933cbb544c1a12b2a95416c1a3d18), Linux and Windows build/test, Guest Tools, strict CPUBurn verification, and x87/SSE verification checks completed successfully. Physical Northwood reference jobs were skipped because no self-hosted hardware runner was available.
+- **Static analysis note:** Codacy reported 14 new minor-severity findings and returned `action_required`; this is recorded transparently and is not confused with the successful build/runtime acceptance gates.
+- **Documentation:** T43 status and verification were updated, the task index was synchronized, and this worklog entry records the owner result. No source or benchmark files changed in this completion update.
+
+
+## Sessions 235–247 — T42 Windows TCG startup investigation findings
+
+These sessions record the evidence gathered during the PR #81 investigation. Implementation-only details are intentionally omitted here; the current findings and limitations are summarized in [T42](tasks/T42.md).
+
+- **Owner-reported performance:** Counter-Strike loading is noticeably faster with PR #68 than with the safe PR #81 build. AC:DN startup was reported at approximately 3–4 seconds on PR #68 versus 8–9 seconds on PR #71. Midtown Madness is also reported slower after PR #71. The owner tested both safe PR #81 predicate modes and multiple safe access-layout candidates; none recovered the PR #71-like slow behavior. Exact repeated timing samples were not supplied.
+- **Access-path observations:** The owner-provided PR #81 captures show page-1 direct accesses dominate. The corrected and legacy-safe captures each recorded one non-contiguous cross-RAM store, low page-2 activity, and no missing-host-pointer events. Their capture durations are not known to be equal, so raw totals are not directly comparable. The separate PR #68 Counter-Strike capture also showed page-1 activity dominating and no cross-RAM events.
+- **FP-path observations:** The captured Counter-Strike workload has very high host-x87 JIT activity, with little x87 software fallback and no meaningful SSE activity in the supplied intervals. These aggregate counters do not identify the callers of memory accesses and do not establish x87 as the cause.
+- **Windows generated-code evidence:** CI run [53134935061](https://github.com/AhayriSG/Y2KBox/actions/runs/53134935061) compared PR #68, PR #71, and PR #81 access objects on the same Windows UCRT64 runner with GCC 16.2.0 and identical configure flags. PR #68 inlines access_ptr() into the fixed-width helpers; PR #71 emits a separate access_ptr() function called by all eight helpers, with register-save/restore and stack overhead. This is a plausible per-access cost, not proof of the game-level cause. A safe compact candidate removed the common-path call but still did not recover Counter-Strike loading.
+- **Detailed profiling:** The PR #68 five-second Counter-Strike capture contained 2,495 samples, with 74.5% attributed to TCG JIT and 21.7% to QEMU C. The largest named access-related samples were small; inlined work may be attributed to JIT samples. The PR #81 five-second capture contained 2,492 samples but covered a different, partial loading phase: after an active first second, most samples were OS waiting, predominantly NtWaitForAlertByThreadId. Its aggregate profile is not directly comparable to the PR #68 capture. TCG PIO/MMIO counters also spiked during part of the PR #81 capture, but this alone does not identify a cause.
+- **Generated-code counter-evidence:** Although PR #71's out-of-line helper call is a concrete difference, removing that call in a safe candidate did not restore the observed game performance. The available evidence therefore does not justify treating that call as the complete explanation.
+- **CI and verification:** Main baseline run [53084144216](https://github.com/AhayriSG/Y2KBox/actions/runs/53084144216) passed all seven jobs. PR #81 run [53134935061](https://github.com/AhayriSG/Y2KBox/actions/runs/53134935061) also passed all seven jobs for the then-current head and produced the disassembly comparison artifact. That run predates later diagnostic-build changes and does not validate those later changes. T37 remains TODO because physical Northwood reference execution was unavailable/skipped.
+- **Current conclusion:** The owner-observed PR #68 performance advantage is clear, but the safe PR #81 experiments have not recovered it. Path counters and the non-equivalent profiler captures have not established the root cause. No correctness-preserving production fix has been demonstrated. PR #71's cross-page bounds correction remains necessary.
+

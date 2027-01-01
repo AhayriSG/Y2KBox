@@ -24,6 +24,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu-main.h"
+#include "qapi/error.h"
 #include "qemu/main-loop.h"
 #include "system/replay.h"
 #include "system/system.h"
@@ -91,8 +92,47 @@ static const char *y2kbox_secondary_problem(Y2KBoxSecondaryImageStatus status)
 }
 #endif
 
+#if defined(CONFIG_Y2KBOX_PRODUCT) && defined(CONFIG_SDL)
+static void y2kbox_fatal_error_dialog(const char *message)
+{
+    char *dialog;
+
+    if (!message ||
+        !strstr(message, "Directory does not fit in FAT16")) {
+        return;
+    }
+
+    dialog = g_strdup_printf(
+        "The configured Host-Guest Transfer directory is too large for "
+        "QEMU's VVFAT FAT16 filesystem.\n\n"
+        "QEMU reported: %s\n\n"
+        "To resolve this, close Y2KBox and open preferences.ini beside the "
+        "Y2KBox executable. Under [System], change HostTransferDirectory to "
+        "a smaller folder, or remove files from the currently selected "
+        "folder. Then restart Y2KBox.",
+        message);
+
+    /* Drive initialization happens before QEMU initializes its SDL display. */
+    if (SDL_Init(SDL_INIT_VIDEO) == 0) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+                                 "Y2KBox - Host-Guest Transfer Error",
+                                 dialog, NULL);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    } else {
+        fprintf(stderr,
+                "Y2KBox: could not display the Host-Guest Transfer error "
+                "dialog: %s\n", SDL_GetError());
+    }
+
+    g_free(dialog);
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#if defined(CONFIG_Y2KBOX_PRODUCT) && defined(CONFIG_SDL)
+    error_set_fatal_handler(y2kbox_fatal_error_dialog);
+#endif
 #ifdef CONFIG_Y2KBOX_PRODUCT
     {
         char **product_argv;

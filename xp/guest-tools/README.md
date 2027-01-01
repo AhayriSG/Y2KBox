@@ -63,6 +63,28 @@ This is a general eligible-device fix, not a PES 3-specific patch. It helped
 resolve graphical issues in *Pro Evolution Soccer 3*.
 [Implementation: PR #59](https://github.com/AhayriSG/Y2KBox/pull/59).
 
+### Direct3D 6 color-keyed managed texture compatibility
+
+On an active VMware SVGA DirectDraw HAL adapter, `d3dim.dll` / VMware Tools
+10.0.12 can fail to promote or upload 16-bpp `R5G6B5` `DDSCAPS2_TEXTUREMANAGE`
+textures created with `DDSD_CKSRCBLT` (Direct3D 9 removed legacy texture color
+keying), leaving `SVGA3D_TS_BIND_TEXTURE` unbound so affected geometry renders
+solid white.
+
+For eligible DirectDraw 4/7 `R5G6B5` `DDSD_CKSRCBLT` `DDSCAPS2_TEXTUREMANAGE`
+surfaces (and their mip chains), `y2kbox_gpu.dll`:
+
+- Creates the backing surface as native `A1R5G5B5` while reporting the original
+  `R5G6B5` format and `DDSD_CKSRCBLT` color-key metadata back to the caller.
+- Maintains a shadow `R5G6B5` buffer for `Lock`/`Unlock`, `Blt`/`BltFast`, and
+  `IDirect3DTexture2::Load` updates, converting color-keyed pixels to `A=0` and
+  opaque pixels to `A=1`.
+- Enables alpha testing (`ALPHATESTENABLE=1`, `ALPHAREF=0x7F`,
+  `ALPHAFUNC=D3DCMP_GREATER`, `ALPHAOP=D3DTOP_SELECTARG1`,
+  `ALPHAARG1=D3DTA_TEXTURE`) only while a converted texture is bound on stage 0
+  and `D3DRENDERSTATE_COLORKEYENABLE` is not explicitly set to `0`, restoring
+  the caller's tracked render/stage state on unbind.
+
 ### DirectDraw 1–7 8-bpp VMware HAL compatibility
 
 On an active VMware SVGA DirectDraw HAL adapter in 8-bpp palettized modes, the
@@ -107,10 +129,25 @@ API/startup tracing.
   `C:\\y2kbox_d3d9_trace.txt`.
 - Sparse D3D8 failed/slow-call records:
   `C:\\y2kbox_d3d8_trace.txt`, when calls meet retention thresholds.
+- DirectDraw texture diagnostics use a separate 512-record budget for
+  `DDSCAPS_TEXTURE` `CreateSurface` calls. Texture and failed-surface records
+  include available mipmap, pixel-format channel-mask, and source color-key
+  metadata. If that budget is exhausted, larger textures (at least 256 pixels
+  in either dimension) can still be retained in a separate 64-record
+  overflow sample.
+- DirectDraw surface `SetColorKey` calls are traced, including failures.
+- Opt-in Direct3D 6 tracing records `IDirect3D3::CreateDevice` and
+  `IDirect3DDevice3` `SetTexture`, `SetTextureStageState`, and
+  `ValidateDevice` calls. The D3D6 trace has a 1,024-record budget and
+  captures unique non-NULL texture pointers, per-device texture unbind
+  transitions (up to 64), and failures. For stage 0, it also records
+  `D3DTADDRESS_CLAMP` address-state updates and texture changes while U or V
+  addressing is clamped, with separate bounded 64-record samples.
 - Host-side Detailed capture starts with **Ctrl+Alt+L** and contains matching
   frame telemetry and related VMVGA diagnostics.
 - Telemetry is optional and off by default; it is not required for the
-  compatibility fixes.
+  compatibility fixes. The additional API hooks are active only while tracing
+  is enabled.
 
 See [docs/DIAGNOSTICS.md](../../docs/DIAGNOSTICS.md) for capture procedures,
 file collection, field meanings, and limitations.
@@ -148,8 +185,9 @@ old DLL, replacement may be scheduled for the next reboot.
 | `y2kbox_ddraw_p8_abi.h` | Local ABI declarations for DirectDraw 1–7 8-bpp compatibility. |
 | `y2kbox_ddraw_p8_compat.c/.h` | DirectDraw HAL eligibility, flip-chain and primary-surface behavior. |
 | `y2kbox_ddraw_p8_surface.c` | Surface allocation, offscreen pitch handling, and surface hooks. |
+| `y2kbox_ddraw_ck_compat.c/.h` | Direct3D 6 color-keyed `R5G6B5` managed texture compatibility (`A1R5G5B5` + alpha-test). |
 | `y2kbox_d3d9_trace.c`, `y2kbox_d3d9_dev_trace.c` | Guest-side D3D9 tracing and device telemetry. |
-| `y2kbox_ddraw_trace.c/.h` | DirectDraw 1–7 API tracing. |
+| `y2kbox_ddraw_trace.c/.h` | DirectDraw 1–7 API tracing, including opt-in D3D6 device and texture diagnostics. |
 | `y2kbox_d3d_perf.c/.h` | Optional telemetry collection and D3D performance records. |
 | `y2kbox_d3d9_probe.c/.h` | Standalone D3D9 identity probe. |
 | `y2kbox_vmport_client.c` | Guest-to-host VMPort communication. |
