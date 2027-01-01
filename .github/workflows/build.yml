@@ -378,9 +378,9 @@ jobs:
       - name: Capture Windows x64 access.c object disassembly
         run: |
           set -euo pipefail
-          mapfile -t objects < <(find build -type f -name '*access.c.o' -print | sort)
+          mapfile -t objects < <(find build -type f -name 'target_i386_tcg_access.c.obj' -print | sort)
           if [ "${#objects[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one compiled access.c object; found ${#objects[@]}"
+            echo "::error::Expected exactly one compiled target_i386_tcg_access.c.obj; found ${#objects[@]}"
             printf '%s\\n' "${objects[@]}"
             exit 1
           fi
