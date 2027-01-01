@@ -4145,3 +4145,13 @@ The owner retested the offset-first predicate candidate and reported that Counte
 - **Correctness preservation:** The existing access-range assertion remains after the first-page fast-path check. Page-2 direct access, non-contiguous cross-page fallback, MMU helpers, and fault/restart behavior are unchanged. `X86Access` grows by eight bytes for four 16-bit limits.
 - **Scope:** This is a bounded hot-path/code-generation experiment; no performance improvement is claimed. The x87 JIT counters remain workload attribution only and do not prove causation.
 - **Validation:** Code and documentation were pushed to draft PR #81. No local build, benchmark, CI result, Windows XP runtime test, or T37 completion is claimed. Review Linux/Windows CI, guarded-page tests, and mandatory T37 gates, then perform repeated uninstrumented Counter-Strike A/B runs against the preceding PR #81 build and PR #71 using identical host/guest conditions. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing.
+
+
+## Session 240 — PR #81: capture compiled Windows access-path disassembly
+
+PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) now captures the actual Windows x64 object code for `target/i386/tcg/access.c` as a CI artifact.
+
+- **Workflow change:** After the Windows UCRT64 build, CI locates the compiled `access.c` object and writes `windows-x64-access-c-disassembly`. The artifact includes the GCC version, object SHA-256, demangled symbol table, and full Intel-syntax disassembly with relocations.
+- **Purpose:** Inspect the machine code emitted for `access_ldb`, `access_ldw`, `access_ldl`, `access_ldq`, and the store helpers, including their inlined `access_ptr()` checks. This will show whether the current precomputed-limit implementation adds loads, branches, spills, or address calculations on the common path.
+- **Scope and limits:** The first artifact covers the current PR #81 candidate only. It does not establish a performance improvement or identify a root cause. Matching PR #68 and PR #71 object builds under the same UCRT64 compiler and configuration are still needed for a direct historical comparison. No local build, CI result, Windows XP test, benchmark, or game-performance result is claimed.
+- **Next:** Inspect the artifact from the next Windows CI run. Based on the emitted code, add matching historical object builds if useful, then build a focused uninstrumented access-path benchmark. Preserve PR #71's bounds and fault/restart semantics. Keep `Y2KBOX_X86_ACCESS_STATS` disabled for performance measurements.
