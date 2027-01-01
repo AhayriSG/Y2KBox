@@ -301,8 +301,11 @@ void access_stb(X86Access *ac, vaddr addr, uint8_t val)
     void *p;
 
     assert(addr >= ac->vaddr);
-    if (likely(ac->haddr1 && sizeof(uint8_t) <= ac->size1 &&
-               offset <= ac->size1 - sizeof(uint8_t))) {
+    if (likely(ac->haddr1 && access_page1_hit(ac, offset,
+                                                   sizeof(uint8_t)))) {
+        if (unlikely(access_stats_enabled)) {
+            access_stats_note(sizeof(uint8_t), true, ACCESS_STATS_FAST_P1);
+        }
         stb_p(ac->haddr1 + offset, val);
         return;
     }
@@ -321,8 +324,11 @@ void access_stw(X86Access *ac, vaddr addr, uint16_t val)
     void *p;
 
     assert(addr >= ac->vaddr);
-    if (likely(ac->haddr1 && sizeof(uint16_t) <= ac->size1 &&
-               offset <= ac->size1 - sizeof(uint16_t))) {
+    if (likely(ac->haddr1 && access_page1_hit(ac, offset,
+                                                   sizeof(uint16_t)))) {
+        if (unlikely(access_stats_enabled)) {
+            access_stats_note(sizeof(uint16_t), true, ACCESS_STATS_FAST_P1);
+        }
         stw_le_p(ac->haddr1 + offset, val);
         return;
     }
@@ -341,8 +347,11 @@ void access_stl(X86Access *ac, vaddr addr, uint32_t val)
     void *p;
 
     assert(addr >= ac->vaddr);
-    if (likely(ac->haddr1 && sizeof(uint32_t) <= ac->size1 &&
-               offset <= ac->size1 - sizeof(uint32_t))) {
+    if (likely(ac->haddr1 && access_page1_hit(ac, offset,
+                                                   sizeof(uint32_t)))) {
+        if (unlikely(access_stats_enabled)) {
+            access_stats_note(sizeof(uint32_t), true, ACCESS_STATS_FAST_P1);
+        }
         stl_le_p(ac->haddr1 + offset, val);
         return;
     }
@@ -361,8 +370,11 @@ void access_stq(X86Access *ac, vaddr addr, uint64_t val)
     void *p;
 
     assert(addr >= ac->vaddr);
-    if (likely(ac->haddr1 && sizeof(uint64_t) <= ac->size1 &&
-               offset <= ac->size1 - sizeof(uint64_t))) {
+    if (likely(ac->haddr1 && access_page1_hit(ac, offset,
+                                                   sizeof(uint64_t)))) {
+        if (unlikely(access_stats_enabled)) {
+            access_stats_note(sizeof(uint64_t), true, ACCESS_STATS_FAST_P1);
+        }
         stq_le_p(ac->haddr1 + offset, val);
         return;
     }
