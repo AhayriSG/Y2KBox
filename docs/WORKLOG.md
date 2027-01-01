@@ -4124,3 +4124,48 @@ specific PR result.
 - **Verification:**
   - Ran `git diff --check`, `python3 xp/guest-tools/test_guest_tools.py`, and `bash xp/bench/run_concurrency_verify.sh` locally: all Guest Tools ISO tests and T33b concurrency verification layers (std, ASan+UBSan, TSan) passed.
   - Windows QEMU and Guest Tools builds and `test_d3d_perf.exe` run in GitHub Actions CI (MinGW cross-compilers are not installed in this sandbox).
+
+## Session 231 — Draft PR #81: opt-in split path for non-contiguous cross-page RAM accesses
+
+Draft PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) investigates whether the MMU-helper fallback introduced for the corrected non-contiguous cross-page access case contributes to the Windows TCG game-startup slowdown tracked by [T42](tasks/T42.md).
+
+- **Experiment:** Add an opt-in split-RAM path in `target/i386/tcg/access.c` for 2-, 4-, and 8-byte loads/stores when both page fragments have already been successfully returned by `probe_access()`. The implementation uses the two prepared host pointers and retains the existing MMU-helper path for MMIO, inaccessible pages, and all ineligible cases.
+- **Correctness boundary:** PR #71's `len <= ac->size1` underflow guard remains intact. The experiment is disabled by default and is not a proposal to restore the previous invalid pointer behavior.
+- **Instrumentation:** `Y2KBOX_X86_ACCESS_STATS=1` reports eligible cross-page candidates and split-fast hits by direction and width. These counters cover shared x86 access helpers, not x87 callers exclusively. `Y2KBOX_FP_PATH_STATS=1` can be enabled separately to confirm host-x87 fast-path activity.
+- **A/B controls:** `Y2KBOX_X86_ACCESS_SPLIT_FAST=0` retains the current MMU fallback; `=1` enables the split-RAM experiment. Both modes use the same binary and can be compared on *American Conquest: Divided Nation*, *Midtown Madness*, and an unaffected control game under matching cold/warm launch conditions.
+- **Automated coverage:** `xp/bench/run_access_verify.sh` now executes the guarded-page access tests in both modes under strict `-O2` and ASan+UBSan. The x87 and unified FPU verification runners enable the experiment for their QEMU test executions, and the x87 workflow path filter includes the access implementation and regression test. `xp/bench/README.md` documents the test and A/B procedure.
+- **CI baseline reviewed:** Main full build run [52945744086](https://github.com/AhayriSG/Y2KBox/actions/runs/52945744086) passed Linux/Windows build and test jobs, Guest Tools, and strict CPUBurn jobs. x87 run [52948324571](https://github.com/AhayriSG/Y2KBox/actions/runs/52948324571) passed modern-x86 Stage 1 and 294,412 bit-identical Stage 2 cases; the physical Northwood job was skipped because no Northwood runner was available. Unified FPU run [52972246813](https://github.com/AhayriSG/Y2KBox/actions/runs/52972246813) passed 203,832 Stage 1 cases with zero known gaps/unexpected failures and 203,832 exact Stage 2 cases across configurations/replay on modern Intel Xeon hosts.
+- **Current status:** PR #81 is a draft. Its build and x87 PR workflows were still in progress when this entry was written. No branch CI pass, Windows XP game test, measured startup improvement, or root-cause conclusion is claimed. Do not merge or enable the experiment by default until CI and owner A/B results are reviewed.
+
+
+## Session 232 — Default interval logging for host x87/SSE/JIT and MMX activity
+
+Implemented the standalone diagnostics change on branch diag/fp-path-interval-logging, based directly on main at 01ec419e16a46263bdcb21504f74d1decc232b60. It is independent of draft PR #81.
+
+- **CI baseline review:** Latest main build run [53019393818](https://github.com/AhayriSG/Y2KBox/actions/runs/53019393818) passed its Markdown change-detection job; Linux/Windows build, Guest Tools, and strict CPUBurn jobs were skipped because that commit changed only Markdown. The latest full platform build reviewed was [52945744086](https://github.com/AhayriSG/Y2KBox/actions/runs/52945744086), with Linux and Windows build/test, Guest Tools, and strict CPUBurn jobs passing.
+- **CPU verification baseline:** x87 run [52948324571](https://github.com/AhayriSG/Y2KBox/actions/runs/52948324571) passed modern-x86 Stage 1 with zero unexpected discrepancies, 294,412 bit-exact Stage 2 fast-path cases, and the 36-operation host-x87 JIT gate (52,201 JIT executions); the physical Northwood job was skipped because no runner was available. SSE/SSE2 run [52967497873](https://github.com/AhayriSG/Y2KBox/actions/runs/52967497873) passed its stress and verification gate; the physical Northwood stage was skipped. Unified FPU run [52972246813](https://github.com/AhayriSG/Y2KBox/actions/runs/52972246813) passed both Linux and Windows stress jobs, with 203,832 Stage 1 and 203,832 exact Stage 2 cases recorded in the existing baseline summary.
+- **Design:** The Windows x64 TCG profiler already samples once per millisecond and aggregates TCG statistics by second. FP/MMX snapshots use that sampler at approximately 500 ms intervals, outside the vCPU-suspended section. No new timer thread or per-operation logging was added.
+- **Counters:** Interval deltas cover x87 C-helper fast/fallback, x87 JIT, SSE fast/fallback, SSE JIT, and completed MMX instructions. MMX is counted by the runtime enter_mmx helper, after the decoded instruction's operation and writeback have completed. PR #81 memory-access counters are excluded.
+- **Default behavior and overhead:** Interval counters are collected without Y2KBOX_FP_PATH_STATS=1 and emitted in every Windows x64 TCG Detailed capture. To make JIT counts available even when the capture starts after JIT code has been generated, the existing counter pointers are always supplied and the x87/SSE/MMX counters increment continuously. This adds atomic counter-update overhead outside captures too; quantify it with matched performance runs before treating the PR as performance-neutral. Y2KBOX_FP_PATH_STATS=1 remains optional for the separate process-exit cumulative summary.
+- **Capture semantics (initial implementation):** Each capture establishes its own baseline; interval records contain actual elapsed milliseconds, including a final partial interval and zero-activity intervals. The first implementation buffered these records until profiler stop; Session 233 corrects this so records are emitted live as each interval completes.
+- **Documentation:** Added T43, updated the task index and diagnostic instructions. xp/bench/README.md was reviewed; no benchmark or test runner changed, so no update was needed.
+- **Validation status:** No local build was run (the current agent is not authorized for local QEMU builds). PR CI and owner Windows XP capture validation remain pending. No CPU performance or guest-compatibility claim is made.
+
+## Session 233 — Emit FP/MMX profiler intervals live during capture
+
+Owner testing of PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) showed that the interval records appeared only among the final lines after capture stopped. The counters were sampled at approximately 500 ms, but the records were buffered and printed by the end-of-capture report. That did not satisfy the requested live diagnostic logging.
+
+- **Correction:** `vcpu_profile_fp_stats_begin()` now emits the path-status record when Detailed capture starts. `vcpu_profile_fp_snapshot()` writes each completed interval directly through the diagnostic logger from the existing profiler sampler, instead of storing deltas in a fixed buffer for later printing.
+- **Capture stop:** The existing forced final snapshot emits the final partial interval when one remains. Exact interval boundaries do not generate an extra zero-length record.
+- **Scope:** No additional timer thread was introduced. Counter collection cadence and the counter set are unchanged; the optional `Y2KBOX_FP_PATH_STATS=1` process-exit cumulative summary remains unchanged. No guest CPU or MMU behavior is changed.
+- **Validation:** Source and documentation changes were pushed to PR #82. No local QEMU build or Windows XP runtime test was run. Hosted CI and owner confirmation that records arrive during an active capture remain pending.
+
+
+## Session 234 — T43 accepted after owner Windows XP validation
+
+Owner tested PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) and confirmed that the live FP/MMX profiler interval logging works as intended. T43 is now complete.
+
+- **Runtime acceptance:** Owner-confirmed Windows XP testing of the live interval logging. This closes the remaining owner-validation item from Session 233.
+- **Hosted verification:** On PR head [2497e22](https://github.com/AhayriSG/Y2KBox/commit/2497e22b524933cbb544c1a12b2a95416c1a3d18), Linux and Windows build/test, Guest Tools, strict CPUBurn verification, and x87/SSE verification checks completed successfully. Physical Northwood reference jobs were skipped because no self-hosted hardware runner was available.
+- **Static analysis note:** Codacy reported 14 new minor-severity findings and returned `action_required`; this is recorded transparently and is not confused with the successful build/runtime acceptance gates.
+- **Documentation:** T43 status and verification were updated, the task index was synchronized, and this worklog entry records the owner result. No source or benchmark files changed in this completion update.
