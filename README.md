@@ -25,7 +25,7 @@ deserves recognition as well for its work on cycle-accurate emulation.
 Y2KBox isn't the only project with this goal. [2KSBox](https://github.com/Roboport-Tecnologia/2ksbox) is an independent project with a similar aim. If Y2KBox doesn't quite meet your needs, you may also find what you're looking for in 2KSBox.
 
 > [!NOTE]
-> My "free" AI access runs out in February. I'll keep contributing until then, and after that I'm archiving this repo. It's a personal thing for me, I just don't want to spend any real money on AI/LLMs. Just to be clear, I'm not fishing for donations here; it was always free and I don't want any money for it.
+> My "free" AI access runs out in February. I'll keep contributing until then, and after that I'm archiving this repo. It's a personal thing for me, I just don't want to spend any money on AI/LLMs. Just to be clear, I'm not fishing for donations here; it was always free and I don't want any money for it.
 >
 > Y2KBox started as a hobby project, and I really appreciate everyone who tried it out, especially testers and contributors like **DimMan88**, **DSN9990**, and **freemangman**. Also, sorry to the 86Box Discord for having to see updates about this thing all the time.
 >
