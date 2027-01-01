@@ -415,9 +415,10 @@ static uint32_t hx87_epoch_gen;
  *   Y2KBOX_NO_HX87_JIT=1  disables only the 30-op host-x87 JIT trampolines
  *                         while leaving C-helper host-x87 and SSE2 active.
  *   Y2KBOX_NO_SSE_FAST=1  disables native host-SSE2 fast paths ONLY.
- *   Y2KBOX_FP_PATH_STATS=1 enables opt-in execution-path counters printed on
- *                         process exit (to Y2KBOX_FP_PATH_STATS_FILE or stderr)
- *                         so tests can verify which path actually executed.
+ *   Host x87/SSE/JIT/MMX path counters are always active for Windows TCG
+ *   Detailed-capture interval logging. Y2KBOX_FP_PATH_STATS=1 additionally
+ *   prints the cumulative process-exit summary (to Y2KBOX_FP_PATH_STATS_FILE
+ *   or stderr) for targeted tests.
  */
 static bool hx87_off;
 static bool hx87_jit_off;
@@ -425,13 +426,32 @@ static bool hx87_jit_active;
 static bool sse_fast_off;
 static bool hsse_jit_off;
 static bool hsse_jit_active;
-static bool fp_path_stats_on;
+static bool fp_path_stats_report_on;
 static uint64_t fp_hx87_fast_hits;
 static uint64_t fp_hx87_jit_fast_hits;
 static uint64_t fp_hx87_soft_hits;
 static uint64_t fp_sse_fast_hits;
 static uint64_t fp_hsse_jit_fast_hits;
 static uint64_t fp_sse_soft_hits;
+static uint64_t fp_mmx_instructions;
+
+bool x86_fp_path_stats_get(X86FPPathStats *stats)
+{
+    memset(stats, 0, sizeof(*stats));
+    stats->enabled = true;
+    stats->hx87_enabled = !hx87_off;
+    stats->hx87_jit_enabled = hx87_jit_active;
+    stats->sse_fast_enabled = !sse_fast_off;
+    stats->hsse_jit_enabled = hsse_jit_active;
+    stats->hx87_fast = qatomic_read(&fp_hx87_fast_hits);
+    stats->hx87_soft = qatomic_read(&fp_hx87_soft_hits);
+    stats->hx87_jit_fast = qatomic_read(&fp_hx87_jit_fast_hits);
+    stats->sse_fast = qatomic_read(&fp_sse_fast_hits);
+    stats->sse_soft = qatomic_read(&fp_sse_soft_hits);
+    stats->hsse_jit_fast = qatomic_read(&fp_hsse_jit_fast_hits);
+    stats->mmx_instructions = qatomic_read(&fp_mmx_instructions);
+    return true;
+}
 
 static bool fp_env_flag_enabled(const char *val)
 {
@@ -453,7 +473,7 @@ static void fp_path_stats_report(void)
     FILE *fp = stderr;
     bool close_fp = false;
 
-    if (!fp_path_stats_on) {
+    if (!fp_path_stats_report_on) {
         return;
     }
     path = getenv("Y2KBOX_FP_PATH_STATS_FILE");
@@ -469,7 +489,8 @@ static void fp_path_stats_report(void)
             "hx87_fast=%" PRIu64 " hx87_soft=%" PRIu64 " "
             "sse_fast=%" PRIu64 " sse_soft=%" PRIu64 " "
             "hx87_jit_enabled=%d hx87_jit_fast=%" PRIu64 " "
-            "hsse_jit_enabled=%d hsse_jit_fast=%" PRIu64 "\n",
+            "hsse_jit_enabled=%d hsse_jit_fast=%" PRIu64 " "
+            "mmx_instructions=%" PRIu64 "\n",
             hx87_off ? 0 : 1,
             sse_fast_off ? 0 : 1,
             qatomic_read(&fp_hx87_fast_hits),
@@ -479,7 +500,8 @@ static void fp_path_stats_report(void)
             hx87_jit_active ? 1 : 0,
             qatomic_read(&fp_hx87_jit_fast_hits),
             hsse_jit_active ? 1 : 0,
-            qatomic_read(&fp_hsse_jit_fast_hits));
+            qatomic_read(&fp_hsse_jit_fast_hits),
+            qatomic_read(&fp_mmx_instructions));
     fflush(fp);
     if (close_fp) {
         fclose(fp);
@@ -488,30 +510,22 @@ static void fp_path_stats_report(void)
 
 static inline void fp_note_hx87_fast(void)
 {
-    if (unlikely(fp_path_stats_on)) {
-        qatomic_inc(&fp_hx87_fast_hits);
-    }
+    qatomic_inc(&fp_hx87_fast_hits);
 }
 
 static inline void fp_note_hx87_soft(void)
 {
-    if (unlikely(fp_path_stats_on)) {
-        qatomic_inc(&fp_hx87_soft_hits);
-    }
+    qatomic_inc(&fp_hx87_soft_hits);
 }
 
 static inline void fp_note_sse_fast(void)
 {
-    if (unlikely(fp_path_stats_on)) {
-        qatomic_inc(&fp_sse_fast_hits);
-    }
+    qatomic_inc(&fp_sse_fast_hits);
 }
 
 static inline void fp_note_sse_soft(void)
 {
-    if (unlikely(fp_path_stats_on)) {
-        qatomic_inc(&fp_sse_soft_hits);
-    }
+    qatomic_inc(&fp_sse_soft_hits);
 }
 
 bool x86_hx87_jit_enabled(void)
@@ -527,13 +541,8 @@ void x86_hx87_jit_set_active(bool active)
 void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
                                  uint64_t **jit_fast_hits_ptr)
 {
-    if (fp_path_stats_on) {
-        *fast_hits_ptr = &fp_hx87_fast_hits;
-        *jit_fast_hits_ptr = &fp_hx87_jit_fast_hits;
-    } else {
-        *fast_hits_ptr = NULL;
-        *jit_fast_hits_ptr = NULL;
-    }
+    *fast_hits_ptr = &fp_hx87_fast_hits;
+    *jit_fast_hits_ptr = &fp_hx87_jit_fast_hits;
 }
 
 bool x86_hsse_jit_enabled(void)
@@ -549,13 +558,8 @@ void x86_hsse_jit_set_active(bool active)
 void x86_hsse_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
                                  uint64_t **jit_fast_hits_ptr)
 {
-    if (fp_path_stats_on) {
-        *fast_hits_ptr = &fp_sse_fast_hits;
-        *jit_fast_hits_ptr = &fp_hsse_jit_fast_hits;
-    } else {
-        *fast_hits_ptr = NULL;
-        *jit_fast_hits_ptr = NULL;
-    }
+    *fast_hits_ptr = &fp_sse_fast_hits;
+    *jit_fast_hits_ptr = &fp_hsse_jit_fast_hits;
 }
 
 static void __attribute__((constructor)) hx87_init(void)
@@ -564,7 +568,6 @@ static void __attribute__((constructor)) hx87_init(void)
     const char *no_hx87_jit = getenv("Y2KBOX_NO_HX87_JIT");
     const char *no_sse = getenv("Y2KBOX_NO_SSE_FAST");
     const char *no_hsse_jit = getenv("Y2KBOX_NO_HSSE_JIT");
-    const char *stats = getenv("Y2KBOX_FP_PATH_STATS");
 
     QEMU_BUILD_BUG_ON(offsetof(floatx80, low) != 0 ||
                       offsetof(floatx80, high) != 8);
@@ -576,8 +579,8 @@ static void __attribute__((constructor)) hx87_init(void)
     hx87_jit_off = fp_env_flag_enabled(no_hx87_jit);
     sse_fast_off = fp_env_flag_enabled(no_sse);
     hsse_jit_off = fp_env_flag_enabled(no_hsse_jit);
-    fp_path_stats_on = fp_env_flag_enabled(stats);
-    if (fp_path_stats_on) {
+    fp_path_stats_report_on = fp_env_flag_enabled(getenv("Y2KBOX_FP_PATH_STATS"));
+    if (fp_path_stats_report_on) {
         atexit(fp_path_stats_report);
     }
 }
@@ -6138,6 +6141,7 @@ void HELPER(ldmxcsr)(CPUX86State *env, uint32_t val)
 
 void HELPER(enter_mmx)(CPUX86State *env)
 {
+    qatomic_inc(&fp_mmx_instructions);
     env->fpstt = 0;
     *(uint32_t *)(env->fptags) = 0;
     *(uint32_t *)(env->fptags + 4) = 0;
