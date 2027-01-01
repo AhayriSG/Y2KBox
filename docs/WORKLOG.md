@@ -4189,3 +4189,15 @@ The owner approved one more focused PR #81 experiment after the preceding build 
 - **Scope:** No precomputed limits, split-RAM fast path, page-1 counter, or change to PR #71's correctness predicate is introduced by this commit. The experiment is intended to keep the common path compact while retaining the correct fallback.
 - **Validation status:** No local build, benchmark, candidate CI result, Windows XP test, or performance improvement is claimed. The next PR CI run must verify Linux/Windows builds, guarded-page access tests, and applicable T37/x87/FPU checks. Inspect the emitted Windows UCRT64 object code before owner timing. Keep `Y2KBOX_X86_ACCESS_STATS` disabled during performance measurements.
 - **Next:** If the generated code has the intended compact page-1 path and all required CI checks pass, have the owner run repeated uninstrumented Windows TCG Counter-Strike A/B tests against the preceding PR #81 build and PR #71. If no repeatable improvement appears, stop making speculative `access.c` changes and investigate broader PR #71 runtime changes.
+
+
+## Session 244 — PR #81: latest Counter-Strike retest shows no recovery
+
+The owner tested the latest PR #81 head `3ae55b4e4db61623608476ffc4a302dfcaeccb26` with Counter-Strike. The result is unchanged: loading still has the same slow behavior as PR #71.
+
+- **Result:** The compact fixed-width page-1 fast-path candidate did not recover Counter-Strike loading. This follows the earlier failed precomputed-width-limit and full-helper-inlining candidates. Three access-path layout approaches have now failed the owner retest.
+- **Scope correction:** The PR #68-to-PR #71 comparison shows `target/i386/tcg/access.c` was the only runtime-code file changed by PR #71; the other PR #71 changes were documentation. It would be inaccurate to describe the remaining search as looking for unrelated PR #71 runtime changes.
+- **Decision:** Stop speculative `access.c` source-layout changes. Keep PR #81 as a draft investigation record; do not merge it or add another layout experiment based on disassembly aesthetics alone. Preserve PR #71's safe bounds predicate and MMU/fault behavior.
+- **Next investigation:** Obtain low-overhead host-side sampling profiles during affected Windows TCG startup. Attribute actual host CPU samples among `access_ptr()`, its fixed-width callers, MMU helpers, x87 JIT, and other TCG code. Do not use per-access logging or diagnostic counters during the timing/profile run. Compare the affected workload with an unaffected control and keep the host, guest state, one-vCPU `xp-p4` configuration, and startup endpoint consistent.
+- **Validation limits:** The owner has reported the latest game result. No new CI run, local build, profiler capture, root-cause attribution, or performance improvement is claimed.
+- **Next decision:** Only resume source optimization if the profile shows a material cost in the corrected access path. If it does not, follow the measured hotspot instead. T37 verification remains mandatory for CPU/TCG/FPU execution-path changes.
