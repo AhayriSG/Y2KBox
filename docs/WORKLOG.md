@@ -4155,3 +4155,13 @@ PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) now captures the actual Win
 - **Purpose:** Inspect the machine code emitted for `access_ldb`, `access_ldw`, `access_ldl`, `access_ldq`, and the store helpers, including their inlined `access_ptr()` checks. This will show whether the current precomputed-limit implementation adds loads, branches, spills, or address calculations on the common path.
 - **Scope and limits:** The first artifact covers the current PR #81 candidate only. It does not establish a performance improvement or identify a root cause. Matching PR #68 and PR #71 object builds under the same UCRT64 compiler and configuration are still needed for a direct historical comparison. No local build, CI result, Windows XP test, benchmark, or game-performance result is claimed.
 - **Next:** Inspect the artifact from the next Windows CI run. Based on the emitted code, add matching historical object builds if useful, then build a focused uninstrumented access-path benchmark. Preserve PR #71's bounds and fault/restart semantics. Keep `Y2KBOX_X86_ACCESS_STATS` disabled for performance measurements.
+
+
+## Session 241 — PR #81: correct Windows object-file selection
+
+The first Windows CI run after adding the disassembly capture completed the full Windows build successfully, but the capture step failed because it searched for `*access.c.o`. The UCRT64 Ninja build emits the target object as `build/libqemu-i386-softmmu.a.p/target_i386_tcg_access.c.obj`.
+
+- **Correction:** Commit [91ffa0b](https://github.com/AhayriSG/Y2KBox/commit/91ffa0b3c4078c0bbd2f45dff07672ca04ec152f) changes the workflow selector to find exactly `target_i386_tcg_access.c.obj`, retaining the uniqueness check and existing compiler/hash/symbol/disassembly capture.
+- **Evidence:** The failed run's Windows log shows the build reached `[1464/1464]` before the capture step failed with zero matches. Linux build and verification passed, including the cross-page bounds test. Windows checks after the failed capture were skipped.
+- **Validation limits:** The corrected selector has not yet been exercised by CI. No disassembly artifact, Windows XP test, benchmark, or performance improvement is claimed.
+- **Next:** Review the next Windows CI run and inspect `windows-x64-access-c-disassembly` once uploaded. Do not change `access_ptr()` based on this workflow failure.
