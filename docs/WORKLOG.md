@@ -4102,3 +4102,25 @@ specific PR result.
 - **Verification:**
   - Ran `git diff --check`, `python3 -m unittest xp/guest-tools/test_guest_tools.py`, and `xp/bench/run_concurrency_verify.sh` locally: all T33b concurrency layers (std, ASan+UBSan, TSan) and Guest Tools ISO tests passed.
   - Windows QEMU and Guest Tools builds/tests run in GitHub Actions CI (MinGW cross-compilers are not installed in this sandbox).
+
+### Session 227: Pro Evolution Soccer 3 — `f5f06b3` verification and hitch-window / trampoline / exception / RPCI module diagnostics
+
+- **Owner verification & new evidence (`Y2KBox-logs/Pro Evolution Soccer 3/f5f06b3/`):**
+  - `f5f06b3` eliminated both TCG hot-path storms observed in `1e785fd`:
+    - `xpage` dropped from `59k–363,530/s` down to `1–13/s` (`-99.996%`).
+    - `inv_lock` dropped from `144k–178k/5s` down to `0–8/s` (with `inv_reject` rising `0 -> 26,651–37,087/s`, and only one brief `inv_lock=194/inv_hit=140` second in `171431 sec=1`).
+  - However, the recurring ~328–355 ms single-frame hitch still occurred in both captures:
+    - `y2kbox-log-20261231-171258.log.gz` (`seq=3031`, `max_kc=1,388,284`, ~355 ms): `topu` jumped `169..187 -> 453`, `cpu_exception` jumped `+831`, and `pc2=0x1356bb90 (cpl3, 4.4%, ic=0, sz=0)` appeared.
+    - `y2kbox-log-20261231-171431.log.gz` (`seq=8221`, `max_kc=1,282,223`, ~328 ms): `tb_gen` stayed tiny (`42..104`, ruling out TB compilation), `cpu_exception` jumped `+520`, and `0x1356bb90 (cpl3, ic=0, sz=0)` appeared only during the hitch seconds (`sec=2..3`).
+  - Existing diagnostics remained blind to ~90% of that exact ~330 ms frame because 5 s averages diluted the single-frame spike, `df=` counted sync presents (`0–2/s`) instead of async screen-target submits (`~60/s`), `hx87`/`hsse` TCG prologue trampoline samples were unattributed (`ic=0, sz=0` / lost caller TB), `cpu_exception` lacked x86 vector breakdown, and live user-mode DLL maps were only written to `C:\y2kbox_d3d8_trace.txt` rather than `.log.gz`.
+- **Changes implemented (`be33acd`):**
+  - `include/tcg/tcg.h`, `tcg/region.c`, `tcg/x86_64/tcg-target.c.inc`, `tcg/tcg.c`: Added lock-free `in_code_gen_prologue()` and `tcg_x86_trampoline_name()` (recording RX start/end bounds and scanning trampoline entry tables for largest `entry <= rx_pc`) to attribute `[HX87:*]`, `[HX87:SLOW_STUB]`, and `[HSSE:*]` trampoline samples.
+  - `accel/tcg/cpu-exec.c`, `accel/tcg/vcpu-profile.[ch]`:
+    - Added zero-overhead-when-inactive x86 exception vector tracking (`vcpu_profile_record_exception()` + `Y2KBOX-PROF-EXC-SEC`).
+    - Auto-selected async screen-target submits (`QEMU_PERF_VMVGA_SCREEN_TARGET_ASYNC_SUBMIT`) when they exceed sync presents so `Y2KBOX-PROF-SEC df=` and `Y2KBOX-PROF-PHASE` track real PES3 frames, and recorded `tramp=` / `frame_src=` in `Y2KBOX-PROF-META`.
+    - Added 50 ms cumulative TCG/exit/exception slices (`VcpuProfSlice`, allocated only during active capture) and TCG prologue trampoline stack unwinding (snapshotting 16 stack words while suspended and resolving exact trampoline name + caller TB metadata after `ResumeThread()`).
+    - Added automatic hitch-window isolation (`vcpu_profile_report_hitch`) detecting the longest inter-frame gap `>= 80.0 ms` strictly between observed frame transitions and emitting `Y2KBOX-PROF-HITCH`, `Y2KBOX-PROF-HITCH-TCG`, `Y2KBOX-PROF-HITCH-TOP`, `Y2KBOX-PROF-HITCH-OS`, `Y2KBOX-PROF-HITCH-REGION` (64 KiB guest code heatmaps), `Y2KBOX-PROF-HITCH-JIT`, and `Y2KBOX-PROF-HITCH-JIT-BYTES`.
+  - `xp/guest-tools/y2kbox_d3d_perf.c`: Added bounded `report_d3d8_user_modules_rpci()` emitting `y2kbox-telem-umod` / `y2kbox-telem-umod-end` RPCI lines (with `file_status=0x...` from `append_d3d8_trace_data_status`) from `telemetry_flusher()` once at `seq >= 60` (`tag=runtime`) and on `hitch3x > 0` (`tag=hitch`, rate-limited to 15 s), preserving `report_frame_percentiles()`'s single-RPCI contract verified by `test_d3d_perf.c`.
+- **Verification:**
+  - Ran `git diff --check`, `python3 xp/guest-tools/test_guest_tools.py`, and `bash xp/bench/run_concurrency_verify.sh` locally: all Guest Tools ISO tests and T33b concurrency verification layers (std, ASan+UBSan, TSan) passed.
+  - Windows QEMU and Guest Tools builds and `test_d3d_perf.exe` run in GitHub Actions CI (MinGW cross-compilers are not installed in this sandbox).
