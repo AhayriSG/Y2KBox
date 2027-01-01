@@ -484,6 +484,9 @@ void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
 void tcg_gen_x86_hx87_live_flush(uint8_t arith_count);
 void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1);
 QEMU_ARG_NONNULL
+void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16, bool set_c1,
+                                   bool is_fstp_st, int rel_delta);
+QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16,
                                bool set_c1, uint32_t deopt_eip,
                                uint32_t deopt_hi);

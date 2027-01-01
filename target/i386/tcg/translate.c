@@ -3934,7 +3934,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
     int max_push = 0;
     int rel_top = 0;
     int max_abs_exp = 1023;
-    bool has_fst_mem = false;
+    bool need_spare_slot = false;
     int x87_count = 0;
     int real_arith_count = 0;
     int arith_count = 0;
@@ -3973,7 +3973,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
             int read_max = -1;
             int is_arith = 0;
             int is_real_arith = 0;
-            bool new_has_fst_mem = has_fst_mem;
+            bool new_need_spare_slot = need_spare_slot;
             int new_need_in = need_in;
             int new_rel_top = rel_top;
             int new_max_push = max_push;
@@ -4002,13 +4002,13 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                     /* fst m32 / fst m64 */
                     read_max = 0;
                     is_arith = 1;
-                    new_has_fst_mem = true;
+                    new_need_spare_slot = true;
                 } else if (op == 0x0b || op == 0x2b) {
                     /* fstp m32 / fstp m64 */
                     read_max = 0;
                     delta = -1;
                     is_arith = 1;
-                    new_has_fst_mem = true;
+                    new_need_spare_slot = true;
                 } else if (op == 0x00 || op == 0x01 || op == 0x04 || op == 0x05) {
                     /* fadd/fmul/fsub/fsubr m32 */
                     read_max = 0;
@@ -4058,6 +4058,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                     read_max = rm;
                     is_arith = 1;
                     is_real_arith = 1;
+                    new_need_spare_slot = true;
                     new_exp = (reg == 1) ? (new_exp * 2 + 1) : (new_exp + 64);
                 } else {
                     break;
@@ -4081,7 +4082,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
                 }
                 new_rel_top++;
             }
-            max_depth = new_has_fst_mem ? 7 : 8;
+            max_depth = new_need_spare_slot ? 7 : 8;
             if (new_need_in + new_max_push > max_depth || new_exp > 15000) {
                 break;
             }
@@ -4089,7 +4090,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
             rel_top = new_rel_top;
             max_push = new_max_push;
             max_abs_exp = new_exp;
-            has_fst_mem = new_has_fst_mem;
+            need_spare_slot = new_need_spare_slot;
             x87_count++;
             arith_count += is_arith;
             real_arith_count += is_real_arith;
@@ -4296,7 +4297,15 @@ static bool gen_x87_live(DisasContext *s, X86DecodedInsn *decode,
         } else {
             return false;
         }
-        tcg_gen_x86_hx87_live_reg(op16, set_c1);
+        if (delta == -1) {
+            TCGv_i32 tmp = tcg_temp_new_i32();
+            int rel_delta = (int)s->hx87_live_rel_top -
+                            (int)s->hx87_live_synced_rel_top;
+            tcg_gen_x86_hx87_live_reg_pop(tmp, op16, set_c1, !is_arith,
+                                          rel_delta);
+        } else {
+            tcg_gen_x86_hx87_live_reg(op16, set_c1);
+        }
         s->hx87_live_c1_in_host = true;
         if (is_arith) {
             s->hx87_live_arith_count++;

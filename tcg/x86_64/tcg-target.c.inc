@@ -4107,6 +4107,7 @@ static size_t hx87_live_ofs_fpstt;
 static size_t hx87_live_ofs_fptags;
 static size_t hx87_live_ofs_depth;
 static size_t hx87_live_ofs_fpus;
+static size_t hx87_live_ofs_fpregs;
 static bool hx87_trampolines_ready;
 
 static const char *const hx87_trampoline_names[TCG_X86_HX87_OP_COUNT] = {
@@ -4229,6 +4230,7 @@ static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
     hx87_live_ofs_fptags = cfg->ofs_fptags;
     hx87_live_ofs_depth = cfg->ofs_hx87_live_depth;
     hx87_live_ofs_fpus = cfg->ofs_fpus;
+    hx87_live_ofs_fpregs = cfg->ofs_fpregs;
     hx87_trampolines_ready = true;
 }
 
@@ -4376,6 +4378,51 @@ static void tcg_out_x86_hx87_live_reg(TCGContext *s, TCGArg op16, TCGArg set_c1)
 {
     tcg_out8(s, (uint8_t)(op16 & 0xff));
     tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
+    if (set_c1) {
+        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
+        tcg_out8(s, 1);
+    }
+}
+
+static void tcg_out_x86_hx87_live_reg_pop(TCGContext *s, TCGReg tmp,
+                                          TCGArg op16_arg, TCGArg flags_arg)
+{
+    uint16_t op16 = (uint16_t)op16_arg;
+    bool set_c1 = (flags_arg & 1) != 0;
+    bool is_fstp_st = (flags_arg & 2) != 0;
+    int rel_delta = (int)(int8_t)((flags_arg >> 8) & 0xff);
+
+    /*
+     * Write pre-pop ST(0) to env->fpregs[(fpstt + rel_delta) & 7] so FXSAVE,
+     * FSAVE, and MMX reads of popped empty slots stay 100% bit-exact.
+     */
+    tcg_out_modrm_offset(s, OPC_MOVL_GvEv, tmp, TCG_AREG0, hx87_live_ofs_fpstt);
+    if (rel_delta != 0) {
+        tgen_arithi(s, ARITH_ADD, tmp, rel_delta, 0);
+    }
+    tgen_arithi(s, ARITH_AND, tmp, 7, 0);
+    tcg_out_shifti(s, SHIFT_SHL, tmp, 4);
+    if (is_fstp_st) {
+        uint8_t rm = (uint8_t)((op16 >> 8) & 7);
+        if (rm != 0) {
+            /* fst st(rm) before fstpt pop; fstpt clears host SW.C1 = 0 */
+            tcg_out8(s, 0xdd);
+            tcg_out8(s, (uint8_t)(0xd0 + rm));
+        }
+        tcg_out_modrm_sib_offset(s, 0xdb, 7, TCG_AREG0, tmp, 0,
+                                 hx87_live_ofs_fpregs);
+    } else {
+        /*
+         * Duplicate + store ST(0) BEFORE the real popping arith op so the real
+         * op runs last and leaves host SW.C1 and exception flags 100% exact.
+         */
+        tcg_out8(s, 0xd9);
+        tcg_out8(s, 0xc0); /* fld st(0) */
+        tcg_out_modrm_sib_offset(s, 0xdb, 7, TCG_AREG0, tmp, 0,
+                                 hx87_live_ofs_fpregs);
+        tcg_out8(s, (uint8_t)(op16 & 0xff));
+        tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
+    }
     if (set_c1) {
         tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
         tcg_out8(s, 1);
@@ -4564,6 +4611,15 @@ void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1)
 {
     tcg_gen_op2(INDEX_op_x86_hx87_live_reg, TCG_TYPE_I32,
                 (TCGArg)op16, (TCGArg)(set_c1 ? 1 : 0));
+}
+
+void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16, bool set_c1,
+                                   bool is_fstp_st, int rel_delta)
+{
+    TCGArg flags = (TCGArg)((set_c1 ? 1U : 0U) | (is_fstp_st ? 2U : 0U) |
+                            (((uint32_t)(uint8_t)(int8_t)rel_delta) << 8));
+    tcg_gen_op3(INDEX_op_x86_hx87_live_reg_pop, TCG_TYPE_I32,
+                tcgv_i32_arg(tmp), (TCGArg)op16, flags);
 }
 
 void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16,
@@ -4858,6 +4914,7 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_hx87_live_m32:
     case INDEX_op_x86_hx87_live_m64:
         return C_O1_I1(r, r);
+    case INDEX_op_x86_hx87_live_reg_pop:
     case INDEX_op_x86_hx87_live_sync_meta:
         return C_O1_I0(r);
     case INDEX_op_x86_hx87_live_try_fsts:

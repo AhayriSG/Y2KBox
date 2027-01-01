@@ -2332,6 +2332,27 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
     hx87_sub_rsp(b, 16);
     hx87_e8(b, 0xd9); hx87_e8(b, 0xc0);                   /* fld st(0) */
     hx87_e8(b, 0xdb); hx87_e8(b, 0x3c); hx87_e8(b, 0x24); /* fstpt [rsp] */
+    if (do_pop) {
+        /*
+         * Preserve popped ST(0)'s raw 80-bit value in env->fpregs[fpstt & 7]
+         * so FXSAVE/FSAVE/MMX reads of popped empty slots remain 100% bit-exact.
+         * Safe before qemu_st (#PF-atomic): ST(0) is already the architectural
+         * value of env->fpregs[fpstt & 7], and fpstt was synced before try_fst.
+         */
+        /* mov ecx, [rbp + ofs_fpstt] ; and ecx, 7 ; shl ecx, 4 */
+        hx87_e8(b, 0x8b); hx87_e8(b, 0x8d); hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
+        hx87_e8(b, 0x83); hx87_e8(b, 0xe1); hx87_e8(b, 0x07);
+        hx87_e8(b, 0xc1); hx87_e8(b, 0xe1); hx87_e8(b, 0x04);
+        /* lea rcx, [rbp + rcx + ofs_fpregs] */
+        hx87_e8(b, 0x48); hx87_e8(b, 0x8d); hx87_e8(b, 0x8c); hx87_e8(b, 0x0d);
+        hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
+        /* mov rax, [rsp] ; mov [rcx], rax */
+        hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+        hx87_e8(b, 0x48); hx87_e8(b, 0x89); hx87_e8(b, 0x01);
+        /* movzx eax, word [rsp + 8] ; mov [rcx + 8], ax */
+        hx87_e8(b, 0x0f); hx87_e8(b, 0xb7); hx87_e8(b, 0x44); hx87_e8(b, 0x24); hx87_e8(b, 0x08);
+        hx87_e8(b, 0x66); hx87_e8(b, 0x89); hx87_e8(b, 0x41); hx87_e8(b, 0x08);
+    }
 
     /* movzx edx, word ptr [rsp + 8]; eax = (edx & 0x7fff) - min_exp */
     hx87_e8(b, 0x0f); hx87_e8(b, 0xb7);
