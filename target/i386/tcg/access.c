@@ -145,12 +145,12 @@ void access_prepare(X86Access *ret, CPUX86State *env, vaddr vaddr,
 }
 
 /*
- * Keep this helper inline at each fixed-width load/store call site. This
- * lets the compiler fold len and store, preserving the PR #71 bounds check
- * without a call or runtime width dispatch on the common page-1 path.
+ * Keep the common first-page test in each fixed-width helper so the compiler
+ * can fold the access length and keep the hot path small. Only misses enter
+ * this out-of-line helper for page-2 and MMU fallback handling.
  */
-static inline __attribute__((always_inline))
-void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
+static __attribute__((noinline))
+void *access_ptr_slow(X86Access *ac, vaddr addr, unsigned len, bool store)
 {
     vaddr offset = addr - ac->vaddr;
 
@@ -166,14 +166,6 @@ void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
     assert(len <= ac->size1 && offset <= ac->size1 - len);
     return ac->haddr1 + offset;
 #else
-    /*
-     * Keep both terms of the PR #71 check: the length guard prevents
-     * unsigned underflow before the subtraction. With fixed-width callers,
-     * the compiler can specialize this check at each access helper.
-     */
-    if (likely(len <= ac->size1 && offset <= ac->size1 - len)) {
-        return ac->haddr1 + offset;
-    }
     assert(len <= ac->size && offset <= ac->size - len);
     /*
      * If the address is not naturally aligned, it might span both pages.
@@ -192,8 +184,16 @@ void *access_ptr(X86Access *ac, vaddr addr, unsigned len, bool store)
 
 uint8_t access_ldb(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint8_t), false);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint8_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint8_t))) {
+        return ldub_p(ac->haddr1 + offset);
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint8_t), false);
     if (likely(p)) {
         return ldub_p(p);
     }
@@ -202,8 +202,16 @@ uint8_t access_ldb(X86Access *ac, vaddr addr)
 
 uint16_t access_ldw(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint16_t), false);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint16_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint16_t))) {
+        return lduw_le_p(ac->haddr1 + offset);
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint16_t), false);
     if (likely(p)) {
         return lduw_le_p(p);
     }
@@ -212,8 +220,16 @@ uint16_t access_ldw(X86Access *ac, vaddr addr)
 
 uint32_t access_ldl(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint32_t), false);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint32_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint32_t))) {
+        return ldl_le_p(ac->haddr1 + offset);
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint32_t), false);
     if (likely(p)) {
         return ldl_le_p(p);
     }
@@ -222,8 +238,16 @@ uint32_t access_ldl(X86Access *ac, vaddr addr)
 
 uint64_t access_ldq(X86Access *ac, vaddr addr)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint64_t), false);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint64_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint64_t))) {
+        return ldq_le_p(ac->haddr1 + offset);
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint64_t), false);
     if (likely(p)) {
         return ldq_le_p(p);
     }
@@ -232,8 +256,17 @@ uint64_t access_ldq(X86Access *ac, vaddr addr)
 
 void access_stb(X86Access *ac, vaddr addr, uint8_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint8_t), true);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint8_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint8_t))) {
+        stb_p(ac->haddr1 + offset, val);
+        return;
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint8_t), true);
     if (likely(p)) {
         stb_p(p, val);
     } else {
@@ -243,8 +276,17 @@ void access_stb(X86Access *ac, vaddr addr, uint8_t val)
 
 void access_stw(X86Access *ac, vaddr addr, uint16_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint16_t), true);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint16_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint16_t))) {
+        stw_le_p(ac->haddr1 + offset, val);
+        return;
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint16_t), true);
     if (likely(p)) {
         stw_le_p(p, val);
     } else {
@@ -254,8 +296,17 @@ void access_stw(X86Access *ac, vaddr addr, uint16_t val)
 
 void access_stl(X86Access *ac, vaddr addr, uint32_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint32_t), true);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint32_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint32_t))) {
+        stl_le_p(ac->haddr1 + offset, val);
+        return;
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint32_t), true);
     if (likely(p)) {
         stl_le_p(p, val);
     } else {
@@ -265,8 +316,17 @@ void access_stl(X86Access *ac, vaddr addr, uint32_t val)
 
 void access_stq(X86Access *ac, vaddr addr, uint64_t val)
 {
-    void *p = access_ptr(ac, addr, sizeof(uint64_t), true);
+    vaddr offset = addr - ac->vaddr;
+    void *p;
 
+    assert(addr >= ac->vaddr);
+    if (likely(ac->haddr1 && sizeof(uint64_t) <= ac->size1 &&
+               offset <= ac->size1 - sizeof(uint64_t))) {
+        stq_le_p(ac->haddr1 + offset, val);
+        return;
+    }
+
+    p = access_ptr_slow(ac, addr, sizeof(uint64_t), true);
     if (likely(p)) {
         stq_le_p(p, val);
     } else {
