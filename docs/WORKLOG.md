@@ -4062,7 +4062,40 @@ Draft PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) investigates whether 
 - **Current status:** PR #81 is a draft. Its build and x87 PR workflows were still in progress when this entry was written. No branch CI pass, Windows XP game test, measured startup improvement, or root-cause conclusion is claimed. Do not merge or enable the experiment by default until CI and owner A/B results are reviewed.
 
 
-## Session 232 — PR #81: offset-first access bounds experiment
+## Session 232 — Default interval logging for host x87/SSE/JIT and MMX activity
+
+Implemented the standalone diagnostics change on branch diag/fp-path-interval-logging, based directly on main at 01ec419e16a46263bdcb21504f74d1decc232b60. It is independent of draft PR #81.
+
+- **CI baseline review:** Latest main build run [53019393818](https://github.com/AhayriSG/Y2KBox/actions/runs/53019393818) passed its Markdown change-detection job; Linux/Windows build, Guest Tools, and strict CPUBurn jobs were skipped because that commit changed only Markdown. The latest full platform build reviewed was [52945744086](https://github.com/AhayriSG/Y2KBox/actions/runs/52945744086), with Linux and Windows build/test, Guest Tools, and strict CPUBurn jobs passing.
+- **CPU verification baseline:** x87 run [52948324571](https://github.com/AhayriSG/Y2KBox/actions/runs/52948324571) passed modern-x86 Stage 1 with zero unexpected discrepancies, 294,412 bit-exact Stage 2 fast-path cases, and the 36-operation host-x87 JIT gate (52,201 JIT executions); the physical Northwood job was skipped because no runner was available. SSE/SSE2 run [52967497873](https://github.com/AhayriSG/Y2KBox/actions/runs/52967497873) passed its stress and verification gate; the physical Northwood stage was skipped. Unified FPU run [52972246813](https://github.com/AhayriSG/Y2KBox/actions/runs/52972246813) passed both Linux and Windows stress jobs, with 203,832 Stage 1 and 203,832 exact Stage 2 cases recorded in the existing baseline summary.
+- **Design:** The Windows x64 TCG profiler already samples once per millisecond and aggregates TCG statistics by second. FP/MMX snapshots use that sampler at approximately 500 ms intervals, outside the vCPU-suspended section. No new timer thread or per-operation logging was added.
+- **Counters:** Interval deltas cover x87 C-helper fast/fallback, x87 JIT, SSE fast/fallback, SSE JIT, and completed MMX instructions. MMX is counted by the runtime enter_mmx helper, after the decoded instruction's operation and writeback have completed. PR #81 memory-access counters are excluded.
+- **Default behavior and overhead:** Interval counters are collected without Y2KBOX_FP_PATH_STATS=1 and emitted in every Windows x64 TCG Detailed capture. To make JIT counts available even when the capture starts after JIT code has been generated, the existing counter pointers are always supplied and the x87/SSE/MMX counters increment continuously. This adds atomic counter-update overhead outside captures too; quantify it with matched performance runs before treating the PR as performance-neutral. Y2KBOX_FP_PATH_STATS=1 remains optional for the separate process-exit cumulative summary.
+- **Capture semantics (initial implementation):** Each capture establishes its own baseline; interval records contain actual elapsed milliseconds, including a final partial interval and zero-activity intervals. The first implementation buffered these records until profiler stop; Session 233 corrects this so records are emitted live as each interval completes.
+- **Documentation:** Added T43, updated the task index and diagnostic instructions. xp/bench/README.md was reviewed; no benchmark or test runner changed, so no update was needed.
+- **Validation status:** No local build was run (the current agent is not authorized for local QEMU builds). PR CI and owner Windows XP capture validation remain pending. No CPU performance or guest-compatibility claim is made.
+
+## Session 233 — Emit FP/MMX profiler intervals live during capture
+
+Owner testing of PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) showed that the interval records appeared only among the final lines after capture stopped. The counters were sampled at approximately 500 ms, but the records were buffered and printed by the end-of-capture report. That did not satisfy the requested live diagnostic logging.
+
+- **Correction:** `vcpu_profile_fp_stats_begin()` now emits the path-status record when Detailed capture starts. `vcpu_profile_fp_snapshot()` writes each completed interval directly through the diagnostic logger from the existing profiler sampler, instead of storing deltas in a fixed buffer for later printing.
+- **Capture stop:** The existing forced final snapshot emits the final partial interval when one remains. Exact interval boundaries do not generate an extra zero-length record.
+- **Scope:** No additional timer thread was introduced. Counter collection cadence and the counter set are unchanged; the optional `Y2KBOX_FP_PATH_STATS=1` process-exit cumulative summary remains unchanged. No guest CPU or MMU behavior is changed.
+- **Validation:** Source and documentation changes were pushed to PR #82. No local QEMU build or Windows XP runtime test was run. Hosted CI and owner confirmation that records arrive during an active capture remain pending.
+
+
+## Session 234 — T43 accepted after owner Windows XP validation
+
+Owner tested PR [#82](https://github.com/AhayriSG/Y2KBox/pull/82) and confirmed that the live FP/MMX profiler interval logging works as intended. T43 is now complete.
+
+- **Runtime acceptance:** Owner-confirmed Windows XP testing of the live interval logging. This closes the remaining owner-validation item from Session 233.
+- **Hosted verification:** On PR head [2497e22](https://github.com/AhayriSG/Y2KBox/commit/2497e22b524933cbb544c1a12b2a95416c1a3d18), Linux and Windows build/test, Guest Tools, strict CPUBurn verification, and x87/SSE verification checks completed successfully. Physical Northwood reference jobs were skipped because no self-hosted hardware runner was available.
+- **Static analysis note:** Codacy reported 14 new minor-severity findings and returned `action_required`; this is recorded transparently and is not confused with the successful build/runtime acceptance gates.
+- **Documentation:** T43 status and verification were updated, the task index was synchronized, and this worklog entry records the owner result. No source or benchmark files changed in this completion update.
+
+
+## Session 238 — PR #81: offset-first access bounds experiment
 
 PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows TCG startup-performance investigation.
 
@@ -4073,7 +4106,7 @@ PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows T
 - **Next:** Review the candidate's Windows/Linux CI and relevant CPU/FPU verification, then compare repeated uninstrumented Windows TCG launches against the immediately preceding diagnostic-only PR #81 build and PR #71 baseline where available. Do not use the counter-enabled binary for timings. Retain the optimization only if the game A/B shows a repeatable improvement and guarded-page/fault semantics remain correct.
 
 
-## Session 233 — PR #81: restore the original access bounds predicate
+## Session 239 — PR #81: restore the original access bounds predicate
 
 PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows TCG startup investigation, focused on the owner's Counter-Strike result.
 
@@ -4083,7 +4116,7 @@ PR [#81](https://github.com/AhayriSG/Y2KBox/pull/81) continues the T42 Windows T
 - **Validation plan:** Compare repeated uninstrumented Counter-Strike in-game loading runs against the immediately preceding offset-first candidate and PR #71 where available. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing. No local build, candidate CI result, Windows XP test, or performance result is claimed.
 
 
-## Session 234 — PR #81: remove diagnostics from the page-1 hot path
+## Session 237 — PR #81: remove diagnostics from the page-1 hot path
 
 The latest Counter-Strike capture still showed slow loading after restoring PR #71's original bounds predicate. Page-1 direct accesses overwhelmingly dominated; cross-page fallback was nearly absent.
 
@@ -4092,7 +4125,7 @@ The latest Counter-Strike capture still showed slow loading after restoring PR #
 - **Verification updates:** `run_access_verify.sh` no longer expects a page-1 counter; it continues to verify page-2, cross-RAM, and missing-host-address cases. `xp/bench/README.md` and `docs/DIAGNOSTICS.md` now state that the counters report fallback frequency rather than total direct-access volume.
 - **Next:** Run CI, then compare repeated uninstrumented Counter-Strike in-game loading against PR #71 with the same host, guest state, one-vCPU `xp-p4` configuration, and identical loading endpoint. Keep `Y2KBOX_X86_ACCESS_STATS` unset during timing. No local build, CI result, or performance improvement is claimed.
 
-## Session 235 — PR #81: offset-first bounds predicate retest
+## Session 238 — PR #81: offset-first bounds predicate retest
 
 The owner retested Counter-Strike after page-1 access-counter instrumentation was removed. Loading remained slow, consistent with the PR #71 behavior; removing the diagnostic counter call did not recover the observed performance.
 
@@ -4103,7 +4136,7 @@ The owner retested Counter-Strike after page-1 access-counter instrumentation wa
 - **Next:** Review PR #81 Linux/Windows CI and guarded-page verification, then run repeated uninstrumented Counter-Strike loading A/B between this candidate, the preceding PR #81 build, and PR #71 where available. Keep host, guest state, one-vCPU `xp-p4` configuration, and loading endpoint identical. Preserve PR #71's correctness fix regardless of timing outcome.
 
 
-## Session 236 — PR #81: precomputed first-page access limits
+## Session 239 — PR #81: precomputed first-page access limits
 
 The owner retested the offset-first predicate candidate and reported that Counter-Strike still loads slowly, consistent with PR #71. Its cumulative FP counters again show extremely high x87 JIT activity, but do not establish that JIT as the cause. The comparison-order experiment and removal of page-1 diagnostic counting have not recovered performance.
 
