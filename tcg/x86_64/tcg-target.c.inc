@@ -4099,7 +4099,70 @@ void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret)
 #include "tcg-target-hx87.c.inc"
 
 static const tcg_insn_unit *hx87_trampolines[TCG_X86_HX87_OP_COUNT];
+static const uint8_t *hx87_trampoline_rx_start;
+static const uint8_t *hx87_trampoline_rx_end;
 static bool hx87_trampolines_ready;
+
+static const char *const hx87_trampoline_names[TCG_X86_HX87_OP_COUNT] = {
+    [TCG_X86_HX87_FADDS] = "[HX87:FADDS]",
+    [TCG_X86_HX87_FMULS] = "[HX87:FMULS]",
+    [TCG_X86_HX87_FSUBS] = "[HX87:FSUBS]",
+    [TCG_X86_HX87_FSUBRS] = "[HX87:FSUBRS]",
+    [TCG_X86_HX87_FDIVS] = "[HX87:FDIVS]",
+    [TCG_X86_HX87_FDIVRS] = "[HX87:FDIVRS]",
+    [TCG_X86_HX87_FADDL] = "[HX87:FADDL]",
+    [TCG_X86_HX87_FMULL] = "[HX87:FMULL]",
+    [TCG_X86_HX87_FSUBL] = "[HX87:FSUBL]",
+    [TCG_X86_HX87_FSUBRL] = "[HX87:FSUBRL]",
+    [TCG_X86_HX87_FDIVL] = "[HX87:FDIVL]",
+    [TCG_X86_HX87_FDIVRL] = "[HX87:FDIVRL]",
+    [TCG_X86_HX87_FADD_ST0_STN] = "[HX87:FADD_0N]",
+    [TCG_X86_HX87_FMUL_ST0_STN] = "[HX87:FMUL_0N]",
+    [TCG_X86_HX87_FSUB_ST0_STN] = "[HX87:FSUB_0N]",
+    [TCG_X86_HX87_FSUBR_ST0_STN] = "[HX87:FSUBR_0N]",
+    [TCG_X86_HX87_FDIV_ST0_STN] = "[HX87:FDIV_0N]",
+    [TCG_X86_HX87_FDIVR_ST0_STN] = "[HX87:FDIVR_0N]",
+    [TCG_X86_HX87_FADD_STN_ST0] = "[HX87:FADD_N0]",
+    [TCG_X86_HX87_FMUL_STN_ST0] = "[HX87:FMUL_N0]",
+    [TCG_X86_HX87_FSUB_STN_ST0] = "[HX87:FSUB_N0]",
+    [TCG_X86_HX87_FSUBR_STN_ST0] = "[HX87:FSUBR_N0]",
+    [TCG_X86_HX87_FDIV_STN_ST0] = "[HX87:FDIV_N0]",
+    [TCG_X86_HX87_FDIVR_STN_ST0] = "[HX87:FDIVR_N0]",
+    [TCG_X86_HX87_FADDP_STN_ST0] = "[HX87:FADDP]",
+    [TCG_X86_HX87_FMULP_STN_ST0] = "[HX87:FMULP]",
+    [TCG_X86_HX87_FSUBP_STN_ST0] = "[HX87:FSUBP]",
+    [TCG_X86_HX87_FSUBRP_STN_ST0] = "[HX87:FSUBRP]",
+    [TCG_X86_HX87_FDIVP_STN_ST0] = "[HX87:FDIVP]",
+    [TCG_X86_HX87_FDIVRP_STN_ST0] = "[HX87:FDIVRP]",
+    [TCG_X86_HX87_FIADDL] = "[HX87:FIADDL]",
+    [TCG_X86_HX87_FIMULL] = "[HX87:FIMULL]",
+    [TCG_X86_HX87_FISUBL] = "[HX87:FISUBL]",
+    [TCG_X86_HX87_FISUBRL] = "[HX87:FISUBRL]",
+    [TCG_X86_HX87_FIDIVL] = "[HX87:FIDIVL]",
+    [TCG_X86_HX87_FIDIVRL] = "[HX87:FIDIVRL]",
+    [TCG_X86_HX87_FCOMS] = "[HX87:FCOMS]",
+    [TCG_X86_HX87_FCOMPS] = "[HX87:FCOMPS]",
+    [TCG_X86_HX87_FCOML] = "[HX87:FCOML]",
+    [TCG_X86_HX87_FCOMPL] = "[HX87:FCOMPL]",
+    [TCG_X86_HX87_FICOML] = "[HX87:FICOML]",
+    [TCG_X86_HX87_FICOMPL] = "[HX87:FICOMPL]",
+    [TCG_X86_HX87_FCOM_ST0_STN] = "[HX87:FCOM_0N]",
+    [TCG_X86_HX87_FCOMP_ST0_STN] = "[HX87:FCOMP_0N]",
+    [TCG_X86_HX87_FTST] = "[HX87:FTST]",
+    [TCG_X86_HX87_FCOMPP] = "[HX87:FCOMPP]",
+    [TCG_X86_HX87_FUCOM_ST0_STN] = "[HX87:FUCOM_0N]",
+    [TCG_X86_HX87_FUCOMP_ST0_STN] = "[HX87:FUCOMP_0N]",
+    [TCG_X86_HX87_FUCOMPP] = "[HX87:FUCOMPP]",
+    [TCG_X86_HX87_FCOMI_ST0_STN] = "[HX87:FCOMI]",
+    [TCG_X86_HX87_FCOMIP_ST0_STN] = "[HX87:FCOMIP]",
+    [TCG_X86_HX87_FUCOMI_ST0_STN] = "[HX87:FUCOMI]",
+    [TCG_X86_HX87_FUCOMIP_ST0_STN] = "[HX87:FUCOMIP]",
+    [TCG_X86_HX87_FIST] = "[HX87:FIST]",
+    [TCG_X86_HX87_FISTL] = "[HX87:FISTL]",
+    [TCG_X86_HX87_FISTLL] = "[HX87:FISTLL]",
+    [TCG_X86_HX87_TRY_FSTS] = "[HX87:TRY_FSTS]",
+    [TCG_X86_HX87_TRY_FSTL] = "[HX87:TRY_FSTL]",
+};
 
 static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
 {
@@ -4146,6 +4209,8 @@ static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
                         (uintptr_t)buf_start, total);
     s->code_ptr = (tcg_insn_unit *)b.ptr;
     tcg_region_prologue_extend(s);
+    hx87_trampoline_rx_start = (const uint8_t *)tcg_splitwx_to_rx(buf_start);
+    hx87_trampoline_rx_end = hx87_trampoline_rx_start + total;
     hx87_trampolines_ready = true;
 }
 
@@ -4258,7 +4323,28 @@ void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status)
 #include "tcg-target-hsse.c.inc"
 
 static const tcg_insn_unit *hsse_trampolines[TCG_X86_HSSE_OP_COUNT];
+static const uint8_t *hsse_trampoline_rx_start;
+static const uint8_t *hsse_trampoline_rx_end;
 static bool hsse_trampolines_ready;
+
+static const char *const hsse_trampoline_names[TCG_X86_HSSE_OP_COUNT] = {
+    [TCG_X86_HSSE_ADDPS] = "[HSSE:ADDPS]",
+    [TCG_X86_HSSE_SUBPS] = "[HSSE:SUBPS]",
+    [TCG_X86_HSSE_MULPS] = "[HSSE:MULPS]",
+    [TCG_X86_HSSE_DIVPS] = "[HSSE:DIVPS]",
+    [TCG_X86_HSSE_ADDSS] = "[HSSE:ADDSS]",
+    [TCG_X86_HSSE_SUBSS] = "[HSSE:SUBSS]",
+    [TCG_X86_HSSE_MULSS] = "[HSSE:MULSS]",
+    [TCG_X86_HSSE_DIVSS] = "[HSSE:DIVSS]",
+    [TCG_X86_HSSE_ADDPD] = "[HSSE:ADDPD]",
+    [TCG_X86_HSSE_SUBPD] = "[HSSE:SUBPD]",
+    [TCG_X86_HSSE_MULPD] = "[HSSE:MULPD]",
+    [TCG_X86_HSSE_DIVPD] = "[HSSE:DIVPD]",
+    [TCG_X86_HSSE_ADDSD] = "[HSSE:ADDSD]",
+    [TCG_X86_HSSE_SUBSD] = "[HSSE:SUBSD]",
+    [TCG_X86_HSSE_MULSD] = "[HSSE:MULSD]",
+    [TCG_X86_HSSE_DIVSD] = "[HSSE:DIVSD]",
+};
 
 static void tcg_target_x86_hsse_init(const TCGX86HsseConfig *cfg)
 {
@@ -4297,12 +4383,57 @@ static void tcg_target_x86_hsse_init(const TCGX86HsseConfig *cfg)
                         (uintptr_t)buf_start, total);
     s->code_ptr = (tcg_insn_unit *)b.ptr;
     tcg_region_prologue_extend(s);
+    hsse_trampoline_rx_start = (const uint8_t *)tcg_splitwx_to_rx(buf_start);
+    hsse_trampoline_rx_end = hsse_trampoline_rx_start + total;
     hsse_trampolines_ready = true;
 }
 
 bool tcg_x86_hsse_enabled(void)
 {
     return hsse_trampolines_ready;
+}
+
+static const char *tcg_target_x86_trampoline_name(const void *rx_pc)
+{
+    const uint8_t *p = rx_pc;
+
+    if (hx87_trampolines_ready && p >= hx87_trampoline_rx_start &&
+        p < hx87_trampoline_rx_end) {
+        const uint8_t *best = NULL;
+        int best_idx = -1;
+        int i;
+
+        for (i = 0; i < TCG_X86_HX87_OP_COUNT; i++) {
+            const uint8_t *e = (const uint8_t *)hx87_trampolines[i];
+            if (e && e <= p && (!best || e > best)) {
+                best = e;
+                best_idx = i;
+            }
+        }
+        if (best_idx >= 0 && hx87_trampoline_names[best_idx]) {
+            return hx87_trampoline_names[best_idx];
+        }
+        return "[HX87:SLOW_STUB]";
+    }
+    if (hsse_trampolines_ready && p >= hsse_trampoline_rx_start &&
+        p < hsse_trampoline_rx_end) {
+        const uint8_t *best = NULL;
+        int best_idx = -1;
+        int i;
+
+        for (i = 0; i < TCG_X86_HSSE_OP_COUNT; i++) {
+            const uint8_t *e = (const uint8_t *)hsse_trampolines[i];
+            if (e && e <= p && (!best || e > best)) {
+                best = e;
+                best_idx = i;
+            }
+        }
+        if (best_idx >= 0 && hsse_trampoline_names[best_idx]) {
+            return hsse_trampoline_names[best_idx];
+        }
+        return "[HSSE:STUB]";
+    }
+    return NULL;
 }
 
 static void tcg_out_x86_hsse_try(TCGContext *s, TCGReg ok,

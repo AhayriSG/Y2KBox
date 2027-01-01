@@ -43,6 +43,9 @@
 #include "system/tcg.h"
 #include "exec/helper-proto-common.h"
 #include "tcg-accel-ops.h"
+#ifndef CONFIG_USER_ONLY
+#include "vcpu-profile.h"
+#endif
 #include "tb-jmp-cache.h"
 #include "tb-hash.h"
 #include "tb-context.h"
@@ -1095,6 +1098,7 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *excp)
         uint64_t perf_excp_ns =
             qemu_perf_stats_begin(QEMU_PERF_TCG_CPU_EXCEPTION);
 
+        vcpu_profile_record_exception(cpu->exception_index);
         bql_lock();
         tcg_ops->do_interrupt(cpu);
         bql_unlock();

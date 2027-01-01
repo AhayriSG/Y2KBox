@@ -1159,6 +1159,16 @@ void tcg_x86_hsse_init(const TCGX86HsseConfig *cfg)
 #endif
 }
 
+const char *tcg_x86_trampoline_name(const void *rx_pc)
+{
+#ifdef TCG_TARGET_HAS_x86_hx87
+    return tcg_target_x86_trampoline_name(rx_pc);
+#else
+    (void)rx_pc;
+    return NULL;
+#endif
+}
+
 #ifndef CONFIG_TCG_INTERPRETER
 /* Validate CPUTLBDescFast placement. */
 QEMU_BUILD_BUG_ON((int)(offsetof(CPUNegativeOffsetState, tlb.f[0]) -

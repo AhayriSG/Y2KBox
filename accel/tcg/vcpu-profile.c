@@ -47,9 +47,14 @@ void vcpu_profile_symbol_anchor(void)
 #define VCPU_PROF_TCG_STAT_COUNT 8U
 #define VCPU_PROF_TCG_EXIT_STAT_COUNT 8U
 #define VCPU_PROF_STACK_SCAN_WORDS 64U
+#define VCPU_PROF_PROLOGUE_SCAN_WORDS 16U
 #define VCPU_PROF_OS_CALLER_KEY_LEN 256U
 #define VCPU_PROF_JIT_CODE_BYTES 32U
 #define VCPU_PROF_JIT_BYTES_MAX_ENTRIES 20U
+#define VCPU_PROF_EXC_SLOTS 257U
+#define VCPU_PROF_MAX_SLICES 256U
+#define VCPU_PROF_SLICE_STEP_100US 500U
+#define VCPU_PROF_HITCH_MIN_100US 800U
 
 static const QemuPerfStat vcpu_prof_tcg_stats[VCPU_PROF_TCG_STAT_COUNT] = {
     QEMU_PERF_TCG_TB_GEN_CODE,
@@ -83,20 +88,36 @@ typedef struct VcpuProfSample {
     uint64_t rip;
     uint64_t caller_rip;
     uint64_t tb_phys_pc;
+    const char *tramp_name;
+    uint32_t ts_100us;
     uint32_t guest_pc;
     uint32_t tb_pc;
     uint32_t tb_cflags;
     uint32_t frame;
+    uint32_t async_frame;
     uint16_t sec;
     uint16_t tb_size;
     uint16_t tb_icount;
     uint8_t in_jit;
+    uint8_t in_tramp;
     uint8_t caller_in_jit;
     uint8_t cpl;
     uint8_t halted;
     uint8_t tb_valid;
     uint8_t tb_cross_page;
 } VcpuProfSample;
+
+typedef struct VcpuProfExcSec {
+    uint32_t delta[VCPU_PROF_EXC_SLOTS];
+} VcpuProfExcSec;
+
+typedef struct VcpuProfSlice {
+    uint32_t ts_100us;
+    uint64_t tcg[VCPU_PROF_TCG_STAT_COUNT];
+    uint64_t tcg_exec_work;
+    uint64_t tcg_exit[VCPU_PROF_TCG_EXIT_STAT_COUNT];
+    uint32_t exc[VCPU_PROF_EXC_SLOTS];
+} VcpuProfSlice;
 
 typedef struct VcpuProfState {
     QemuThread sampler_thread;
@@ -119,6 +140,11 @@ typedef struct VcpuProfState {
     uint64_t tcg_last_exec_work;
     uint64_t tcg_exit_sec_delta[VCPU_PROF_MAX_SECS][VCPU_PROF_TCG_EXIT_STAT_COUNT];
     uint64_t tcg_exit_last_work[VCPU_PROF_TCG_EXIT_STAT_COUNT];
+    VcpuProfExcSec *exc_sec;
+    uint32_t exc_last_count[VCPU_PROF_EXC_SLOTS];
+    VcpuProfSlice *slices;
+    uint32_t slice_count;
+    uint32_t next_slice_100us;
     uint32_t tcg_last_sec;
     bool tcg_snapshot_started;
     uint64_t suspend_total_ticks;
@@ -232,6 +258,132 @@ static const NT_TIB *vcpu_profile_query_tib(HANDLE h_thread)
 }
 
 static VcpuProfState vcpu_prof;
+static int vcpu_prof_exc_active;
+static uint32_t vcpu_prof_exc_counts[VCPU_PROF_EXC_SLOTS];
+
+void vcpu_profile_record_exception(int exception_index)
+{
+    unsigned idx;
+
+    if (likely(!qatomic_read(&vcpu_prof_exc_active))) {
+        return;
+    }
+    idx = (exception_index >= 0 && exception_index < 256)
+              ? (unsigned)exception_index
+              : (VCPU_PROF_EXC_SLOTS - 1U);
+    qatomic_inc(&vcpu_prof_exc_counts[idx]);
+}
+
+static const char *vcpu_prof_x86_exc_label(unsigned vec)
+{
+    static const char *const x86_names[20] = {
+        "#DE", "#DB", "#NMI", "#BP", "#OF", "#BR", "#UD", "#NM",
+        "#DF", "#CSO", "#TS", "#NP", "#SS", "#GP", "#PF", "#r15",
+        "#MF", "#AC", "#MC", "#XM",
+    };
+    if (vec < 20U) {
+        return x86_names[vec];
+    }
+    return NULL;
+}
+
+static void vcpu_profile_format_exc_top(const uint32_t *counts,
+                                        char *buf, size_t buf_sz,
+                                        uint32_t *total_out,
+                                        size_t max_entries)
+{
+    uint32_t total = 0;
+    unsigned best_vec[8];
+    uint32_t best_cnt[8];
+    size_t best_n = 0;
+    size_t cap = MIN(max_entries, ARRAY_SIZE(best_vec));
+    size_t pos = 0;
+    unsigned v;
+
+    for (v = 0; v < VCPU_PROF_EXC_SLOTS; v++) {
+        uint32_t c = counts[v];
+        size_t ins;
+        if (c == 0) {
+            continue;
+        }
+        total += c;
+        for (ins = 0; ins < best_n; ins++) {
+            if (c > best_cnt[ins]) {
+                break;
+            }
+        }
+        if (ins < cap) {
+            size_t shift = MIN(best_n, cap - 1);
+            while (shift > ins) {
+                best_vec[shift] = best_vec[shift - 1];
+                best_cnt[shift] = best_cnt[shift - 1];
+                shift--;
+            }
+            best_vec[ins] = v;
+            best_cnt[ins] = c;
+            if (best_n < cap) {
+                best_n++;
+            }
+        }
+    }
+    if (total_out) {
+        *total_out = total;
+    }
+    if (best_n == 0) {
+        snprintf(buf, buf_sz, "none");
+        return;
+    }
+    buf[0] = '\0';
+    for (size_t i = 0; i < best_n && pos + 1 < buf_sz; i++) {
+        int n;
+        const char *lbl = (best_vec[i] < 256U)
+                              ? vcpu_prof_x86_exc_label(best_vec[i])
+                              : NULL;
+        if (best_vec[i] >= 256U) {
+            n = snprintf(buf + pos, buf_sz - pos, "%sother=%" PRIu32,
+                         i ? "," : "", best_cnt[i]);
+        } else if (lbl) {
+            n = snprintf(buf + pos, buf_sz - pos, "%sv%u(%s)=%" PRIu32,
+                         i ? "," : "", best_vec[i], lbl, best_cnt[i]);
+        } else {
+            n = snprintf(buf + pos, buf_sz - pos, "%sv%u(0x%02x)=%" PRIu32,
+                         i ? "," : "", best_vec[i], best_vec[i], best_cnt[i]);
+        }
+        if (n <= 0) {
+            break;
+        }
+        pos += ((size_t)n < buf_sz - pos) ? (size_t)n : (buf_sz - pos - 1);
+    }
+}
+
+static void vcpu_profile_record_slice(VcpuProfState *st, uint32_t ts_100us,
+                                      bool force)
+{
+    VcpuProfSlice *sl;
+    size_t i;
+
+    if (!st->slices || st->slice_count >= VCPU_PROF_MAX_SLICES) {
+        return;
+    }
+    if (!force && st->slice_count > 0 && ts_100us < st->next_slice_100us) {
+        return;
+    }
+    sl = &st->slices[st->slice_count++];
+    sl->ts_100us = ts_100us;
+    for (i = 0; i < VCPU_PROF_TCG_STAT_COUNT; i++) {
+        sl->tcg[i] = qemu_perf_stats_get_count(vcpu_prof_tcg_stats[i]);
+    }
+    sl->tcg_exec_work =
+        qemu_perf_stats_get_work_units(QEMU_PERF_TCG_TB_EXEC_LOOPS);
+    for (i = 0; i < VCPU_PROF_TCG_EXIT_STAT_COUNT; i++) {
+        sl->tcg_exit[i] =
+            qemu_perf_stats_get_work_units(vcpu_prof_tcg_exit_stats[i]);
+    }
+    for (i = 0; i < VCPU_PROF_EXC_SLOTS; i++) {
+        sl->exc[i] = qatomic_read(&vcpu_prof_exc_counts[i]);
+    }
+    st->next_slice_100us = ts_100us + VCPU_PROF_SLICE_STEP_100US;
+}
 
 static void vcpu_profile_tcg_snapshot(VcpuProfState *st, uint32_t sec,
                                       bool force)
@@ -247,6 +399,7 @@ static void vcpu_profile_tcg_snapshot(VcpuProfState *st, uint32_t sec,
     if (!st->tcg_snapshot_started) {
         memset(st->tcg_last_count, 0, sizeof(st->tcg_last_count));
         memset(st->tcg_exit_last_work, 0, sizeof(st->tcg_exit_last_work));
+        memset(st->exc_last_count, 0, sizeof(st->exc_last_count));
         st->tcg_last_exec_work = 0;
         st->tcg_last_sec = 0;
         st->tcg_snapshot_started = true;
@@ -272,6 +425,14 @@ static void vcpu_profile_tcg_snapshot(VcpuProfState *st, uint32_t sec,
     for (i = 0; i < VCPU_PROF_TCG_EXIT_STAT_COUNT; i++) {
         st->tcg_exit_sec_delta[st->tcg_last_sec][i] =
             current_exit[i] - st->tcg_exit_last_work[i];
+    }
+    if (st->exc_sec) {
+        for (i = 0; i < VCPU_PROF_EXC_SLOTS; i++) {
+            uint32_t cur_exc = qatomic_read(&vcpu_prof_exc_counts[i]);
+            st->exc_sec[st->tcg_last_sec].delta[i] =
+                cur_exc - st->exc_last_count[i];
+            st->exc_last_count[i] = cur_exc;
+        }
     }
     st->tcg_sec_exec_work[st->tcg_last_sec] =
         exec_work - st->tcg_last_exec_work;
@@ -313,6 +474,19 @@ static void vcpu_profile_print_tcg_sec(const VcpuProfState *st)
                     " inv_reject=%" PRIu64 " inv_lock=%" PRIu64
                     " inv_hit=%" PRIu64 " smc_self=%" PRIu64 "\n",
                     sec, e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]);
+        }
+        if (st->exc_sec) {
+            char exc_buf[256];
+            uint32_t exc_total = 0;
+            vcpu_profile_format_exc_top(st->exc_sec[sec].delta,
+                                        exc_buf, sizeof(exc_buf),
+                                        &exc_total, 6);
+            if (exc_total > 0) {
+                y2kbox_diag_log_printf_guaranteed(
+                        "Y2KBOX-PROF-EXC-SEC sec=%" PRIu32
+                        " total=%" PRIu32 " top=%s\n",
+                        sec, exc_total, exc_buf);
+            }
         }
     }
 }
@@ -966,8 +1140,9 @@ static void os_caller_bucket_add(GHashTable *tbl, const char *call)
     b->count++;
 }
 
-static void print_top_os_callers(GHashTable *tbl, uint32_t total,
-                                 uint32_t os_total, size_t limit)
+static void print_top_os_callers_prefix(GHashTable *tbl, uint32_t total,
+                                        uint32_t os_total, const char *prefix,
+                                        size_t limit)
 {
     GHashTableIter iter;
     gpointer key, val;
@@ -991,11 +1166,18 @@ static void print_top_os_callers(GHashTable *tbl, uint32_t total,
         double pct = 100.0 * (double)arr[i].count / (double)total;
         double os_pct = 100.0 * (double)arr[i].count / (double)os_total;
         y2kbox_diag_log_printf_guaranteed(
-                "Y2KBOX-PROF-OS-CALLER rank=%zu samples=%" PRIu32
+                "%s rank=%zu samples=%" PRIu32
                 " pct=%.2f%% os_pct=%.2f%% call=%s\n",
-                i + 1, arr[i].count, pct, os_pct, arr[i].call);
+                prefix, i + 1, arr[i].count, pct, os_pct, arr[i].call);
     }
     g_free(arr);
+}
+
+static void print_top_os_callers(GHashTable *tbl, uint32_t total,
+                                 uint32_t os_total, size_t limit)
+{
+    print_top_os_callers_prefix(tbl, total, os_total,
+                                "Y2KBOX-PROF-OS-CALLER", limit);
 }
 
 typedef struct JitPcBucket {
@@ -1087,9 +1269,9 @@ static size_t vcpu_profile_read_ram_bytes(uint64_t phys_addr,
     return copied;
 }
 
-static void print_top_jit(GHashTable *tbl, uint32_t jit_total,
-                          uint32_t all_total, const char *phase_tag,
-                          size_t limit)
+static void print_top_jit_prefix(GHashTable *tbl, uint32_t jit_total,
+                                 uint32_t all_total, const char *prefix,
+                                 const char *phase_tag, size_t limit)
 {
     GHashTableIter iter;
     gpointer key, val;
@@ -1110,20 +1292,130 @@ static void print_top_jit(GHashTable *tbl, uint32_t jit_total,
         n = limit;
     }
     for (i = 0; i < n; i++) {
-        y2kbox_diag_log_printf_guaranteed(
-                "Y2KBOX-PROF-JIT phase=%s rank=%zu samples=%" PRIu32
-                " pct_jit=%.2f%% pct_all=%.2f%% cpl=%u guest_pc=0x%08"
-                PRIx32 " tb_pc=0x%08" PRIx32 " tb_size=%u icount=%u"
-                " xpage=%" PRIu32 " cflags=0x%" PRIx32 "\n",
-                phase_tag, i + 1, arr[i].count,
-                100.0 * (double)arr[i].count / (double)jit_total,
-                100.0 * (double)arr[i].count / (double)all_total,
-                (unsigned)arr[i].cpl, arr[i].guest_pc,
-                arr[i].tb_pc, (unsigned)arr[i].tb_size,
-                (unsigned)arr[i].tb_icount, arr[i].xpage_count,
-                arr[i].tb_cflags);
+        if (phase_tag) {
+            y2kbox_diag_log_printf_guaranteed(
+                    "%s phase=%s rank=%zu samples=%" PRIu32
+                    " pct_jit=%.2f%% pct_all=%.2f%% cpl=%u guest_pc=0x%08"
+                    PRIx32 " tb_pc=0x%08" PRIx32 " tb_size=%u icount=%u"
+                    " xpage=%" PRIu32 " cflags=0x%" PRIx32 "\n",
+                    prefix, phase_tag, i + 1, arr[i].count,
+                    100.0 * (double)arr[i].count / (double)jit_total,
+                    100.0 * (double)arr[i].count / (double)all_total,
+                    (unsigned)arr[i].cpl, arr[i].guest_pc,
+                    arr[i].tb_pc, (unsigned)arr[i].tb_size,
+                    (unsigned)arr[i].tb_icount, arr[i].xpage_count,
+                    arr[i].tb_cflags);
+        } else {
+            y2kbox_diag_log_printf_guaranteed(
+                    "%s rank=%zu samples=%" PRIu32
+                    " pct_jit=%.2f%% pct_hitch=%.2f%% cpl=%u guest_pc=0x%08"
+                    PRIx32 " tb_pc=0x%08" PRIx32 " tb_size=%u icount=%u"
+                    " xpage=%" PRIu32 " cflags=0x%" PRIx32 "\n",
+                    prefix, i + 1, arr[i].count,
+                    100.0 * (double)arr[i].count / (double)jit_total,
+                    100.0 * (double)arr[i].count / (double)all_total,
+                    (unsigned)arr[i].cpl, arr[i].guest_pc,
+                    arr[i].tb_pc, (unsigned)arr[i].tb_size,
+                    (unsigned)arr[i].tb_icount, arr[i].xpage_count,
+                    arr[i].tb_cflags);
+        }
     }
     g_free(arr);
+}
+
+static void print_top_jit(GHashTable *tbl, uint32_t jit_total,
+                          uint32_t all_total, const char *phase_tag,
+                          size_t limit)
+{
+    print_top_jit_prefix(tbl, jit_total, all_total, "Y2KBOX-PROF-JIT",
+                         phase_tag, limit);
+}
+
+typedef struct GuestRegionBucket {
+    uint64_t key; /* ((uint64_t)cpl << 32) | (guest_pc & ~0xffffU) */
+    uint32_t region_base;
+    uint32_t min_pc;
+    uint32_t max_pc;
+    uint32_t unique_pcs;
+    uint32_t count;
+    uint8_t cpl;
+} GuestRegionBucket;
+
+static int guest_region_cmp_desc(const void *a, const void *b)
+{
+    const GuestRegionBucket *ra = a;
+    const GuestRegionBucket *rb = b;
+    if (ra->count != rb->count) {
+        return (ra->count > rb->count) ? -1 : 1;
+    }
+    return (ra->region_base < rb->region_base) ? -1 : 1;
+}
+
+static void print_top_hitch_regions(GHashTable *jit_tbl, uint32_t jit_total,
+                                    uint32_t hitch_total, size_t limit)
+{
+    GHashTable *regions;
+    GHashTableIter iter;
+    gpointer key, val;
+    size_t n, i = 0;
+    GuestRegionBucket *arr;
+
+    if (!jit_tbl || jit_total == 0 || hitch_total == 0) {
+        return;
+    }
+    regions = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
+    g_hash_table_iter_init(&iter, jit_tbl);
+    while (g_hash_table_iter_next(&iter, &key, &val)) {
+        const JitPcBucket *jb = val;
+        uint32_t base = jb->guest_pc & ~0xffffU;
+        uint64_t rk = ((uint64_t)jb->cpl << 32) | (uint64_t)base;
+        GuestRegionBucket *rb = g_hash_table_lookup(regions, &rk);
+        if (!rb) {
+            rb = g_new0(GuestRegionBucket, 1);
+            rb->key = rk;
+            rb->region_base = base;
+            rb->min_pc = jb->guest_pc;
+            rb->max_pc = jb->guest_pc;
+            rb->cpl = jb->cpl;
+            g_hash_table_insert(regions, &rb->key, rb);
+        }
+        if (jb->guest_pc < rb->min_pc) {
+            rb->min_pc = jb->guest_pc;
+        }
+        if (jb->guest_pc > rb->max_pc) {
+            rb->max_pc = jb->guest_pc;
+        }
+        rb->unique_pcs++;
+        rb->count += jb->count;
+    }
+    n = g_hash_table_size(regions);
+    if (n > 0) {
+        arr = g_new(GuestRegionBucket, n);
+        g_hash_table_iter_init(&iter, regions);
+        while (g_hash_table_iter_next(&iter, &key, &val)) {
+            arr[i++] = *(const GuestRegionBucket *)val;
+        }
+        qsort(arr, n, sizeof(GuestRegionBucket), guest_region_cmp_desc);
+        if (n > limit) {
+            n = limit;
+        }
+        for (i = 0; i < n; i++) {
+            y2kbox_diag_log_printf_guaranteed(
+                    "Y2KBOX-PROF-HITCH-REGION rank=%zu samples=%" PRIu32
+                    " pct_jit=%.2f%% pct_hitch=%.2f%% cpl=%u"
+                    " region=0x%08" PRIx32 "..0x%08" PRIx32
+                    " unique_pcs=%" PRIu32 " pc_span=0x%08" PRIx32
+                    "..0x%08" PRIx32 "\n",
+                    i + 1, arr[i].count,
+                    100.0 * (double)arr[i].count / (double)jit_total,
+                    100.0 * (double)arr[i].count / (double)hitch_total,
+                    (unsigned)arr[i].cpl, arr[i].region_base,
+                    arr[i].region_base + 0xffffU, arr[i].unique_pcs,
+                    arr[i].min_pc, arr[i].max_pc);
+        }
+        g_free(arr);
+    }
+    g_hash_table_destroy(regions);
 }
 
 static void print_jit_sec_line(uint32_t sec, uint32_t sec_jit, GHashTable *tbl)
@@ -1201,20 +1493,26 @@ static void *vcpu_profile_thread_fn(void *arg)
         uint64_t stack_snap[VCPU_PROF_STACK_SCAN_WORDS];
         size_t stack_words = 0;
         uint64_t tb_phys_pc = UINT64_MAX;
+        const char *tramp_name = NULL;
         uint32_t guest_pc = 0;
         uint32_t tb_pc = 0;
         uint32_t tb_cflags_val = 0;
         uint16_t tb_size = 0;
         uint16_t tb_icount = 0;
         uint8_t in_jit = 0;
+        uint8_t in_tramp = 0;
         uint8_t caller_in_jit = 0;
         uint8_t cpl = 3;
         uint8_t halted;
         uint8_t tb_valid = 0;
         uint8_t tb_cross_page = 0;
         int64_t now_us;
+        int64_t elapsed_us;
+        uint32_t ts_100us;
         uint32_t sec;
         uint32_t frame;
+        uint32_t async_frame;
+        const void *rip_rw;
 
         Sleep(1);
         if (!qatomic_read(&st->running)) {
@@ -1222,20 +1520,23 @@ static void *vcpu_profile_thread_fn(void *arg)
         }
 
         now_us = g_get_monotonic_time();
-        sec = (now_us > st->start_us)
-                  ? (uint32_t)((now_us - st->start_us) / 1000000LL)
-                  : 0;
+        elapsed_us = (now_us > st->start_us) ? (now_us - st->start_us) : 0;
+        ts_100us = (uint32_t)MIN(elapsed_us / 100LL, (int64_t)UINT32_MAX);
+        sec = (uint32_t)(elapsed_us / 1000000LL);
         if (sec >= VCPU_PROF_MAX_SECS) {
             st->timeline_cap_hit = true;
             sec = VCPU_PROF_MAX_SECS - 1;
         }
         vcpu_profile_tcg_snapshot(st, sec, false);
+        vcpu_profile_record_slice(st, ts_100us, false);
         if (st->sample_count >= VCPU_PROF_MAX_SAMPLES) {
             st->sample_cap_hit = true;
             continue;
         }
         frame = (uint32_t)qemu_perf_stats_get_count(
             QEMU_PERF_VMVGA_SCREEN_TARGET_PRESENT);
+        async_frame = (uint32_t)qemu_perf_stats_get_count(
+            QEMU_PERF_VMVGA_SCREEN_TARGET_ASYNC_SUBMIT);
         halted = qatomic_read(&st->cpu->halted) ? 1 : 0;
 
         /*
@@ -1250,16 +1551,24 @@ static void *vcpu_profile_thread_fn(void *arg)
             ok = GetThreadContext(st->vcpu_handle, &ctx);
             if (ok && st->vcpu_tib != NULL) {
                 uint64_t sample_rip = (uint64_t)ctx.Rip;
-                if (!(sample_rip >= st->exe_base && sample_rip < st->exe_end) &&
-                    !in_code_gen_buffer((const void *)(uintptr_t)(
-                        sample_rip - tcg_splitwx_diff))) {
+                const void *sample_rw = (const void *)(uintptr_t)(
+                    sample_rip - tcg_splitwx_diff);
+                bool in_cgb = in_code_gen_buffer(sample_rw);
+                bool in_prol = in_cgb && in_code_gen_prologue(sample_rw);
+                if ((!in_cgb &&
+                     !(sample_rip >= st->exe_base &&
+                       sample_rip < st->exe_end)) ||
+                    in_prol) {
                     uintptr_t rsp = (uintptr_t)ctx.Rsp;
                     uintptr_t sbase = (uintptr_t)st->vcpu_tib->StackBase;
                     uintptr_t slimit = (uintptr_t)st->vcpu_tib->StackLimit;
                     if ((rsp & 7U) == 0 && rsp >= slimit && rsp < sbase) {
+                        size_t cap = in_prol
+                            ? (VCPU_PROF_PROLOGUE_SCAN_WORDS * sizeof(uint64_t))
+                            : sizeof(stack_snap);
                         size_t bytes = sbase - rsp;
-                        if (bytes > sizeof(stack_snap)) {
-                            bytes = sizeof(stack_snap);
+                        if (bytes > cap) {
+                            bytes = cap;
                         }
                         stack_words = bytes / sizeof(uint64_t);
                         if (stack_words > 0) {
@@ -1280,7 +1589,67 @@ static void *vcpu_profile_thread_fn(void *arg)
             continue;
         }
 
-        if (stack_words > 0) {
+        rip_rw = (const void *)(uintptr_t)(rip - tcg_splitwx_diff);
+        if (in_code_gen_buffer(rip_rw)) {
+            in_jit = 1;
+            if (in_code_gen_prologue(rip_rw)) {
+                in_tramp = 1;
+                tramp_name = tcg_x86_trampoline_name(
+                    (const void *)(uintptr_t)rip);
+                if (stack_words > 0) {
+                    WITH_RCU_READ_LOCK_GUARD() {
+                        size_t wi;
+                        for (wi = 0; wi < stack_words; wi++) {
+                            uint64_t w = stack_snap[wi];
+                            const void *w_rw = (const void *)(uintptr_t)(
+                                w - tcg_splitwx_diff);
+                            if (in_code_gen_buffer(w_rw) &&
+                                !in_code_gen_prologue(w_rw)) {
+                                TranslationBlock *tb =
+                                    tcg_tb_lookup((uintptr_t)w);
+                                if (tb) {
+                                    tb_page_addr_t p0 = tb_page_addr0(tb);
+                                    tb_page_addr_t p1 = tb_page_addr1(tb);
+                                    cpl = (uint8_t)(tb->flags & 3U);
+                                    tb_pc = (uint32_t)tb->pc;
+                                    tb_cflags_val = tb_cflags(tb);
+                                    tb_size = tb->size;
+                                    tb_icount = tb->icount;
+                                    tb_phys_pc = (p0 != (tb_page_addr_t)-1)
+                                                     ? (uint64_t)p0
+                                                     : UINT64_MAX;
+                                    tb_cross_page =
+                                        (p1 != (tb_page_addr_t)-1) ? 1 : 0;
+                                    tb_valid = 1;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                WITH_RCU_READ_LOCK_GUARD() {
+                    TranslationBlock *tb = tcg_tb_lookup((uintptr_t)rip);
+                    if (tb) {
+                        tb_page_addr_t p0 = tb_page_addr0(tb);
+                        tb_page_addr_t p1 = tb_page_addr1(tb);
+                        cpl = (uint8_t)(tb->flags & 3U);
+                        tb_pc = (uint32_t)tb->pc;
+                        tb_cflags_val = tb_cflags(tb);
+                        tb_size = tb->size;
+                        tb_icount = tb->icount;
+                        tb_phys_pc = (p0 != (tb_page_addr_t)-1)
+                                         ? (uint64_t)p0
+                                         : UINT64_MAX;
+                        tb_cross_page = (p1 != (tb_page_addr_t)-1) ? 1 : 0;
+                        tb_valid = 1;
+                    }
+                }
+            }
+            if (st->cpu->cc && st->cpu->cc->get_pc) {
+                guest_pc = (uint32_t)st->cpu->cc->get_pc(st->cpu);
+            }
+        } else if (stack_words > 0) {
             size_t wi;
             for (wi = 0; wi < stack_words; wi++) {
                 uint64_t w = stack_snap[wi];
@@ -1300,42 +1669,22 @@ static void *vcpu_profile_thread_fn(void *arg)
             }
         }
 
-        if (in_code_gen_buffer((const void *)(uintptr_t)(rip - tcg_splitwx_diff))) {
-            in_jit = 1;
-            WITH_RCU_READ_LOCK_GUARD() {
-                TranslationBlock *tb = tcg_tb_lookup((uintptr_t)rip);
-                if (tb) {
-                    tb_page_addr_t p0 = tb_page_addr0(tb);
-                    tb_page_addr_t p1 = tb_page_addr1(tb);
-                    cpl = (uint8_t)(tb->flags & 3U);
-                    tb_pc = (uint32_t)tb->pc;
-                    tb_cflags_val = tb_cflags(tb);
-                    tb_size = tb->size;
-                    tb_icount = tb->icount;
-                    tb_phys_pc = (p0 != (tb_page_addr_t)-1)
-                                     ? (uint64_t)p0
-                                     : UINT64_MAX;
-                    tb_cross_page = (p1 != (tb_page_addr_t)-1) ? 1 : 0;
-                    tb_valid = 1;
-                }
-            }
-            if (st->cpu->cc && st->cpu->cc->get_pc) {
-                guest_pc = (uint32_t)st->cpu->cc->get_pc(st->cpu);
-            }
-        }
-
         VcpuProfSample *s = &st->samples[st->sample_count++];
         s->rip = rip;
         s->caller_rip = caller_rip;
         s->tb_phys_pc = tb_phys_pc;
+        s->tramp_name = tramp_name;
+        s->ts_100us = ts_100us;
         s->guest_pc = guest_pc;
         s->tb_pc = tb_pc;
         s->tb_cflags = tb_cflags_val;
         s->frame = frame;
+        s->async_frame = async_frame;
         s->sec = (uint16_t)sec;
         s->tb_size = tb_size;
         s->tb_icount = tb_icount;
         s->in_jit = in_jit;
+        s->in_tramp = in_tramp;
         s->caller_in_jit = caller_in_jit;
         s->cpl = cpl;
         s->halted = halted;
@@ -1366,8 +1715,10 @@ typedef struct SecSummary {
     GHashTable *jit_pcs;
 } SecSummary;
 
-static void print_top_jit_bytes(GHashTable *all_jit, const SecSummary *secs,
-                                uint32_t max_sec, size_t top_limit)
+static void print_top_jit_bytes_prefix(GHashTable *all_jit,
+                                       const SecSummary *secs,
+                                       uint32_t max_sec, size_t top_limit,
+                                       const char *prefix)
 {
     JitPcBucket picked[VCPU_PROF_JIT_BYTES_MAX_ENTRIES];
     size_t picked_count = 0;
@@ -1395,31 +1746,33 @@ static void print_top_jit_bytes(GHashTable *all_jit, const SecSummary *secs,
     }
 
     /* Also include the #1 hot PC of each second (deduplicated) for spike secs. */
-    for (sec = 0; sec <= max_sec &&
-                  picked_count < VCPU_PROF_JIT_BYTES_MAX_ENTRIES; sec++) {
-        const JitPcBucket *best = NULL;
-        bool dup = false;
-        if (!secs[sec].jit_pcs || g_hash_table_size(secs[sec].jit_pcs) == 0) {
-            continue;
-        }
-        g_hash_table_iter_init(&iter, secs[sec].jit_pcs);
-        while (g_hash_table_iter_next(&iter, &key, &val)) {
-            const JitPcBucket *b = val;
-            if (!best || b->count > best->count) {
-                best = b;
+    if (secs) {
+        for (sec = 0; sec <= max_sec &&
+                      picked_count < VCPU_PROF_JIT_BYTES_MAX_ENTRIES; sec++) {
+            const JitPcBucket *best = NULL;
+            bool dup = false;
+            if (!secs[sec].jit_pcs || g_hash_table_size(secs[sec].jit_pcs) == 0) {
+                continue;
             }
-        }
-        if (!best || !best->tb_valid || best->tb_phys_pc == UINT64_MAX) {
-            continue;
-        }
-        for (i = 0; i < picked_count; i++) {
-            if (picked[i].tb_phys_pc == best->tb_phys_pc) {
-                dup = true;
-                break;
+            g_hash_table_iter_init(&iter, secs[sec].jit_pcs);
+            while (g_hash_table_iter_next(&iter, &key, &val)) {
+                const JitPcBucket *b = val;
+                if (!best || b->count > best->count) {
+                    best = b;
+                }
             }
-        }
-        if (!dup) {
-            picked[picked_count++] = *best;
+            if (!best || !best->tb_valid || best->tb_phys_pc == UINT64_MAX) {
+                continue;
+            }
+            for (i = 0; i < picked_count; i++) {
+                if (picked[i].tb_phys_pc == best->tb_phys_pc) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                picked[picked_count++] = *best;
+            }
         }
     }
 
@@ -1436,15 +1789,273 @@ static void print_top_jit_bytes(GHashTable *all_jit, const SecSummary *secs,
         }
         hex[got * 2U] = '\0';
         y2kbox_diag_log_printf_guaranteed(
-                "Y2KBOX-PROF-JIT-BYTES rank=%zu cpl=%u guest_pc=0x%08" PRIx32
+                "%s rank=%zu cpl=%u guest_pc=0x%08" PRIx32
                 " tb_pc=0x%08" PRIx32 " phys=0x%08" PRIx64
                 " tb_size=%u icount=%u cflags=0x%" PRIx32
                 " len=%zu bytes=%s\n",
-                i + 1, (unsigned)picked[i].cpl, picked[i].guest_pc,
+                prefix, i + 1, (unsigned)picked[i].cpl, picked[i].guest_pc,
                 picked[i].tb_pc, picked[i].tb_phys_pc,
                 (unsigned)picked[i].tb_size, (unsigned)picked[i].tb_icount,
                 picked[i].tb_cflags, got, got > 0 ? hex : "none");
     }
+}
+
+static void print_top_jit_bytes(GHashTable *all_jit, const SecSummary *secs,
+                                uint32_t max_sec, size_t top_limit)
+{
+    print_top_jit_bytes_prefix(all_jit, secs, max_sec, top_limit,
+                               "Y2KBOX-PROF-JIT-BYTES");
+}
+
+static inline uint32_t vcpu_prof_sample_frame(const VcpuProfSample *s,
+                                              bool use_async)
+{
+    return use_async ? s->async_frame : s->frame;
+}
+
+static int u32_cmp_asc(const void *a, const void *b)
+{
+    uint32_t ua = *(const uint32_t *)a;
+    uint32_t ub = *(const uint32_t *)b;
+    return (ua > ub) - (ua < ub);
+}
+
+static void vcpu_profile_report_hitch(const VcpuProfState *st,
+                                      const PeSymTable *pe,
+                                      const VcpuDbgHelp *dh,
+                                      GHashTable *rip_cache,
+                                      bool use_async_frame)
+{
+    uint32_t n = st->sample_count;
+    uint32_t i;
+    uint32_t *gaps;
+    uint32_t gap_count = 0;
+    uint32_t prev_f = 0;
+    uint32_t prev_trans_idx = 0;
+    bool have_trans = false;
+    uint32_t max_gap = 0, second_gap = 0;
+    uint32_t h_start = 0, h_end = 0;
+    uint32_t total_frames = 0;
+    const char *frame_src = use_async_frame ? "async_submit" : "present";
+    double p50_ms = 0.0;
+
+    if (n < 2) {
+        return;
+    }
+    {
+        uint32_t f0 = vcpu_prof_sample_frame(&st->samples[0], use_async_frame);
+        uint32_t f1 = vcpu_prof_sample_frame(&st->samples[n - 1], use_async_frame);
+        total_frames = (f1 >= f0) ? (f1 - f0) : 0;
+    }
+
+    gaps = g_new(uint32_t, n);
+    prev_f = vcpu_prof_sample_frame(&st->samples[0], use_async_frame);
+    for (i = 1; i < n; i++) {
+        uint32_t cur_f = vcpu_prof_sample_frame(&st->samples[i], use_async_frame);
+        if (cur_f > prev_f) {
+            if (have_trans) {
+                uint32_t t0 = st->samples[prev_trans_idx].ts_100us;
+                uint32_t t1 = st->samples[i].ts_100us;
+                uint32_t gap = (t1 >= t0) ? (t1 - t0) : 0;
+                gaps[gap_count++] = gap;
+                if (gap > max_gap) {
+                    second_gap = max_gap;
+                    max_gap = gap;
+                    h_start = prev_trans_idx;
+                    h_end = i;
+                } else if (gap > second_gap) {
+                    second_gap = gap;
+                }
+            }
+            prev_trans_idx = i;
+            have_trans = true;
+            prev_f = cur_f;
+        }
+    }
+    if (gap_count > 0) {
+        qsort(gaps, gap_count, sizeof(uint32_t), u32_cmp_asc);
+        p50_ms = (double)gaps[gap_count / 2] / 10.0;
+    }
+    g_free(gaps);
+
+    if (gap_count == 0 || max_gap < VCPU_PROF_HITCH_MIN_100US ||
+        h_end <= h_start) {
+        y2kbox_diag_log_printf_guaranteed(
+                "Y2KBOX-PROF-HITCH status=none max_gap_ms=%.1f"
+                " p50_ms=%.1f frame_src=%s frames=%" PRIu32 "\n",
+                (double)max_gap / 10.0, p50_ms, frame_src, total_frames);
+        return;
+    }
+
+    GHashTable *h_syms = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                               NULL, g_free);
+    GHashTable *h_os_callers = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                     NULL, g_free);
+    GHashTable *h_jit = g_hash_table_new_full(g_int64_hash, g_int64_equal,
+                                              NULL, g_free);
+    uint32_t h_samples = 0, h_jit_cnt = 0, h_cpl0 = 0, h_cpl3 = 0;
+    uint32_t h_tramp = 0, h_qemuc = 0, h_os = 0, h_halted = 0;
+    uint32_t h_start_100us = st->samples[h_start].ts_100us;
+    uint32_t h_end_100us = st->samples[h_end].ts_100us;
+
+    for (i = h_start; i <= h_end; i++) {
+        const VcpuProfSample *s = &st->samples[i];
+        h_samples++;
+        if (s->halted) {
+            h_halted++;
+        }
+        if (s->in_jit) {
+            const char *sym_name;
+            const char *mod_name;
+            h_jit_cnt++;
+            if (s->cpl == 0) {
+                h_cpl0++;
+            } else {
+                h_cpl3++;
+            }
+            if (s->in_tramp) {
+                h_tramp++;
+                sym_name = s->tramp_name ? s->tramp_name : "[TCG_PROLOGUE]";
+                mod_name = "tcg-tramp";
+            } else {
+                sym_name = (s->cpl == 0) ? "[TCG_JIT_CPL0]" : "[TCG_JIT_CPL3]";
+                mod_name = "tcg-jit";
+            }
+            sym_bucket_add(h_syms, sym_name, mod_name, 0);
+            jit_bucket_add(h_jit, s);
+        } else {
+            uint64_t key_rip = s->rip;
+            ResolvedSym *rs = g_hash_table_lookup(rip_cache, &key_rip);
+            if (!rs) {
+                uint64_t *k = g_new(uint64_t, 1);
+                *k = key_rip;
+                rs = g_new0(ResolvedSym, 1);
+                resolve_host_rip(pe, dh, key_rip, rs);
+                g_hash_table_insert(rip_cache, k, rs);
+            }
+            if (rs->is_exe) {
+                h_qemuc++;
+            } else {
+                h_os++;
+                if (s->caller_rip != 0) {
+                    char call_key[VCPU_PROF_OS_CALLER_KEY_LEN];
+                    if (s->caller_in_jit) {
+                        snprintf(call_key, sizeof(call_key),
+                                 "%.40s!%.80s<-TCG_JIT", rs->mod, rs->sym);
+                    } else {
+                        uint64_t key_caller = s->caller_rip;
+                        ResolvedSym *crs = g_hash_table_lookup(
+                            rip_cache, &key_caller);
+                        if (!crs) {
+                            uint64_t *ck = g_new(uint64_t, 1);
+                            *ck = key_caller;
+                            crs = g_new0(ResolvedSym, 1);
+                            resolve_host_rip(pe, dh, key_caller, crs);
+                            g_hash_table_insert(rip_cache, ck, crs);
+                        }
+                        if (crs->is_exe) {
+                            snprintf(call_key, sizeof(call_key),
+                                     "%.40s!%.80s<-%.80s",
+                                     rs->mod, rs->sym, crs->sym);
+                        } else {
+                            snprintf(call_key, sizeof(call_key),
+                                     "%.40s!%.72s<-%.40s!%.72s",
+                                     rs->mod, rs->sym, crs->mod, crs->sym);
+                        }
+                    }
+                    os_caller_bucket_add(h_os_callers, call_key);
+                }
+            }
+            sym_bucket_add(h_syms, rs->sym, rs->mod, rs->rva);
+        }
+    }
+
+    y2kbox_diag_log_printf_guaranteed(
+            "Y2KBOX-PROF-HITCH gap_ms=%.1f start_ms=%.1f end_ms=%.1f"
+            " sec=%u samples=%" PRIu32 " jit=%" PRIu32 "(%.1f%%)"
+            " cpl0=%" PRIu32 "(%.1f%%) cpl3=%" PRIu32 "(%.1f%%)"
+            " tramp=%" PRIu32 "(%.1f%%) qemu_c=%" PRIu32 "(%.1f%%)"
+            " os=%" PRIu32 "(%.1f%%) halted=%" PRIu32 "(%.1f%%)"
+            " frame_src=%s frames=%" PRIu32 " p50_ms=%.1f"
+            " second_gap_ms=%.1f\n",
+            (double)max_gap / 10.0, (double)h_start_100us / 10.0,
+            (double)h_end_100us / 10.0, (unsigned)st->samples[h_start].sec,
+            h_samples,
+            h_jit_cnt, 100.0 * (double)h_jit_cnt / (double)h_samples,
+            h_cpl0, 100.0 * (double)h_cpl0 / (double)h_samples,
+            h_cpl3, 100.0 * (double)h_cpl3 / (double)h_samples,
+            h_tramp, 100.0 * (double)h_tramp / (double)h_samples,
+            h_qemuc, 100.0 * (double)h_qemuc / (double)h_samples,
+            h_os, 100.0 * (double)h_os / (double)h_samples,
+            h_halted, 100.0 * (double)h_halted / (double)h_samples,
+            frame_src, total_frames, p50_ms, (double)second_gap / 10.0);
+
+    if (st->slices && st->slice_count >= 2) {
+        uint32_t s0 = 0, s1 = st->slice_count - 1;
+        uint32_t exc_delta[VCPU_PROF_EXC_SLOTS];
+        char exc_buf[256];
+        uint32_t exc_total = 0;
+        const VcpuProfSlice *a, *b;
+
+        for (i = 0; i < st->slice_count; i++) {
+            if (st->slices[i].ts_100us <= h_start_100us) {
+                s0 = i;
+            }
+            if (st->slices[i].ts_100us >= h_end_100us) {
+                s1 = i;
+                break;
+            }
+        }
+        if (s1 < s0) {
+            s1 = st->slice_count - 1;
+        }
+        a = &st->slices[s0];
+        b = &st->slices[s1];
+        for (i = 0; i < VCPU_PROF_EXC_SLOTS; i++) {
+            exc_delta[i] = b->exc[i] - a->exc[i];
+        }
+        vcpu_profile_format_exc_top(exc_delta, exc_buf, sizeof(exc_buf),
+                                    &exc_total, 6);
+        y2kbox_diag_log_printf_guaranteed(
+                "Y2KBOX-PROF-HITCH-TCG slice_ms=%.1f..%.1f"
+                " tb_gen=%" PRIu64 " tb_exec_loops=%" PRIu64
+                " tb_exec_work=%" PRIu64 " cpu_exception=%" PRIu64
+                " cpu_interrupt=%" PRIu64 " tlb_fill=%" PRIu64
+                " mmio_bql_wait=%" PRIu64 " pio_in=%" PRIu64
+                " pio_out=%" PRIu64 " xpage=%" PRIu64
+                " exit_req=%" PRIu64 " unlinked=%" PRIu64
+                " longjmp=%" PRIu64 " inv_reject=%" PRIu64
+                " inv_lock=%" PRIu64 " inv_hit=%" PRIu64
+                " smc_self=%" PRIu64 " exc_total=%" PRIu32 " exc_top=%s\n",
+                (double)a->ts_100us / 10.0, (double)b->ts_100us / 10.0,
+                b->tcg[0] - a->tcg[0], b->tcg[1] - a->tcg[1],
+                b->tcg_exec_work - a->tcg_exec_work,
+                b->tcg[2] - a->tcg[2], b->tcg[3] - a->tcg[3],
+                b->tcg[4] - a->tcg[4], b->tcg[5] - a->tcg[5],
+                b->tcg[6] - a->tcg[6], b->tcg[7] - a->tcg[7],
+                b->tcg_exit[0] - a->tcg_exit[0],
+                b->tcg_exit[1] - a->tcg_exit[1],
+                b->tcg_exit[2] - a->tcg_exit[2],
+                b->tcg_exit[3] - a->tcg_exit[3],
+                b->tcg_exit[4] - a->tcg_exit[4],
+                b->tcg_exit[5] - a->tcg_exit[5],
+                b->tcg_exit[6] - a->tcg_exit[6],
+                b->tcg_exit[7] - a->tcg_exit[7],
+                exc_total, exc_buf);
+    }
+
+    print_top_buckets(h_syms, h_samples, "Y2KBOX-PROF-HITCH-TOP", NULL, 25);
+    print_top_os_callers_prefix(h_os_callers, h_samples, h_os,
+                                "Y2KBOX-PROF-HITCH-OS", 10);
+    print_top_hitch_regions(h_jit, h_jit_cnt, h_samples, 15);
+    print_top_jit_prefix(h_jit, h_jit_cnt, h_samples,
+                         "Y2KBOX-PROF-HITCH-JIT", NULL, 15);
+    print_top_jit_bytes_prefix(h_jit, NULL, 0, 10,
+                               "Y2KBOX-PROF-HITCH-JIT-BYTES");
+
+    g_hash_table_destroy(h_jit);
+    g_hash_table_destroy(h_os_callers);
+    g_hash_table_destroy(h_syms);
 }
 
 static void vcpu_profile_report(VcpuProfState *st)
@@ -1453,7 +2064,9 @@ static void vcpu_profile_report(VcpuProfState *st)
     VcpuDbgHelp dh;
     uint32_t i, n = st->sample_count;
     uint32_t total_jit = 0, total_jit_cpl0 = 0, total_jit_cpl3 = 0;
+    uint32_t total_tramp = 0;
     uint32_t total_qemu_c = 0, total_os = 0, total_halted = 0;
+    bool use_async_frame = false;
     uint32_t host_pe_symbols = 0, host_dbghelp_symbols = 0;
     uint32_t host_unresolved = 0, jit_guest_pc_zero = 0;
     uint32_t max_sec = 0;
@@ -1521,15 +2134,24 @@ static void vcpu_profile_report(VcpuProfState *st)
     all_jit = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
     lo_jit = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, g_free);
 
+    {
+        uint32_t p_delta = (st->samples[n - 1].frame >= st->samples[0].frame)
+            ? (st->samples[n - 1].frame - st->samples[0].frame) : 0;
+        uint32_t a_delta = (st->samples[n - 1].async_frame >= st->samples[0].async_frame)
+            ? (st->samples[n - 1].async_frame - st->samples[0].async_frame) : 0;
+        use_async_frame = (a_delta > p_delta);
+    }
+
     /* First pass: compute per-second frame deltas so we know high vs low FPS. */
     for (i = 0; i < n; i++) {
         const VcpuProfSample *s = &st->samples[i];
         SecSummary *ss = &secs[s->sec];
-        if (s->frame < ss->frame_min) {
-            ss->frame_min = s->frame;
+        uint32_t sf = vcpu_prof_sample_frame(s, use_async_frame);
+        if (sf < ss->frame_min) {
+            ss->frame_min = sf;
         }
-        if (s->frame > ss->frame_max) {
-            ss->frame_max = s->frame;
+        if (sf > ss->frame_max) {
+            ss->frame_max = sf;
         }
     }
     for (i = 0; i <= max_sec; i++) {
@@ -1560,8 +2182,17 @@ static void vcpu_profile_report(VcpuProfState *st)
         }
 
         if (s->in_jit) {
-            const char *jit_sym = (s->cpl == 0) ? "[TCG_JIT_CPL0]"
-                                                : "[TCG_JIT_CPL3]";
+            const char *jit_sym;
+            const char *jit_mod;
+            if (s->in_tramp) {
+                total_tramp++;
+                jit_sym = s->tramp_name ? s->tramp_name : "[TCG_PROLOGUE]";
+                jit_mod = "tcg-tramp";
+            } else {
+                jit_sym = (s->cpl == 0) ? "[TCG_JIT_CPL0]"
+                                        : "[TCG_JIT_CPL3]";
+                jit_mod = "tcg-jit";
+            }
             total_jit++;
             ss->jit++;
             if (s->guest_pc == 0) {
@@ -1580,14 +2211,14 @@ static void vcpu_profile_report(VcpuProfState *st)
             }
             if (is_hi) {
                 hi_jit++;
-                sym_bucket_add(hi_syms, jit_sym, "tcg-jit", 0);
+                sym_bucket_add(hi_syms, jit_sym, jit_mod, 0);
             } else if (is_lo) {
                 lo_jit_cnt++;
-                sym_bucket_add(lo_syms, jit_sym, "tcg-jit", 0);
+                sym_bucket_add(lo_syms, jit_sym, jit_mod, 0);
                 jit_bucket_add(lo_jit, s);
             }
-            sym_bucket_add(all_syms, jit_sym, "tcg-jit", 0);
-            sym_bucket_add(ss->syms, jit_sym, "tcg-jit", 0);
+            sym_bucket_add(all_syms, jit_sym, jit_mod, 0);
+            sym_bucket_add(ss->syms, jit_sym, jit_mod, 0);
             jit_bucket_add(all_jit, s);
             jit_bucket_add(ss->jit_pcs, s);
         } else {
@@ -1684,7 +2315,8 @@ static void vcpu_profile_report(VcpuProfState *st)
             " host_unresolved=%" PRIu32 " jit_guest_pc_zero=%" PRIu32
             " sample_cap=%u sample_cap_hit=%u timeline_cap_secs=%u"
             " timeline_cap_hit=%u sampled_sec_max=%" PRIu32
-            " pe_syms=%zu self_check=%s dbghelp=%d\n",
+            " pe_syms=%zu self_check=%s dbghelp=%d"
+            " tramp=%" PRIu32 "(%.1f%%) frame_src=%s\n",
             n, dur_ms,
             total_jit, 100.0 * total_jit / n,
             total_jit_cpl0, 100.0 * total_jit_cpl0 / n,
@@ -1696,7 +2328,9 @@ static void vcpu_profile_report(VcpuProfState *st)
             jit_guest_pc_zero,
             VCPU_PROF_MAX_SAMPLES, st->sample_cap_hit ? 1 : 0,
             VCPU_PROF_MAX_SECS, st->timeline_cap_hit ? 1 : 0, max_sec,
-            pe.count, pe.self_check, dh.ready ? 1 : 0);
+            pe.count, pe.self_check, dh.ready ? 1 : 0,
+            total_tramp, 100.0 * total_tramp / n,
+            use_async_frame ? "async_submit" : "present");
 
     /* Per-second timeline */
     for (i = 0; i <= max_sec; i++) {
@@ -1783,6 +2417,9 @@ static void vcpu_profile_report(VcpuProfState *st)
     }
     print_top_jit_bytes(all_jit, secs, max_sec, 10);
 
+    /* Isolate longest inter-frame gap (>= 80 ms) with full symbol + PC detail */
+    vcpu_profile_report_hitch(st, &pe, &dh, rip_cache, use_async_frame);
+
     for (i = 0; i <= max_sec; i++) {
         g_hash_table_destroy(secs[i].syms);
         g_hash_table_destroy(secs[i].jit_pcs);
@@ -1859,8 +2496,15 @@ static void vcpu_profile_start(void)
     vcpu_profile_init_exe_ranges(&vcpu_prof);
     vcpu_prof.vcpu_tib = vcpu_profile_query_tib(h);
     vcpu_prof.samples = g_new(VcpuProfSample, VCPU_PROF_MAX_SAMPLES);
+    vcpu_prof.exc_sec = g_new0(VcpuProfExcSec, VCPU_PROF_MAX_SECS);
+    vcpu_prof.slices = g_new0(VcpuProfSlice, VCPU_PROF_MAX_SLICES);
+    vcpu_prof.slice_count = 0;
+    vcpu_prof.next_slice_100us = 0;
     vcpu_prof.sample_count = 0;
+    memset(vcpu_prof_exc_counts, 0, sizeof(vcpu_prof_exc_counts));
+    qatomic_set(&vcpu_prof_exc_active, 1);
     vcpu_prof.start_us = g_get_monotonic_time();
+    vcpu_profile_record_slice(&vcpu_prof, 0, true);
     qatomic_set(&vcpu_prof.running, 1);
     vcpu_prof.active = true;
 
@@ -1888,17 +2532,20 @@ static void vcpu_profile_stop(void)
     }
     vcpu_prof.stop_us = g_get_monotonic_time();
     qatomic_set(&vcpu_prof.running, 0);
+    qatomic_set(&vcpu_prof_exc_active, 0);
     qemu_thread_join(&vcpu_prof.sampler_thread);
     if (vcpu_prof.stop_us - vcpu_prof.start_us >=
         (int64_t)VCPU_PROF_MAX_SECS * 1000000LL) {
         vcpu_prof.timeline_cap_hit = true;
     }
     {
-        uint32_t sec = (vcpu_prof.stop_us > vcpu_prof.start_us)
-                           ? (uint32_t)((vcpu_prof.stop_us -
-                                         vcpu_prof.start_us) / 1000000LL)
-                           : 0;
+        int64_t dur_us = (vcpu_prof.stop_us > vcpu_prof.start_us)
+                             ? (vcpu_prof.stop_us - vcpu_prof.start_us)
+                             : 0;
+        uint32_t sec = (uint32_t)(dur_us / 1000000LL);
+        uint32_t ts_100us = (uint32_t)MIN(dur_us / 100LL, (int64_t)UINT32_MAX);
         vcpu_profile_tcg_snapshot(&vcpu_prof, sec, true);
+        vcpu_profile_record_slice(&vcpu_prof, ts_100us, true);
     }
     if (vcpu_prof.vcpu_handle) {
         CloseHandle(vcpu_prof.vcpu_handle);
@@ -1910,6 +2557,11 @@ static void vcpu_profile_stop(void)
         y2kbox_diag_clock_ticks_to_ns(vcpu_prof.suspend_total_ticks));
     vcpu_profile_report(&vcpu_prof);
 
+    g_free(vcpu_prof.slices);
+    vcpu_prof.slices = NULL;
+    vcpu_prof.slice_count = 0;
+    g_free(vcpu_prof.exc_sec);
+    vcpu_prof.exc_sec = NULL;
     g_free(vcpu_prof.samples);
     vcpu_prof.samples = NULL;
     vcpu_prof.sample_count = 0;
@@ -1923,6 +2575,11 @@ void vcpu_profile_register_hooks(void)
 }
 
 #else
+
+void vcpu_profile_record_exception(int exception_index)
+{
+    (void)exception_index;
+}
 
 void vcpu_profile_register_hooks(void)
 {

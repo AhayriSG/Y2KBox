@@ -4,5 +4,6 @@
 
 void vcpu_profile_register_hooks(void);
 void vcpu_profile_symbol_anchor(void);
+void vcpu_profile_record_exception(int exception_index);
 
 #endif
