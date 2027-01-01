@@ -3413,6 +3413,15 @@ void tcg_optimize(TCGContext *s)
             done = true;
             break;
         default:
+            if (def->flags & TCG_OPF_SIDE_EFFECTS) {
+                /*
+                 * Side-effecting opcodes without dedicated fold_* handlers
+                 * (e.g. target x86_hx87 and x86_hsse_try trampolines) may
+                 * mutate CPU state in memory behind mem_copy's back.
+                 */
+                remove_mem_copy_all(&ctx);
+                ctx.prev_mb = NULL;
+            }
             done = finish_folding(&ctx, op);
             break;
         }
