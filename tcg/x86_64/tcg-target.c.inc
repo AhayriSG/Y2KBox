@@ -4546,11 +4546,10 @@ static void tcg_out_x86_hx87_live_fst_commit(TCGContext *s, TCGReg status,
         tcg_out8(s, 1);
     } else {
         /*
-         * Branchless C1 commit: status is constrained to q (EAX/ECX/EDX/EBX)
-         * and holds 0x10000 | (new_c1 & 0x0200), so its high 8-bit subreg
-         * (AH/CH/DH/BH = ModRM reg status + 4, no REX prefix) is 0x00 or 0x02.
+         * Branchless C1 commit: status is constrained to q (ALL_BYTEL_REGS)
+         * and holds 0x100 | ((new_c1 >> 8) & 0x02), so its low 8-bit subreg
+         * (al..r15b) is exactly 0x00 or 0x02 for every x86-64 GPR.
          */
-        tcg_debug_assert(status <= TCG_REG_EBX);
         /* fstp st(0) */
         tcg_out8(s, 0xdd);
         tcg_out8(s, 0xd8);
@@ -4558,8 +4557,8 @@ static void tcg_out_x86_hx87_live_fst_commit(TCGContext *s, TCGReg status,
         tcg_out_modrm_offset(s, OPC_ARITH_EbIb, ARITH_AND, TCG_AREG0,
                              hx87_live_ofs_fpus + 1);
         tcg_out8(s, 0xfd);
-        /* or byte ptr [rbp + ofs_fpus + 1], ah/ch/dh/bh (no REX) */
-        tcg_out_modrm_offset(s, 0x08, (TCGReg)(status + 4), TCG_AREG0,
+        /* or byte ptr [rbp + ofs_fpus + 1], reg8(status) */
+        tcg_out_modrm_offset(s, 0x08 | P_REXB_R, status, TCG_AREG0,
                              hx87_live_ofs_fpus + 1);
     }
 }

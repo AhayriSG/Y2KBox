@@ -2285,7 +2285,7 @@ static uint8_t *hx87_emit_live_flush(HX87EmitBuf *b,
  * Output: eax/rax = IEEE-754 float32/float64 bits (valid iff edx != 0)
  *         edx = 0 on miss;
  *               1 on hit when !do_pop (host SW.C1 already holds exact new C1);
- *               0x10000 | (new_c1 & 0x0200) on hit when do_pop.
+ *               0x100 | ((new_c1 >> 8) & 0x02) on hit when do_pop.
  */
 static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
                                        const TCGX86Hx87Config *cfg,
@@ -2407,9 +2407,9 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
             hx87_e32(b, (uint32_t)cfg->ofs_hx87_scratch);
         }
         hx87_e8(b, 0xdf); hx87_e8(b, 0xe0); /* fnstsw ax */
-        hx87_e8(b, 0x89); hx87_e8(b, 0xc2); /* mov edx, eax */
-        hx87_e8(b, 0x81); hx87_e8(b, 0xe2); hx87_e32(b, 0x0200U);
-        hx87_e8(b, 0x81); hx87_e8(b, 0xca); hx87_e32(b, 0x10000U);
+        hx87_e8(b, 0x0f); hx87_e8(b, 0xb6); hx87_e8(b, 0xd4); /* movzx edx, ah */
+        hx87_e8(b, 0x83); hx87_e8(b, 0xe2); hx87_e8(b, 0x02); /* and edx, 2 */
+        hx87_e8(b, 0x81); hx87_e8(b, 0xca); hx87_e32(b, 0x100U); /* or edx, 0x100 */
         if (!is_f64) {
             hx87_e8(b, 0x8b); hx87_e8(b, 0x85);
             hx87_e32(b, (uint32_t)cfg->ofs_hx87_scratch);
