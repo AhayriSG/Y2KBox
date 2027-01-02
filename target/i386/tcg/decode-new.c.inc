@@ -294,7 +294,9 @@
 
 #define UNKNOWN_OPCODE ((X86OpEntry) {})
 
+#ifndef X86_MAX_INSN_LENGTH
 #define X86_MAX_INSN_LENGTH 15
+#endif
 
 static uint64_t advance_pc(CPUX86State *env, DisasContext *s, int num_bytes)
 {
@@ -3713,6 +3715,7 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
     }
 
     if (decode.e.has_intercept && unlikely(GUEST(s))) {
+        hx87_live_flush(s);
         gen_helper_svm_check_intercept(tcg_env,
                                        tcg_constant_i32(decode.e.intercept));
     }
@@ -3731,6 +3734,15 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
         }
     }
 
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (s->hx87_live_active && decode.e.gen != gen_x87 &&
+        ((decode.e.special != X86_SPECIAL_NoLoadEA &&
+          (decode.op[0].has_ea || decode.op[1].has_ea || decode.op[2].has_ea)) ||
+         decode.e.gen == gen_PUSH || decode.e.gen == gen_POP)) {
+        hx87_live_sync_meta(s);
+        hx87_live_sync_fpip(s);
+    }
+#endif
     if (decode.e.special != X86_SPECIAL_NoLoadEA &&
         (decode.op[0].has_ea || decode.op[1].has_ea || decode.op[2].has_ea)) {
         gen_lea_modrm(s, &decode);

@@ -43,6 +43,9 @@
 #include "system/tcg.h"
 #include "exec/helper-proto-common.h"
 #include "tcg-accel-ops.h"
+#ifndef CONFIG_USER_ONLY
+#include "vcpu-profile.h"
+#endif
 #include "tb-jmp-cache.h"
 #include "tb-hash.h"
 #include "tb-context.h"
@@ -1095,6 +1098,7 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *excp)
         uint64_t perf_excp_ns =
             qemu_perf_stats_begin(QEMU_PERF_TCG_CPU_EXCEPTION);
 
+        vcpu_profile_record_exception(cpu->exception_index);
         bql_lock();
         tcg_ops->do_interrupt(cpu);
         bql_unlock();
@@ -1272,6 +1276,7 @@ static inline void cpu_loop_exec_tb(CPUState *cpu, TranslationBlock *tb,
         return;
     }
 
+    qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_EXIT_REQUESTED, 1);
     *last_tb = NULL;
     if (cpu_loop_exit_requested(cpu)) {
         /* Something asked us to stop executing chained TBs; just
@@ -1371,11 +1376,14 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
              */
             if (tb_page_addr1(tb) != -1) {
                 last_tb = NULL;
+                qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_EXIT_CROSS_PAGE, 1);
             }
 #endif
             /* See if we can patch the calling TB. */
             if (last_tb) {
                 tb_add_jump(last_tb, tb_exit, tb);
+            } else {
+                qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_EXIT_UNLINKED, 1);
             }
 
             qemu_perf_stats_add_work(QEMU_PERF_TCG_TB_EXEC_LOOPS, 1);
@@ -1393,6 +1401,7 @@ static int cpu_exec_setjmp(CPUState *cpu, SyncClocks *sc)
 {
     /* Prepare setjmp context for exception handling. */
     if (unlikely(sigsetjmp(cpu->jmp_env, 0) != 0)) {
+        qemu_perf_stats_add_work(QEMU_PERF_TCG_LONGJMP, 1);
         cpu_exec_longjmp_cleanup(cpu);
     }
 

@@ -5516,6 +5516,7 @@ static void x86_cpu_unrealizefn(DeviceState *dev)
     cpu_remove_sync(CPU(dev));
     qemu_unregister_reset(x86_cpu_machine_reset_cb, dev);
 #endif
+    x86_fp_path_stats_retire(&cpu->env);
 
     if (cpu->apic_state) {
         object_unparent(OBJECT(cpu->apic_state));

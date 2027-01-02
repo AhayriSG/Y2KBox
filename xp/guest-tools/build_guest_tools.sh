@@ -204,6 +204,12 @@ Optional D3D diagnostics (off by default):
   rejects it. This is an OS-provided module list, not guest-memory scanning.
   The inventory is written once per process and shares the same 256 KiB file
   cap; it does not create guest-PC samples on Linux/KVM hosts.
+- Alongside kmod-map, the trace records a bounded, read-only user-mode module
+  inventory (umod / umod-map) via Toolhelp32 (CreateToolhelp32Snapshot +
+  Module32First/Module32Next), with an initial pass at device creation and one
+  deduplicated runtime refresh once frames advance or a 3x hitch occurs, so
+  CPL3 guest PCs from Y2KBOX-PROF-JIT map directly to user DLLs (or prove
+  execution outside loaded modules).
 - y2kbox-telem-stage reports inclusive per-interval count/total kilocycles:
   d=draw, s=render state, x=texture state, r=resource creation, l=Lock,
   p=Present, z=Reset, b=BeginScene, e=EndScene, u=Unlock (tracked resources only). D3D8 and D3D9

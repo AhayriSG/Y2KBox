@@ -110,6 +110,16 @@ static volatile LONG g_d3d_device_created;
 static volatile LONG g_d3d8_trace_state, g_d3d8_trace_records;
 static volatile LONG g_d3d8_trace_last_bucket[32];
 static volatile LONG g_d3d8_module_map_state;
+static volatile LONG g_d3d8_umod_lock;
+static volatile LONG g_d3d8_umod_init_done;
+static volatile LONG g_d3d8_umod_runtime_done;
+static volatile LONG g_d3d8_umod_hitch_done;
+static volatile LONG g_d3d8_umod_last_file_status;
+static volatile LONG g_d3d8_umod_rpci_runtime_state;
+static volatile LONG g_d3d8_umod_rpci_hitch_pending;
+static DWORD g_d3d8_umod_rpci_last_hitch_tick;
+static uintptr_t g_d3d8_umod_seen_bases[Y2K_D3D8_MODULE_MAP_MAX_COUNT];
+static ULONG g_d3d8_umod_seen_count;
 static volatile LONG g_d3d8_trace_only;
 /* Bounded D3D8 shader/material/caps diagnostics (active only when trace file exists). */
 #define Y2K_D3D8_VSCONST_RANGE_CAP 16u
@@ -730,6 +740,237 @@ unavailable:
 }
 
 /*
+ * Best-effort, read-only user-mode module inventory for the current process
+ * via Toolhelp32 (CreateToolhelp32Snapshot + Module32First/Module32Next).
+ * Deduplicated by base address so an initial pass at device creation and one
+ * in-game refresh record late-loaded DLLs without duplicating entries, letting
+ * Y2KBOX-PROF-JIT CPL3 guest PCs map directly to user DLLs (or prove they
+ * execute from non-module allocations).
+ */
+static int trace_d3d8_user_module_map(const char *tag)
+{
+    HANDLE snap;
+    MODULEENTRY32 me;
+    char *block = NULL;
+    size_t used = 0;
+    ULONG total = 0, emitted = 0, saved_seen;
+    unsigned truncated = 0;
+    DWORD status = 0;
+    int n;
+
+    while (InterlockedExchange(&g_d3d8_umod_lock, 1) != 0) {
+        Sleep(0);
+    }
+
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        char line[256];
+        n = snprintf(line, sizeof(line),
+            "[pid=%lu born=%llu exe=%s] umod-map tag=%s status=unavailable winerr=%lu\r\n",
+            (unsigned long)GetCurrentProcessId(), g_process_start_time,
+            g_exe_name, tag ? tag : "init", (unsigned long)err);
+        if (n > 0 && (size_t)n < sizeof(line)) {
+            status = append_d3d8_trace_data_status(line, (DWORD)n);
+        }
+        InterlockedExchange(&g_d3d8_umod_lock, 0);
+        return status != 0xE0000001u;
+    }
+
+    block = (char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 16384u);
+    if (!block) {
+        CloseHandle(snap);
+        InterlockedExchange(&g_d3d8_umod_lock, 0);
+        return 1;
+    }
+
+    saved_seen = g_d3d8_umod_seen_count;
+    memset(&me, 0, sizeof(me));
+    me.dwSize = sizeof(me);
+    if (Module32First(snap, &me)) {
+        do {
+            uintptr_t base = (uintptr_t)me.modBaseAddr;
+            ULONG idx;
+            int seen = 0;
+            char name[64];
+            size_t name_len = 0;
+
+            if (!base || !me.modBaseSize) {
+                continue;
+            }
+            total++;
+            for (idx = 0; idx < g_d3d8_umod_seen_count; idx++) {
+                if (g_d3d8_umod_seen_bases[idx] == base) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (seen) {
+                continue;
+            }
+            if (g_d3d8_umod_seen_count >= Y2K_D3D8_MODULE_MAP_MAX_COUNT) {
+                truncated = 1u;
+                continue;
+            }
+            while (name_len < sizeof(name) - 1u &&
+                   name_len < sizeof(me.szModule) &&
+                   me.szModule[name_len] != '\0') {
+                name[name_len] = me.szModule[name_len];
+                name_len++;
+            }
+            name[name_len] = '\0';
+            if (used + 160u >= 16384u) {
+                truncated = 1u;
+                break;
+            }
+            n = snprintf(block + used, 16384u - used,
+                "[pid=%lu born=%llu exe=%s] umod base=0x%08lx size=0x%08lx name=%s\r\n",
+                (unsigned long)GetCurrentProcessId(), g_process_start_time,
+                g_exe_name, (unsigned long)base,
+                (unsigned long)me.modBaseSize, name);
+            if (n <= 0 || (size_t)n >= 16384u - used) {
+                truncated = 1u;
+                break;
+            }
+            g_d3d8_umod_seen_bases[g_d3d8_umod_seen_count++] = base;
+            used += (size_t)n;
+            emitted++;
+        } while (Module32Next(snap, &me));
+    }
+    CloseHandle(snap);
+
+    if (used < 16384u) {
+        n = snprintf(block + used, 16384u - used,
+            "[pid=%lu born=%llu exe=%s] umod-map tag=%s total=%lu emitted=%lu truncated=%u status=ok\r\n",
+            (unsigned long)GetCurrentProcessId(), g_process_start_time,
+            g_exe_name, tag ? tag : "init", (unsigned long)total,
+            (unsigned long)emitted, truncated);
+        if (n > 0 && (size_t)n < 16384u - used) {
+            used += (size_t)n;
+        }
+    }
+    if (used > 0) {
+        status = append_d3d8_trace_data_status(block, (DWORD)used);
+        InterlockedExchange(&g_d3d8_umod_last_file_status, (LONG)status);
+        if (status == 0xE0000001u) {
+            /* Trace mutex was transiently busy; restore seen-set so caller may retry. */
+            g_d3d8_umod_seen_count = saved_seen;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, block);
+    InterlockedExchange(&g_d3d8_umod_lock, 0);
+    return status != 0xE0000001u;
+}
+
+/*
+ * Emit a bounded, read-only user-mode module inventory over VMPort RPCI so
+ * host diagnostic captures (.log.gz) always contain live late-loaded DLL
+ * mappings during a hitch without depending on guest trace file appends.
+ */
+static void report_d3d8_user_modules_rpci(const char *tag, LONG sequence)
+{
+    HANDLE snap;
+    MODULEENTRY32 me;
+    char cmd[320];
+    char reply[64];
+    ULONG total = 0, emitted = 0;
+    unsigned part = 0, truncated = 0;
+    size_t pos = 0;
+    int n;
+    DWORD file_status = (DWORD)InterlockedCompareExchange(
+        &g_d3d8_umod_last_file_status, 0, 0);
+    const char *t = tag ? tag : "runtime";
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) {
+        n = snprintf(cmd, sizeof(cmd),
+            "log y2kbox-telem-umod-end pid=%lu seq=%lu tag=%s status=unavailable "
+            "winerr=%lu file_status=0x%lx",
+            pid, (unsigned long)sequence, t,
+            (unsigned long)GetLastError(), (unsigned long)file_status);
+        if (n > 0 && (size_t)n < sizeof(cmd)) {
+            y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+        }
+        return;
+    }
+
+    memset(&me, 0, sizeof(me));
+    me.dwSize = sizeof(me);
+    if (Module32First(snap, &me)) {
+        do {
+            uintptr_t base = (uintptr_t)me.modBaseAddr;
+            char name[36];
+            char item[72];
+            size_t name_len = 0;
+            int item_len;
+
+            if (!base || !me.modBaseSize) {
+                continue;
+            }
+            total++;
+            if (emitted >= Y2K_D3D8_MODULE_MAP_MAX_COUNT) {
+                truncated = 1u;
+                continue;
+            }
+            while (name_len < sizeof(name) - 1u &&
+                   name_len < sizeof(me.szModule) &&
+                   me.szModule[name_len] != '\0') {
+                unsigned char ch = (unsigned char)me.szModule[name_len];
+                name[name_len] = (ch > ' ' && ch < 0x7Fu && ch != ',') ? (char)ch : '_';
+                name_len++;
+            }
+            name[name_len] = '\0';
+            item_len = snprintf(item, sizeof(item), "0x%08lx+0x%lx:%s",
+                (unsigned long)base, (unsigned long)me.modBaseSize, name);
+            if (item_len <= 0 || (size_t)item_len >= sizeof(item)) {
+                continue;
+            }
+            if (pos > 0 && pos + 1u + (size_t)item_len >= sizeof(cmd) - 4u) {
+                y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+                pos = 0;
+                part++;
+            }
+            if (pos == 0) {
+                n = snprintf(cmd, sizeof(cmd),
+                    "log y2kbox-telem-umod pid=%lu seq=%lu tag=%s part=%u mods=%s",
+                    pid, (unsigned long)sequence, t, part, item);
+                if (n > 0 && (size_t)n < sizeof(cmd)) {
+                    pos = (size_t)n;
+                    emitted++;
+                }
+            } else {
+                n = snprintf(cmd + pos, sizeof(cmd) - pos, ",%s", item);
+                if (n > 0 && (size_t)n < sizeof(cmd) - pos) {
+                    pos += (size_t)n;
+                    emitted++;
+                }
+            }
+        } while (Module32Next(snap, &me));
+    }
+    CloseHandle(snap);
+    if (pos > 0) {
+        y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
+    n = snprintf(cmd, sizeof(cmd),
+        "log y2kbox-telem-umod-end pid=%lu seq=%lu tag=%s total=%lu emitted=%lu "
+        "truncated=%u file_status=0x%lx",
+        pid, (unsigned long)sequence, t, (unsigned long)total,
+        (unsigned long)emitted, truncated, (unsigned long)file_status);
+    if (n > 0 && (size_t)n < sizeof(cmd)) {
+        y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    }
+}
+
+static void trace_d3d8_user_module_map_once(void)
+{
+    if (InterlockedCompareExchange(&g_d3d8_umod_init_done, 1, 0) == 0 &&
+        !trace_d3d8_user_module_map("init")) {
+        InterlockedExchange(&g_d3d8_umod_init_done, 0);
+    }
+}
+
+/*
  * Three user-mode caller frames, resolved to module-relative offsets.
  * XP's x86 stack walker follows frame chains, so this translation unit is
  * built with -fno-omit-frame-pointer. Capture before skipping our three
@@ -832,6 +1073,7 @@ static __attribute__((noinline)) void trace_d3d8_call(const char *method, unsign
     if (record > Y2K_D3D8_TRACE_MAX_RECORDS) return;
 
     trace_d3d8_kernel_module_map();
+    trace_d3d8_user_module_map_once();
     format_d3d8_user_stack(stack, sizeof(stack), stack_status, sizeof(stack_status));
     n = snprintf(line, sizeof(line),
         "[pid=%lu born=%llu exe=%s tid=%lu frame=%lu] %s cycles=%llu hr=0x%08lx ustack_status=%s ustack=%s\r\n",
@@ -1425,6 +1667,26 @@ static void report_frame_percentiles(unsigned api,
         api + 8, (unsigned long)sequence, count, (unsigned long)p50, (unsigned long)p90,
         (unsigned long)p95, (unsigned long)p99, (unsigned long)max_frame, hitch2x, hitch3x);
     if (n > 0 && (size_t)n < sizeof(cmd)) y2kbox_vmport_rpci(cmd, reply, sizeof(reply));
+    if (api == 0) {
+        if (sequence >= 60) {
+            InterlockedCompareExchange(&g_d3d8_umod_rpci_runtime_state, 1, 0);
+        }
+        if (hitch3x > 0) {
+            InterlockedExchange(&g_d3d8_umod_rpci_hitch_pending, 1);
+        }
+        if (d3d8_trace_enabled()) {
+            if (sequence >= 60 &&
+                InterlockedCompareExchange(&g_d3d8_umod_runtime_done, 1, 0) == 0 &&
+                !trace_d3d8_user_module_map("runtime")) {
+                InterlockedExchange(&g_d3d8_umod_runtime_done, 0);
+            }
+            if (hitch3x > 0 &&
+                InterlockedCompareExchange(&g_d3d8_umod_hitch_done, 1, 0) == 0 &&
+                !trace_d3d8_user_module_map("hitch")) {
+                InterlockedExchange(&g_d3d8_umod_hitch_done, 0);
+            }
+        }
+    }
 }
 
 static void report_ddraw_frame_percentiles(
@@ -1525,6 +1787,19 @@ static DWORD WINAPI telemetry_flusher(LPVOID arg)
         report_draw_breakdown(draw_primitive, now);
         report_resource_stats(resource_stats, now);
         report_frame_percentiles(0, frame_samples[0], frame_sample_count[0]);
+        {
+            LONG seq0 = InterlockedCompareExchange(&g_present_sequence[0], 0, 0);
+            if (InterlockedCompareExchange(&g_d3d8_umod_rpci_runtime_state, 2, 1) == 1) {
+                report_d3d8_user_modules_rpci("runtime", seq0);
+            }
+            if (InterlockedExchange(&g_d3d8_umod_rpci_hitch_pending, 0) != 0) {
+                if (g_d3d8_umod_rpci_last_hitch_tick == 0 ||
+                    (now - g_d3d8_umod_rpci_last_hitch_tick) >= 3000u) {
+                    g_d3d8_umod_rpci_last_hitch_tick = now;
+                    report_d3d8_user_modules_rpci("hitch", seq0);
+                }
+            }
+        }
         report_frame_percentiles(1, frame_samples[1], frame_sample_count[1]);
         report_ddraw_frame_percentiles(ddraw_frame_samples, ddraw_frame_sample_count);
         report_guest_cpu(dt_ms);
@@ -1788,6 +2063,7 @@ static void trace_d3d8_caps(void *device)
     memset(&caps, 0, sizeof(caps));
     hr = get_caps ? get_caps(device, &caps) : E_FAIL;
     trace_d3d8_kernel_module_map();
+    trace_d3d8_user_module_map_once();
     n = snprintf(
         line, sizeof(line),
         "[pid=%lu exe=%s] D3D8-CAPS hr=0x%08lx dev=0x%08lx pmisc=0x%08lx "
@@ -2441,6 +2717,7 @@ static void trace_d3d8_create_device(UINT adapter, UINT type, DWORD behavior,
         return;
     }
     trace_d3d8_kernel_module_map();
+    trace_d3d8_user_module_map_once();
     n = snprintf(
         line, sizeof(line),
         "[pid=%lu born=%llu exe=%s tid=%lu] CreateDevice(d3d8) adapter=%u "

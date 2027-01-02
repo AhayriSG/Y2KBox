@@ -94,6 +94,11 @@ bool in_code_gen_buffer(const void *p)
     return (size_t)(p - region.start_aligned) <= region.total_size;
 }
 
+bool in_code_gen_prologue(const void *p)
+{
+    return p >= region.start_aligned && p < region.after_prologue;
+}
+
 #ifndef CONFIG_TCG_INTERPRETER
 static int host_prot_read_exec(void)
 {

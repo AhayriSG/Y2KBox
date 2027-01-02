@@ -2731,8 +2731,22 @@ static void gen_IRET(DisasContext *s, X86DecodedInsn *decode)
 
 static void gen_Jcc(DisasContext *s, X86DecodedInsn *decode)
 {
-    TCGLabel *taken = gen_new_label();
+    TCGLabel *taken;
 
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (s->hx87_live_active) {
+        if (s->hx87_live_loop_start &&
+            s->base.pc_next == s->hx87_live_loop_jcc_pc &&
+            s->hx87_live_rel_top == 0 &&
+            s->dflag == MO_32 && !(s->flags & HF_MPX_EN_MASK) &&
+            (target_ulong)(s->pc + decode->immediate) == s->base.pc_first) {
+            hx87_live_finish_self_loop(s, decode->b & 0xf, decode->immediate);
+            return;
+        }
+        hx87_live_flush(s);
+    }
+#endif
+    taken = gen_new_label();
     gen_bnd_jmp(s);
     gen_jcc(s, decode->b & 0xf, taken);
     gen_conditional_jump_labels(s, decode->immediate, NULL, taken);

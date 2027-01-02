@@ -129,12 +129,13 @@ static inline void do_end_instruction(CPUX86State *env)
 }
 /* fpu_helper.c (host-x87 & host-SSE2 JIT trampoline controls & stats) */
 bool x86_hx87_jit_enabled(void);
+bool x86_hx87_live_enabled(void);
+uint32_t x86_hx87_live_prepare_cold(CPUX86State *env);
+void x86_hx87_apply_live_meta(CPUX86State *env, int net_delta,
+                              uint8_t new_depth, uint8_t c1_mode);
+void x86_hx87_flush_stack(CPUX86State *env);
 void x86_hx87_jit_set_active(bool active);
-void x86_hx87_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
-                                 uint64_t **jit_fast_hits_ptr);
 bool x86_hsse_jit_enabled(void);
 void x86_hsse_jit_set_active(bool active);
-void x86_hsse_jit_get_stats_ptrs(uint64_t **fast_hits_ptr,
-                                 uint64_t **jit_fast_hits_ptr);
 
 #endif /* I386_HELPER_TCG_H */

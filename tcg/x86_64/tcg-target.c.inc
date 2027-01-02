@@ -4099,7 +4099,83 @@ void tcg_gen_x86_fnstsw_i32(TCGv_i32 ret)
 #include "tcg-target-hx87.c.inc"
 
 static const tcg_insn_unit *hx87_trampolines[TCG_X86_HX87_OP_COUNT];
+static const uint8_t *hx87_trampoline_rx_start;
+static const uint8_t *hx87_trampoline_rx_end;
+static size_t hx87_live_ofs_c1;
+static size_t hx87_live_ofs_scratch;
+static size_t hx87_live_ofs_fpstt;
+static size_t hx87_live_ofs_fptags;
+static size_t hx87_live_ofs_depth;
+static size_t hx87_live_ofs_fpus;
+static size_t hx87_live_ofs_fpregs;
 static bool hx87_trampolines_ready;
+
+static const char *const hx87_trampoline_names[TCG_X86_HX87_OP_COUNT] = {
+    [TCG_X86_HX87_FADDS] = "[HX87:FADDS]",
+    [TCG_X86_HX87_FMULS] = "[HX87:FMULS]",
+    [TCG_X86_HX87_FSUBS] = "[HX87:FSUBS]",
+    [TCG_X86_HX87_FSUBRS] = "[HX87:FSUBRS]",
+    [TCG_X86_HX87_FDIVS] = "[HX87:FDIVS]",
+    [TCG_X86_HX87_FDIVRS] = "[HX87:FDIVRS]",
+    [TCG_X86_HX87_FADDL] = "[HX87:FADDL]",
+    [TCG_X86_HX87_FMULL] = "[HX87:FMULL]",
+    [TCG_X86_HX87_FSUBL] = "[HX87:FSUBL]",
+    [TCG_X86_HX87_FSUBRL] = "[HX87:FSUBRL]",
+    [TCG_X86_HX87_FDIVL] = "[HX87:FDIVL]",
+    [TCG_X86_HX87_FDIVRL] = "[HX87:FDIVRL]",
+    [TCG_X86_HX87_FADD_ST0_STN] = "[HX87:FADD_0N]",
+    [TCG_X86_HX87_FMUL_ST0_STN] = "[HX87:FMUL_0N]",
+    [TCG_X86_HX87_FSUB_ST0_STN] = "[HX87:FSUB_0N]",
+    [TCG_X86_HX87_FSUBR_ST0_STN] = "[HX87:FSUBR_0N]",
+    [TCG_X86_HX87_FDIV_ST0_STN] = "[HX87:FDIV_0N]",
+    [TCG_X86_HX87_FDIVR_ST0_STN] = "[HX87:FDIVR_0N]",
+    [TCG_X86_HX87_FADD_STN_ST0] = "[HX87:FADD_N0]",
+    [TCG_X86_HX87_FMUL_STN_ST0] = "[HX87:FMUL_N0]",
+    [TCG_X86_HX87_FSUB_STN_ST0] = "[HX87:FSUB_N0]",
+    [TCG_X86_HX87_FSUBR_STN_ST0] = "[HX87:FSUBR_N0]",
+    [TCG_X86_HX87_FDIV_STN_ST0] = "[HX87:FDIV_N0]",
+    [TCG_X86_HX87_FDIVR_STN_ST0] = "[HX87:FDIVR_N0]",
+    [TCG_X86_HX87_FADDP_STN_ST0] = "[HX87:FADDP]",
+    [TCG_X86_HX87_FMULP_STN_ST0] = "[HX87:FMULP]",
+    [TCG_X86_HX87_FSUBP_STN_ST0] = "[HX87:FSUBP]",
+    [TCG_X86_HX87_FSUBRP_STN_ST0] = "[HX87:FSUBRP]",
+    [TCG_X86_HX87_FDIVP_STN_ST0] = "[HX87:FDIVP]",
+    [TCG_X86_HX87_FDIVRP_STN_ST0] = "[HX87:FDIVRP]",
+    [TCG_X86_HX87_FIADDL] = "[HX87:FIADDL]",
+    [TCG_X86_HX87_FIMULL] = "[HX87:FIMULL]",
+    [TCG_X86_HX87_FISUBL] = "[HX87:FISUBL]",
+    [TCG_X86_HX87_FISUBRL] = "[HX87:FISUBRL]",
+    [TCG_X86_HX87_FIDIVL] = "[HX87:FIDIVL]",
+    [TCG_X86_HX87_FIDIVRL] = "[HX87:FIDIVRL]",
+    [TCG_X86_HX87_FCOMS] = "[HX87:FCOMS]",
+    [TCG_X86_HX87_FCOMPS] = "[HX87:FCOMPS]",
+    [TCG_X86_HX87_FCOML] = "[HX87:FCOML]",
+    [TCG_X86_HX87_FCOMPL] = "[HX87:FCOMPL]",
+    [TCG_X86_HX87_FICOML] = "[HX87:FICOML]",
+    [TCG_X86_HX87_FICOMPL] = "[HX87:FICOMPL]",
+    [TCG_X86_HX87_FCOM_ST0_STN] = "[HX87:FCOM_0N]",
+    [TCG_X86_HX87_FCOMP_ST0_STN] = "[HX87:FCOMP_0N]",
+    [TCG_X86_HX87_FTST] = "[HX87:FTST]",
+    [TCG_X86_HX87_FCOMPP] = "[HX87:FCOMPP]",
+    [TCG_X86_HX87_FUCOM_ST0_STN] = "[HX87:FUCOM_0N]",
+    [TCG_X86_HX87_FUCOMP_ST0_STN] = "[HX87:FUCOMP_0N]",
+    [TCG_X86_HX87_FUCOMPP] = "[HX87:FUCOMPP]",
+    [TCG_X86_HX87_FCOMI_ST0_STN] = "[HX87:FCOMI]",
+    [TCG_X86_HX87_FCOMIP_ST0_STN] = "[HX87:FCOMIP]",
+    [TCG_X86_HX87_FUCOMI_ST0_STN] = "[HX87:FUCOMI]",
+    [TCG_X86_HX87_FUCOMIP_ST0_STN] = "[HX87:FUCOMIP]",
+    [TCG_X86_HX87_FIST] = "[HX87:FIST]",
+    [TCG_X86_HX87_FISTL] = "[HX87:FISTL]",
+    [TCG_X86_HX87_FISTLL] = "[HX87:FISTLL]",
+    [TCG_X86_HX87_TRY_FSTS] = "[HX87:TRY_FSTS]",
+    [TCG_X86_HX87_TRY_FSTL] = "[HX87:TRY_FSTL]",
+    [TCG_X86_HX87_LIVE_ENTER] = "[HX87:LIVE_ENTER]",
+    [TCG_X86_HX87_LIVE_FLUSH] = "[HX87:LIVE_FLUSH]",
+    [TCG_X86_HX87_LIVE_TRY_FSTS] = "[HX87:LIVE_FSTS]",
+    [TCG_X86_HX87_LIVE_TRY_FSTPS] = "[HX87:LIVE_FSTPS]",
+    [TCG_X86_HX87_LIVE_TRY_FSTL] = "[HX87:LIVE_FSTL]",
+    [TCG_X86_HX87_LIVE_TRY_FSTPL] = "[HX87:LIVE_FSTPL]",
+};
 
 static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
 {
@@ -4146,6 +4222,15 @@ static void tcg_target_x86_hx87_init(const TCGX86Hx87Config *cfg)
                         (uintptr_t)buf_start, total);
     s->code_ptr = (tcg_insn_unit *)b.ptr;
     tcg_region_prologue_extend(s);
+    hx87_trampoline_rx_start = (const uint8_t *)tcg_splitwx_to_rx(buf_start);
+    hx87_trampoline_rx_end = hx87_trampoline_rx_start + total;
+    hx87_live_ofs_c1 = cfg->ofs_hx87_c1_in_host;
+    hx87_live_ofs_scratch = cfg->ofs_hx87_scratch;
+    hx87_live_ofs_fpstt = cfg->ofs_fpstt;
+    hx87_live_ofs_fptags = cfg->ofs_fptags;
+    hx87_live_ofs_depth = cfg->ofs_hx87_live_depth;
+    hx87_live_ofs_fpus = cfg->ofs_fpus;
+    hx87_live_ofs_fpregs = cfg->ofs_fpregs;
     hx87_trampolines_ready = true;
 }
 
@@ -4255,10 +4340,360 @@ void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status)
                 tcgv_i64_arg(bits), tcgv_i64_arg(status));
 }
 
+static void tcg_out_x86_hx87_live_enter(TCGContext *s, TCGReg ret,
+                                        TCGArg packed)
+{
+    tcg_debug_assert(ret == TCG_REG_EAX);
+    tcg_debug_assert(hx87_trampolines[TCG_X86_HX87_LIVE_ENTER]);
+    tcg_out8(s, 0x6a);
+    tcg_out8(s, (uint8_t)packed);
+    tcg_out_branch(s, 1, hx87_trampolines[TCG_X86_HX87_LIVE_ENTER]);
+}
+
+static void tcg_out_x86_hx87_live_flush(TCGContext *s, TCGArg packed)
+{
+    uint8_t arith_count = (uint8_t)(packed & 0xffU);
+    uint8_t c1_mode = (uint8_t)((packed >> 8) & 3U);
+
+    tcg_debug_assert(hx87_trampolines[TCG_X86_HX87_LIVE_FLUSH]);
+    if (c1_mode == TCG_X86_HX87_C1_MODE_ENV) {
+        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
+        tcg_out8(s, 0);
+    } else if (c1_mode == TCG_X86_HX87_C1_MODE_HOST) {
+        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
+        tcg_out8(s, 1);
+    } else if (c1_mode == TCG_X86_HX87_C1_MODE_ZERO) {
+        tcg_out_modrm_offset(s, OPC_ARITH_EbIb, ARITH_AND, TCG_AREG0,
+                             hx87_live_ofs_fpus + 1);
+        tcg_out8(s, 0xfd);
+        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
+        tcg_out8(s, 0);
+    }
+    /* TCG_X86_HX87_C1_MODE_LOOP_ENTRY leaves runtime env->hx87_c1_in_host */
+    if (arith_count <= 127) {
+        tcg_out8(s, 0x6a);
+        tcg_out8(s, arith_count);
+    } else {
+        tcg_out8(s, 0x68);
+        tcg_out32(s, (uint32_t)arith_count);
+    }
+    tcg_out_branch(s, 1, hx87_trampolines[TCG_X86_HX87_LIVE_FLUSH]);
+}
+
+static void tcg_out_x86_hx87_live_reg(TCGContext *s, TCGArg op16)
+{
+    tcg_out8(s, (uint8_t)(op16 & 0xff));
+    tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
+}
+
+static void tcg_out_x86_hx87_live_reg_pop(TCGContext *s, TCGReg tmp,
+                                          TCGArg op16_arg, TCGArg flags_arg)
+{
+    uint16_t op16 = (uint16_t)op16_arg;
+    bool is_fstp_st = (flags_arg & 1U) != 0;
+    bool c1_dead = (flags_arg & 2U) != 0;
+    int rel_delta = (int)(int8_t)((flags_arg >> 8) & 0xff);
+
+    /*
+     * Write pre-pop ST(0) to env->fpregs[(fpstt + rel_delta) & 7] so FXSAVE,
+     * FSAVE, and MMX reads of popped empty slots stay 100% bit-exact.
+     */
+    tcg_out_modrm_offset(s, OPC_MOVL_GvEv, tmp, TCG_AREG0, hx87_live_ofs_fpstt);
+    if (rel_delta != 0) {
+        tgen_arithi(s, ARITH_ADD, tmp, rel_delta, 0);
+    }
+    tgen_arithi(s, ARITH_AND, tmp, 7, 0);
+    tcg_out_shifti(s, SHIFT_SHL, tmp, 4);
+    if (is_fstp_st) {
+        uint8_t rm = (uint8_t)((op16 >> 8) & 7);
+        if (rm != 0) {
+            /* fst st(rm) before fstpt pop; fstpt clears host SW.C1 = 0 */
+            tcg_out8(s, 0xdd);
+            tcg_out8(s, (uint8_t)(0xd0 + rm));
+        }
+        tcg_out_modrm_sib_offset(s, 0xdb, 7, TCG_AREG0, tmp, 0,
+                                 hx87_live_ofs_fpregs);
+    } else if (c1_dead && (op16 & 0xff) == 0xde && ((op16 >> 8) & 7) != 0) {
+        /*
+         * Next instruction is a non-faulting reg x87 op that overwrites SW.C1
+         * and target != ST(0): execute non-popping 0xdc form (fadd/fmul/fsubr/
+         * fsub st(i), st) then pop+save ST(0) via fstpt (saves fld st(0)).
+         */
+        tcg_out8(s, 0xdc);
+        tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
+        tcg_out_modrm_sib_offset(s, 0xdb, 7, TCG_AREG0, tmp, 0,
+                                 hx87_live_ofs_fpregs);
+    } else {
+        /*
+         * Duplicate + store ST(0) BEFORE the real popping arith op so the real
+         * op runs last and leaves host SW.C1 and exception flags 100% exact.
+         */
+        tcg_out8(s, 0xd9);
+        tcg_out8(s, 0xc0); /* fld st(0) */
+        tcg_out_modrm_sib_offset(s, 0xdb, 7, TCG_AREG0, tmp, 0,
+                                 hx87_live_ofs_fpregs);
+        tcg_out8(s, (uint8_t)(op16 & 0xff));
+        tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
+    }
+}
+
+/*
+ * Normal-or-zero guard + resident host x87 memory op with ZERO taken jumps on
+ * normal operands and ZERO inline cold deopt code.
+ * Output ok_reg (tied to val_reg via C_O1_I1(r, 0)):
+ *   f32: < 0xfe000000U iff normal or +/-0.0 (fop executed); >= 0xfe000000U on fail.
+ *   f64: < 0x7feULL    iff normal or +/-0.0 (fop executed); >= 0x7feULL    on fail.
+ */
+static void tcg_out_x86_hx87_live_m(TCGContext *s, TCGReg ok_reg,
+                                    TCGReg val_reg, TCGArg op16_arg,
+                                    bool is_f64)
+{
+    uint16_t op16 = (uint16_t)(op16_arg & 0xffffU);
+    tcg_insn_unit *j_ok, *j_fail;
+    ptrdiff_t disp;
+
+    tcg_debug_assert(ok_reg == val_reg);
+    /* Store val to scratch first before modifying ok_reg in place */
+    tcg_out_modrm_offset(s, OPC_MOVL_EvGv | (is_f64 ? P_REXW : 0),
+                         val_reg, TCG_AREG0, hx87_live_ofs_scratch);
+    if (!is_f64) {
+        tgen_arithr(s, ARITH_ADD, ok_reg, ok_reg);
+        tcg_out8(s, OPC_JCC_short + JCC_JE);
+        j_ok = s->code_ptr;
+        tcg_out8(s, 0);
+        tgen_arithi(s, ARITH_SUB, ok_reg, (int32_t)0x01000000U, 0);
+        tgen_arithi(s, ARITH_CMP, ok_reg, (int32_t)0xfe000000U, 0);
+        tcg_out8(s, OPC_JCC_short + JCC_JAE);
+        j_fail = s->code_ptr;
+        tcg_out8(s, 0);
+    } else {
+        tcg_out_shifti(s, SHIFT_SHL + P_REXW, ok_reg, 1);
+        tcg_out8(s, OPC_JCC_short + JCC_JE);
+        j_ok = s->code_ptr;
+        tcg_out8(s, 0);
+        tcg_out_shifti(s, SHIFT_SHR + P_REXW, ok_reg, 53);
+        tgen_arithi(s, ARITH_SUB, ok_reg, 1, 0);
+        tgen_arithi(s, ARITH_CMP, ok_reg, 0x7fe, 0);
+        tcg_out8(s, OPC_JCC_short + JCC_JAE);
+        j_fail = s->code_ptr;
+        tcg_out8(s, 0);
+    }
+
+    disp = s->code_ptr - (j_ok + 1);
+    tcg_debug_assert(disp >= -128 && disp <= 127);
+    *(int8_t *)j_ok = (int8_t)disp;
+
+    tcg_out8(s, (uint8_t)(op16 & 0xff));
+    tcg_out8(s, (uint8_t)(0x85 | (((op16 >> 8) & 7) << 3)));
+    tcg_out32(s, (uint32_t)hx87_live_ofs_scratch);
+
+    disp = s->code_ptr - (j_fail + 1);
+    tcg_debug_assert(disp >= -128 && disp <= 127);
+    *(int8_t *)j_fail = (int8_t)disp;
+}
+
+static void tcg_out_x86_hx87_live_sync_meta(TCGContext *s, TCGReg tmp,
+                                            TCGArg net_delta_arg,
+                                            TCGArg new_depth)
+{
+    int net_delta = (int)(int32_t)net_delta_arg;
+    int i;
+
+    tcg_debug_assert(net_delta >= -8 && net_delta <= 8 && net_delta != 0);
+    tcg_out_modrm_offset(s, OPC_MOVL_GvEv, tmp, TCG_AREG0, hx87_live_ofs_fpstt);
+    if (net_delta < 0) {
+        int k = -net_delta;
+        for (i = 0; i < k; i++) {
+            tgen_arithi(s, ARITH_SUB, tmp, 1, 0);
+            tgen_arithi(s, ARITH_AND, tmp, 7, 0);
+            tcg_out_modrm_sib_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, tmp, 0,
+                                     hx87_live_ofs_fptags);
+            tcg_out8(s, 0);
+        }
+    } else {
+        tgen_arithi(s, ARITH_AND, tmp, 7, 0);
+        for (i = 0; i < net_delta; i++) {
+            tcg_out_modrm_sib_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, tmp, 0,
+                                     hx87_live_ofs_fptags);
+            tcg_out8(s, 1);
+            tgen_arithi(s, ARITH_ADD, tmp, 1, 0);
+            tgen_arithi(s, ARITH_AND, tmp, 7, 0);
+        }
+    }
+    tcg_out_modrm_offset(s, OPC_MOVL_EvGv, tmp, TCG_AREG0, hx87_live_ofs_fpstt);
+    tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_depth);
+    tcg_out8(s, (uint8_t)new_depth);
+}
+
+static void tcg_out_x86_hx87_live_fst_direct(TCGContext *s, TCGReg ok,
+                                             TCGReg scratch, TCGReg addr,
+                                             TCGArg flags)
+{
+    unsigned mem_index = (unsigned)(flags & 0x0fU);
+    unsigned size = (flags & 0x10U) ? 8U : 4U;
+    bool do_pop = (flags & 0x20U) != 0;
+    int rel_delta = (int)(int8_t)((flags >> 8) & 0xffU);
+    unsigned op = (unsigned)((flags >> 16) & 0xffU);
+
+    tcg_debug_assert(ok == TCG_REG_EAX);
+    tcg_debug_assert(scratch == TCG_REG_EDX);
+    tcg_debug_assert(addr != TCG_REG_EAX && addr != TCG_REG_EDX);
+    tcg_debug_assert(op < TCG_X86_HX87_OP_COUNT && hx87_trampolines[op]);
+
+    if (!tcg_use_softmmu) {
+        tgen_arithr(s, ARITH_XOR, TCG_REG_EAX, TCG_REG_EAX);
+        return;
+    }
+
+    {
+        TCGType ttype = s->addr_type;
+        int trexw = (ttype == TCG_TYPE_I32 ? 0 : P_REXW);
+        int hrexw = (TCG_TYPE_PTR == TCG_TYPE_I64 ? P_REXW : 0);
+        int fast_ofs = tlb_mask_table_ofs(s, mem_index);
+        tcg_insn_unit *j_miss, *j_done;
+        ptrdiff_t disp;
+
+        /*
+         * Probe SoftMMU write TLB for 32-bit guest linear address `addr`:
+         *   RAX = zero-extended 32-bit addr -> CPUTLBEntry* -> host_ptr
+         *   RDX = zero-extended ((addr + size - 1) & TARGET_PAGE_MASK)
+         */
+        tcg_out_mov(s, TCG_TYPE_I32, TCG_REG_EAX, addr);
+        tcg_out_shifti(s, SHIFT_SHR + hrexw, TCG_REG_EAX,
+                       TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
+        tcg_out_modrm_offset(s, OPC_AND_GvEv + trexw, TCG_REG_EAX, TCG_AREG0,
+                             fast_ofs + offsetof(CPUTLBDescFast, mask));
+        tcg_out_modrm_offset(s, OPC_ADD_GvEv + hrexw, TCG_REG_EAX, TCG_AREG0,
+                             fast_ofs + offsetof(CPUTLBDescFast, table));
+
+        /* 32-bit LEA wraps at 0xffffffff and zero-extends into 64-bit RDX */
+        tcg_out_modrm_offset(s, OPC_LEA, TCG_REG_EDX, addr, size - 1);
+        tgen_arithi(s, ARITH_AND, TCG_REG_EDX, (int32_t)TARGET_PAGE_MASK, 0);
+
+        /* cmp [RAX + offsetof(CPUTLBEntry, addr_write)], RDX; jne miss */
+        tcg_out_modrm_offset(s, OPC_CMP_GvEv + trexw, TCG_REG_EDX, TCG_REG_EAX,
+                             offsetof(CPUTLBEntry, addr_write));
+        tcg_out8(s, OPC_JCC_short + JCC_JNE);
+        j_miss = s->code_ptr;
+        tcg_out8(s, 0);
+
+        /* TLB hit: RAX = [RAX + addend] + zero_ext32(addr) */
+        tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_EAX, TCG_REG_EAX,
+                   offsetof(CPUTLBEntry, addend));
+        tcg_out_mov(s, TCG_TYPE_I32, TCG_REG_EDX, addr);
+        tgen_arithr(s, ARITH_ADD + P_REXW, TCG_REG_EAX, TCG_REG_EDX);
+        if (do_pop) {
+            tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_EDX, (int32_t)rel_delta);
+        }
+        tcg_out_branch(s, 1, hx87_trampolines[op]);
+        tcg_out8(s, OPC_JMP_short);
+        j_done = s->code_ptr;
+        tcg_out8(s, 0);
+
+        disp = s->code_ptr - (j_miss + 1);
+        tcg_debug_assert(disp >= -128 && disp <= 127);
+        *(int8_t *)j_miss = (int8_t)disp;
+
+        /* TLB miss: return 0 without touching host x87 stack or SW */
+        tgen_arithr(s, ARITH_XOR, TCG_REG_EAX, TCG_REG_EAX);
+
+        disp = s->code_ptr - (j_done + 1);
+        tcg_debug_assert(disp >= -128 && disp <= 127);
+        *(int8_t *)j_done = (int8_t)disp;
+    }
+}
+
+void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
+                                 uint8_t max_push)
+{
+    uint8_t packed = (uint8_t)((need_in & 0x0f) | ((max_push & 0x0f) << 4));
+    tcg_gen_op2(INDEX_op_x86_hx87_live_enter, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), (TCGArg)packed);
+}
+
+void tcg_gen_x86_hx87_live_flush(uint8_t arith_count, uint8_t c1_mode)
+{
+    TCGArg packed = (TCGArg)arith_count | (((TCGArg)(c1_mode & 3U)) << 8);
+    tcg_gen_op1(INDEX_op_x86_hx87_live_flush, TCG_TYPE_I32, packed);
+}
+
+void tcg_gen_x86_hx87_live_reg(uint16_t op16)
+{
+    tcg_gen_op1(INDEX_op_x86_hx87_live_reg, TCG_TYPE_I32, (TCGArg)op16);
+}
+
+void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16,
+                                   bool is_fstp_st, bool c1_dead,
+                                   int rel_delta)
+{
+    TCGArg flags = (TCGArg)((is_fstp_st ? 1U : 0U) | (c1_dead ? 2U : 0U) |
+                            (((uint32_t)(uint8_t)(int8_t)rel_delta) << 8));
+    tcg_gen_op3(INDEX_op_x86_hx87_live_reg_pop, TCG_TYPE_I32,
+                tcgv_i32_arg(tmp), (TCGArg)op16, flags);
+}
+
+void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16)
+{
+    tcg_gen_op3(INDEX_op_x86_hx87_live_m32, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), tcgv_i32_arg(val), (TCGArg)op16);
+}
+
+void tcg_gen_x86_hx87_live_m64(TCGv_i64 ok, TCGv_i64 val, uint16_t op16)
+{
+    tcg_gen_op3(INDEX_op_x86_hx87_live_m64, TCG_TYPE_I64,
+                tcgv_i64_arg(ok), tcgv_i64_arg(val), (TCGArg)op16);
+}
+
+void tcg_gen_x86_hx87_live_sync_meta(TCGv_i32 tmp, int net_delta,
+                                     uint8_t new_depth)
+{
+    tcg_gen_op3(INDEX_op_x86_hx87_live_sync_meta, TCG_TYPE_I32,
+                tcgv_i32_arg(tmp), (TCGArg)(uint32_t)(int32_t)net_delta,
+                (TCGArg)new_depth);
+}
+
+void tcg_gen_x86_hx87_live_fst_direct(TCGv_i32 ok, TCGv_i32 addr,
+                                      unsigned mem_index, bool is_f64,
+                                      bool do_pop, int rel_delta)
+{
+    TCGv_i32 scratch = tcg_temp_new_i32();
+    TCGX86Hx87Op op = is_f64
+        ? (do_pop ? TCG_X86_HX87_LIVE_TRY_FSTPL : TCG_X86_HX87_LIVE_TRY_FSTL)
+        : (do_pop ? TCG_X86_HX87_LIVE_TRY_FSTPS : TCG_X86_HX87_LIVE_TRY_FSTS);
+    TCGArg flags = (TCGArg)((mem_index & 0x0fU) | (is_f64 ? 0x10U : 0U) |
+                            (do_pop ? 0x20U : 0U) |
+                            (((uint32_t)(uint8_t)(int8_t)rel_delta) << 8) |
+                            (((uint32_t)op) << 16));
+    tcg_gen_op4(INDEX_op_x86_hx87_live_fst_direct, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), tcgv_i32_arg(scratch), tcgv_i32_arg(addr),
+                flags);
+}
+
 #include "tcg-target-hsse.c.inc"
 
 static const tcg_insn_unit *hsse_trampolines[TCG_X86_HSSE_OP_COUNT];
+static const uint8_t *hsse_trampoline_rx_start;
+static const uint8_t *hsse_trampoline_rx_end;
 static bool hsse_trampolines_ready;
+
+static const char *const hsse_trampoline_names[TCG_X86_HSSE_OP_COUNT] = {
+    [TCG_X86_HSSE_ADDPS] = "[HSSE:ADDPS]",
+    [TCG_X86_HSSE_SUBPS] = "[HSSE:SUBPS]",
+    [TCG_X86_HSSE_MULPS] = "[HSSE:MULPS]",
+    [TCG_X86_HSSE_DIVPS] = "[HSSE:DIVPS]",
+    [TCG_X86_HSSE_ADDSS] = "[HSSE:ADDSS]",
+    [TCG_X86_HSSE_SUBSS] = "[HSSE:SUBSS]",
+    [TCG_X86_HSSE_MULSS] = "[HSSE:MULSS]",
+    [TCG_X86_HSSE_DIVSS] = "[HSSE:DIVSS]",
+    [TCG_X86_HSSE_ADDPD] = "[HSSE:ADDPD]",
+    [TCG_X86_HSSE_SUBPD] = "[HSSE:SUBPD]",
+    [TCG_X86_HSSE_MULPD] = "[HSSE:MULPD]",
+    [TCG_X86_HSSE_DIVPD] = "[HSSE:DIVPD]",
+    [TCG_X86_HSSE_ADDSD] = "[HSSE:ADDSD]",
+    [TCG_X86_HSSE_SUBSD] = "[HSSE:SUBSD]",
+    [TCG_X86_HSSE_MULSD] = "[HSSE:MULSD]",
+    [TCG_X86_HSSE_DIVSD] = "[HSSE:DIVSD]",
+};
 
 static void tcg_target_x86_hsse_init(const TCGX86HsseConfig *cfg)
 {
@@ -4297,12 +4732,57 @@ static void tcg_target_x86_hsse_init(const TCGX86HsseConfig *cfg)
                         (uintptr_t)buf_start, total);
     s->code_ptr = (tcg_insn_unit *)b.ptr;
     tcg_region_prologue_extend(s);
+    hsse_trampoline_rx_start = (const uint8_t *)tcg_splitwx_to_rx(buf_start);
+    hsse_trampoline_rx_end = hsse_trampoline_rx_start + total;
     hsse_trampolines_ready = true;
 }
 
 bool tcg_x86_hsse_enabled(void)
 {
     return hsse_trampolines_ready;
+}
+
+static const char *tcg_target_x86_trampoline_name(const void *rx_pc)
+{
+    const uint8_t *p = rx_pc;
+
+    if (hx87_trampolines_ready && p >= hx87_trampoline_rx_start &&
+        p < hx87_trampoline_rx_end) {
+        const uint8_t *best = NULL;
+        int best_idx = -1;
+        int i;
+
+        for (i = 0; i < TCG_X86_HX87_OP_COUNT; i++) {
+            const uint8_t *e = (const uint8_t *)hx87_trampolines[i];
+            if (e && e <= p && (!best || e > best)) {
+                best = e;
+                best_idx = i;
+            }
+        }
+        if (best_idx >= 0 && hx87_trampoline_names[best_idx]) {
+            return hx87_trampoline_names[best_idx];
+        }
+        return "[HX87:SLOW_STUB]";
+    }
+    if (hsse_trampolines_ready && p >= hsse_trampoline_rx_start &&
+        p < hsse_trampoline_rx_end) {
+        const uint8_t *best = NULL;
+        int best_idx = -1;
+        int i;
+
+        for (i = 0; i < TCG_X86_HSSE_OP_COUNT; i++) {
+            const uint8_t *e = (const uint8_t *)hsse_trampolines[i];
+            if (e && e <= p && (!best || e > best)) {
+                best = e;
+                best_idx = i;
+            }
+        }
+        if (best_idx >= 0 && hsse_trampoline_names[best_idx]) {
+            return hsse_trampoline_names[best_idx];
+        }
+        return "[HSSE:STUB]";
+    }
+    return NULL;
 }
 
 static void tcg_out_x86_hsse_try(TCGContext *s, TCGReg ok,
@@ -4417,6 +4897,19 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_hx87_try_fsts:
     case INDEX_op_x86_hx87_try_fstl:
         return C_O2_I0(a, d);
+    case INDEX_op_x86_hx87_live_enter:
+        return C_O1_I0(a);
+    case INDEX_op_x86_hx87_live_flush:
+    case INDEX_op_x86_hx87_live_reg:
+        return C_O0_I0;
+    case INDEX_op_x86_hx87_live_m32:
+    case INDEX_op_x86_hx87_live_m64:
+        return C_O1_I1(r, 0);
+    case INDEX_op_x86_hx87_live_reg_pop:
+    case INDEX_op_x86_hx87_live_sync_meta:
+        return C_O1_I0(r);
+    case INDEX_op_x86_hx87_live_fst_direct:
+        return C_N2_I1(a, d, r);
 
     default:
         return C_NotImplemented;

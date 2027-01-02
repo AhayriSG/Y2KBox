@@ -465,6 +465,8 @@ extern ptrdiff_t tcg_splitwx_diff;
 extern TCGv_env tcg_env;
 
 bool in_code_gen_buffer(const void *p);
+bool in_code_gen_prologue(const void *p);
+const char *tcg_x86_trampoline_name(const void *rx_pc);
 
 #ifdef CONFIG_DEBUG_TCG
 const void *tcg_splitwx_to_rx(void *rw);

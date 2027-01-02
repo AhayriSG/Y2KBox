@@ -21634,6 +21634,10 @@ static bool vmsvga3d_fifo_cmd_allows_bql_release(
     case SVGA_3D_CMD_SETVIEWPORT:
     case SVGA_3D_CMD_SETZRANGE:
     case SVGA_3D_CMD_SETTRANSFORM:
+    case SVGA_3D_CMD_SETMATERIAL:
+    case SVGA_3D_CMD_SETLIGHTDATA:
+    case SVGA_3D_CMD_SETLIGHTENABLED:
+    case SVGA_3D_CMD_SETCLIPPLANE:
         return true;
     case SVGA_3D_CMD_UPDATE_GB_IMAGE:
     case SVGA_3D_CMD_SET_SHADER:
