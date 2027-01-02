@@ -637,7 +637,38 @@ static void __attribute__((constructor)) hx87_init(void)
  * pending SW.C1 back into CPUX86State. Must run BEFORE fstpt pops (since fstpt
  * clears host SW.C1) and BEFORE any sync/longjmp/slow-path/owner-switch.
  */
-static void x86_hx87_flush_stack(CPUX86State *env)
+void x86_hx87_apply_live_meta(CPUX86State *env, int net_delta,
+                              uint8_t new_depth, uint8_t c1_mode)
+{
+    unsigned int top = env->fpstt & 7U;
+
+    if (net_delta < 0) {
+        int k = -net_delta;
+        for (int i = 0; i < k; i++) {
+            top = (top - 1U) & 7U;
+            env->fptags[top] = 0;
+        }
+        env->fpstt = top;
+    } else if (net_delta > 0) {
+        for (int i = 0; i < net_delta; i++) {
+            env->fptags[top] = 1;
+            top = (top + 1U) & 7U;
+        }
+        env->fpstt = top;
+    }
+    env->hx87_live_depth = new_depth;
+    if (c1_mode == 0) { /* HX87_C1_IN_ENV */
+        env->hx87_c1_in_host = 0;
+    } else if (c1_mode == 1) { /* HX87_C1_IN_HOST */
+        env->hx87_c1_in_host = 1;
+    } else if (c1_mode == 2) { /* HX87_C1_KNOWN_ZERO */
+        env->hx87_c1_in_host = 0;
+        env->fpus &= ~0x0200U;
+    }
+    /* c1_mode == 3 (HX87_C1_LOOP_ENTRY): keep runtime env->hx87_c1_in_host */
+}
+
+void x86_hx87_flush_stack(CPUX86State *env)
 {
     uint8_t depth = env->hx87_live_depth;
     uint8_t c1_in_host = env->hx87_c1_in_host;
@@ -667,12 +698,23 @@ G_NORETURN void HELPER(hx87_live_deopt_scratch)(CPUX86State *env)
     uint64_t info = env->hx87_scratch;
     uint32_t eip_arg = (uint32_t)info;
     uint32_t hi = (uint32_t)(info >> 32);
-    uint32_t arith_count = hi & 0x7fffffffU;
+    uint32_t arith_count = hi & 0xffU;
 
     if (hi & 0x80000000U) {
         env->eip = (uint32_t)(env->eip + eip_arg);
     } else {
         env->eip = eip_arg;
+    }
+    QEMU_BUILD_BUG_ON(CC_OP_DYNAMIC > 0x7f);
+    if (hi & (1U << 26)) {
+        uint32_t cc_op = (hi >> 8) & 0x7fU;
+        uint8_t new_depth = (uint8_t)((hi >> 15) & 0x0fU);
+        int net_delta = (int)((hi >> 19) & 0x1fU) - 16;
+        uint8_t c1_mode = (uint8_t)((hi >> 24) & 0x03U);
+        if (cc_op != CC_OP_DYNAMIC) {
+            env->cc_op = cc_op;
+        }
+        x86_hx87_apply_live_meta(env, net_delta, new_depth, c1_mode);
     }
     x86_hx87_flush_stack(env);
     if (arith_count != 0) {

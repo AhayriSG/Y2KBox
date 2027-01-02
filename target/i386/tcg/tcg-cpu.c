@@ -135,6 +135,21 @@ static void x86_restore_state_to_opc(CPUState *cs,
     if (cc_op != CC_OP_DYNAMIC) {
         env->cc_op = cc_op;
     }
+#if defined(__x86_64__) && !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_USER_ONLY)
+    if (unlikely(data[2] != 0)) {
+        uint32_t m = (uint32_t)data[2];
+        uint8_t new_depth = (uint8_t)(m & 0x0fU);
+        int net_delta = (int)((m >> 4) & 0x1fU) - 16;
+        uint8_t c1_mode = (uint8_t)((m >> 9) & 0x03U);
+        if (m & (1U << 11)) {
+            uint64_t fpip_lin = (new_pc & TARGET_PAGE_MASK) |
+                                ((m >> 12) & 0xfffU);
+            env->fpip = (uint32_t)(fpip_lin - tb->cs_base);
+        }
+        x86_hx87_apply_live_meta(env, net_delta, new_depth, c1_mode);
+        x86_hx87_flush_stack(env);
+    }
+#endif
 }
 
 int x86_mmu_index_pl(CPUX86State *env, unsigned pl)

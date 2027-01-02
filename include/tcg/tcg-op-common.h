@@ -478,38 +478,32 @@ void tcg_gen_x86_hx87_try_fsts(TCGv_i32 bits, TCGv_i32 status);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status);
 enum {
-    TCG_X86_HX87_C1_NONE     = 0,
-    TCG_X86_HX87_C1_SET_HOST = 1,
-    TCG_X86_HX87_C1_CLR_ENV  = 2,
-    TCG_X86_HX87_C1_CLR_BOTH = 3,
+    TCG_X86_HX87_C1_MODE_ENV        = 0,
+    TCG_X86_HX87_C1_MODE_HOST       = 1,
+    TCG_X86_HX87_C1_MODE_ZERO       = 2,
+    TCG_X86_HX87_C1_MODE_LOOP_ENTRY = 3,
 };
 
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
                                  uint8_t max_push);
-void tcg_gen_x86_hx87_live_flush(uint8_t arith_count);
-void tcg_gen_x86_hx87_live_reg(uint16_t op16, uint8_t c1_action);
+void tcg_gen_x86_hx87_live_flush(uint8_t arith_count, uint8_t c1_mode);
+void tcg_gen_x86_hx87_live_reg(uint16_t op16);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16,
-                                   uint8_t c1_action, bool is_fstp_st,
+                                   bool is_fstp_st, bool c1_dead,
                                    int rel_delta);
 QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16,
-                               uint8_t c1_action);
+void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16);
 QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_m64(TCGv_i64 ok, TCGv_i64 val, uint16_t op16,
-                               uint8_t c1_action);
+void tcg_gen_x86_hx87_live_m64(TCGv_i64 ok, TCGv_i64 val, uint16_t op16);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_sync_meta(TCGv_i32 tmp, int net_delta,
                                      uint8_t new_depth);
 QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_try_fsts(TCGv_i32 bits, TCGv_i32 status,
-                                    bool do_pop);
-QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_try_fstl(TCGv_i64 bits, TCGv_i64 status,
-                                    bool do_pop);
-QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_fst_commit(TCGv_i32 status, bool do_pop);
+void tcg_gen_x86_hx87_live_fst_direct(TCGv_i32 ok, TCGv_i32 addr,
+                                      unsigned mem_index, bool is_f64,
+                                      bool do_pop, int rel_delta);
 
 typedef enum TCGX86HsseOp {
     TCG_X86_HSSE_ADDPS = 0,
