@@ -4314,7 +4314,7 @@ static bool hx87_scan_run(CPUX86State *env, DisasContext *s,
      * iterations while preserving exact 80-bit exponent bounds and IRQ checks.
      */
     if (start_pc == s->base.pc_first && rel_top == 0 && !has_reg_fmul &&
-        s->jmp_opt && !(s->flags & HF_MPX_MASK) &&
+        s->jmp_opt && !(s->flags & HF_MPX_EN_MASK) &&
         !(tb_cflags(s->base.tb) & CF_NOIRQ) &&
         insns + 1 <= max_scan && off < TARGET_PAGE_SIZE) {
         uint8_t jb = translator_ldub(env, &s->base, page_base + off);

@@ -2738,7 +2738,7 @@ static void gen_Jcc(DisasContext *s, X86DecodedInsn *decode)
         if (s->hx87_live_loop_start &&
             s->base.pc_next == s->hx87_live_loop_jcc_pc &&
             s->hx87_live_rel_top == 0 &&
-            s->dflag == MO_32 && !(s->flags & HF_MPX_MASK) &&
+            s->dflag == MO_32 && !(s->flags & HF_MPX_EN_MASK) &&
             (target_ulong)(s->pc + decode->immediate) == s->base.pc_first) {
             hx87_live_finish_self_loop(s, decode->b & 0xf, decode->immediate);
             return;
