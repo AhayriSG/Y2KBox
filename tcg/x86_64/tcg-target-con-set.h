@@ -17,6 +17,7 @@
  */
 C_O0_I0
 C_O0_I1(a)
+C_O0_I1(q)
 C_O0_I1(r)
 C_O0_I2(L, L)
 C_O0_I2(qi, r)

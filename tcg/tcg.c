@@ -5923,8 +5923,7 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
                                  TCG_X86_HX87_TRY_FSTL);
         break;
     case INDEX_op_x86_hx87_live_enter:
-        tcg_out_x86_hx87_live_enter(s, new_args[0], new_args[1],
-                                    new_args[2], new_args[3]);
+        tcg_out_x86_hx87_live_enter(s, new_args[0], new_args[1]);
         break;
     case INDEX_op_x86_hx87_live_flush:
         tcg_out_x86_hx87_live_flush(s, new_args[0]);
@@ -5937,11 +5936,11 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         break;
     case INDEX_op_x86_hx87_live_m32:
         tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2],
-                                new_args[3], new_args[4], false);
+                                false);
         break;
     case INDEX_op_x86_hx87_live_m64:
         tcg_out_x86_hx87_live_m(s, new_args[0], new_args[1], new_args[2],
-                                new_args[3], new_args[4], true);
+                                true);
         break;
     case INDEX_op_x86_hx87_live_sync_meta:
         tcg_out_x86_hx87_live_sync_meta(s, new_args[0], new_args[1],
@@ -5949,8 +5948,7 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         break;
     case INDEX_op_x86_hx87_live_try_fsts:
     case INDEX_op_x86_hx87_live_try_fstl:
-        tcg_out_x86_hx87_live_try_fst(s, new_args[0], new_args[1],
-                                      new_args[2], new_args[3], new_args[4]);
+        tcg_out_x86_hx87_live_try_fst(s, new_args[0], new_args[1], new_args[2]);
         break;
     case INDEX_op_x86_hx87_live_fst_commit:
         tcg_out_x86_hx87_live_fst_commit(s, new_args[0], new_args[1]);

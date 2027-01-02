@@ -74,6 +74,7 @@ enum {
     HX87_CC_E  = 0x4,
     HX87_CC_NE = 0x5,
     HX87_CC_A  = 0x7,
+    HX87_CC_NS = 0x9,
 };
 
 static void hx87_push(HX87EmitBuf *b, int reg)
@@ -2328,17 +2329,14 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
     hx87_e32(b, (uint32_t)cfg->ofs_fpus);
     hx87_patch32(b, j_c1_synced);
 
-    /* Inspect ST(0) via 10-byte copy on stack (0 exceptions, preserves ST(0)) */
-    hx87_sub_rsp(b, 16);
-    hx87_e8(b, 0xd9); hx87_e8(b, 0xc0);                   /* fld st(0) */
-    hx87_e8(b, 0xdb); hx87_e8(b, 0x3c); hx87_e8(b, 0x24); /* fstpt [rsp] */
+    /*
+     * Inspect ST(0) via 10-byte fstpt (0 exceptions, preserves ST(0)).
+     * When do_pop is true, store directly into env->fpregs[fpstt & 7] so
+     * FXSAVE/FSAVE/MMX reads of popped empty slots remain 100% bit-exact
+     * with zero stack frame or 10-byte copy (#PF-atomic: ST(0) is already
+     * the architectural value of env->fpregs[fpstt & 7] and fpstt is synced).
+     */
     if (do_pop) {
-        /*
-         * Preserve popped ST(0)'s raw 80-bit value in env->fpregs[fpstt & 7]
-         * so FXSAVE/FSAVE/MMX reads of popped empty slots remain 100% bit-exact.
-         * Safe before qemu_st (#PF-atomic): ST(0) is already the architectural
-         * value of env->fpregs[fpstt & 7], and fpstt was synced before try_fst.
-         */
         /* mov ecx, [rbp + ofs_fpstt] ; and ecx, 7 ; shl ecx, 4 */
         hx87_e8(b, 0x8b); hx87_e8(b, 0x8d); hx87_e32(b, (uint32_t)cfg->ofs_fpstt);
         hx87_e8(b, 0x83); hx87_e8(b, 0xe1); hx87_e8(b, 0x07);
@@ -2346,27 +2344,29 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
         /* lea rcx, [rbp + rcx + ofs_fpregs] */
         hx87_e8(b, 0x48); hx87_e8(b, 0x8d); hx87_e8(b, 0x8c); hx87_e8(b, 0x0d);
         hx87_e32(b, (uint32_t)cfg->ofs_fpregs);
-        /* mov rax, [rsp] ; mov [rcx], rax */
-        hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
-        hx87_e8(b, 0x48); hx87_e8(b, 0x89); hx87_e8(b, 0x01);
-        /* movzx eax, word [rsp + 8] ; mov [rcx + 8], ax */
-        hx87_e8(b, 0x0f); hx87_e8(b, 0xb7); hx87_e8(b, 0x44); hx87_e8(b, 0x24); hx87_e8(b, 0x08);
-        hx87_e8(b, 0x66); hx87_e8(b, 0x89); hx87_e8(b, 0x41); hx87_e8(b, 0x08);
+        hx87_e8(b, 0xd9); hx87_e8(b, 0xc0); /* fld st(0) */
+        hx87_emit_fstpt(b, HX87_RCX);       /* fstpt [rcx] */
+        /* Aligned 8B mantissa + 2B sign|exp loads (width-matched forwarding) */
+        hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x01); /* mov rax, [rcx] */
+        hx87_e8(b, 0x0f); hx87_e8(b, 0xb7); hx87_e8(b, 0x51); hx87_e8(b, 0x08); /* movzx edx, word [rcx + 8] */
+    } else {
+        hx87_sub_rsp(b, 16);
+        hx87_e8(b, 0xd9); hx87_e8(b, 0xc0);                   /* fld st(0) */
+        hx87_e8(b, 0xdb); hx87_e8(b, 0x3c); hx87_e8(b, 0x24); /* fstpt [rsp] */
+        hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24); /* mov rax, [rsp] */
+        hx87_e8(b, 0x0f); hx87_e8(b, 0xb7); hx87_e8(b, 0x54); hx87_e8(b, 0x24); hx87_e8(b, 0x08); /* movzx edx, word [rsp + 8] */
     }
 
-    /* movzx edx, word ptr [rsp + 8]; eax = (edx & 0x7fff) - min_exp */
-    hx87_e8(b, 0x0f); hx87_e8(b, 0xb7);
-    hx87_e8(b, 0x54); hx87_e8(b, 0x24); hx87_e8(b, 0x08);
-    hx87_e8(b, 0x89); hx87_e8(b, 0xd0);
-    hx87_e8(b, 0x25); hx87_e32(b, 0x7fffU);
-    hx87_e8(b, 0x2d); hx87_e32(b, min_exp);
-    hx87_e8(b, 0x3d); hx87_e32(b, span);
+    /* ecx = (edx & 0x7fff) - min_exp; unsigned <= span iff strict normal */
+    hx87_e8(b, 0x89); hx87_e8(b, 0xd1); /* mov ecx, edx */
+    hx87_e8(b, 0x81); hx87_e8(b, 0xe1); hx87_e32(b, 0x7fffU);
+    hx87_e8(b, 0x81); hx87_e8(b, 0xe9); hx87_e32(b, min_exp);
+    hx87_e8(b, 0x81); hx87_e8(b, 0xf9); hx87_e32(b, span);
     j_check_zero = hx87_jcc32_fwd(b, HX87_CC_A);
 
-    /* Explicit integer bit 63 must be set: test byte ptr [rsp + 7], 0x80 */
-    hx87_e8(b, 0xf6); hx87_e8(b, 0x44);
-    hx87_e8(b, 0x24); hx87_e8(b, 0x07); hx87_e8(b, 0x80);
-    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_E);
+    /* Explicit integer bit 63 must be set (rax < 0 signed) */
+    hx87_e8(b, 0x48); hx87_e8(b, 0x85); hx87_e8(b, 0xc0); /* test rax, rax */
+    miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NS);
 
     /* Require PE (0x20) already sticky in env->fpus or host SW */
     hx87_e8(b, 0xf6); hx87_e8(b, 0x85);
@@ -2381,46 +2381,51 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
     hx87_e8(b, 0x20);
     hx87_patch32(b, j_pe_ok);
 
-    /* Convert duplicate of ST(0) to f32/f64 at [rsp] */
+    /* Convert duplicate of ST(0) to f32/f64 */
     do_convert = b->ptr;
     hx87_e8(b, 0xd9); hx87_e8(b, 0xc0); /* fld st(0) */
-    if (!is_f64) {
-        hx87_e8(b, 0xd9); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstps [rsp] */
-    } else {
-        hx87_e8(b, 0xdd); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstpl [rsp] */
-    }
     if (!do_pop) {
         if (!is_f64) {
-            hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+            hx87_e8(b, 0xd9); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstps [rsp] */
+            hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24); /* mov eax, [rsp] */
         } else {
-            hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+            hx87_e8(b, 0xdd); hx87_e8(b, 0x1c); hx87_e8(b, 0x24); /* fstpl [rsp] */
+            hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24); /* mov rax, [rsp] */
         }
         hx87_add_rsp(b, 16);
         hx87_e8(b, 0xba); hx87_e32(b, 1U); /* mov edx, 1 */
         hx87_pop(b, HX87_RCX);
         hx87_e8(b, 0xc3);
     } else {
+        if (!is_f64) {
+            /* fstps dword ptr [rbp + ofs_hx87_scratch] */
+            hx87_e8(b, 0xd9); hx87_e8(b, 0x9d);
+            hx87_e32(b, (uint32_t)cfg->ofs_hx87_scratch);
+        } else {
+            /* fstpl qword ptr [rbp + ofs_hx87_scratch] */
+            hx87_e8(b, 0xdd); hx87_e8(b, 0x9d);
+            hx87_e32(b, (uint32_t)cfg->ofs_hx87_scratch);
+        }
         hx87_e8(b, 0xdf); hx87_e8(b, 0xe0); /* fnstsw ax */
         hx87_e8(b, 0x89); hx87_e8(b, 0xc2); /* mov edx, eax */
         hx87_e8(b, 0x81); hx87_e8(b, 0xe2); hx87_e32(b, 0x0200U);
         hx87_e8(b, 0x81); hx87_e8(b, 0xca); hx87_e32(b, 0x10000U);
         if (!is_f64) {
-            hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+            hx87_e8(b, 0x8b); hx87_e8(b, 0x85);
+            hx87_e32(b, (uint32_t)cfg->ofs_hx87_scratch);
         } else {
-            hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x04); hx87_e8(b, 0x24);
+            hx87_e8(b, 0x48); hx87_e8(b, 0x8b); hx87_e8(b, 0x85);
+            hx87_e32(b, (uint32_t)cfg->ofs_hx87_scratch);
         }
-        hx87_add_rsp(b, 16);
         hx87_pop(b, HX87_RCX);
         hx87_e8(b, 0xc3);
     }
 
-    /* check_zero: edx still holds word ptr [rsp + 8] */
+    /* check_zero: edx holds sign|exp, rax holds 64-bit mantissa */
     hx87_patch32(b, j_check_zero);
     hx87_e8(b, 0xf7); hx87_e8(b, 0xc2); hx87_e32(b, 0x7fffU);
     miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
-    /* cmp qword ptr [rsp], 0 */
-    hx87_e8(b, 0x48); hx87_e8(b, 0x83); hx87_e8(b, 0x3c);
-    hx87_e8(b, 0x24); hx87_e8(b, 0x00);
+    hx87_e8(b, 0x48); hx87_e8(b, 0x85); hx87_e8(b, 0xc0); /* test rax, rax */
     miss_patches[nmiss++] = hx87_jcc32_fwd(b, HX87_CC_NE);
     if (!do_pop) {
         /* Exact +/-0.0: fld st(0) + fstps/l sets host SW.C1=0, 0 exceptions */
@@ -2433,7 +2438,6 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
             hx87_e8(b, 0x48); hx87_e8(b, 0xc1); hx87_e8(b, 0xe0); hx87_e8(b, 48);
         }
         hx87_e8(b, 0xba); hx87_e32(b, 0x10000U); /* mov edx, 0x10000 (C1=0) */
-        hx87_add_rsp(b, 16);
         hx87_pop(b, HX87_RCX);
         hx87_e8(b, 0xc3);
     }
@@ -2441,7 +2445,9 @@ static uint8_t *hx87_emit_live_try_fst(HX87EmitBuf *b,
     for (i = 0; i < nmiss; i++) {
         hx87_patch32(b, miss_patches[i]);
     }
-    hx87_add_rsp(b, 16);
+    if (!do_pop) {
+        hx87_add_rsp(b, 16);
+    }
     hx87_e8(b, 0x31); hx87_e8(b, 0xd2); /* xor edx, edx */
     hx87_pop(b, HX87_RCX);
     hx87_e8(b, 0xc3);

@@ -477,34 +477,37 @@ QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_try_fsts(TCGv_i32 bits, TCGv_i32 status);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status);
+enum {
+    TCG_X86_HX87_C1_NONE     = 0,
+    TCG_X86_HX87_C1_SET_HOST = 1,
+    TCG_X86_HX87_C1_CLR_ENV  = 2,
+    TCG_X86_HX87_C1_CLR_BOTH = 3,
+};
+
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
-                                 uint8_t max_push, uint32_t deopt_eip,
-                                 uint32_t deopt_hi);
+                                 uint8_t max_push);
 void tcg_gen_x86_hx87_live_flush(uint8_t arith_count);
-void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1);
+void tcg_gen_x86_hx87_live_reg(uint16_t op16, uint8_t c1_action);
 QEMU_ARG_NONNULL
-void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16, bool set_c1,
-                                   bool is_fstp_st, int rel_delta);
+void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16,
+                                   uint8_t c1_action, bool is_fstp_st,
+                                   int rel_delta);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16,
-                               bool set_c1, uint32_t deopt_eip,
-                               uint32_t deopt_hi);
+                               uint8_t c1_action);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_m64(TCGv_i64 ok, TCGv_i64 val, uint16_t op16,
-                               bool set_c1, uint32_t deopt_eip,
-                               uint32_t deopt_hi);
+                               uint8_t c1_action);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_sync_meta(TCGv_i32 tmp, int net_delta,
                                      uint8_t new_depth);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_try_fsts(TCGv_i32 bits, TCGv_i32 status,
-                                    bool do_pop, uint32_t deopt_eip,
-                                    uint32_t deopt_hi);
+                                    bool do_pop);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_try_fstl(TCGv_i64 bits, TCGv_i64 status,
-                                    bool do_pop, uint32_t deopt_eip,
-                                    uint32_t deopt_hi);
+                                    bool do_pop);
 QEMU_ARG_NONNULL
 void tcg_gen_x86_hx87_live_fst_commit(TCGv_i32 status, bool do_pop);
 

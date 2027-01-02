@@ -4340,56 +4340,69 @@ void tcg_gen_x86_hx87_try_fstl(TCGv_i64 bits, TCGv_i64 status)
                 tcgv_i64_arg(bits), tcgv_i64_arg(status));
 }
 
-static void tcg_out_x86_hx87_live_enter(TCGContext *s, TCGReg ret,
-                                        TCGArg packed, TCGArg deopt_eip,
-                                        TCGArg deopt_hi)
+static void tcg_out_x86_hx87_live_c1_action(TCGContext *s, uint8_t c1_action)
 {
-    tcg_insn_unit *j_done;
-    ptrdiff_t disp;
+    switch (c1_action) {
+    case TCG_X86_HX87_C1_NONE:
+        break;
+    case TCG_X86_HX87_C1_SET_HOST:
+        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
+        tcg_out8(s, 1);
+        break;
+    case TCG_X86_HX87_C1_CLR_ENV:
+        tcg_out_modrm_offset(s, OPC_ARITH_EbIb, ARITH_AND, TCG_AREG0,
+                             hx87_live_ofs_fpus + 1);
+        tcg_out8(s, 0xfd);
+        break;
+    case TCG_X86_HX87_C1_CLR_BOTH:
+        tcg_out_modrm_offset(s, OPC_ARITH_EbIb, ARITH_AND, TCG_AREG0,
+                             hx87_live_ofs_fpus + 1);
+        tcg_out8(s, 0xfd);
+        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
+        tcg_out8(s, 0);
+        break;
+    default:
+        g_assert_not_reached();
+    }
+}
 
+static void tcg_out_x86_hx87_live_enter(TCGContext *s, TCGReg ret,
+                                        TCGArg packed)
+{
     tcg_debug_assert(ret == TCG_REG_EAX);
     tcg_debug_assert(hx87_trampolines[TCG_X86_HX87_LIVE_ENTER]);
     tcg_out8(s, 0x6a);
     tcg_out8(s, (uint8_t)packed);
     tcg_out_branch(s, 1, hx87_trampolines[TCG_X86_HX87_LIVE_ENTER]);
-    tcg_out_modrm(s, OPC_TESTL, ret, ret);
-    tcg_out8(s, OPC_JCC_short + JCC_JNE);
-    j_done = s->code_ptr;
-    tcg_out8(s, 0);
-    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, TCG_AREG0, hx87_live_ofs_scratch);
-    tcg_out32(s, (uint32_t)deopt_eip);
-    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, TCG_AREG0,
-                         hx87_live_ofs_scratch + 4);
-    tcg_out32(s, (uint32_t)deopt_hi);
-    disp = s->code_ptr - (j_done + 1);
-    tcg_debug_assert(disp >= -128 && disp <= 127);
-    *(int8_t *)j_done = (int8_t)disp;
 }
 
 static void tcg_out_x86_hx87_live_flush(TCGContext *s, TCGArg arith_count)
 {
     tcg_debug_assert(hx87_trampolines[TCG_X86_HX87_LIVE_FLUSH]);
-    tcg_out8(s, 0x6a);
-    tcg_out8(s, (uint8_t)arith_count);
+    if ((uint32_t)arith_count <= 127) {
+        tcg_out8(s, 0x6a);
+        tcg_out8(s, (uint8_t)arith_count);
+    } else {
+        tcg_out8(s, 0x68);
+        tcg_out32(s, (uint32_t)arith_count);
+    }
     tcg_out_branch(s, 1, hx87_trampolines[TCG_X86_HX87_LIVE_FLUSH]);
 }
 
-static void tcg_out_x86_hx87_live_reg(TCGContext *s, TCGArg op16, TCGArg set_c1)
+static void tcg_out_x86_hx87_live_reg(TCGContext *s, TCGArg op16,
+                                      TCGArg c1_action)
 {
     tcg_out8(s, (uint8_t)(op16 & 0xff));
     tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
-    if (set_c1) {
-        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
-        tcg_out8(s, 1);
-    }
+    tcg_out_x86_hx87_live_c1_action(s, (uint8_t)c1_action);
 }
 
 static void tcg_out_x86_hx87_live_reg_pop(TCGContext *s, TCGReg tmp,
                                           TCGArg op16_arg, TCGArg flags_arg)
 {
     uint16_t op16 = (uint16_t)op16_arg;
-    bool set_c1 = (flags_arg & 1) != 0;
-    bool is_fstp_st = (flags_arg & 2) != 0;
+    uint8_t c1_action = (uint8_t)(flags_arg & 3U);
+    bool is_fstp_st = (flags_arg & 4U) != 0;
     int rel_delta = (int)(int8_t)((flags_arg >> 8) & 0xff);
 
     /*
@@ -4423,28 +4436,29 @@ static void tcg_out_x86_hx87_live_reg_pop(TCGContext *s, TCGReg tmp,
         tcg_out8(s, (uint8_t)(op16 & 0xff));
         tcg_out8(s, (uint8_t)((op16 >> 8) & 0xff));
     }
-    if (set_c1) {
-        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
-        tcg_out8(s, 1);
-    }
+    tcg_out_x86_hx87_live_c1_action(s, c1_action);
 }
 
+/*
+ * Normal-or-zero guard + resident host x87 memory op with ZERO taken jumps on
+ * normal operands and ZERO inline cold deopt code.
+ * Output ok_reg (tied to val_reg via C_O1_I1(r, 0)):
+ *   f32: < 0xfe000000U iff normal or +/-0.0 (fop executed); >= 0xfe000000U on fail.
+ *   f64: < 0x7feULL    iff normal or +/-0.0 (fop executed); >= 0x7feULL    on fail.
+ */
 static void tcg_out_x86_hx87_live_m(TCGContext *s, TCGReg ok_reg,
                                     TCGReg val_reg, TCGArg op16_flags,
-                                    TCGArg deopt_eip, TCGArg deopt_hi,
                                     bool is_f64)
 {
     uint16_t op16 = (uint16_t)(op16_flags & 0xffffU);
-    bool set_c1 = (op16_flags & 0x10000U) != 0;
-    tcg_insn_unit *j_ok, *j_fail, *j_done;
+    uint8_t c1_action = (uint8_t)((op16_flags >> 16) & 3U);
+    tcg_insn_unit *j_ok, *j_fail;
     ptrdiff_t disp;
 
-    /* Store val to scratch first so ok_reg may safely alias val_reg */
+    tcg_debug_assert(ok_reg == val_reg);
+    /* Store val to scratch first before modifying ok_reg in place */
     tcg_out_modrm_offset(s, OPC_MOVL_EvGv | (is_f64 ? P_REXW : 0),
                          val_reg, TCG_AREG0, hx87_live_ofs_scratch);
-    if (ok_reg != val_reg) {
-        tcg_out_mov(s, is_f64 ? TCG_TYPE_I64 : TCG_TYPE_I32, ok_reg, val_reg);
-    }
     if (!is_f64) {
         tgen_arithr(s, ARITH_ADD, ok_reg, ok_reg);
         tcg_out8(s, OPC_JCC_short + JCC_JE);
@@ -4475,29 +4489,11 @@ static void tcg_out_x86_hx87_live_m(TCGContext *s, TCGReg ok_reg,
     tcg_out8(s, (uint8_t)(op16 & 0xff));
     tcg_out8(s, (uint8_t)(0x85 | (((op16 >> 8) & 7) << 3)));
     tcg_out32(s, (uint32_t)hx87_live_ofs_scratch);
-    if (set_c1) {
-        tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
-        tcg_out8(s, 1);
-    }
-    tcg_out_movi(s, TCG_TYPE_I32, ok_reg, 1);
-    tcg_out8(s, OPC_JMP_short);
-    j_done = s->code_ptr;
-    tcg_out8(s, 0);
+    tcg_out_x86_hx87_live_c1_action(s, c1_action);
 
     disp = s->code_ptr - (j_fail + 1);
     tcg_debug_assert(disp >= -128 && disp <= 127);
     *(int8_t *)j_fail = (int8_t)disp;
-
-    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, TCG_AREG0, hx87_live_ofs_scratch);
-    tcg_out32(s, (uint32_t)deopt_eip);
-    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, TCG_AREG0,
-                         hx87_live_ofs_scratch + 4);
-    tcg_out32(s, (uint32_t)deopt_hi);
-    tcg_out_movi(s, TCG_TYPE_I32, ok_reg, 0);
-
-    disp = s->code_ptr - (j_done + 1);
-    tcg_debug_assert(disp >= -128 && disp <= 127);
-    *(int8_t *)j_done = (int8_t)disp;
 }
 
 static void tcg_out_x86_hx87_live_sync_meta(TCGContext *s, TCGReg tmp,
@@ -4534,28 +4530,12 @@ static void tcg_out_x86_hx87_live_sync_meta(TCGContext *s, TCGReg tmp,
 }
 
 static void tcg_out_x86_hx87_live_try_fst(TCGContext *s, TCGReg bits,
-                                          TCGReg status, TCGArg op,
-                                          TCGArg deopt_eip, TCGArg deopt_hi)
+                                          TCGReg status, TCGArg op)
 {
-    tcg_insn_unit *j_done;
-    ptrdiff_t disp;
-
     tcg_debug_assert(bits == TCG_REG_EAX);
     tcg_debug_assert(status == TCG_REG_EDX);
     tcg_debug_assert(op < TCG_X86_HX87_OP_COUNT && hx87_trampolines[op]);
     tcg_out_branch(s, 1, hx87_trampolines[op]);
-    tcg_out_modrm(s, OPC_TESTL, status, status);
-    tcg_out8(s, OPC_JCC_short + JCC_JNE);
-    j_done = s->code_ptr;
-    tcg_out8(s, 0);
-    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, TCG_AREG0, hx87_live_ofs_scratch);
-    tcg_out32(s, (uint32_t)deopt_eip);
-    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, TCG_AREG0,
-                         hx87_live_ofs_scratch + 4);
-    tcg_out32(s, (uint32_t)deopt_hi);
-    disp = s->code_ptr - (j_done + 1);
-    tcg_debug_assert(disp >= -128 && disp <= 127);
-    *(int8_t *)j_done = (int8_t)disp;
 }
 
 static void tcg_out_x86_hx87_live_fst_commit(TCGContext *s, TCGReg status,
@@ -4565,9 +4545,12 @@ static void tcg_out_x86_hx87_live_fst_commit(TCGContext *s, TCGReg status,
         tcg_out_modrm_offset(s, OPC_MOVB_EvIz, 0, TCG_AREG0, hx87_live_ofs_c1);
         tcg_out8(s, 1);
     } else {
-        tcg_insn_unit *j_no_c1;
-        ptrdiff_t disp;
-
+        /*
+         * Branchless C1 commit: status is constrained to q (EAX/ECX/EDX/EBX)
+         * and holds 0x10000 | (new_c1 & 0x0200), so its high 8-bit subreg
+         * (AH/CH/DH/BH = ModRM reg status + 4, no REX prefix) is 0x00 or 0x02.
+         */
+        tcg_debug_assert(status <= TCG_REG_EBX);
         /* fstp st(0) */
         tcg_out8(s, 0xdd);
         tcg_out8(s, 0xd8);
@@ -4575,30 +4558,18 @@ static void tcg_out_x86_hx87_live_fst_commit(TCGContext *s, TCGReg status,
         tcg_out_modrm_offset(s, OPC_ARITH_EbIb, ARITH_AND, TCG_AREG0,
                              hx87_live_ofs_fpus + 1);
         tcg_out8(s, 0xfd);
-        /* test status, 0x0200; jz .no_c1 */
-        tcg_out_modrm(s, OPC_GRP3_Ev, EXT3_TESTi, status);
-        tcg_out32(s, 0x0200U);
-        tcg_out8(s, OPC_JCC_short + JCC_JE);
-        j_no_c1 = s->code_ptr;
-        tcg_out8(s, 0);
-        /* or byte ptr [rbp + ofs_fpus + 1], 0x02 */
-        tcg_out_modrm_offset(s, OPC_ARITH_EbIb, ARITH_OR, TCG_AREG0,
+        /* or byte ptr [rbp + ofs_fpus + 1], ah/ch/dh/bh (no REX) */
+        tcg_out_modrm_offset(s, 0x08, (TCGReg)(status + 4), TCG_AREG0,
                              hx87_live_ofs_fpus + 1);
-        tcg_out8(s, 0x02);
-        disp = s->code_ptr - (j_no_c1 + 1);
-        tcg_debug_assert(disp >= -128 && disp <= 127);
-        *(int8_t *)j_no_c1 = (int8_t)disp;
     }
 }
 
 void tcg_gen_x86_hx87_live_enter(TCGv_i32 ok, uint8_t need_in,
-                                 uint8_t max_push, uint32_t deopt_eip,
-                                 uint32_t deopt_hi)
+                                 uint8_t max_push)
 {
     uint8_t packed = (uint8_t)((need_in & 0x0f) | ((max_push & 0x0f) << 4));
-    tcg_gen_op4(INDEX_op_x86_hx87_live_enter, TCG_TYPE_I32,
-                tcgv_i32_arg(ok), (TCGArg)packed,
-                (TCGArg)deopt_eip, (TCGArg)deopt_hi);
+    tcg_gen_op2(INDEX_op_x86_hx87_live_enter, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), (TCGArg)packed);
 }
 
 void tcg_gen_x86_hx87_live_flush(uint8_t arith_count)
@@ -4607,39 +4578,36 @@ void tcg_gen_x86_hx87_live_flush(uint8_t arith_count)
                 (TCGArg)arith_count);
 }
 
-void tcg_gen_x86_hx87_live_reg(uint16_t op16, bool set_c1)
+void tcg_gen_x86_hx87_live_reg(uint16_t op16, uint8_t c1_action)
 {
     tcg_gen_op2(INDEX_op_x86_hx87_live_reg, TCG_TYPE_I32,
-                (TCGArg)op16, (TCGArg)(set_c1 ? 1 : 0));
+                (TCGArg)op16, (TCGArg)(c1_action & 3U));
 }
 
-void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16, bool set_c1,
-                                   bool is_fstp_st, int rel_delta)
+void tcg_gen_x86_hx87_live_reg_pop(TCGv_i32 tmp, uint16_t op16,
+                                   uint8_t c1_action, bool is_fstp_st,
+                                   int rel_delta)
 {
-    TCGArg flags = (TCGArg)((set_c1 ? 1U : 0U) | (is_fstp_st ? 2U : 0U) |
+    TCGArg flags = (TCGArg)((c1_action & 3U) | (is_fstp_st ? 4U : 0U) |
                             (((uint32_t)(uint8_t)(int8_t)rel_delta) << 8));
     tcg_gen_op3(INDEX_op_x86_hx87_live_reg_pop, TCG_TYPE_I32,
                 tcgv_i32_arg(tmp), (TCGArg)op16, flags);
 }
 
 void tcg_gen_x86_hx87_live_m32(TCGv_i32 ok, TCGv_i32 val, uint16_t op16,
-                               bool set_c1, uint32_t deopt_eip,
-                               uint32_t deopt_hi)
+                               uint8_t c1_action)
 {
-    TCGArg flags = (TCGArg)op16 | (set_c1 ? 0x10000U : 0U);
-    tcg_gen_op5(INDEX_op_x86_hx87_live_m32, TCG_TYPE_I32,
-                tcgv_i32_arg(ok), tcgv_i32_arg(val),
-                flags, (TCGArg)deopt_eip, (TCGArg)deopt_hi);
+    TCGArg flags = (TCGArg)op16 | (((TCGArg)(c1_action & 3U)) << 16);
+    tcg_gen_op3(INDEX_op_x86_hx87_live_m32, TCG_TYPE_I32,
+                tcgv_i32_arg(ok), tcgv_i32_arg(val), flags);
 }
 
 void tcg_gen_x86_hx87_live_m64(TCGv_i64 ok, TCGv_i64 val, uint16_t op16,
-                               bool set_c1, uint32_t deopt_eip,
-                               uint32_t deopt_hi)
+                               uint8_t c1_action)
 {
-    TCGArg flags = (TCGArg)op16 | (set_c1 ? 0x10000U : 0U);
-    tcg_gen_op5(INDEX_op_x86_hx87_live_m64, TCG_TYPE_I64,
-                tcgv_i64_arg(ok), tcgv_i64_arg(val),
-                flags, (TCGArg)deopt_eip, (TCGArg)deopt_hi);
+    TCGArg flags = (TCGArg)op16 | (((TCGArg)(c1_action & 3U)) << 16);
+    tcg_gen_op3(INDEX_op_x86_hx87_live_m64, TCG_TYPE_I64,
+                tcgv_i64_arg(ok), tcgv_i64_arg(val), flags);
 }
 
 void tcg_gen_x86_hx87_live_sync_meta(TCGv_i32 tmp, int net_delta,
@@ -4651,25 +4619,21 @@ void tcg_gen_x86_hx87_live_sync_meta(TCGv_i32 tmp, int net_delta,
 }
 
 void tcg_gen_x86_hx87_live_try_fsts(TCGv_i32 bits, TCGv_i32 status,
-                                    bool do_pop, uint32_t deopt_eip,
-                                    uint32_t deopt_hi)
+                                    bool do_pop)
 {
     TCGX86Hx87Op op = do_pop ? TCG_X86_HX87_LIVE_TRY_FSTPS
                              : TCG_X86_HX87_LIVE_TRY_FSTS;
-    tcg_gen_op5(INDEX_op_x86_hx87_live_try_fsts, TCG_TYPE_I32,
-                tcgv_i32_arg(bits), tcgv_i32_arg(status),
-                (TCGArg)op, (TCGArg)deopt_eip, (TCGArg)deopt_hi);
+    tcg_gen_op3(INDEX_op_x86_hx87_live_try_fsts, TCG_TYPE_I32,
+                tcgv_i32_arg(bits), tcgv_i32_arg(status), (TCGArg)op);
 }
 
 void tcg_gen_x86_hx87_live_try_fstl(TCGv_i64 bits, TCGv_i64 status,
-                                    bool do_pop, uint32_t deopt_eip,
-                                    uint32_t deopt_hi)
+                                    bool do_pop)
 {
     TCGX86Hx87Op op = do_pop ? TCG_X86_HX87_LIVE_TRY_FSTPL
                              : TCG_X86_HX87_LIVE_TRY_FSTL;
-    tcg_gen_op5(INDEX_op_x86_hx87_live_try_fstl, TCG_TYPE_I64,
-                tcgv_i64_arg(bits), tcgv_i64_arg(status),
-                (TCGArg)op, (TCGArg)deopt_eip, (TCGArg)deopt_hi);
+    tcg_gen_op3(INDEX_op_x86_hx87_live_try_fstl, TCG_TYPE_I64,
+                tcgv_i64_arg(bits), tcgv_i64_arg(status), (TCGArg)op);
 }
 
 void tcg_gen_x86_hx87_live_fst_commit(TCGv_i32 status, bool do_pop)
@@ -4913,7 +4877,7 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
         return C_O0_I0;
     case INDEX_op_x86_hx87_live_m32:
     case INDEX_op_x86_hx87_live_m64:
-        return C_O1_I1(r, r);
+        return C_O1_I1(r, 0);
     case INDEX_op_x86_hx87_live_reg_pop:
     case INDEX_op_x86_hx87_live_sync_meta:
         return C_O1_I0(r);
@@ -4921,7 +4885,7 @@ tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
     case INDEX_op_x86_hx87_live_try_fstl:
         return C_O2_I0(a, d);
     case INDEX_op_x86_hx87_live_fst_commit:
-        return C_O0_I1(r);
+        return C_O0_I1(q);
 
     default:
         return C_NotImplemented;
